@@ -25,6 +25,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Issue, current, reason)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Receipt, status, revision, versions, issues)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Local, snapshot, base, working)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Write, scope, nodes)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Comparison, pages, bytes, incomplete)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Conflict, base, frozen, incoming, working)
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(WorkspaceInfo, level, id)

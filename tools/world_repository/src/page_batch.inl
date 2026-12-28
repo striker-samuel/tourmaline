@@ -122,7 +122,7 @@ namespace {
 // a private temporary SQLite file, with no ledger or workspace lock held
 // during transport. A failed transfer discards the stage on destruction.
 class StagedPages {
-    std::vector<Record> inlinePages;
+    std::vector<PageBytes> inlinePages;
     std::unique_ptr<SQLite::Database> spill;
     PageManifest plan;
 
@@ -132,14 +132,15 @@ class StagedPages {
                 int64_t at,
                 uint32_t budget = MaxChangeBytes) {
         require(budget && budget <= MaxChangeBytes, "Invalid range budget");
+        plan.level = source.identity();
         if (keys.size() <= budget / MaxPageBytes) {
-            inlinePages = source.readBatch(keys, at);
+            inlinePages = source.readBytes(keys, at);
         } else {
             plan = source.manifest(keys, at);
             if (budget != MaxChangeBytes)
                 plan = PlanPageReads(source.identity(), keys, at, std::move(plan.entries), budget);
             if (plan.ranges.size() == 1)
-                inlinePages = source.readRange(plan, 0);
+                inlinePages = readRangeBytes(source, plan, 0);
             else {
                 spill = std::make_unique<SQLite::Database>(
                     "", SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
@@ -162,7 +163,7 @@ class StagedPages {
                 "Incomplete snapshot");
     }
 
-    Record take(size_t index) {
+    PageBytes takeBytes(size_t index) {
         if (!spill)
             return std::move(inlinePages.at(index));
         auto& e = plan.entries.at(index);
@@ -172,9 +173,15 @@ class StagedPages {
         auto data = q.getColumn(0).getString();
         require(data.size() == e.bytes && (data.empty() || hash(data) == e.version.digest),
                 "Damaged staged page");
-        Record row{e.version, {}};
-        if (!data.empty())
-            row.nodes = DecodePage(plan.level, e.version.scope, data);
+        return {e.version, std::move(data)};
+    }
+    Record take(size_t index) {
+        auto bytes = takeBytes(index);
+        Record row{std::move(bytes.version), {}};
+        if (!row.version.digest.empty())
+            row.nodes = DecodePage(plan.level, row.version.scope, bytes.body);
+        else
+            require(bytes.body.empty(), "Unexpected data for empty page");
         return row;
     }
 };

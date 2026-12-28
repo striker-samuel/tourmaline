@@ -176,6 +176,10 @@ struct Client {
         }
         if (op == "frozen")
             return ws->frozen(req.at("attempt"));
+        if (op == "comparison")
+            return ws->comparison(req.at("attempt"));
+        if (op == "conflict")
+            return ws->conflict(req.at("attempt"), scope(req.at("scope")));
         if (op == "conflicts")
             return ws->conflicts(req.at("attempt"));
         if (op == "review-merge") {

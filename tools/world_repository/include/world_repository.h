@@ -336,6 +336,16 @@ struct Conflict {
     Record incoming;
     Page working;
 };
+// Blocked comparisons pin the local variants before fetching the incoming
+// snapshot. If the transfer is interrupted, retry the same attempt.
+struct Comparison {
+    size_t pages{};
+    uint64_t bytes{};
+    bool incomplete{};
+    bool wholeGroup() const {
+        return !incomplete && bytes <= (32u << 20);
+    }
+};
 struct MergePlan {
     std::vector<Write> edits;
     std::string node, reason;
@@ -400,6 +410,9 @@ class Workspace {
     std::vector<std::string> pending() const;
     // Replaying the same frozen change after a lost reply is safe.
     Receipt submit(Repository&, const std::string& attempt);
+    Comparison comparison(const std::string& attempt) const;
+    Conflict conflict(const std::string& attempt, Scope page) const;
+    // Bounded convenience for automatic merging. Use conflict() for large groups.
     std::vector<Conflict> conflicts(const std::string& attempt) const;
     // Resolve the complete blocked change against the reviewed snapshot.
     // The old attempt remains immutable. Publish with a fresh attempt.

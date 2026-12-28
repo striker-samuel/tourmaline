@@ -400,6 +400,19 @@ void move(const std::string& path, const std::string& local) {
     n.position[0] = 0;
     ws.edit({{A, {}}, {B, {n, child}}});
     check(ws.changedPages() == std::vector<Scope>{A, B}, "both sides of move indexed");
+    {
+        SQLite::Database store(local, SQLite::OPEN_READWRITE);
+        auto original =
+            store.execAndGet("SELECT prior FROM action_pages WHERE x=0 AND z=0").getString();
+        store.exec("UPDATE action_pages SET prior='broken' WHERE x=0 AND z=0");
+        reject([&] { ws.undo(); }, "damaged last page of history");
+        check(ws.canUndo() && !ws.canRedo() && ws.read(A)->working.empty() &&
+                  ws.read(B)->working.size() == 2,
+              "undo rollback preserves both endpoints");
+        SQLite::Statement restore(store, "UPDATE action_pages SET prior=? WHERE x=0 AND z=0");
+        restore.bind(1, original);
+        restore.exec();
+    }
     check(ws.undo() && ws.changedPages().empty() && ws.read(A)->working.size() == 2 &&
               ws.read(B)->working.empty(),
           "group undo");
@@ -474,6 +487,19 @@ void defer(const std::string& path, const std::string& alice, const std::string&
     check(issues.size() == 2 && issues[0].base.nodes.empty() && issues[0].frozen[0].name == "Ben" &&
               issues[0].incoming.nodes[0].name == "Ana" && issues[0].working[0].name == "Successor",
           "deferred review survives restart");
+    check(b.comparison(id(1)).pages == 2 && !b.comparison(id(1)).incomplete &&
+              b.conflict(id(1), B).working[0].name == "Successor",
+          "single page review after restart");
+    reject([&] { b.conflict(id(1), D); }, "page outside comparison");
+    {
+        SQLite::Database store(bob, SQLite::OPEN_READWRITE);
+        store.exec("UPDATE review_pages SET incoming='bad' WHERE seq=1");
+        reject([&] { b.resolve(id(1), Resolution::TakeIncoming); }, "damaged last comparison");
+        check(b.read(B)->working[0].name == "Successor" && b.read(B)->snapshot == 0 &&
+                  b.read(C)->working[0].name == "Ben" && b.pending() == std::vector{id(1)},
+              "whole resolution rolled back on damaged last page");
+        store.exec("UPDATE review_pages SET incoming='' WHERE seq=1");
+    }
     b.edit({{D, {root(4, 16500, "Independent")}}});
     b.freeze(id(2), "Ben D", {D});
     check(b.submit(db, id(2)).revision == 2 && b.pending().size() == 1, "publish unrelated work");

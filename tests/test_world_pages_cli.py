@@ -77,8 +77,42 @@ def run(exe, base):
                 digest("-2/1/0/empty"), digest("-1/1/0/empty")]
     assert summary["digest"] == digest("-2/0/1/quad/" + "/".join(children))
     assert send(11, dict(op="coverage", **query)) == [dict(at=1, covered=[summary], unindexed=[])]
+    # Lose the incoming page after the server retained the terminal
+    # response. Restart both processes and continue at that exact snapshot.
+    with sqlite3.connect(repo) as db:
+        db.execute("UPDATE objects SET payload='damaged' WHERE digest=?", (page,))
+    db.close()
+    send(11, submit(5), expect_error=True)
+    state = dict(op="comparison", attempt=identity(5))
+    one = dict(op="conflict", attempt=identity(5), scope=cells[0])
+    before, = send(11, state, offline=True)
+    assert before["incomplete"] and before["pages"] == 1 and before["bytes"] > 0
+    send(11, one, offline=True, expect_error=True)
+    send(11, dict(op="resolve", choice="incoming", attempt=identity(5)),
+         offline=True, expect_error=True)
+    send(11, change("Successor"), offline=True)
+    # A restored ledger predating the blocked attempt has no receipt. The
+    # retry must perform a lookup only, never issue a new publication.
+    with sqlite3.connect(repo) as db:
+        lost = db.execute("SELECT * FROM receipts WHERE workspace=?", (identity(11),)).fetchone()
+        db.execute("DELETE FROM receipts WHERE workspace=?", (identity(11),))
+    db.close()
+    failed, = send(11, submit(5), expect_error=True)
+    assert "receipt" in failed["error"]
+    with sqlite3.connect(repo) as db:
+        assert db.execute("SELECT count(*) FROM receipts WHERE workspace=?", (identity(11),)).fetchone() == (0,)
+        db.execute("INSERT INTO receipts VALUES(?,?,?,?)", lost)
+        db.execute("UPDATE objects SET payload=? WHERE digest=?", (raw, page))
+    db.close()
     assert send(11, submit(5))[0]["status"] == "blocked"
+    after, single = send(11, state, one, offline=True)
+    assert not after["incomplete"] and after["bytes"] > before["bytes"]
+    send(11, dict(one, scope=cells[1]), offline=True, expect_error=True)
     review = send(11, dict(op="conflicts", attempt=identity(5)), offline=True)[0][0]
+    assert single == review and single["working"][0]["name"] == "Ben"
+    send(11, dict(op="resolve", choice="incoming", attempt=identity(5)),
+         offline=True, expect_error=True)
+    assert send(11, dict(op="undo"), offline=True) == [True]
     assert review["incoming"]["nodes"][0]["name"] == name
     rejected, = send(11, dict(op="review-merge", attempt=identity(5)), offline=True)
     assert not rejected["ready"] and rejected["node"] == identity(5) and not rejected["edits"]

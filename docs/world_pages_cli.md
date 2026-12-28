@@ -117,6 +117,29 @@ local edits and providing a manual merge also preserve linked pages.
 An identical result leaves no edits. Submit a new commit to validate the
 result against current ownership, including pages outside the comparison.
 
+### Reopen a blocked or interrupted comparison
+
+The workspace saves the terminal receipt and the local variants before
+requesting incoming data. A failed transfer leaves `incomplete` set.
+Reconnect and retry the original `submit` or use **Retry comparison** in
+the editor. A recorded receipt is checked with a lookup. If the restored
+ledger no longer has that receipt, recovery stops without publishing.
+Edits made while offline remain separate from the original comparison.
+
+```jsonl
+{"op":"comparison","attempt":"55555555555555555555555555555555"}
+{"op":"conflict","attempt":"55555555555555555555555555555555","scope":{"x":-1,"z":0}}
+```
+
+`comparison` returns the page count, stored payload bytes and transfer
+state. Use `conflict` to inspect one page. For comparisons above 32 MiB,
+the editor opens one page at a time and requires explicit resolution.
+`conflicts`, `review-merge` and automatic merge require a complete group
+within that budget. Explicit resolutions still cover the whole group.
+The undo log stores prior versions per page, so restoring a large incoming
+base is independent of the 32 MiB limit on new edits. An invalid final
+page rolls back the entire operation, including its undo cursor.
+
 ### Compare page content across snapshots
 
 Use `compare-content` to discover which pages need new placement bytes.

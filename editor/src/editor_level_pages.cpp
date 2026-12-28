@@ -75,7 +75,7 @@ struct View {
     pages::Page frozen;
     std::optional<pages::Page> combined;
     std::string mergeBlock;
-    bool mergeable{};
+    bool mergeable{}, incomplete{}, pagedComparison{};
     std::optional<pages::Record> incoming;
     std::shared_ptr<LocalDb> observer;
     level_review::Inbox inbox;
@@ -228,8 +228,12 @@ void loadLocal(View& out, const Home& home, const Command& cmd) {
             out.group.insert(edit.before.scope);
         if (auto r = db.receipt(focus.attempt))
             out.issues = std::move(r->issues);
-        auto conflicts = db.conflicts(focus.attempt);
-        out.conflicts = conflicts.size();
+        auto review = db.comparison(focus.attempt);
+        out.conflicts = review.pages;
+        out.incomplete = review.incomplete;
+        out.pagedComparison = !review.incomplete && !review.wholeGroup();
+        if (out.incomplete && out.outcome == std::string_view("ready"))
+            out.outcome = "incomplete";
         if (cmd.op == Op::Compare || cmd.op == Op::Workspace || cmd.op == Op::Open ||
             !contains(out.keys, focus.page))
             focus.page = change.edits.at(0).before.scope;
@@ -239,6 +243,11 @@ void loadLocal(View& out, const Home& home, const Command& cmd) {
                 out.frozen = std::move(edit.desired);
                 break;
             }
+        std::vector<pages::Conflict> conflicts;
+        if (out.pagedComparison && out.member)
+            out.incoming = db.conflict(focus.attempt, focus.page).incoming;
+        if (review.pages && review.wholeGroup())
+            conflicts = db.conflicts(focus.attempt);
         if (!conflicts.empty()) {
             auto plan = pages::ReviewMerge(home.info.level, conflicts);
             out.mergeable = plan.ready();
@@ -278,7 +287,7 @@ void loadLocal(View& out, const Home& home, const Command& cmd) {
             out.dirty = local->dirty();
             out.local = std::make_shared<pages::Local>(std::move(*local));
         }
-        if (!out.incoming)
+        if (!out.incoming && !(out.incomplete && out.member))
             if (auto staged = db.incoming(focus.page))
                 out.incoming = std::move(staged->base);
         out.compare();
@@ -527,6 +536,9 @@ View execute(const std::string& root,
 #ifdef TOURMALINE_WORLD_SERVICE
             require(!f.service.empty(), "Connect to a local service first.");
             auto db = pages::ipc::Connect(f.service, home.info, writer.credential());
+            if (cmd.token)
+                require(writer.receipt(f.attempt).has_value(),
+                        "The blocked receipt is no longer available.");
             auto receipt = writer.submit(*db, f.attempt);
             out.outcome = receipt.published() ? "published" : "blocked";
             out.message = receipt.published() ? "Change accepted at revision " +
@@ -721,10 +733,15 @@ struct EditorApp::LevelPanel {
         if (changeAction(cmd.op) &&
             (view.focus.attempt != cmd.target.data() || view.focus.attempt.empty()))
             return "stale_change";
+        if (view.incomplete &&
+            (cmd.op == Op::Merge || cmd.op == Op::KeepLocal || cmd.op == Op::TakeIncoming))
+            return "comparison_incomplete";
         if (cmd.op == Op::Merge && !view.mergeable)
             return "manual_resolution";
         if ((cmd.op == Op::TakeIncoming || cmd.op == Op::KeepLocal) && !view.conflicts)
             return "no_conflict";
+        if (cmd.op == Op::Submit)
+            cmd.token = view.incomplete ? 1 : 0;
         if (cmd.op == Op::Commit) {
             if (!view.local || !sameScope(cmd, view.focus.page))
                 return "stale_page";
@@ -915,7 +932,11 @@ struct EditorApp::LevelPanel {
                 "No cached pages. Sync a region in WorldPages to review it offline.");
             return;
         }
-        if (view.conflicts) {
+        if (view.incomplete) {
+            ImGui::TextColored(ui::changeColors.conflict, "Comparison incomplete");
+            ImGui::TextWrapped("The ledger blocked this change. Local versions are safe. Connect "
+                               "and retry to fetch the missing pages.");
+        } else if (view.conflicts) {
             ImGui::TextColored(view.mergeable ? ImGui::GetStyleColorVec4(ImGuiCol_Text)
                                               : ui::changeColors.conflict,
                                "%s    %zu page%s",
@@ -933,6 +954,9 @@ struct EditorApp::LevelPanel {
             ImGui::Text("  Working copy%s", view.dirty ? " *" : "");
             ui::PendingBar(view.dirty);
         }
+        if (view.pagedComparison)
+            ImGui::TextWrapped("Large comparison. Review each page separately. A resolution still "
+                               "applies to the whole change.");
         if (!view.mergeBlock.empty())
             ImGui::TextWrapped("Manual review needed. %s", view.mergeBlock.c_str());
         if (!view.description.empty())
@@ -1407,7 +1431,14 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                 ImGui::BeginChild("diff", {0, -controls - 4});
                 compare();
                 ImGui::EndChild();
-                if (view.conflicts) {
+                if (view.incomplete) {
+                    ImGui::BeginDisabled(!online());
+                    if (ImGui::Button("Retry comparison"))
+                        invoke(command(Op::Submit, f.attempt));
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("Fetch the blocked revision without publishing.");
+                } else if (view.conflicts) {
                     if (view.mergeable) {
                         if (ImGui::Button("Merge..."))
                             confirm = command(Op::Merge, f.attempt);

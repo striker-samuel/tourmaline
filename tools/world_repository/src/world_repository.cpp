@@ -591,25 +591,45 @@ Receipt Ledger::Store::evaluate(Change change, bool submit) {
 }
 
 struct Workspace::Store : Database {
+    bool indexed = false;
+    bool hasDirtyColumn() {
+        return conn.execAndGet(
+                       "SELECT EXISTS(SELECT 1 FROM pragma_table_info('pages') WHERE name='dirty')")
+                   .getInt() != 0;
+    }
     Store(std::string path, Level level, std::string id, Access mode)
         : Database(std::move(path), std::move(level), std::move(id), mode) {
-        if (mode != Access::CreateOrOpen)
+        indexed = hasDirtyColumn();
+        if (mode == Access::Inspect || (mode == Access::Update && indexed))
             return;
         Tx tx(conn, WriteLock);
-        conn.exec(R"sql(
+        if (mode == Access::CreateOrOpen) {
+            conn.exec(R"sql(
 CREATE TABLE IF NOT EXISTS access(secret TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS streams(name TEXT PRIMARY KEY,interest TEXT NOT NULL,cursor TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS observed(name TEXT,guid TEXT,state TEXT NOT NULL,PRIMARY KEY(name,guid));
 CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY AUTOINCREMENT,policy INTEGER,event TEXT);
-CREATE TABLE IF NOT EXISTS pages(x INTEGER,z INTEGER,data TEXT NOT NULL,incoming TEXT,PRIMARY KEY(x,z));
-CREATE INDEX IF NOT EXISTS changed_pages ON pages(x,z)
-    WHERE json_extract(data,'$.working')<>json_extract(data,'$.base.nodes');
+CREATE TABLE IF NOT EXISTS pages(x INTEGER,z INTEGER,data TEXT NOT NULL,incoming TEXT,dirty INTEGER NOT NULL,PRIMARY KEY(x,z));
 CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY,prior TEXT NOT NULL,updated TEXT NOT NULL,undone INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS changes(attempt TEXT PRIMARY KEY,body TEXT NOT NULL,receipt TEXT,review TEXT,archived INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS frozen(x INTEGER,z INTEGER,attempt TEXT NOT NULL REFERENCES changes,PRIMARY KEY(x,z));
 )sql");
-        if (!conn.execAndGet("SELECT count(*) FROM access").getInt())
-            run(conn, "INSERT INTO access VALUES(?)", hash(credentialSeed()));
+            if (!conn.execAndGet("SELECT count(*) FROM access").getInt())
+                run(conn, "INSERT INTO access VALUES(?)", hash(credentialSeed()));
+        }
+        // Old private workspaces already index the changed coordinates.
+        // Reuse that index during the first writable open, then maintain
+        // the flag with the page instead of parsing entire JSON arrays in
+        // SQLite on every write. Inspection never changes a database.
+        if (!hasDirtyColumn()) {
+            conn.exec(R"sql(
+ALTER TABLE pages ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0;
+UPDATE pages SET dirty=1 WHERE json_extract(data,'$.working')<>json_extract(data,'$.base.nodes');
+DROP INDEX IF EXISTS changed_pages;
+)sql");
+        }
+        conn.exec("CREATE INDEX IF NOT EXISTS changed_pages ON pages(x,z) WHERE dirty=1");
+        indexed = true;
         tx.commit();
     }
     std::optional<Local> find(Scope s) {
@@ -638,41 +658,77 @@ CREATE TABLE IF NOT EXISTS frozen(x INTEGER,z INTEGER,attempt TEXT NOT NULL REFE
         bindAll(q, s.x, s.z);
         return q.executeStep();
     }
-    void update(const Local& local) {
-        auto s = local.base.version.scope;
+    void update(const Local& local, bool clearIncoming = false) {
+        const auto s = local.base.version.scope;
         run(conn,
-            "INSERT INTO pages(x,z,data) VALUES(?,?,?) ON CONFLICT(x,z) DO UPDATE SET "
-            "data=excluded.data",
+            "INSERT INTO pages(x,z,data,dirty) VALUES(?,?,?,?) ON CONFLICT(x,z) DO UPDATE SET "
+            "data=excluded.data,dirty=excluded.dirty,incoming=CASE WHEN ? THEN NULL ELSE incoming "
+            "END",
             s.x,
             s.z,
-            json(local));
+            json(local),
+            int(local.dirty()),
+            int(clearIncoming));
     }
     void replace(const Local& local) {
-        auto s = local.base.version.scope;
-        update(local);
-        run(conn, "UPDATE pages SET incoming=NULL WHERE x=? AND z=?", s.x, s.z);
+        update(local, true);
     }
-    std::vector<Write> write(std::vector<Write>& items) {
-        require(!items.empty() && items.size() <= MaxScopes, "Invalid edit size");
-        std::set<Scope> seen;
-        size_t bytes = 0;
-        std::vector<Write> old;
-        for (auto& item : items) {
-            require(seen.insert(item.scope).second, "Duplicate edited page");
-            auto local = get(item.scope);
-            canonical(level, item.scope, item.nodes);
-            bytes += json(item.nodes).size();
+    // Persist one row per page, with a small key list for ownership links
+    // and checkpointing. Prior data can exceed the authored request budget
+    // when an edit removes or replaces a large set of existing pages.
+    struct History {
+        SQLite::Database& conn;
+        int64_t action{};
+        size_t bytes{};
+        Json index = Json::array();
+        bool changed{};
+        explicit History(SQLite::Database& connection) : conn(connection) {
+            conn.exec(R"sql(
+CREATE TABLE IF NOT EXISTS action_pages(
+ action INTEGER NOT NULL REFERENCES actions(id) ON DELETE CASCADE,
+ x INTEGER NOT NULL,z INTEGER NOT NULL,
+ prior TEXT NOT NULL,updated TEXT NOT NULL,
+ PRIMARY KEY(action,x,z));
+)sql");
+            run(conn, "INSERT INTO actions(prior,updated) VALUES('paged','[]')");
+            action = conn.getLastInsertRowid();
+        }
+        void add(Scope s, const Page& before, const Page& after) {
+            auto updated = json(after);
+            bytes += updated.size();
             require(bytes <= MaxChangeBytes, "Local edit exceeds limit");
-            old.push_back({item.scope, std::move(local.working)});
-            local.working = item.nodes;
+            const auto prior = json(before);
+            index.push_back(Json{{"scope", s}, {"prior", hash(prior)}, {"updated", hash(updated)}});
+            run(conn,
+                "INSERT INTO action_pages VALUES(?,?,?,?,?)",
+                action,
+                s.x,
+                s.z,
+                prior,
+                updated);
+            changed |= before != after;
+        }
+        void finish() {
+            if (!changed) {
+                run(conn, "DELETE FROM actions WHERE id=?", action);
+                return;
+            }
+            run(conn, "DELETE FROM actions WHERE undone=1");
+            run(conn, "UPDATE actions SET updated=? WHERE id=?", json(index), action);
+        }
+    };
+    void record(std::vector<Write> writes) {
+        require(!writes.empty() && writes.size() <= MaxScopes, "Invalid edit size");
+        History history(conn);
+        for (auto& item : writes) {
+            const auto s = item.scope;
+            auto local = get(s);
+            canonical(level, s, item.nodes);
+            history.add(s, local.working, item.nodes);
+            local.working = std::move(item.nodes);
             update(local);
         }
-        return old;
-    }
-    void record(std::vector<Write> writes) {
-        auto prior = write(writes);
-        run(conn, "DELETE FROM actions WHERE undone=1");
-        run(conn, "INSERT INTO actions(prior,updated) VALUES(?,?)", json(prior), json(writes));
+        history.finish();
     }
     static void match(const Local& local, const Local& reviewed) {
         require(reviewed.snapshot == local.snapshot &&
@@ -682,15 +738,42 @@ CREATE TABLE IF NOT EXISTS frozen(x INTEGER,z INTEGER,attempt TEXT NOT NULL REFE
     }
     bool step(bool redo) {
         Tx tx(conn, WriteLock);
-        Query q(conn,
-                redo ? "SELECT id,updated FROM actions WHERE undone=1 ORDER BY id LIMIT 1"
-                     : "SELECT id,prior FROM actions WHERE undone=0 ORDER BY id DESC LIMIT 1");
+        Query q(
+            conn,
+            redo ? "SELECT id,prior,updated FROM actions WHERE undone=1 ORDER BY id LIMIT 1"
+                 : "SELECT id,prior,updated FROM actions WHERE undone=0 ORDER BY id DESC LIMIT 1");
         if (!q.executeStep())
             return false;
-        const auto pos = q.getColumn(0).getInt64();
-        auto writes = Json::parse(q.getColumn(1).getString()).get<std::vector<Write>>();
+        int64_t pos = q.getColumn(0).getInt64();
+        bool paged = q.getColumn(1).getString() == "paged";
+        // Inline groups written before page storage still need to undo even
+        // when their total prior bytes exceed the current edit limit.
+        auto rows = Json::parse(q.getColumn(redo || paged ? 2 : 1).getString());
         q.reset();
-        write(writes);
+        require(rows.is_array() && !rows.empty() && rows.size() <= MaxScopes, "Invalid undo group");
+        std::set<Scope> seen;
+        for (auto& row : rows) {
+            auto s = row.at("scope").get<Scope>();
+            require(seen.insert(s).second, "Duplicate history page");
+            auto local = get(s);
+            if (paged) {
+                Query page(conn,
+                           redo ? "SELECT updated FROM action_pages WHERE action=? AND x=? AND z=?"
+                                : "SELECT prior FROM action_pages WHERE action=? AND x=? AND z=?");
+                bindAll(page, pos, s.x, s.z);
+                require(page.executeStep(), "Missing history page");
+                auto payload = page.getColumn(0).getString();
+                require(hash(json(local.working)) ==
+                            row.at(redo ? "prior" : "updated").get<std::string>(),
+                        "Working page differs from history");
+                require(hash(payload) == row.at(redo ? "updated" : "prior").get<std::string>(),
+                        "Damaged history page");
+                local.working = Json::parse(payload).get<Page>();
+            } else
+                local.working = row.at("nodes").get<Page>();
+            canonical(level, s, local.working);
+            update(local);
+        }
         run(conn, "UPDATE actions SET undone=? WHERE id=?", int(!redo), pos);
         tx.commit();
         return true;
@@ -701,17 +784,18 @@ CREATE TABLE IF NOT EXISTS frozen(x INTEGER,z INTEGER,attempt TEXT NOT NULL REFE
         Query q(conn, "SELECT id,updated,undone FROM actions ORDER BY id DESC");
         std::vector<int64_t> remove;
         while (q.executeStep()) {
-            const auto writes = Json::parse(q.getColumn(1).getString()).get<std::vector<Write>>();
-            auto count = std::count_if(writes.begin(), writes.end(), [&](const auto& w) {
-                return scopes.contains(w.scope);
-            });
+            const auto keys = Json::parse(q.getColumn(1).getString());
+            std::vector<Scope> touched;
+            for (auto& row : keys)
+                touched.push_back(row.at("scope").get<Scope>());
+            auto count = std::count_if(
+                touched.begin(), touched.end(), [&](Scope s) { return scopes.contains(s); });
             if (!count)
                 continue;
-            require(!rejectSplit || q.getColumn(2).getInt() || size_t(count) == writes.size(),
+            require(!rejectSplit || q.getColumn(2).getInt() || size_t(count) == touched.size(),
                     "Freeze all pages of a grouped edit together");
             remove.push_back(q.getColumn(0).getInt64());
-            for (auto& w : writes)
-                scopes.insert(w.scope);
+            scopes.insert(touched.begin(), touched.end());
         }
         for (auto id : remove)
             run(conn, "DELETE FROM actions WHERE id=?", id);
@@ -745,11 +829,11 @@ std::vector<Scope> Workspace::pages() const {
     return out;
 }
 std::vector<Scope> Workspace::changedPages() const {
-    // Canonical arrays have stable ordering, number formatting and normalized
-    // zero. The partial index stores only coordinates, even on large pages.
     Query q(db->conn,
-            "SELECT x,z FROM pages WHERE "
-            "json_extract(data,'$.working')<>json_extract(data,'$.base.nodes') ORDER BY x,z");
+            db->indexed
+                ? "SELECT x,z FROM pages WHERE dirty=1 ORDER BY x,z"
+                : "SELECT x,z FROM pages WHERE "
+                  "json_extract(data,'$.working')<>json_extract(data,'$.base.nodes') ORDER BY x,z");
     std::vector<Scope> out;
     while (q.executeStep())
         out.push_back({q.getColumn(0).getInt64(), q.getColumn(1).getInt64()});
@@ -1021,31 +1105,40 @@ std::optional<Local> Workspace::incoming(Scope s) const {
         return std::nullopt;
     return Json::parse(q.getColumn(0).getString()).get<Local>();
 }
+#include "workspace_review.inl"
+
 Receipt Workspace::submit(Repository& dest, const std::string& attempt) {
     require(dest.identity() == db->level, "Foreign Level");
+    if (auto prior = receipt(attempt)) {
+        // The receipt is terminal. A restored ledger might not contain
+        // it, so a comparison retry must never issue a new publication.
+        auto remote = dest.lookup(db->workspace, attempt);
+        require(remote && json(*remote) == json(*prior),
+                "Ledger lost or changed the recorded receipt");
+        if (!prior->published() && comparison(attempt).incomplete)
+            finishReview(db->conn, dest, attempt, *prior);
+        return *prior;
+    }
     auto change = frozen(attempt);
     // No local write transaction spans publication. A lost response is
     // recovered by sending the immutable body with the original ID.
     auto reply = dest.submit(change);
     require(reply.status != Status::Ready && reply.versions.size() == change.edits.size(),
             "Invalid receipt");
-    std::optional<StagedPages> incomingPages;
-    if (!reply.published()) {
-        std::vector<Scope> pages;
-        for (auto& edit : change.edits)
-            pages.push_back(edit.before.scope);
-        incomingPages.emplace(dest, pages, reply.revision);
-    }
     Tx tx(db->conn, WriteLock);
     Query q(db->conn, "SELECT receipt FROM changes WHERE attempt=?");
     q.bind(1, attempt);
     require(q.executeStep(), "Missing attempt");
     if (!q.isColumnNull(0)) {
         require(q.getColumn(0).getString() == json(reply), "Conflicting receipt");
+        q.reset();
+        tx.commit();
+        if (!reply.published() && comparison(attempt).incomplete)
+            finishReview(db->conn, dest, attempt, reply);
         return reply;
     }
     q.reset();
-    std::vector<Conflict> review;
+    Comparison review;
     for (size_t i = 0; i < change.edits.size(); i++) {
         auto& edit = change.edits[i];
         const auto& version = reply.versions[i];
@@ -1068,32 +1161,27 @@ Receipt Workspace::submit(Repository& dest, const std::string& attempt) {
             else
                 db->replace(local);
         } else {
-            auto page = incomingPages->take(i);
-            require(page.version == version, "Comparison differs from receipt");
-            review.push_back({std::move(local.base),
-                              std::move(edit.desired),
-                              std::move(page),
-                              std::move(local.working)});
+            pinReview(db->conn,
+                      attempt,
+                      review,
+                      {std::move(local.base),
+                       std::move(edit.desired),
+                       {version, {}},
+                       std::move(local.working)});
         }
     }
     run(db->conn,
         "UPDATE changes SET receipt=?,review=?,archived=? WHERE attempt=?",
         json(reply),
-        json(review),
+        reply.published() ? "[]" : json(review),
         int(reply.published()),
         attempt);
     if (reply.published())
         run(db->conn, "DELETE FROM frozen WHERE attempt=?", attempt);
     tx.commit();
+    if (!reply.published())
+        finishReview(db->conn, dest, attempt, reply);
     return reply;
-}
-std::vector<Conflict> Workspace::conflicts(const std::string& attempt) const {
-    Query q(db->conn, "SELECT review FROM changes WHERE attempt=?");
-    q.bind(1, attempt);
-    require(q.executeStep(), "No such local commit");
-    if (q.isColumnNull(0))
-        return {};
-    return Json::parse(q.getColumn(0).getString()).get<std::vector<Conflict>>();
 }
 // Compare the entire attempt in one pass so a cross-page move is a
 // change of ownership, never an unrelated delete and insertion.
@@ -1182,60 +1270,69 @@ MergePlan ReviewMerge(const Level& level, std::span<const Conflict> review) {
 
 void Workspace::resolve(const std::string& attempt, Resolution choice, std::vector<Write> manual) {
     Tx tx(db->conn, WriteLock);
-    auto review = conflicts(attempt);
-    require(!review.empty(), "No conflict to resolve");
+    const auto index = reviewIndex(db->conn, attempt);
+    require(index.info.pages && !index.info.incomplete, "No complete conflict to resolve");
     Query q(db->conn, "SELECT receipt FROM changes WHERE attempt=? AND archived=0");
     q.bind(1, attempt);
     require(q.executeStep(), "Conflict already archived");
     auto receipt = Json::parse(q.getColumn(0).getString()).get<Receipt>();
     q.reset();
     require(receipt.status == Status::Blocked, "Invalid conflict state");
-    require(choice == Resolution::Manual ? manual.size() == review.size()
+    require(choice == Resolution::Manual ? manual.size() == index.info.pages
                                          : manual.empty() && (choice == Resolution::KeepLocal ||
                                                               choice == Resolution::TakeIncoming ||
                                                               choice == Resolution::Merge),
             "Review the complete change");
     if (choice == Resolution::Merge) {
-        auto plan = ReviewMerge(db->level, review);
+        auto plan = ReviewMerge(db->level, conflicts(attempt));
         require(plan.ready(), plan.reason.c_str());
         manual = std::move(plan.edits);
     }
     std::set<Scope> group;
-    bool changed = false;
-    for (auto& row : review) {
+    for (const auto& version : receipt.versions)
+        require(group.insert(version.scope).second, "Duplicate conflict page");
+    require(group.size() == index.info.pages, "Incomplete conflict group");
+    db->checkpoint(group, true);
+    // Write each final working copy just once. Undo restores the reviewed
+    // incoming page on the new base, including both ends of a move.
+    std::optional<Store::History> history;
+    if (choice != Resolution::TakeIncoming)
+        history.emplace(db->conn);
+    std::map<Scope, Page> replacements;
+    for (auto& w : manual)
+        require(replacements.emplace(w.scope, std::move(w.nodes)).second,
+                "Duplicate resolution scope");
+    std::set<std::string> ids;
+    size_t i = 0;
+    readReview(db->conn, db->level, attempt, index, {}, [&](Conflict row) {
         const auto s = row.base.version.scope;
-        group.insert(s);
+        require(group.erase(s) == 1 && receipt.versions.at(i++) == row.incoming.version,
+                "Unexpected comparison page");
         auto local = db->get(s);
         require(local.base.version == row.base.version && db->reserved(s), "Stale conflict");
-        if (choice == Resolution::KeepLocal)
-            manual.push_back({s, std::move(local.working)});
-        else
+        if (choice != Resolution::KeepLocal) {
             require(local.working == row.working, "There are newer local edits");
-        local.working = row.incoming.nodes;
+            if (choice == Resolution::TakeIncoming)
+                local.working = row.incoming.nodes;
+            else {
+                require(replacements.contains(s), "Incomplete resolution");
+                local.working = std::move(replacements.at(s));
+                canonical(db->level, s, local.working);
+            }
+        }
+        if (history) {
+            for (const auto& n : local.working)
+                require(ids.insert(n.id).second, "Duplicate owner");
+            history->add(s, row.incoming.nodes, local.working);
+        }
         local.base = std::move(row.incoming);
         local.snapshot = receipt.revision;
         const auto newer = incoming(s);
-        if (newer && newer->snapshot > receipt.revision)
-            db->update(local);
-        else
-            db->replace(local);
-    }
-    db->checkpoint(group, true);
-    // Keep the new local delta as one undoable operation on top of the
-    // reviewed incoming base. Both ends of any move must stay linked.
-    if (!manual.empty()) {
-        auto remaining = group;
-        std::set<std::string_view> ids;
-        for (const auto& w : manual) {
-            require(remaining.erase(w.scope) == 1, "Duplicate or foreign resolution scope");
-            for (const auto& n : w.nodes)
-                require(ids.insert(n.id).second, "Duplicate owner");
-            changed |= w.nodes != db->get(w.scope).working;
-        }
-        require(remaining.empty(), "Incomplete resolution");
-        if (changed)
-            db->record(std::move(manual));
-    }
+        db->update(local, !newer || newer->snapshot <= receipt.revision);
+    });
+    require(group.empty(), "Incomplete resolution");
+    if (history)
+        history->finish();
     run(db->conn, "UPDATE changes SET archived=1 WHERE attempt=?", attempt);
     run(db->conn, "DELETE FROM frozen WHERE attempt=?", attempt);
     tx.commit();
