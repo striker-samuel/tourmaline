@@ -1,0 +1,142 @@
+# Copyright (c) 2026 Samuel Martin
+# SPDX-License-Identifier: MIT
+"""Round trips through the actual tiled source and DCC file formats."""
+from pathlib import Path
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+try:
+    import numpy as np
+    from PIL import Image
+except ImportError:
+    np = None
+
+if np is not None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        import terrain_bridge as bridge
+    finally:
+        sys.path.pop(0)
+
+
+def pixels(path):
+    with Image.open(path) as image:
+        return np.array(image)
+
+
+@unittest.skipIf(np is None, "Install NumPy and Pillow to exercise the terrain bridge")
+class TerrainBridgeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "terrain"
+        self.root.mkdir()
+        self.folder = self.root.parent / "maps"
+        self.meta = self.root / "terrain.meta"
+        self.meta.write_text(
+            "# two height tiles per axis, four masks\nbaseY=-40\nrange=420\n"
+            "worldSize=2048\noriginX=-512\noriginZ=200\nhTileSize=1024\nhRes=1024\n"
+            "gBlock=512\npacking=rg16\nresolution.world=half\n", encoding="utf-8")
+        for z in range(2):
+            for x in range(2):
+                Image.new("RGBA", (1024, 1024), (x, z, 17, 0)).save(
+                    self.root / f"h_{x:02}_{z:02}.png")
+        for z in range(4):
+            for x in range(4):
+                Image.new("RGBA", (256, 256), (x, z, 29, 255)).save(
+                    self.root / f"m_{x:02}_{z:02}.png")
+
+    def snapshot(self):
+        return {p.name: p.read_bytes() for p in self.root.iterdir()}
+
+    def edit(self, name, rect, value):
+        path = self.folder / (name + ".png")
+        data = pixels(path)
+        data[rect] = value
+        Image.fromarray(data).save(path)
+
+    def test_seam_flip_precision_and_repeat(self):
+        before = self.snapshot()
+        layers = bridge.export_maps(self.root, self.folder, flip_z=True)
+        self.assertEqual(layers["coverage"]["metres_per_pixel"], 2)
+        height = pixels(self.folder / "height.png")
+        self.assertEqual(height[0, -1], 257)
+        self.assertEqual(height[-1, 0], 0)
+        self.assertFalse(bridge.import_maps(self.root, self.folder)["tiles"])
+        self.edit("height", np.s_[1023, 1023:1025], [65535, 32769])
+        preview = bridge.import_maps(self.root, self.folder, dry_run=True)
+        self.assertEqual(preview["changed_pixels"]["height"], 2)
+        self.assertEqual(self.snapshot(), before)
+        result = bridge.import_maps(self.root, self.folder)
+        self.assertEqual(result["tiles"], ["h_00_01.png", "h_01_01.png"])
+        for name in result["tiles"]:
+            self.assertEqual((Path(result["backup"]) / name).read_bytes(), before[name])
+        self.assertEqual(pixels(self.root / "h_00_01.png")[0, -1].tolist(), [255, 255, 17, 0])
+        self.assertEqual(pixels(self.root / "h_01_01.png")[0, 0].tolist(), [128, 1, 17, 0])
+        self.assertFalse(bridge.import_maps(self.root, self.folder)["tiles"])
+        self.edit("height", (1023, 1024), 256)
+        self.assertEqual(bridge.import_maps(self.root, self.folder)["tiles"], ["h_01_01.png"])
+
+    def test_region_selective_import_and_source_conflict(self):
+        layers = bridge.export_maps(self.root, self.folder, region=[1024, 0, 1024])
+        self.assertEqual(layers["blend"]["min_x"], 512)
+        self.assertEqual(layers["blend"]["width"], 512)
+        self.edit("blend", (0, 0), 120)
+        self.edit("coverage", (0, 0), 0)
+        tile = self.root / "m_02_00.png"
+        Image.new("RGBA", (256, 256), (80, 90, 29, 255)).save(tile)
+        bridge.import_maps(self.root, self.folder, ["coverage"])
+        self.assertEqual(pixels(tile)[0, 0].tolist(), [80, 90, 29, 0])
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            bridge.import_maps(self.root, self.folder)
+
+    def test_world_height_tiff(self):
+        bridge.export_maps(self.root, self.folder, ["height"], metres=True)
+        path = self.folder / "height.tif"
+        atlas = pixels(path)
+        self.assertEqual(atlas[0, 0], -40)
+        atlas[0, 0] = 380
+        Image.fromarray(atlas).save(path)
+        result = bridge.import_maps(self.root, self.folder)
+        self.assertEqual(result["changed_pixels"], {"height": 1})
+        self.assertEqual(pixels(self.root / "h_00_00.png")[0, 0].tolist(), [255, 255, 17, 0])
+        for bad in (np.nan, 381):
+            atlas[0, 0] = bad
+            Image.fromarray(atlas).save(path)
+            with self.assertRaisesRegex(ValueError, "elevation"):
+                bridge.import_maps(self.root, self.folder)
+
+    def test_bad_map_or_metadata_leaves_source_untouched(self):
+        with self.assertRaisesRegex(ValueError, "aligned"):
+            bridge.export_maps(self.root, self.folder, region=[1, 0, 1024])
+        bridge.export_maps(self.root, self.folder)
+        before = self.snapshot()
+        self.edit("height", (1, 1), 400)
+        for name, mode, size in (("coverage", "L", 512), ("height", "L", 2048)):
+            Image.new(mode, (size, size)).save(self.folder / (name + ".png"))
+            with self.assertRaisesRegex(ValueError, name):
+                bridge.import_maps(self.root, self.folder)
+            self.assertEqual(before, self.snapshot())
+        self.meta.write_bytes(before["terrain.meta"] + b"# changed\n")
+        with self.assertRaisesRegex(ValueError, "terrain.meta"):
+            bridge.import_maps(self.root, self.folder)
+
+    def test_failed_publication_rolls_back(self):
+        bridge.export_maps(self.root, self.folder, ["coverage"])
+        before = self.snapshot()
+        self.edit("coverage", np.s_[0, 255:257], 0)
+        replace = os.replace
+
+        def fail_second(src, dst):
+            if dst.name == "m_01_00.png":
+                raise OSError("simulated failure")
+            replace(src, dst)
+
+        with patch.object(os, "replace", fail_second):
+            with self.assertRaisesRegex(OSError, "simulated"):
+                bridge.import_maps(self.root, self.folder)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(len(bridge.import_maps(self.root, self.folder)["tiles"]), 2)
