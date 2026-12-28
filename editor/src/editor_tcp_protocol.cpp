@@ -204,6 +204,8 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
             out.op = Op::Selection;
         else if (op == "service")
             out.op = Op::Service;
+        else if (op == "placement")
+            out.op = Op::Placement;
         else if (op == "open")
             out.op = Op::Open;
         else if (op == "close")
@@ -247,11 +249,15 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
         return false;
     std::copy(args[3].begin(), args[3].end(), out.workspace.begin());
     if (n == 5) {
+        if (op == "commit-group")
+            return number(args[4], out.token) && out.token > 0 && set(Op::CommitGroup, {});
         if (op == "dismiss" || op == "preview")
             return number(args[4], out.token) && out.token > 0 &&
                    set(op == "preview" ? Op::Preview : Op::Dismiss, {});
         if (!projectGuid(args[4]))
             return false;
+        if (op == "select-node")
+            return set(Op::SelectNode, args[4]);
         if (op == "keep-local")
             return set(Op::KeepLocal, args[4]);
         if (op == "take-incoming")
@@ -262,9 +268,17 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
             return set(Op::Submit, args[4]);
         return false;
     }
+    if (n == 8 && op == "position") {
+        for (size_t i = 0; i < 3; ++i)
+            if (!number(args[5 + i], out.position[i]) || !std::isfinite(out.position[i]))
+                return false;
+        return number(args[4], out.token) && out.token > 0 && set(Op::Position, {});
+    }
     if (!number(args[4], out.x) || !number(args[5], out.z))
         return false;
     if (n == 6) {
+        if (op == "review-group")
+            return set(Op::ReviewGroup, {});
         if (op == "commit")
             return set(Op::Commit, {});
         return op == "page" && set(Op::Page, {});
@@ -1997,6 +2011,11 @@ std::string format(const Result& r) {
                    " x=" + std::to_string(p->x) + " z=" + std::to_string(p->z) +
                    " snapshot=" + std::to_string(p->snapshot) +
                    " dirty=" + std::to_string(p->dirty) + "\n";
+        if (p->detail == LevelOp::Placement)
+            return start + " node=" + (p->node[0] ? p->node.data() : "none") +
+                   " xyz=" + decimal(p->position[0]) + "," + decimal(p->position[1]) + "," +
+                   decimal(p->position[2]) + " local=" + decimal(int(p->local)) +
+                   " review=" + decimal(p->review) + " linked=" + decimal(p->linked) + "\n";
         if (p->detail == LevelOp::Service)
             return start + " connected=" + std::to_string(p->connected) +
                    " head=" + std::to_string(p->head) + " leases=" + std::to_string(p->leases) +

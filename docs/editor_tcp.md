@@ -1894,6 +1894,11 @@ paths, secret keys or a remote host.
 | `status` or no argument | Panel state, busy flag, counts and last action outcome. |
 | `selection` | Workspace, attempt, coordinates, cached snapshot and dirty flag. |
 | `service` | Connection, last head, lease count, own fence, watching and first notice ID. |
+| `placement` | Working node GUID, XYZ metres, parent-local flag, review token and linked page count. |
+| `select-node WS NODE` | Select a working node by full GUID on the current page. |
+| `position WS REVIEW X Y Z` | Apply one position edit. For a root the whole subtree follows to the destination page. |
+| `review-group WS X Z` | Review the applied undo groups linked to the selected page. |
+| `commit-group WS REVIEW` | Freeze all reviewed pages together, with known exclusive fences. |
 | `open`, `close`, `refresh` | Show, hide or refresh the panel. |
 | `workspace WS`, `page WS X Z`, `compare ATTEMPT` | Select a private workspace, cached page or pending change. |
 | `connect NAME`, `disconnect` | Use a same-user local service. |
@@ -1907,8 +1912,15 @@ paths, secret keys or a remote host.
 | `preview WS ID` | Read the latest matching inbox item into the isolated file preview. A stale registry or invalid file returns `outcome=deferred`. |
 | `watch WS X Z POLICY`, `unwatch`, `dismiss WS ID` | Watch the cached snapshot with `notify`, `refresh` or `ignore`, stop watching, or dismiss an inbox row. |
 
-The three queries are separate to fit bounded replies. Other operations
-require active work. Sync, undo, redo, commit, shelve, submit, resolution,
+Use `placement` after selecting a node or reviewing a group. Pass the
+returned `review` as `REVIEW` while that view is current. Changing
+selection or refreshing the view invalidates the token. Position
+values are double-precision world metres for roots and parent-local
+metres for children. An unconfirmed position in the UI blocks competing
+commands until the user applies or resets it.
+
+The four queries are separate to fit bounded replies. Other operations
+require active work. Position edits, sync, undo, redo, both commits, shelve, submit, resolution,
 leases, starting a watch and dismissing notices also require
 `--editor-tcp-project`. The explicit TCP verb and exact identifiers replace
 mouse confirmation. Wait for `busy=0` before sending another command.

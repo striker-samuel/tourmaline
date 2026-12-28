@@ -649,6 +649,17 @@ CREATE TABLE IF NOT EXISTS frozen(x INTEGER,z INTEGER,attempt TEXT NOT NULL REFE
         }
         return old;
     }
+    void record(std::vector<Write> writes) {
+        auto prior = write(writes);
+        run(conn, "DELETE FROM actions WHERE undone=1");
+        run(conn, "INSERT INTO actions(prior,updated) VALUES(?,?)", json(prior), json(writes));
+    }
+    static void match(const Local& local, const Local& reviewed) {
+        require(reviewed.snapshot == local.snapshot &&
+                    reviewed.base.version == local.base.version &&
+                    reviewed.working == local.working,
+                "Page changed since review. Refresh and retry.");
+    }
     bool step(bool redo) {
         Tx tx(conn, WriteLock);
         Query q(conn,
@@ -759,10 +770,93 @@ void Workspace::sync(const Repository& source, std::vector<Scope> scopes, int64_
 }
 void Workspace::edit(std::vector<Write> writes) {
     Tx tx(db->conn, WriteLock);
-    auto prior = db->write(writes);
-    run(db->conn, "DELETE FROM actions WHERE undone=1");
-    run(db->conn, "INSERT INTO actions(prior,updated) VALUES(?,?)", json(prior), json(writes));
+    db->record(std::move(writes));
     tx.commit();
+}
+Scope Workspace::setPosition(const Local& reviewed,
+                             const std::string& node,
+                             std::array<double, 3> position) {
+    const auto source = reviewed.base.version.scope;
+    for (double v : position)
+        require(std::isfinite(v), "Invalid placement position");
+    Tx tx(db->conn, WriteLock);
+    auto local = db->get(source);
+    Store::match(local, reviewed);
+    auto& rows = local.working;
+    auto it = std::find_if(rows.begin(), rows.end(), [&](const Node& n) { return n.id == node; });
+    require(it != rows.end(), "Placement no longer exists on this page.");
+    if (it->position == position)
+        return source;
+    it->position = position;
+    const auto dest = it->parent.empty() ? RootScope(db->level, *it) : source;
+    std::vector<Write> writes;
+    if (dest != source) {
+        auto target = db->get(dest);
+        // Page storage is in GUID order, never hierarchy order. Traverse
+        // iteratively so deep chains and children before parents work too.
+        std::map<std::string_view, std::vector<size_t>> children;
+        for (size_t i = 0; i < rows.size(); ++i)
+            if (!rows[i].parent.empty())
+                children[rows[i].parent].push_back(i);
+        std::vector<size_t> queue{size_t(it - rows.begin())};
+        for (size_t head = 0; head < queue.size(); ++head) {
+            if (auto q = children.find(rows[queue[head]].id); q != children.end())
+                queue.insert(queue.end(), q->second.begin(), q->second.end());
+        }
+        children.clear();
+        for (auto index : queue) {
+            target.working.push_back(std::move(rows[index]));
+            rows[index].id.clear();
+        }
+        std::erase_if(rows, [](auto& n) { return n.id.empty(); });
+        writes.push_back({dest, std::move(target.working)});
+    }
+    writes.push_back({source, std::move(rows)});
+    db->record(std::move(writes));
+    tx.commit();
+    return dest;
+}
+
+std::vector<Local> Workspace::reviewGroup(Scope page) const {
+    Tx tx(db->conn);
+    // Only on explicit review. Follow every edit containing an affected
+    // page, including later moves of the same subtree (A -> B -> C).
+    Query q(db->conn,
+            "SELECT a.id,json_extract(w.value,'$.scope.x'),json_extract(w.value,'$.scope.z') "
+            "FROM actions a,json_each(a.updated) w WHERE a.undone=0 ORDER BY a.id");
+    std::map<Scope, std::vector<Scope>> links;
+    std::optional<int64_t> action;
+    Scope first{};
+    while (q.executeStep()) {
+        auto id = q.getColumn(0).getInt64();
+        Scope s{q.getColumn(1).getInt64(), q.getColumn(2).getInt64()};
+        if (action != id) {
+            action = id;
+            first = s;
+        } else {
+            links[first].push_back(s);
+            links[s].push_back(first);
+        }
+    }
+    std::set<Scope> group{page};
+    std::vector<Scope> queue{page};
+    for (size_t i = 0; i < queue.size(); ++i) {
+        for (auto next : links[queue[i]]) {
+            if (group.insert(next).second) {
+                require(group.size() <= MaxScopes, "Too many linked pages");
+                queue.push_back(next);
+            }
+        }
+    }
+    std::vector<Local> result;
+    size_t bytes = 0;
+    for (auto s : group) {
+        auto& local = result.emplace_back(db->get(s));
+        bytes += json(local).size();
+        require(bytes <= MaxChangeBytes * 2, "Linked review exceeds limit");
+    }
+    tx.commit();
+    return result;
 }
 bool Workspace::canUndo() const {
     return db->conn.execAndGet("SELECT EXISTS(SELECT 1 FROM actions WHERE undone=0)").getInt() != 0;
@@ -780,7 +874,8 @@ Change Workspace::freeze(std::string attempt,
                          std::string description,
                          std::vector<Scope> scopes,
                          std::vector<Fence> fences,
-                         const Local* reviewed) {
+                         std::span<const Local> reviewed) {
+    require(reviewed.empty() || reviewed.size() == scopes.size(), "Incomplete page review");
     require(guid(attempt) && !description.empty() && description.size() <= 2048 &&
                 !scopes.empty() && scopes.size() <= MaxScopes,
             "Invalid changelist");
@@ -791,11 +886,8 @@ Change Workspace::freeze(std::string attempt,
     for (auto s : scopes) {
         require(seen.insert(s).second && !db->reserved(s), "Overlapping pending change");
         auto local = db->get(s);
-        if (reviewed)
-            require(scopes.size() == 1 && reviewed->snapshot == local.snapshot &&
-                        reviewed->base.version == local.base.version &&
-                        reviewed->working == local.working,
-                    "Page changed since review. Refresh and retry.");
+        if (!reviewed.empty())
+            Store::match(local, reviewed[c.edits.size()]);
         bytes += json(local.working).size();
         require(bytes <= MaxChangeBytes, "Changelist exceeds limit");
         c.edits.push_back({local.base.version, local.snapshot, std::move(local.working)});

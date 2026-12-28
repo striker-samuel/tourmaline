@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -259,17 +260,25 @@ class Workspace {
     std::vector<Scope> changedPages() const;
     void sync(const Repository&, std::vector<Scope>, int64_t snapshot);
     void edit(std::vector<Write>);
+    // Roots use world metres. Moving one across a page boundary transfers
+    // its complete subtree. Children retain parent-local coordinates.
+    // The destination must already be cached. Return the new owning page.
+    Scope setPosition(const Local& reviewed,
+                      const std::string& node,
+                      std::array<double, 3> position);
+    // All pages connected by applied undo groups, ordered by scope.
+    std::vector<Local> reviewGroup(Scope page) const;
     bool canUndo() const;
     bool canRedo() const;
     bool undo();
     bool redo();
-    // A single-page review may supply its observed value. Changes since that
-    // review are rejected under the same writer lock as the local commit.
+    // Supply reviewed pages in scope-list order to reject stale values under
+    // the same writer lock as the local commit.
     Change freeze(std::string attempt,
                   std::string description,
                   std::vector<Scope> scopes,
                   std::vector<Fence> fences = {},
-                  const Local* reviewed = nullptr);
+                  std::span<const Local> reviewed = {});
     std::string credential() const;
     Batch poll(const Repository&, Interest, Policy);
     std::vector<Notice> notices() const;

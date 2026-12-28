@@ -115,6 +115,49 @@ void history(const std::string& path) {
     reject([&] { Ledger other(path, Level{level.project, level.level, 1}); },
            "wrong project mapping");
 }
+void positionEdits(const std::string& path, const std::string& local) {
+    Ledger db(path, level);
+    Workspace ws(local, level, id(51));
+    auto tree = root(8, -.25, "tree"), branch = root(4, 3., "branch"), leaf = root(2, 1., "leaf"),
+         rock = root(90, -1., "rock");
+    branch.parent = tree.id;
+    leaf.parent = branch.id;
+    ws.sync(db, {A, B, C}, 0);
+    ws.edit({{A, {tree, leaf, branch, rock}}});
+    auto stale = *ws.read(A);
+    check(ws.setPosition(stale, leaf.id, {8192., 2., 0.}) == A, "child uses local space");
+    auto west = *ws.read(A);
+    check(west.working.front().position[0] == 8192., "child saved");
+    reject([&] { ws.setPosition(stale, tree.id, {2., 0., 0.}); }, "stale review did not move root");
+    reject([&] { ws.setPosition(west, tree.id, {16384., 0., 0.}); }, "cold destination");
+    reject([&] { ws.setPosition(west, id(999), {0., 0., 0.}); }, "unknown placement");
+    reject([&] { ws.setPosition(west, tree.id, {0., NAN, 0.}); }, "invalid height");
+    check(ws.read(A)->working == west.working && ws.read(B)->working.empty(), "no partial edits");
+    check(ws.setPosition(west, tree.id, {0., 0., 0.}) == B && ws.read(A)->working == Page{rock} &&
+              ws.read(B)->working.size() == 3 && ws.read(B)->working.front().position[0] == 8192.,
+          "descendants with lower IDs move together and retain locals");
+    auto review = ws.reviewGroup(B);
+    check(review.size() == 2 && review[0].base.version.scope == A &&
+              review[1].base.version.scope == B,
+          "review includes all affected pages in key order");
+    Workspace other(local, level, id(51));
+    other.setPosition(*other.read(A), rock.id, {-5., 0., 0.});
+    reject([&] { ws.freeze(id(80), "Stale", {A, B}, {}, review); }, "remote writer on linked page");
+    check(ws.pending().empty() && ws.undo(), "stale group left no partial commit");
+    auto mid = *ws.read(B);
+    check(ws.setPosition(mid, tree.id, {8192., 0., 0.}) == C && ws.reviewGroup(A).size() == 3 &&
+              ws.reviewGroup(C).size() == 3,
+          "transitive move");
+    check(ws.undo() && ws.reviewGroup(B).size() == 2 && ws.reviewGroup(C).size() == 1,
+          "undone moves do not link commits");
+    check(ws.redo(), "redo complete move");
+    auto finalPages = ws.reviewGroup(C);
+    reject([&] { ws.freeze(id(80), "Split", {B, C}); }, "linked pages must commit together");
+    ws.freeze(id(80), "Plant", {A, B, C}, {}, finalPages);
+    check(ws.submit(db, id(80)).published() && db.read(A, 1).nodes == Page{rock} &&
+              db.read(B, 1).nodes.empty() && db.read(C, 1).nodes.size() == 3,
+          "one publication with a single subtree owner");
+}
 void move(const std::string& path, const std::string& local) {
     const auto who = id(31);
     auto n = root(2, -.01, "west"), child = root(3, 10, "branch");
@@ -127,9 +170,10 @@ void move(const std::string& path, const std::string& local) {
         ws.edit({{A, {n, child}}});
         check(ws.changedPages() == std::vector<Scope>{A}, "working page in sparse index");
         check(ws.canUndo() && !ws.canRedo(), "workspace undo available");
-        reject([&] { ws.freeze(id(1), "Stale read", {A}, {}, &*prior); }, "stale review rejected");
+        reject([&] { ws.freeze(id(1), "Stale read", {A}, {}, {&*prior, 1}); },
+               "stale review rejected");
         auto reviewed = ws.read(A);
-        ws.freeze(id(1), "Plant a tree", {A}, {}, &*reviewed);
+        ws.freeze(id(1), "Plant a tree", {A}, {}, {&*reviewed, 1});
         check(!ws.canUndo() && !ws.canRedo(), "commit checkpoint");
         check(ws.submit(db, id(1)).published(), "initial tree");
         check(ws.changedPages().empty(), "ack clears dirty index");
@@ -507,6 +551,7 @@ int main() {
         check(std::filesystem::create_directory(dir), "unique fixture");
         auto path = [&](const char* name) { return (dir / name).string(); };
         format();
+        positionEdits(path("placement"), path("placementWS"));
         history(path("history"));
         move(path("moves"), path("offline"));
         defer(path("store"), path("ana"), path("ben"));
@@ -514,7 +559,9 @@ int main() {
         reservations(path("locks"));
         assets(path("events"), path("notices"));
         registry(dir);
-        for (auto name : {"history",
+        for (auto name : {"placement",
+                          "placementWS",
+                          "history",
                           "moves",
                           "offline",
                           "store",

@@ -190,6 +190,11 @@ enum class LevelOp {
     Status,
     Selection,
     Service,
+    Placement,
+    SelectNode,
+    Position,
+    ReviewGroup,
+    CommitGroup,
     Commit,
     Sync,
     Undo,
@@ -220,6 +225,7 @@ struct LevelCommand {
     std::array<char, 49> target{};
     std::array<char, 33> workspace{};
     int64_t x{}, z{}, token{};
+    std::array<double, 3> position{};
     int ttl{};
 };
 enum class PageOp { Status, Plan, Start, Pause, Resume, Refresh, Hour, Export };
@@ -696,7 +702,11 @@ struct LevelInfo {
     bool open{}, connected{}, working{}, watching{}, dirty{};
     size_t workspaces{}, pages{}, pending{}, conflicts{}, notices{}, leases{};
     int64_t head{}, snapshot{}, x{}, z{}, fence{}, notice{};
-    std::array<char, 33> workspace{}, attempt{};
+    std::array<char, 33> workspace{}, attempt{}, node{};
+    std::array<double, 3> position{};
+    int64_t review{};
+    size_t linked{};
+    bool local{};
     const char* outcome = "idle";
 };
 struct MemoryInfo {

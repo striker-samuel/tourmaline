@@ -146,6 +146,19 @@ struct Client {
             ws->edit(edits(req));
             return true;
         }
+        if (op == "set-position") {
+            auto page = ws->read(scope(req.at("scope")));
+            const auto& xyz = req.at("position");
+            need(page.has_value() && xyz.is_array() && xyz.size() == 3,
+                 "Expected cached page and XYZ");
+            return ws->setPosition(*page, req.at("node"), xyz.get<std::array<double, 3>>());
+        }
+        if (op == "linked-pages") {
+            Json pages = Json::array();
+            for (const auto& local : ws->reviewGroup(scope(req.at("scope"))))
+                pages.push_back(local.base.version.scope);
+            return pages;
+        }
         if (op == "undo")
             return ws->undo();
         if (op == "redo")

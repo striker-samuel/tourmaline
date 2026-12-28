@@ -419,7 +419,9 @@ def main():
         elif name == "levelpages":
             cmd.add_argument("operation", nargs="*", help=(
                 "open | close | refresh | selection | service | workspace GUID | compare ATTEMPT | page WS X Z | "
-                "commit WS X Z | undo/redo WS | sync WS X Z REVISION | "
+                "placement | select-node WS GUID | position WS REVIEW X Y Z | "
+                "commit WS X Z | review-group WS X Z | commit-group WS REVIEW | "
+                "undo/redo WS | sync WS X Z REVISION | "
                 "keep-local/take-incoming/shelve/submit WS ATTEMPT | preview/dismiss WS ID | "
                 "connect NAME | disconnect | watch WS X Z notify/refresh/ignore | unwatch | "
                 "reserve/exclusive WS X Z TTL | renew WS X Z FENCE TTL | release WS X Z FENCE"))

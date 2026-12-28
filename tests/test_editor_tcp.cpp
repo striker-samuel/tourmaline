@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <thread>
 #ifdef _WIN32
@@ -69,6 +70,22 @@ void protocol() {
     assert(action("v2 levelpages 1 preview 00000000000000000000000000000001 42").action->level.op ==
            LevelOp::Preview);
     assert(!action("v2 levelpages 1 preview 00000000000000000000000000000001 0").action);
+    assert(action("v2 levelpages 1 placement").action->level.op == LevelOp::Placement);
+    const std::string ws = "0123456789abcdef0123456789abcdef";
+    assert(action("v2 levelpages 1 select-node " + ws + " " + ws).action->level.op ==
+           LevelOp::SelectNode);
+    auto positioned = action("v2 levelpages 1 position " + ws + " 99 -1.125 2 3").action;
+    assert(positioned && positioned->level.op == LevelOp::Position &&
+           positioned->level.token == 99 && positioned->level.position[0] == -1.125);
+    assert(!action("v2 levelpages 1 position " + ws + " 0 1 2 3").action);
+    assert(!action("v2 levelpages 1 position " + ws + " 1 nan 2 3").action);
+    assert(!action("v2 levelpages 1 position " + ws + " 1 1 2 inf").action);
+    assert(!action("v2 levelpages 1 position " + ws + " 1 1 2").action);
+    assert(action("v2 levelpages 1 review-group " + ws + " -1 0").action->level.op ==
+           LevelOp::ReviewGroup);
+    assert(action("v2 levelpages 1 commit-group " + ws + " 55").action->level.op ==
+           LevelOp::CommitGroup);
+    assert(!action("v2 levelpages 1 commit-group " + ws + " 0").action);
     assert(action("v2 levelpages 1 selection").action->level.op == LevelOp::Selection);
     assert(action("v2 levelpages 1 service").action->level.op == LevelOp::Service);
     assert(
@@ -1388,7 +1405,12 @@ void queries() {
         info.outcome = "disconnected";
         std::fill_n(info.workspace.begin(), 32, 'a');
         std::fill_n(info.attempt.begin(), 32, 'b');
-        for (auto detail : {LevelOp::Status, LevelOp::Selection, LevelOp::Service}) {
+        info.linked = SIZE_MAX;
+        info.review = INT64_MAX;
+        info.position.fill(-(std::numeric_limits<double>::max)());
+        std::fill_n(info.node.begin(), 32, 'd');
+        for (auto detail :
+             {LevelOp::Status, LevelOp::Selection, LevelOp::Service, LevelOp::Placement}) {
             info.detail = detail;
             assert(format(status).size() <= maxReply);
         }

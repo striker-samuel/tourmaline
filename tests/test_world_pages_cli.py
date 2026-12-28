@@ -50,7 +50,11 @@ def run(exe, base):
 
     send(10, init(10), dict(op="create-ledger"), sync(0))
     send(11, init(11), sync(0))
-    send(10, change(name), freeze(4), offline=True)
+    send(10, change(name), offline=True)
+    position = dict(op="set-position", scope=cells[0], node=identity(5), position=[0, 7, .125])
+    assert send(10, position, dict(op="linked-pages", scope=cells[1]), offline=True) == [cells[1], cells]
+    assert send(10, dict(op="undo"), offline=True) == [True]
+    send(10, freeze(4), offline=True)
     send(11, change("Ben"), dict(op="undo"), offline=True)
     send(11, dict(op="redo"), freeze(5), offline=True)
     result = send(10, dict(op="head"), dict(op="prepare", attempt=identity(4)), submit(4))

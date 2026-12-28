@@ -75,6 +75,11 @@ Reconnect by passing both file paths. Publication is always explicit.
   Move an entire subtree across a boundary with both page replacements in
   the same edit and freeze them together. Never share a local node ID
   between roots even when they reference the same asset.
+- `set-position` takes `scope`, the node GUID in `node`, and `position` as
+  three numbers. It changes one working placement, returning the new owning
+  page. Root moves also transfer their descendants, retaining local transforms.
+  Both pages must be cached. Query `linked-pages` with `scope` for the
+  ordered list to supply to `commit` after linked edits.
 - `commit` freezes one or more pages and their exact bases. It checkpoints
   affected undo groups. A second pending commit cannot overlap a frozen
   page. Edits can continue there. A successful response advances the base
@@ -171,12 +176,18 @@ from the local base. No live world nodes participate in these operations.
   incoming page and current working copy. Changed placements come first.
   Hover a value for its full ID or precision. Missing columns mean that
   version is unavailable. A removal means the placement was deleted.
+* **Placement** edits a working node's position. A root uses world metres.
+  A child uses parent-local metres. Orange bars mark unconfirmed fields.
+  **Apply position** moves a root and its entire subtree together. The
+  destination must already be cached. Reset the draft and sync a missing
+  destination before retrying. Applying makes one undoable workspace edit.
 * **Workspace** undoes and redoes whole working edits, including moves
-  between pages. Commit locally freezes just the reviewed page and
-  includes your known exclusive fence. A newer local edit prevents a
-  stale commit. Use the CLI to commit a multi-page operation together.
-  An accepted submission advances the local base while retaining edits
-  made after the commit.
+  between pages. **Commit locally** freezes the selected page. For a move
+  use **Review linked pages** and **Commit group locally**. The review
+  follows linked edits transitively and includes known exclusive fences
+  when connected. A later edit to any reviewed page prevents a stale
+  commit. An accepted submission advances the local base while retaining
+  edits made after the commit.
 * **Reservations** connects to a named same-user service when enabled.
   Select a cached page to reserve, renew or release it. Switching workspaces
   disconnects. Disconnecting leaves the reservation in effect until expiry.

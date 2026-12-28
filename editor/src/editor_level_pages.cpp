@@ -47,7 +47,14 @@ struct NodeRow {
     std::array<int, 4> at{-1, -1, -1, -1};
     bool changed{}, diverged{};
 };
+struct ReviewedGroup {
+    std::vector<pages::Local> pages;
+    std::vector<pages::Fence> fences;
+};
 struct View {
+    std::shared_ptr<ReviewedGroup> review;
+    pages::Level observerLevel;
+    std::string moved;
     std::vector<Home> homes;
     Focus focus;
     std::vector<pages::Scope> keys, modified;
@@ -157,7 +164,8 @@ bool leaseAction(Op op) {
 }
 bool writes(Op op) {
     return changeAction(op) || leaseAction(op) || op == Op::Dismiss || op == Op::Watch ||
-           op == Op::Sync || op == Op::Commit || op == Op::Undo || op == Op::Redo;
+           op == Op::Sync || op == Op::Commit || op == Op::Undo || op == Op::Redo ||
+           op == Op::Position || op == Op::CommitGroup;
 }
 bool sameScope(const Command& c, pages::Scope s) {
     return c.x == s.x && c.z == s.z;
@@ -171,6 +179,7 @@ const pages::Lease* owned(const View& view) {
 void loadLocal(View& out, const Home& home, const Command& cmd) {
     auto& focus = out.focus;
     out.name = home.label;
+    out.observerLevel = home.info.level;
     auto& db = *out.observer;
     out.version = db.externalRevision();
     out.canUndo = db.canUndo();
@@ -232,6 +241,13 @@ void loadLocal(View& out, const Home& home, const Command& cmd) {
             if (auto staged = db.incoming(focus.page))
                 out.incoming = std::move(staged->base);
         out.compare();
+        if (cmd.op == Op::ReviewGroup) {
+            require(out.local && sameScope(cmd, focus.page), "Select the requested page first.");
+            out.review = std::make_shared<ReviewedGroup>();
+            out.review->pages = db.reviewGroup(focus.page);
+            out.outcome = "reviewed";
+            out.message = "Review the linked pages together before committing.";
+        }
     }
 }
 #ifdef TOURMALINE_WORLD_SERVICE
@@ -280,7 +296,24 @@ void remote(View& out, const Home& home, const Command& cmd, const std::string& 
             out.message = "Restored subscription from a fresh baseline.";
         out.notices = writer.notices();
     }
-    if (out.local)
+    if (out.review) {
+        pages::Scope low = page, high = page;
+        std::set<pages::Scope> scopes;
+        for (auto& row : out.review->pages) {
+            auto s = row.base.version.scope;
+            scopes.insert(s);
+            low.x = std::min(low.x, s.x);
+            low.z = std::min(low.z, s.z);
+            high.x = std::max(high.x, s.x);
+            high.z = std::max(high.z, s.z);
+        }
+        for (const auto& l : client->leases(low, high)) {
+            if (l.scope == page)
+                out.leases.push_back(l);
+            if (l.workspace == id && l.exclusive && scopes.contains(l.scope))
+                out.review->fences.push_back({l.scope, l.fence});
+        }
+    } else if (out.local)
         out.leases = client->leases(page, page);
 }
 #endif
@@ -290,6 +323,7 @@ View execute(const std::string& root,
              Command cmd,
              const std::string& reason,
              std::shared_ptr<const pages::Local> reviewed,
+             std::shared_ptr<const ReviewedGroup> group,
              const level_review::Inbox& previous) {
     View out;
     out.homes = discover(root, project, out.skipped);
@@ -324,21 +358,44 @@ View execute(const std::string& root,
         require(!f.attempt.empty() && f.attempt == cmd.target.data(),
                 "Select the pending change first.");
     }
-    if (writes(cmd.op) || cmd.op == Op::Page || cmd.op == Op::Preview)
+    if (writes(cmd.op) || cmd.op == Op::Page || cmd.op == Op::Preview || cmd.op == Op::ReviewGroup)
         require(f.id == cmd.workspace.data(), "Workspace selection changed.");
     out.focus = f;
     if (cmd.op == Op::Dismiss || cmd.op == Op::KeepLocal || cmd.op == Op::TakeIncoming ||
         cmd.op == Op::Submit || cmd.op == Op::Sync || cmd.op == Op::Commit || cmd.op == Op::Undo ||
-        cmd.op == Op::Redo) {
+        cmd.op == Op::Redo || cmd.op == Op::Position || cmd.op == Op::CommitGroup) {
         LocalDb writer(home.file, home.info.level, f.id, LocalDb::Access::Update);
-        if (cmd.op == Op::Commit) {
+        if (cmd.op == Op::Position) {
+            require(reviewed && sameScope(cmd, f.page), "Select the requested page first.");
+            out.focus.page = writer.setPosition(*reviewed, cmd.target.data(), cmd.position);
+            out.moved = cmd.target.data();
+            out.outcome = "positioned";
+            out.message =
+                out.focus.page == f.page
+                    ? "Position changed in the working copy."
+                    : "Subtree moved. Review linked pages in Workspace to commit both sides.";
+        } else if (cmd.op == Op::CommitGroup) {
+            require(group && !group->pages.empty(), "Review linked pages first.");
+            std::vector<pages::Scope> scopes;
+            bool dirty = false;
+            for (const auto& row : group->pages) {
+                scopes.push_back(row.base.version.scope);
+                dirty |= row.dirty();
+            }
+            require(dirty, "The reviewed group has no changes.");
+            auto change = writer.freeze(
+                pages::NewAttempt(), reason, std::move(scopes), group->fences, group->pages);
+            out.focus.attempt = change.attempt;
+            out.outcome = "committed";
+            out.message = "Linked pages committed locally. Review them before submitting.";
+        } else if (cmd.op == Op::Commit) {
             require(reviewed && reviewed->dirty() && sameScope(cmd, f.page),
                     "Review a changed page first.");
             std::vector<pages::Fence> fences;
             if (cmd.token)
                 fences.push_back({f.page, cmd.token});
             auto change = writer.freeze(
-                pages::NewAttempt(), reason, {f.page}, std::move(fences), reviewed.get());
+                pages::NewAttempt(), reason, {f.page}, std::move(fences), {reviewed.get(), 1});
             out.focus.attempt = change.attempt;
             out.outcome = "committed";
             out.message = "Local change committed. Review it before submitting.";
@@ -447,8 +504,30 @@ struct EditorApp::LevelPanel {
     std::future<View> task;
     Clock::time_point nextCheck{}, nextPoll{};
     std::string message, selected;
+    std::optional<std::array<double, 3>> draft;
+    int64_t review{};
+    // Only allocated on the UI thread. Reopening the window cannot recover
+    // an old selection token, even in the same scene.
+    void advanceReview() {
+        static int64_t last{};
+        review = ++last;
+    }
+    const pages::Node* placement(std::string_view id) const {
+        if (!view.local)
+            return nullptr;
+        const auto& nodes = view.local->working;
+        auto it = std::lower_bound(
+            nodes.begin(), nodes.end(), id, [](auto& n, auto name) { return n.id < name; });
+        return it != nodes.end() && it->id == id ? &*it : nullptr;
+    }
+    void selectPlacement(std::string_view id) {
+        if (selected != id && !draft) {
+            selected = id;
+            advanceReview();
+        }
+    }
     const char* outcome = "idle";
-    char endpoint[49]{}, reason[128] = "Page editing", description[256] = "Update selected page";
+    char endpoint[49]{}, reason[128] = "Page editing", description[256] = "Update placements";
     pages::Scope syncPage{};
     int ttl = 300, policy = 0;
     Command confirm{};
@@ -467,13 +546,17 @@ struct EditorApp::LevelPanel {
         c.x = view.focus.page.x;
         c.z = view.focus.page.z;
         c.ttl = ttl;
-        if (auto* lease = owned(view))
+        if (op == Op::Position || op == Op::CommitGroup)
+            c.token = review;
+        else if (auto* lease = owned(view))
             c.token = lease->fence;
         return c;
     }
     const char* run(EditorApp& app, Command cmd, bool automatic = false) {
         if (busy())
             return "busy";
+        if (draft && cmd.op != Op::Position)
+            return "placement_pending";
         if (cmd.op == Op::Close) {
             app.m_showLevelPages = false;
             return nullptr;
@@ -486,6 +569,26 @@ struct EditorApp::LevelPanel {
             return "no_project";
         if (cmd.workspace[0] && view.focus.id != cmd.workspace.data())
             return "stale_workspace";
+        if (cmd.op == Op::SelectNode) {
+            if (!placement(cmd.target.data()))
+                return "missing_placement";
+            selectPlacement(cmd.target.data());
+            changedOnly = false;
+            outcome = "selected";
+            message.clear();
+            return nullptr;
+        }
+        if (cmd.op == Op::Position) {
+            if (!placement(selected) || cmd.token != review)
+                return "stale_placement";
+            copy(cmd.target, selected);
+            cmd.x = view.focus.page.x;
+            cmd.z = view.focus.page.z;
+        }
+        if (cmd.op == Op::ReviewGroup && (!view.local || !sameScope(cmd, view.focus.page)))
+            return "stale_page";
+        if (cmd.op == Op::CommitGroup && (!view.review || cmd.token != review))
+            return "stale_review";
         if (changeAction(cmd.op) &&
             (view.focus.attempt != cmd.target.data() || view.focus.attempt.empty()))
             return "stale_change";
@@ -524,15 +627,17 @@ struct EditorApp::LevelPanel {
         }
         // Capture data only. This task has no EditorApp, rendering, UI or
         // live asset access and cannot publish into another project.
-        task = std::async(std::launch::async,
-                          execute,
-                          app.m_projectRoot,
-                          app.m_projectGuid,
-                          view.focus,
-                          cmd,
-                          std::string(cmd.op == Op::Commit ? description : reason),
-                          cmd.op == Op::Commit ? view.local : nullptr,
-                          cmd.op == Op::Workspace ? level_review::Inbox{} : view.inbox);
+        task = std::async(
+            std::launch::async,
+            execute,
+            app.m_projectRoot,
+            app.m_projectGuid,
+            view.focus,
+            cmd,
+            std::string(cmd.op == Op::Commit || cmd.op == Op::CommitGroup ? description : reason),
+            cmd.op == Op::Commit || cmd.op == Op::Position ? view.local : nullptr,
+            cmd.op == Op::CommitGroup ? view.review : nullptr,
+            cmd.op == Op::Workspace ? level_review::Inbox{} : view.inbox);
         return nullptr;
     }
     void tick(EditorApp& app) {
@@ -552,7 +657,14 @@ struct EditorApp::LevelPanel {
                     message = next.message;
                     outcome = next.outcome;
                 }
+                if (!next.moved.empty()) {
+                    selected = next.moved;
+                    draft.reset();
+                }
                 view = std::move(next);
+                if (!placement(selected) && view.local && !view.local->working.empty())
+                    selected = view.local->working.front().id;
+                advanceReview();
             } catch (const std::exception& e) {
                 message = e.what();
                 outcome = "failed";
@@ -561,7 +673,7 @@ struct EditorApp::LevelPanel {
             nextCheck = now + std::chrono::milliseconds(600);
             nextPoll = now + std::chrono::seconds(2);
         }
-        if (!app.m_showLevelPages || confirm.op != Op::Status || !view.observer)
+        if (draft || !app.m_showLevelPages || confirm.op != Op::Status || !view.observer)
             return;
         if (check.valid()) {
             if (check.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
@@ -628,6 +740,13 @@ struct EditorApp::LevelPanel {
         info.watching = view.focus.watch.has_value();
         info.working = busy();
         info.workspaces = view.homes.size();
+        info.review = review;
+        info.linked = view.review ? view.review->pages.size() : 0;
+        if (auto* n = placement(selected)) {
+            copy(info.node, n->id);
+            info.position = n->position;
+            info.local = !n->parent.empty();
+        }
         info.pages = view.keys.size();
         info.pending = view.pending.size();
         info.conflicts = view.conflicts;
@@ -667,7 +786,7 @@ struct EditorApp::LevelPanel {
                 }
             }
         } else {
-            ImGui::Text("Working copy%s", view.dirty ? " *" : "");
+            ImGui::Text("  Working copy%s", view.dirty ? " *" : "");
             ui::PendingBar(view.dirty);
         }
         if (!view.description.empty())
@@ -691,6 +810,10 @@ struct EditorApp::LevelPanel {
                 name = "Transform";
             return name + "  ·  " + shortId(row.id);
         };
+        if (draft) {
+            ImGui::TextDisabled("Apply or reset the pending position in Placement.");
+            return;
+        }
         auto wanted = [&](const auto& r) { return !changedOnly || r.changed; };
         auto it = std::find_if(view.nodes.begin(), view.nodes.end(), [&](auto& n) {
             return selected == n.id && wanted(n);
@@ -715,7 +838,7 @@ struct EditorApp::LevelPanel {
         ImGui::Checkbox("Changes only", &changedOnly);
         if (it == view.nodes.end())
             return;
-        selected = it->id;
+        selectPlacement(it->id);
         if (it->diverged)
             ImGui::TextColored(ui::changeColors.conflict, "Both versions changed this placement.");
         if (!ImGui::BeginTable("versions",
@@ -816,11 +939,14 @@ void EditorApp::DrawLevelPagesPanel() {
 tcp::Result EditorApp::TcpLevelPages(const tcp::Action& a) {
 #ifdef TOURMALINE_LEVEL_PAGES
     auto cmd = a.level;
-    if (cmd.op != Op::Status && cmd.op != Op::Selection && cmd.op != Op::Service) {
+    if (cmd.op != Op::Status && cmd.op != Op::Selection && cmd.op != Op::Service &&
+        cmd.op != Op::Placement) {
         if (a.mode != tcp::WorkMode::Active)
             return {"active_required"};
         if (writes(cmd.op) && !m_tcpConfig.projectWrites)
             return {"project_read_only"};
+        if (m_levelPanel && m_levelPanel->draft)
+            return {"placement_pending"};
         if (m_levelPanel && m_levelPanel->confirm.op != Op::Status)
             return {"confirmation_pending"};
         if (m_projectRoot.empty() || m_projectGuid.empty())
@@ -853,14 +979,14 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
     ImGui::SetNextWindowSize(ImVec2(1020, 680), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_FirstUseEver, {.5f, .5f});
     ImGui::SetNextWindowSizeConstraints({700, 420}, {FLT_MAX, FLT_MAX});
-    if (!ImGui::Begin("Level pages", &app.m_showLevelPages)) {
+    if (!ImGui::Begin("Level pages", draft ? nullptr : &app.m_showLevelPages)) {
         ImGui::End();
         return;
     }
     const auto& f = view.focus;
     const auto invoke = [&](Command c) {
         if (auto* e = run(app, c))
-            message = e;
+            message = draft ? "Apply or reset the position on the Placement tab." : e;
     };
     auto button = [&](const char* text, Op op) {
         if (ImGui::Button(text))
@@ -1161,20 +1287,52 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                 ImGui::TextDisabled("Undo and redo apply to the entire workspace.");
                 ImGui::Spacing();
                 ImGui::Separator();
-                ImGui::TextUnformatted("Commit selected page");
+                ImGui::TextUnformatted(view.review ? "Commit linked pages"
+                                                   : "Commit selected page");
                 ImGui::SetNextItemWidth(-1);
                 ImGui::InputTextWithHint(
                     "##description", "Describe the change", description, sizeof(description));
-                ImGui::BeginDisabled(!view.dirty || view.member || !description[0]);
-                button("Commit locally", Op::Commit);
-                ImGui::EndDisabled();
-                if (view.member)
-                    ImGui::TextDisabled("This page is already in the selected pending change.");
-                else if (!view.dirty)
-                    ImGui::TextDisabled("The selected page has no local edits.");
-                else
-                    ImGui::TextWrapped("A commit stays local until you submit it from Compare. "
-                                       "Commit multi-page edits together in WorldPages.");
+                if (view.review) {
+                    const auto& linked = view.review->pages;
+                    bool any = false;
+                    auto height =
+                        ImGui::GetTextLineHeightWithSpacing() * std::min<size_t>(6, linked.size()) +
+                        2 * ImGui::GetStyle().WindowPadding.y + 4.f;
+                    ImGui::BeginChild("linked", {0, height}, ImGuiChildFlags_Borders);
+                    for (auto& row : linked) {
+                        auto s = row.base.version.scope;
+                        bool dirty =
+                            std::binary_search(view.modified.begin(), view.modified.end(), s);
+                        any |= dirty;
+                        ImGui::Text("  %s     %zu to %zu nodes%s",
+                                    cell(s).c_str(),
+                                    row.base.nodes.size(),
+                                    row.working.size(),
+                                    dirty ? "  *" : "");
+                        ui::PendingBar(dirty);
+                    }
+                    ImGui::EndChild();
+                    ImGui::BeginDisabled(!any || !description[0]);
+                    button("Commit group locally", Op::CommitGroup);
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    button("Cancel review", Op::Refresh);
+                } else {
+                    ImGui::BeginDisabled(!view.dirty || view.member || !description[0]);
+                    button("Commit locally", Op::Commit);
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(!view.local || view.member);
+                    button("Review linked pages", Op::ReviewGroup);
+                    ImGui::EndDisabled();
+                    if (view.member)
+                        ImGui::TextDisabled("This page is already in the selected pending change.");
+                    else if (!view.dirty)
+                        ImGui::TextDisabled("The selected page has no local edits.");
+                    else
+                        ImGui::TextWrapped("Review linked pages for a multi-page move. Commit "
+                                           "stays local until you submit from Compare.");
+                }
 #ifdef TOURMALINE_WORLD_SERVICE
                 ImGui::Spacing();
                 ImGui::Separator();
@@ -1201,6 +1359,125 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                 else
                     ImGui::TextDisabled("Connect on the Reservations tab to fetch a page.");
 #endif
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(draft ? "Placement *###placementPage"
+                                          : "Placement###placementPage")) {
+                if (!view.local || view.local->working.empty()) {
+                    ImGui::TextDisabled("No placements in this working page.");
+                } else {
+                    const auto& nodes = view.local->working;
+                    auto* current = placement(selected);
+                    if (!current) {
+                        selectPlacement(nodes.front().id);
+                        current = &nodes.front();
+                    }
+                    auto label = [](const pages::Node& node) {
+                        return (node.name.empty() ? std::string("Transform") : node.name) + "    " +
+                               shortId(node.id);
+                    };
+                    ImGui::BeginDisabled(draft.has_value());
+                    ImGui::SetNextItemWidth(-1);
+                    if (ImGui::BeginCombo("##workingPlacement", label(*current).c_str())) {
+                        ImGuiListClipper items;
+                        items.Begin(int(nodes.size()));
+                        if (ImGui::IsWindowAppearing())
+                            items.IncludeItemByIndex(int(current - nodes.data()));
+                        while (items.Step())
+                            for (int i = items.DisplayStart; i < items.DisplayEnd; ++i) {
+                                const auto& node = nodes[i];
+                                ImGui::PushID(node.id.c_str());
+                                if (ImGui::Selectable(label(node).c_str(), current == &node)) {
+                                    selectPlacement(node.id);
+                                    current = &node;
+                                }
+                                if (current == &node)
+                                    ImGui::SetItemDefaultFocus();
+                                if (ImGui::IsItemHovered())
+                                    ImGui::SetTooltip("%s", node.id.c_str());
+                                ImGui::PopID();
+                            }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::EndDisabled();
+                    const auto& n = *current;
+                    const bool root = n.parent.empty();
+                    ImGui::TextDisabled("Node    %s", n.id.c_str());
+                    if (!n.asset.empty())
+                        ImGui::TextDisabled("Asset   %s", n.asset.c_str());
+                    if (!root)
+                        ImGui::TextDisabled("Parent  %s", n.parent.c_str());
+                    ImGui::Spacing();
+                    ImGui::SeparatorText(root ? "World position (m)" : "Parent-local position (m)");
+                    auto position = draft.value_or(n.position);
+                    if (ImGui::BeginTable("position", 3, ImGuiTableFlags_SizingStretchSame)) {
+                        for (int i = 0; i < 3; i++) {
+                            ImGui::TableNextColumn();
+                            ImGui::TextDisabled("%c", char('X' + i));
+                            ImGui::SameLine();
+                            ImGui::SetNextItemWidth(-1);
+                            if (ImGui::InputScalar(std::array{"##x", "##y", "##z"}[i],
+                                                   ImGuiDataType_Double,
+                                                   &position[i],
+                                                   nullptr,
+                                                   nullptr,
+                                                   "%.12g")) {
+                                if (position == n.position)
+                                    draft.reset();
+                                else
+                                    draft = position;
+                            }
+                            ui::PendingBar(position[i] != n.position[i]);
+                        }
+                        ImGui::EndTable();
+                    }
+                    bool ready = std::all_of(position.begin(), position.end(), [](double x) {
+                        return std::isfinite(x);
+                    });
+                    if (root && ready) {
+                        auto next = n;
+                        next.position = position;
+                        try {
+                            const auto dest = pages::RootScope(view.observerLevel, next);
+                            if (dest != f.page) {
+                                ready =
+                                    std::binary_search(view.keys.begin(), view.keys.end(), dest);
+                                if (ready)
+                                    ImGui::TextWrapped(
+                                        "Moves this root and all descendants to page %s.",
+                                        cell(dest).c_str());
+                                else
+                                    ImGui::TextColored(
+                                        ui::changeColors.conflict,
+                                        "Page %s is offline. Reset and sync it first.",
+                                        cell(dest).c_str());
+                            } else
+                                ImGui::TextDisabled("Root stays on page %s.", cell(dest).c_str());
+                        } catch (const std::exception& e) {
+                            ready = false;
+                            ImGui::TextColored(ui::changeColors.conflict, "%s", e.what());
+                        }
+                    } else if (!ready)
+                        ImGui::TextColored(ui::changeColors.conflict, "Enter finite coordinates.");
+                    else
+                        ImGui::TextDisabled("Children stay on their root's page.");
+                    ImGui::Spacing();
+                    ImGui::BeginDisabled(!draft);
+                    ImGui::BeginDisabled(!ready);
+                    if (ImGui::Button("Apply position")) {
+                        auto c = command(Op::Position);
+                        c.position = position;
+                        invoke(c);
+                    }
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    if (ImGui::Button("Reset position"))
+                        draft.reset();
+                    ImGui::EndDisabled();
+                    ImGui::Spacing();
+                    ImGui::TextWrapped("Apply writes one undoable edit to the private workspace. "
+                                       "Review and commit it on the Workspace tab.");
+                }
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();
