@@ -252,6 +252,35 @@ void TestWatchLifecycle() {
     w.Stop();
 }
 
+// Grow both root collections immediately after starting with pre-armed
+// roots. The startup walk can still be iterating the old registration.
+void TestRegistrationDuringStartup() {
+    const auto tmp = fs::temp_directory_path() / "tourmaline_fw_growing";
+    smvk::FileWatcher watcher;
+    std::string err;
+    bool ok = true;
+    constexpr int n = 24;
+    for (int i = 0; i < n; ++i) {
+        const auto dir = tmp / ("root" + std::to_string(i));
+        WriteFile(dir / "event.txt", "before");
+        if (i == 1)
+            ok &= watcher.Start(smvk::FileWatcher::Policy{}, err);
+        if (i % 2)
+            ok &= watcher.AddFile((dir / "event.txt").generic_string(), err);
+        else
+            ok &= watcher.AddDirectory(dir.generic_string(), err);
+        if (i)
+            WriteFile(dir / "event.txt", "published");
+    }
+    const auto events = Drain(watcher, 15, 400);
+    watcher.Stop();
+    for (int i = 1; i < n; ++i) {
+        const auto path = tmp / ("root" + std::to_string(i)) / "event.txt";
+        ok &= HasEvent(events, path, smvk::FileWatcher::Event::Added);
+    }
+    Check(ok, "fw.growing-registration-preserves-events");
+}
+
 void TestBadRegistration() {
     smvk::FileWatcher w;
     std::string err;
@@ -276,6 +305,7 @@ int main() {
     std::cout << std::unitbuf;
     TestPolicy();
     TestWatchLifecycle();
+    TestRegistrationDuringStartup();
     TestBadRegistration();
     std::cout << "file_watcher_tests: " << (g_checks - g_failures) << "/" << g_checks
               << " checks passed\n";
