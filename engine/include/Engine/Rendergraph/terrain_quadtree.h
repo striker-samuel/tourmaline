@@ -13,7 +13,7 @@
 namespace tour::terrain_lod {
 
 // A root covers one authored G-block. Each refinement halves the sample
-// spacing. The same 16x16 index buffer covers every node including skirts.
+// spacing. The same 16x16 index buffer covers every node without skirts.
 inline constexpr unsigned Quads = 16, Depth = 3, Cells = 1u << Depth;
 inline constexpr unsigned Side = Quads * Cells + 1;
 inline constexpr unsigned PageCount = 64;
@@ -45,7 +45,7 @@ struct SurfaceLookup {
             std::fill_n(entries.begin() + base + j * Cells + x, span, patch);
     }
 };
-inline constexpr unsigned PatchIndices = 6 * Quads * (Quads + 4);
+inline constexpr unsigned PatchIndices = 6 * Quads * Quads;
 // A patch includes its east and south endpoints, sampled from the next
 // mask tile. Republish those shared edges, including the diagonal corner.
 inline void MarkMaskEdit(std::span<uint64_t> revisions,
