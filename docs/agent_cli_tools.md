@@ -6,6 +6,9 @@ Commands are run from the **repository root**. Paths below are examples.
 
 For offline asset hulls, tree normals and placement stamps, see the [isosurface baker](isosurface_baker.md).
 
+For headless `.tour` edits over stdin or authenticated TLS, see the
+[editor CLI](editor_cli.md).
+
 For offline Level editing, local commits and sparse page history, see
 [WorldPages](world_pages_cli.md).
 
