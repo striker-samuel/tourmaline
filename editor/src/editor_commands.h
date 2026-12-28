@@ -197,6 +197,7 @@ enum class EditVerb : uint8_t {
                           // the ::tour::SceneExportSettings field (see below); value
                           // rides number (scalars) / afterFlag (bools) /
                           // afterText (strings).
+    SetVertexColors,      // beforeText and afterText hold topology-keyed RGBA8 streams.
 };
 
 struct TransformChange {

@@ -1989,3 +1989,27 @@ With authenticated v2 actions, substitute the current scene token for
   match yet. If CURSOR + 1 precedes `first`, older lines have expired.
 - `v2 console S clear` clears the retained history without recycling ids.
   Reset the cursor on editor restart.
+
+## Prefab material weights
+
+Use `openprefab S GUID` and wait for the asset and its preview to become
+ready. Refresh the scene generation after opening the asset. Run the
+following commands in an active work block. Coordinates refer to the
+prefab image alone. See [the wall workflow](editor_multiworld_prefab.md#paint-a-layered-wall).
+
+| v2 command | Behavior |
+| --- | --- |
+| `vertex-paint S` | Read on, layer, radius, strength, changed, undo, redo and dirty. |
+| `vertex-paint S on` or `off` | Enable or disable the brush. |
+| `vertex-paint S layer N` | Select R, G, B or A by index 0 through 3. Use 0 for the base. |
+| `vertex-paint S radius M` | Set a world radius of 0.01 to 5 metres. |
+| `vertex-paint S strength W` | Set strength from 0.01 to 1. |
+| `vertex-paint S stroke X,Y,P ...` | Send 1 to 64 samples, top left origin, X and Y in [0,1), pressure P in [0,1]. One undo entry per accepted stroke. |
+| `vertex-paint S undo`, `redo`, `revert` | Use the prefab history, shared with transforms. Revert discards all unsaved edits to this prefab. |
+| `vertex-paint S save` | Write the prefab source through the panel’s save handler. Requires `--editor-tcp-project`. Normal editor save-on-exit also applies to unsaved changes. |
+
+The editor tests all contacts before applying a remote stroke. A miss or
+a change of mesh or side rejects the stroke. If the surface reports
+`unchanged`, try a larger radius or a different layer. Pressure scales
+the smooth falloff. The `changed` count describes the most recent
+successful brush update, including contributions between contacts.

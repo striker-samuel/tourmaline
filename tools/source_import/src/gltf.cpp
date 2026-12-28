@@ -4568,6 +4568,12 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                     // node — only .node (the parent) shifts.
                     if (t.verb == tour::Verb::AssignMaterial || t.verb == tour::Verb::SetMatAttr)
                         t.material += matBase;
+                    // Layer references are also material pool indices. Preserve
+                    // -1 (base layer) and w (the layer count).
+                    if (t.verb == tour::Verb::SetMatAttr && t.text == "layers")
+                        for (int k = 0; k < 3; ++k)
+                            if (t.vec4[k] >= 0)
+                                t.vec4[k] += float(matBase);
                     sub.commands.push_back(std::move(t));
                 }
                 sub.overrides.reserve(refTour.overrides.size());

@@ -1,6 +1,6 @@
 # Multi-world prefab authoring — live .tour source editing
 
-This feature adds a **second editable `tour::World`** to the existing editor without adding a `.prefab` asset kind, a new serializer, a prefab ECS, or a second RHI device. The first-cut scope is live transform authoring on the **source definition**, with correct parent-instance precedence and independent undo/revert.
+This feature adds a **second editable `tour::World`** to the existing editor without adding a `.prefab` asset kind, a new serializer, a prefab ECS, or a second RHI device. The source definition supports transform editing and vertex painting with independent history. Parent instances can follow source transform changes while retaining their overrides.
 
 ## Open a prefab
 
@@ -25,7 +25,7 @@ EditorApp
     ├── separate tour::Doc + saved baseline + undo/redo
     ├── selection + orbit camera + root/child local transforms
     └── second WorldRenderer (borrows that World)
-        └── inline target → scoped opaque composite → prefab child viewport
+        └── inline target → panel image → brush cursor and controls
 ```
 
 Both renderers run in the existing **WorldLayer** boundary/record rhythm; loading and destruction happen **before** the graphics acquire, never halfway through an ImGui draw or Vulkan pass. Changes to inline-target extent use the same 16-pixel resize deadband / after-present quiesce guard as the primary live renderer.
@@ -36,7 +36,41 @@ separate `tour::WorldPage` from the authored source with
 `WorldRenderer` borrows that world through `SetBorrowedWorld`.
 The editor owns both worlds.
 
-## Live synchronization (option A)
+## Paint a layered wall
+
+1. Open a prefab that owns a unique static mesh. Use a subdivided wall with
+   enough vertices to describe the smallest patch. A quad only has four
+   weights to interpolate. For plaster with a patch of exposed brick, use a
+   red vertex colour (1, 0, 0, 0) as the starting surface.
+2. Assign two to four material layers in the source material inspector.
+   For example, use plaster as the base, followed by brick, moss and slate.
+   Save the material setup and open the asset in **Prefab World**.
+3. Enable **Paint layers**. Choose **G 2** for brick, **B 3** for moss
+   or **A 4** for slate. Radius is measured in world metres. Strength
+   controls how much of the remaining mix is replaced. Left-drag to
+   paint, right-drag to orbit. Choose **R Base** to paint plaster back.
+4. Check the result in the lit preview. Each drag adds one prefab undo
+   step. **Revert unsaved** restores the last saved document. **Save
+   prefab** writes the source. Reload existing parent instances to pick
+   up the changed geometry. The live parent link below applies to TRS.
+
+A `setVertexColors` command stores the ordered mesh fingerprint and
+eight hexadecimal digits per vertex. The hash covers positions, UVs,
+normals and indices. Replay rejects a changed mesh instead of applying
+the previous order to new vertices. Meshoptimizer raster LODs inherit
+weights by matching surviving vertices. A missing raster sibling or
+an unmatched vertex blocks the update. Shadow-only proxies are excluded.
+The cooker writes ordinary packed RGBA8 colours to the shading stream.
+The editor publishes changed shading streams before the next draw.
+
+The brush operates on the root page. Open nested sources directly and
+make shared geometry unique first. Animated meshes and active animation
+previews are excluded. The footprint uses geometric triangles, vertex
+orientation and distance, so it does not follow UV cutouts or surface
+geodesics. Very large meshes cost more to pick, update and undo because
+the mask is dense.
+
+## Live transform synchronization
 
 When a local TRS changes in the prefab world:
 
@@ -72,8 +106,8 @@ This is the **first vertical slice** of full multi-world editing, not a complete
 - The second renderer uses separately loaded cluster resources, not an optimized shared instance template/cache. GPU memory and frame cost scale with a second WorldRenderer.
 - Parent-world transform updates are lightweight; **structural changes** would require full reference subtree rebinding and source-child ID recovery. No structural mutations are exposed in this initial UI.
 - Prefab selection is via its outliner, not GPU picking within the second viewport. Orbit/zoom work independently. Material editors, create/duplicate, normal gizmo tools, scene Bake/Cook, and the general scene command stack remain parent-scoped.
-- The prefab composite targets only the child viewport rect. It draws after the ImGui pass because the editor window paints a background; overlapping popups *over that rectangle* are not yet fully solved by an ImGui-native texture bridge.
-- The actual Editor/Vulkan build and interactive two-renderer lifecycle need CI and a manual smoke test; the GPU code is not certified by the headless tests.
+- The inline image occupies the panel’s own draw order so menus, brush feedback and floating panels can cover the preview.
+- Verify two-renderer lifetime on a GPU when changing the inline target or descriptor handling.
 
 ## Verification
 

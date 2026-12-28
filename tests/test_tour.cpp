@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "../editor/src/editor_commands.h"
+#include "../editor/src/editor_layer_paint.h"
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/tour.h>
 #include <Engine/Renderer/gpu_scene_hlod_fusion.h>
@@ -2682,6 +2683,95 @@ void TestDeleteAddressing() {
 // survive re-imports that shift cluster ids.
 // ---------------------------------------------------------------------------
 
+void TestVertexColors() {
+    using namespace tour::vertex_colors;
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
+    cluster->SetOfflineMode(true);
+    int node = addNode(cluster->m_hierarchy, -1, 0);
+    tour::MeshData mesh;
+    mesh.vertices.resize(3);
+    for (auto& v : mesh.vertices) {
+        v.pos = {};
+        v.normal = {0, 0, 1};
+        v.texCoord = {};
+        v.color = {1, 0, 0, 0};
+    }
+    mesh.vertices[1].pos.x = 1;
+    mesh.vertices[2].pos.y = 1;
+    mesh.indices = {0, 1, 2};
+    const auto handle = cluster->UploadMesh(mesh);
+    SetMesh(cluster->m_hierarchy, uint32_t(node), handle.index());
+    auto sibling = mesh;
+    std::swap(sibling.vertices[0], sibling.vertices[2]);
+    const auto lod = cluster->UploadMesh(sibling);
+    cluster->RegisterMeshUri("wall", handle);
+    cluster->RegisterMeshUri("wall/lod1", lod);
+    smvk::LodInfo level{};
+    level.lodIndex = 1;
+    cluster->RegisterMeshLod("wall/lod1", level);
+    auto original = encode(mesh);
+    auto& v = mesh.vertices.front();
+    for (unsigned count = 2; count <= 4; ++count) {
+        for (unsigned layer = 0; layer < count; ++layer) {
+            auto packed = editor::layer_paint::mix(glm::vec4(1), count, layer, .31f);
+            unsigned value = 0;
+            for (unsigned k = 0; k < 4; ++k) {
+                const auto x = (packed >> (k * 8)) & 255;
+                value += x;
+                if (k >= count)
+                    Check(!x, "inactive weight remains zero");
+            }
+            Check(value == 255, "packed layer weights sum to 255");
+        }
+    }
+    Check(editor::layer_paint::influence(.25f, 1, .6f) == .3f &&
+              editor::layer_paint::influence(1, 1, 1) == 0,
+          "smooth footprint");
+    v.color = glm::unpackUnorm4x8(editor::layer_paint::mix(v.color, 4, 3, .75f));
+    auto paint = encode(mesh);
+    Check(paint != original && matches(mesh, paint), "colour changes leave identity intact");
+    auto bad = paint;
+    bad.back() = '?';
+    Check(!tour::vertex_colors::apply(mesh, bad) &&
+              !tour::vertex_colors::apply(mesh, paint.substr(8)) && encode(mesh) == paint,
+          "atomic malformed rejection");
+    tour::Doc doc, back;
+    auto& command = doc.commands.emplace_back();
+    command.verb = tour::Verb::SetVertexColors;
+    command.node = uint32_t(node);
+    command.text = paint;
+    std::string err;
+    Check(tour::SaveTour(TempTour(), doc, err) && tour::LoadTour(TempTour(), back, err) &&
+              back.commands.size() == 1 && back.commands[0].text == paint,
+          "vertex colour document round trip");
+    Check(tour::ApplyTourToCluster(*cluster, back, nullptr, &err) &&
+              encode(*cluster->GetRetainedUpload(handle)) == paint &&
+              cluster->TakeShadingEdits().empty(),
+          "offline cook sees painted stream without a GPU");
+    Check(pack(cluster->GetRetainedUpload(lod)->vertices[2].color) == pack(v.color) &&
+              pack(cluster->GetRetainedUpload(lod)->vertices[0].color) == 255,
+          "paint follows remapped vertices across raster LODs");
+    level.lodIndex = 2;
+    cluster->RegisterMeshLod("wall/lod2", level);
+    Check(!cluster->SetVertexColors(handle, original) &&
+              encode(*cluster->GetRetainedUpload(handle)) == paint,
+          "missing raster LOD refuses partial paint");
+    level.shadowOnly = true;
+    cluster->RegisterMeshLod("wall/lod2", level);
+    Check(cluster->SetVertexColors(handle, original) &&
+              encode(*cluster->GetRetainedUpload(handle)) == original &&
+              cluster->SetVertexColors(handle, paint),
+          "unrelated shadow proxy is skipped");
+    std::swap(mesh.indices[1], mesh.indices[2]);
+    command.text = encode(mesh);
+    Check(!tour::ApplyTourToCluster(*cluster, doc, nullptr, &err) &&
+              encode(*cluster->GetRetainedUpload(handle)) == paint,
+          "same-size topology mismatch rejected");
+    mesh.indices = {0, 1, 2};
+    mesh.skin.resize(3);
+    Check(!tour::vertex_colors::apply(mesh, paint), "skinned mesh rejected");
+}
+
 void TestLogicalNodeTargets() {
     auto freshCluster = []() {
         auto cluster = std::make_unique<tour::WorldPage>(nullptr);
@@ -5260,10 +5350,14 @@ void TestLightCookieBakeRecords() {
                               err),
           "light cookie bake rejects zero samples");
     Check(!LoadTourFromString("lightCookieBake -light spot -output cookie.texture "
-                              "-occluder mesh -softness 33;\n", loaded, err),
+                              "-occluder mesh -softness 33;\n",
+                              loaded,
+                              err),
           "light cookie bake rejects oversized filter");
     Check(LoadTourFromString("lightCookieBake -light spot -output cookie.texture "
-                             "-occluder mesh;\n", loaded, err) &&
+                             "-occluder mesh;\n",
+                             loaded,
+                             err) &&
               loaded.lightCookieBakes.size() == 1 && loaded.lightCookieBakes[0].softnessPixels == 4,
           "legacy cookie recipe defaults");
     Check(!LoadTourFromString("lightCookieBake -light \"spot\" -output \"cookie.texture\" "
@@ -5400,6 +5494,7 @@ int main() {
     TestAffineParent();
     TestDelete();
     TestDeleteAddressing();
+    TestVertexColors();
     TestLogicalNodeTargets();
     TestIdentityLayers();
     TestReplay();

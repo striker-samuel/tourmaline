@@ -22,12 +22,19 @@ void CheckPolicy() {
     module.entryPoints.emplace_back("fixture");
     module.stage = ShaderStage::Compute;
     for (const auto& slot : EngineBindingSlots(true)) {
-        const ShaderResource valid{0, static_cast<uint32_t>(slot.binding), slot.capacity, slot.kind, slot.shape, false, slot.writable};
+        const ShaderResource valid{0,
+                                   static_cast<uint32_t>(slot.binding),
+                                   slot.capacity,
+                                   slot.kind,
+                                   slot.shape,
+                                   false,
+                                   slot.writable};
         module.resources = {valid};
         Require(ValidateEngineShader(module, true, error), "valid slot rejected " + error);
         const auto reject = [&](ShaderResource bad, const char* message) {
             module.resources = {valid, bad};
-            Require(!ValidateEngineShader(module, true, error) && error.find(message) != std::string::npos,
+            Require(!ValidateEngineShader(module, true, error) &&
+                        error.find(message) != std::string::npos,
                     "expected diagnostic " + std::string(message) + ", got " + error);
         };
         auto bad = valid;
@@ -56,7 +63,8 @@ void CheckPolicy() {
         module.resources = {bad};
         Require(ValidateEngineShader(module, true, error) == (valid.count > 1), "runtime extent");
         module.resources = {valid};
-        Require(ValidateEngineShader(module, false, error) == (slot.binding != kBinding_RayTracingScene),
+        Require(ValidateEngineShader(module, false, error) ==
+                    (slot.binding != kBinding_RayTracingScene),
                 "optional ray slot");
         module.stage = ShaderStage::Task;
         reject(valid, "stage");
@@ -76,6 +84,14 @@ bool Inspect(const std::filesystem::path& path) {
     std::vector<char> code{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     const auto shader = smvk::ReflectShaderInterface(std::span<const char>(code));
     std::string error;
+    // The terrain helper uses the same scene camera as the clay fragment
+    // shader at byte 64, then a height buffer at 72. Its old two-address
+    // block passed the general upper-bound check but left the camera unset.
+    if (path.filename() == "editor_light_ground.vert.hlsl.spv" &&
+        smvk::PushConstantFootprint(shader.pushConstants) != 80) {
+        std::cerr << "editor_light_ground needs the 80-byte scene push prefix\n";
+        return false;
+    }
     if (!smvk::ValidateEngineShader(shader, true, error)) {
         std::cerr << path.filename().string() << " " << error << '\n';
         return false;
@@ -116,6 +132,7 @@ int main(int argc, char** argv) {
         }
         Require(checked > before, "no SPIR-V files in " + root.string());
     }
-    std::cout << "Shader binding policy checked, " << checked << " modules, " << failed << " failures\n";
+    std::cout << "Shader binding policy checked, " << checked << " modules, " << failed
+              << " failures\n";
     return failed ? 1 : 0;
 }

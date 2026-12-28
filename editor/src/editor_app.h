@@ -2610,6 +2610,19 @@ class EditorApp : public tour::App {
         std::string error;
     };
     PrefabWorldSession m_prefab;
+    struct LayerBrush {
+        std::unordered_map<uint32_t, std::string> original;
+        uint32_t strokeNode = UINT32_MAX, changed = 0, layer = 1;
+        float radius = .42f, strength = .85f;
+        glm::vec3 previous{};
+        bool enabled = false;
+        std::string hint;
+    } m_layerBrush;
+    const char* PaintPrefab(std::span<const tcp::PenContact> path, bool write, float& pixels);
+    void RestorePrefabColors();
+    void DrawLayerBrush();
+    void DrawLayerCursor(ImVec2 origin, ImVec2 size);
+    tcp::Result TcpLayerPaint(const tcp::Action&);
     std::string m_prefabRequestedPath;
     // Full-editor prefab mode snapshots the parent into a temporary .tour
     // and restores its session target/dirty state on return.
@@ -2649,7 +2662,7 @@ class EditorApp : public tour::App {
     glm::vec3 m_previewBindCenter{0};
     void RestorePreviewJoints();
     void SamplePrefabAnimation();
-    smvk::UiComposite m_prefabComposite;
+    ImTextureID m_prefabTexture = 0, m_retiredPrefabTexture = 0;
     smvk::LogicalImageViewHandle m_prefabComposeLogical{};
     smvk::ImageViewHandle m_prefabComposePhysical{};
     void RequestOpenPrefab(const std::string& path);
@@ -2658,7 +2671,8 @@ class EditorApp : public tour::App {
     void UpdatePrefabBoundary(float dt);
     void RenderPrefabLayer(smvk::Framebuffer& fb, smvk::Extent2D extent);
     void DrawPrefabWindow();
-    void RecordPrefabComposePass(smvk::LogicalImageViewHandle swapView);
+    void DrawPrefabImage(ImVec2 origin, ImVec2 size);
+    void DropPrefabTexture(ImTextureID& texture);
     void SyncPrefabPreview();
     void RestorePrefabPreview();
     void CapturePrefabUndo();

@@ -219,6 +219,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     }
     if (a.verb == Verb::Changes)
         return TcpProject(a);
+    if (a.verb == Verb::LayerPaint)
+        return TcpLayerPaint(a);
     if (a.verb == Verb::Console) {
         using C = tcp::ConsoleOp;
         if (a.consoleOp == C::Clear || a.consoleOp == C::Level) {

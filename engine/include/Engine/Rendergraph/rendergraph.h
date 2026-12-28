@@ -154,6 +154,11 @@ struct CommandBuffer final {
     // producing writes before this read.
     void DispatchIndirect(BufferHandle buffer, uint64_t offset);
 
+    // Record a small inline transfer to a transfer-destination buffer, outside
+    // rendering. The source is copied during recording. Offsets and size must
+    // be four-byte aligned. The caller orders prior and subsequent consumers.
+    void UpdateBuffer(BufferHandle buffer, uint64_t offset, std::span<const std::byte> bytes);
+
     // Global compute -> graphics memory dependency: every write from
     // any prior stage becomes visible to every subsequent read/write.
     // The escape hatch for resources the graph's per-resource sync

@@ -867,6 +867,39 @@ Request control(Text rest, Text token, bool& authorized) {
             p.solar = args[6] == "solar";
         } else
             return {bad, {}};
+    } else if (cmd == "vertex-paint") {
+        a.verb = Verb::LayerPaint;
+        using L = LayerOp;
+        constexpr std::array<Text, 11> names{"status",
+                                             "on",
+                                             "off",
+                                             "layer",
+                                             "radius",
+                                             "strength",
+                                             "stroke",
+                                             "undo",
+                                             "redo",
+                                             "revert",
+                                             "save"};
+        if (n > 2 && !choice(args[2], names, a.layerOp))
+            return {bad, {}};
+        if (a.layerOp == L::Layer) {
+            if (n != 4 || !number(args[3], a.tipIndex) || a.tipIndex >= 4)
+                return {bad, {}};
+        } else if (a.layerOp == L::Radius || a.layerOp == L::Strength) {
+            const auto upper = a.layerOp == L::Radius ? 5.f : 1.f;
+            if (n != 4 || !number(args[3], a.points[0]) ||
+                !(a.points[0] >= .01f && a.points[0] <= upper))
+                return {bad, {}};
+        } else if (a.layerOp == L::Stroke) {
+            if (n < 4 || n - 3 > maxContacts)
+                return {bad, {}};
+            a.contactCount = n - 3;
+            for (size_t i = 0; i < a.contactCount; ++i)
+                if (!penContact(args[3 + i], a.contacts[i], true))
+                    return {bad, {}};
+        } else if (n > 3)
+            return {bad, {}};
     } else if (cmd == "console") {
         a.verb = Verb::Console;
         if (n == 2)
@@ -1705,6 +1738,11 @@ std::string format(const Result& r) {
                     " influence=" + decimal(v->influence);
         return line + "\n";
     }
+    if (auto* v = std::get_if<LayerInfo>(&r.data))
+        return prefix + " on=" + decimal(int(v->on)) + " layer=" + decimal(v->layer) +
+               " radius=" + std::to_string(v->radius) + " strength=" + std::to_string(v->strength) +
+               " changed=" + decimal(v->changed) + " undo=" + decimal(v->undo) +
+               " redo=" + decimal(v->redo) + " dirty=" + decimal(int(v->dirty)) + "\n";
     if (auto* v = std::get_if<ConsoleInfo>(&r.data)) {
         auto line = prefix + " level=" + std::string(console::name(v->level)) +
                     " first=" + decimal(v->first) + " last=" + decimal(v->last);

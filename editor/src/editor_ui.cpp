@@ -895,6 +895,13 @@ ImTextureID EditorApp::RegisterPreviewImage(smvk::ImageViewHandle view) {
     return ImTextureID(reinterpret_cast<ImU64>(set));
 }
 
+void EditorApp::DropPrefabTexture(ImTextureID& texture) {
+    if (!texture)
+        return;
+    ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(ImU64(texture)));
+    texture = 0;
+}
+
 void EditorApp::DropWysiwygStageTexture() {
     if (m_wysiwygDetachedTex == 0) {
         m_wysiwygDetachedPhysical = smvk::ImageViewHandle{};

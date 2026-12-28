@@ -20,6 +20,7 @@
 
 #include "editor_app.h"
 #include "editor_brush_trace.h"
+#include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/Renderer/vertex_layouts.h>
 #include <Engine/Rendergraph/ddgi_types.h>
 #include <Engine/WorldPartition/env_tile_pak.h>
@@ -1591,8 +1592,15 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
                                smvk::BlendSettings::Opaque(),
                                smvk::MSAASettings::Count1(),
                                smvk::RasterSettings{.cullMode = smvk::CullMode::None});
-        const uint64_t ground[] = {pc.frameUniforms, f.lightGround};
-        cmd.PushConstants(0, sizeof(ground), ground, smvk::ShaderStage::All);
+        // The clay fragment shader reads the scene push layout even for
+        // terrain. Keep the camera at byte 64 in BOTH stages. This draw
+        // has no light list, so its vertex shader uses byte 72 for heights.
+        using ScenePush = tour::IRenderer::PushConstants;
+        static_assert(offsetof(ScenePush, frameUniforms) == 64 &&
+                      offsetof(ScenePush, lightsBuffer) == 72);
+        auto ground = pc;
+        ground.lightsBuffer = f.lightGround;
+        cmd.PushConstants(0, sizeof(ground), &ground, smvk::ShaderStage::All);
         cmd.Draw(96 * 96 * 6, 1, 0, 0);
     }
     if (f.clay && (!self->HasDrawItems() || (f.draws && f.draws->empty())))
@@ -2282,6 +2290,54 @@ static bool SaveReplayPreview(smvk::ResourceManager& context,
     return ok;
 }
 
+namespace {
+struct ShadingEdit {
+    uint32_t base;
+    const tour::MeshData* mesh;
+};
+// Frame-local pointers into retained uploads live through this Execute only.
+// Both the preview and main world read the global shading heap via device
+// addresses. Order the transfer against earlier flights on the graphics queue.
+void recordShadingEdits(smvk::CommandBuffer& cmd,
+                        const smvk::FrameContext& fc,
+                        const smvk::PassData& data) {
+    const auto changes = fc.rg->FrameData().Get<std::span<const ShadingEdit>>(data.frameSlot);
+    cmd.EmitGlobalMemoryBarrier();
+    std::array<tour::PackedVertexShading, 1024> scratch;
+    for (const auto& edit : changes) {
+        const auto& vertices = edit.mesh->vertices;
+        for (size_t start = 0; start < vertices.size(); start += scratch.size()) {
+            const auto count = std::min(scratch.size(), vertices.size() - start);
+            for (size_t i = 0; i < count; ++i) {
+                tour::PackedVertexPosition pos;
+                tour::PackedVertexLightmap lm;
+                tour::PackMeshVertex(vertices[start + i], pos, scratch[i], lm);
+            }
+            cmd.UpdateBuffer(smvk::staticVertexFmtHeap.m_staticVertexShadingBuffer,
+                             (edit.base + start) * sizeof(scratch[0]),
+                             std::as_bytes(std::span(scratch).first(count)));
+        }
+    }
+    cmd.EmitGlobalMemoryBarrier();
+}
+void collectShadingEdits(tour::World* world, std::vector<ShadingEdit>& edits) {
+    if (!world)
+        return;
+    for (auto& page : world->pages) {
+        if (!page)
+            continue;
+        for (auto handle : page->TakeShadingEdits()) {
+            if (page->staticMeshes.getHandle(handle.index()) != handle)
+                continue;
+            const auto base = page->GetMeshHeapVertexBase(handle);
+            const auto* mesh = page->GetRetainedUpload(handle);
+            if (base != UINT32_MAX && mesh)
+                edits.push_back({base, mesh});
+        }
+    }
+}
+} // namespace
+
 void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // Optick: the editor render frame — the two graph rounds + the
     // WYSIWYG world renderer between them each get their own scope
@@ -2300,6 +2356,16 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             m_swapViews.push_back(m_rendergraph->AddExternalImageView(
                 m_swapchain->GetImageViewHandle(i), m_swapchain->GetSurfaceFormat()));
     }
+    std::vector<ShadingEdit> edits;
+    auto publishColors = [&] {
+        collectShadingEdits(m_world.get(), edits);
+        collectShadingEdits(m_prefab.world.get(), edits);
+        if (edits.empty())
+            return;
+        auto& pass = m_rendergraph->AddComputePass("EditorVertexColors");
+        m_rendergraph->PassFrameData<std::span<const ShadingEdit>>(pass) = edits;
+        pass.SetRecordFn(&recordShadingEdits);
+    };
     // Asset documents need no scene, camera, geometry buffers or depth/HDR
     // targets. Only an explicitly opened prefab owns a preview renderer.
     if (m_workspace != Workspace::World) {
@@ -2344,6 +2410,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             }
         }
         m_rendergraph->NewFrame();
+        publishColors();
         if (m_imgui && m_imgui->IsInitialized()) {
             brush_trace::Span uiTime(&brush_trace::Sample::ui);
             m_imgui->NewFrame(extent);
@@ -2354,7 +2421,6 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                              extent,
                              smvk::AttachmentLoadOp::Clear,
                              smvk::ClearColor(0.1f, 0.1f, 0.1f, 1));
-            RecordPrefabComposePass(m_swapViews[fb.imageIndex]);
         }
         m_context->UpdateDescriptors();
         smvk::FrameContext fc{};
@@ -2684,6 +2750,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // tables: every round's first use of a shared image barriers
     // against the previous round's writes).
     m_rendergraph->NewFrame();
+    publishColors();
     {
         // Optick: graph round 1 — the window + HDR backdrop clears.
         SMVK_PROFILE_RENDER("Editor_Round1Backdrop");
@@ -2856,10 +2923,6 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                              extent,
                              smvk::AttachmentLoadOp::Load,
                              smvk::ClearColor(0, 0, 0, 1));
-            // Prefab's child viewport is an opaque image region. Compose
-            // only that rect after its window background; inspector text
-            // stays outside the image and is never overwritten.
-            RecordPrefabComposePass(m_swapViews[fb.imageIndex]);
         }
         // Flush bindless descriptor writes (scene texture views, samplers)
         // BEFORE Execute records — App does the same (see WorldRenderer).

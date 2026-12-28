@@ -5,6 +5,7 @@
 // See Engine/Asset/tour.h for the format contract.
 
 #include <Engine/Asset/tour.h>
+#include <Engine/Asset/vertex_colors.h>
 #include <Engine/Placement/brush_tip_io.h>
 #include <Engine/Renderer/gpu_scene_hlod_recipe.h>
 
@@ -213,7 +214,7 @@ static bool IsGenericNodeVerb(Verb v) {
            v == Verb::SetLightmap || v == Verb::SetDitherCloseup ||
            v == Verb::SetCastsVolumetricShadow || v == Verb::SetIgnoreSdfBake ||
            v == Verb::SetStatic || v == Verb::SetVisibility || v == Verb::Parent ||
-           v == Verb::SetHlodRecipe;
+           v == Verb::SetHlodRecipe || v == Verb::SetVertexColors;
 }
 static bool IsAttrNodeVerb(Verb v) {
     return v == Verb::AttachTriggerVolume || v == Verb::RemoveTriggerVolume ||
@@ -275,6 +276,12 @@ static void WriteCommandLine(std::ostream& f,
         WriteNodeToken(f, c);
         WriteTargetKeys(f, c, true);
         f << " -at scale -type \"double3\" -t " << c.vec.x << " " << c.vec.y << " " << c.vec.z;
+        break;
+    case Verb::SetVertexColors:
+        f << "setVertexColors";
+        WriteNodeToken(f, c);
+        WriteTargetKeys(f, c, true);
+        f << " -at " << c.text;
         break;
     case Verb::AssignMaterial:
         f << "assignMaterial";
@@ -1236,8 +1243,8 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err, HeightE
     for (const LightCookieBake& bake : doc.lightCookieBakes) {
         f << "lightCookieBake -light " << Quote(bake.lightUuid) << " -output " << Quote(bake.output)
           << " -resolution " << bake.resolution << " -samples " << bake.samples << " -radius "
-          << bake.emitterRadius << " -distance " << bake.captureDistance
-          << " -softness " << bake.softnessPixels;
+          << bake.emitterRadius << " -distance " << bake.captureDistance << " -softness "
+          << bake.softnessPixels;
         for (const auto& uuid : bake.occluderUuids)
             f << " -occluder " << Quote(uuid);
         f << ";\n";
@@ -2575,6 +2582,15 @@ bool LoadTourFromString(const std::string& text,
                      "' (skipped)");
                 continue;
             }
+        } else if (effVerb == "setVertexColors") {
+            if (!(fl.hasN || fl.hasUuid || fl.hasName) || !fl.hasAt ||
+                !vertex_colors::valid(fl.at)) {
+                err = "line " + std::to_string(lineNo) + ": invalid vertex colours";
+                return false;
+            }
+            c.verb = Verb::SetVertexColors;
+            c.node = fl.n;
+            c.text = fl.at;
         } else if (effVerb == "assignMaterial" && (fl.hasN || fl.hasUuid || fl.hasName) &&
                    fl.hasM) {
             c.verb = Verb::AssignMaterial;
@@ -4585,6 +4601,18 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // order-independent, stash per-node triples here.
             break; // handled in the second pass below
         }
+        case Verb::SetVertexColors: {
+            uint32_t target = 0;
+            const auto* row = resolveNode(c.node, c, target) ? FindMesh(scene, target) : nullptr;
+            if (!row ||
+                !cluster.SetVertexColors(cluster.staticMeshes.getHandle(row->mesh), c.text)) {
+                if (err)
+                    *err = "tour: missing mesh or vertex topology changed";
+                if (!failCmd(c))
+                    return false;
+            }
+            break;
+        }
         case Verb::AssignMaterial: {
             uint32_t target = 0;
             if (!resolveNode(c.node, c, target)) {
@@ -6585,6 +6613,10 @@ std::string Describe(const Command& c) {
         target(c.node, tgt);
         std::snprintf(
             buf, sizeof(buf), "scale %s (%.2f %.2f %.2f)", tgt, c.vec.x, c.vec.y, c.vec.z);
+        break;
+    case Verb::SetVertexColors:
+        target(c.node, tgt);
+        std::snprintf(buf, sizeof(buf), "vertex colours %s", tgt);
         break;
     case Verb::AssignMaterial:
         target(c.node, tgt);

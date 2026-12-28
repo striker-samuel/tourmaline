@@ -387,6 +387,7 @@ enum class Verb : uint8_t {
     SetHlodRecipe,        // node target; text = versioned HLOD recipe value
     SetSchema,            // transform ref, stable schema id, f32 fields and optional terminal str
     SetEnvVolume,         // transform ref, priority, blend radius and extinction
+    SetVertexColors,      // mesh node, text = topology key and packed RGBA8 stream
 };
 
 // Node-type table for createNode -at (Maya node types): whether the
@@ -635,7 +636,7 @@ struct LightCookieBake {
     uint32_t samples = 64;
     float emitterRadius = 0.01f;
     float captureDistance = 2.0f; // meters, reference receiver distance
-    float softnessPixels = 4.0f; // EVSM filter radius in output texels
+    float softnessPixels = 4.0f;  // EVSM filter radius in output texels
 };
 
 struct Doc {

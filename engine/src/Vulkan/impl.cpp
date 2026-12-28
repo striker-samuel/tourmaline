@@ -7044,6 +7044,8 @@ static uint32_t CollectSharingFamilies(uint32_t graphics,
 
 [[nodiscard]] smvk::Holder<smvk::ImageHandle> smvk::VulkanResourceManager::CreateHeapImage(
     const ImageCreateInfo& ci) {
+    if (!images_.canCreate())
+        return {};
     // Heap placement binds manually - host-transfer images carry binding
     // requirements that path does not honor (they stay on the VMA path).
     assert(!ci.hostTransfer && "hostTransfer images cannot heap-place");
@@ -7393,7 +7395,7 @@ void smvk::VulkanResourceManager::ReleaseTargetHeapClaim(TargetHeapClaimHandle c
     uint64_t maxBytes,
     uint64_t& allocatedBytes) {
     allocatedBytes = 0;
-    if (!maxBytes)
+    if (!maxBytes || !images_.canCreate())
         return {};
     Image image = CreateImageImpl(ci, true);
     if (!image.vkImage)
@@ -7416,6 +7418,8 @@ void smvk::VulkanResourceManager::ReleaseTargetHeapClaim(TargetHeapClaimHandle c
 [[nodiscard]] smvk::Holder<smvk::ImageHandle> smvk::VulkanResourceManager::CreateImage(
     ImageCreateInfo ci,
     const void* data) {
+    if (!images_.canCreate())
+        return {};
     Image image = CreateImageImpl(ci);
 
     ImageHandle handle = images_.create(std::move(image));
@@ -7639,8 +7643,10 @@ Error FromVkResult(int32_t vkResult) {
 
 [[nodiscard]] smvk::Holder<smvk::BindlessImageHandle> smvk::VulkanResourceManager::
     CreateBindlessImage(ImageViewHandle viewHandle, VkImageLayout readLayout) {
-    ImageView* view = imageViews_.get(viewHandle);
-    assert(view);
+    // Never publish an empty view as a live slot. UpdateDescriptors
+    // enumerates every live slot, including pending retirements.
+    if (!imageViews_.get(viewHandle) || !bindlessImages_.canCreate())
+        return {};
 
     BindlessImage bindless{};
     bindless.view = viewHandle;
@@ -8875,7 +8881,10 @@ bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
     ImageHandle imageHandle,
     const ImageViewCreateInfo& ci) {
     Image* image = images_.get(imageHandle);
-    assert(image);
+    // Reserve room on this thread's shard before creating a Vulkan
+    // object or incrementing the parent image's live view count.
+    if (!image || !imageViews_.canCreate())
+        return {};
 
     const Format resolvedFormat = ci.format == Format::Undefined ? image->format : ci.format;
 
@@ -8932,7 +8941,8 @@ bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
     VkImageView vkView,
     Format format,
     const char* name) {
-    assert(vkView != VK_NULL_HANDLE);
+    if (vkView == VK_NULL_HANDLE || !imageViews_.canCreate())
+        return {};
 
     ImageView view{};
     view.vkView = vkView;
@@ -16328,6 +16338,24 @@ void smvk::CommandBuffer::DispatchIndirect(BufferHandle buffer, uint64_t offset)
     // group counts); the graph's IndirectCommandRead barrier (declared
     // by the consumer pass) orders the producing compute writes.
     vkCmdDispatchIndirect(cmd, desc->vkBuffer, static_cast<VkDeviceSize>(offset));
+}
+void smvk::CommandBuffer::UpdateBuffer(BufferHandle buffer,
+                                       uint64_t offset,
+                                       std::span<const std::byte> bytes) {
+    auto& ctx = *static_cast<VulkanResourceManager*>(graph_->ctx_.GetVulkanOpaque());
+    const Buffer* dst = ctx.buffers_.get(buffer);
+    const bool valid = dst && dst->vkBuffer && offset <= dst->size &&
+                       bytes.size() <= dst->size - offset && ((offset | bytes.size()) & 3u) == 0;
+    assert(valid && "invalid inline transfer");
+    if (!valid)
+        return;
+    const auto cmd = reinterpret_cast<VkCommandBuffer>(cmdOpaque_);
+    while (!bytes.empty()) {
+        const auto n = std::min<size_t>(bytes.size(), 65536); // vkCmdUpdateBuffer limit
+        vkCmdUpdateBuffer(cmd, dst->vkBuffer, offset, n, bytes.data());
+        offset += n;
+        bytes = bytes.subspan(n);
+    }
 }
 void smvk::CommandBuffer::EmitGlobalMemoryBarrier() {
     // The engine-side seam for resources the graph's per-resource sync

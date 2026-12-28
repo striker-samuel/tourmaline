@@ -6,7 +6,13 @@
 
 // One cached 97 x 97 patch in world space, bounded by the local light.
 struct Patch { float4 bounds; float heights[9409]; };
-struct Push { GPU_PTR_READ(FrameUniforms) frame; GPU_PTR_READ(Patch) patch; };
+// Match the prefix used by editor_light_clay.frag.hlsl. The camera
+// address is shared, and the vertex-only patch occupies the light slot.
+struct Push {
+    float4x4 model;
+    GPU_PTR_READ(FrameUniforms) frame;
+    GPU_PTR_READ(Patch) patch;
+};
 GPU_PUSH(Push, lens);
 struct Output {
     float4 position : SV_Position;

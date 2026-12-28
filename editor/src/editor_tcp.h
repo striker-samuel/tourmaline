@@ -99,6 +99,7 @@ enum class Verb {
     Layout,
     Console,
     SelectMode,
+    LayerPaint,
     Probe,
     Lighting,
     Pages,
@@ -167,6 +168,7 @@ struct PagePlan {
 };
 enum class Probe { Status, Arm, Off, Camera, Place, Set };
 enum class Layout { Current, Single, Quad, Focus, Panels, HelpersMain, HelpersAll, Light };
+enum class LayerOp { Status, On, Off, Layer, Radius, Strength, Stroke, Undo, Redo, Revert, Save };
 enum class ConsoleOp { Status, Level, Next, Clear };
 enum class Selection { Status, Mesh, Face, Vertex, Cycle };
 enum class Lighting {
@@ -312,6 +314,7 @@ struct Action {
     std::optional<Workspace> workspace;
     Probe probe = Probe::Status;
     ConsoleOp consoleOp{};
+    LayerOp layerOp{};
     console::Level consoleLevel{};
     bool consoleDefault{};
     Selection selection{};
@@ -692,6 +695,11 @@ struct LightingInfo {
     const char* type = "none";
     const char* view = "off";
 };
+struct LayerInfo {
+    uint32_t layer{}, changed{}, undo{}, redo{};
+    float radius{}, strength{};
+    bool on{}, dirty{};
+};
 struct ConsoleInfo {
     console::Level level{};
     uint64_t first{}, last{}, id{};
@@ -798,6 +806,7 @@ struct Result {
                  WorkspaceInfo,
                  ProbeInfo,
                  ConsoleInfo,
+                 LayerInfo,
                  SelectionInfo,
                  LightingInfo,
                  PageInfo,

@@ -266,6 +266,14 @@ struct WorldPage {
     // upload). DestroyMesh drops the retained copy.
     void SetRetainUploads(bool retain);
     const MeshData* GetRetainedUpload(WorldPageStaticMeshHandle handle) const;
+    // Authoring-only changes. Offline cooking consumes the CPU copy directly.
+    // The editor publishes dirty streams on the graphics queue before drawing.
+    bool SetVertexColors(WorldPageStaticMeshHandle handle, std::string_view encoded);
+    std::vector<WorldPageStaticMeshHandle> TakeShadingEdits() {
+        std::vector<WorldPageStaticMeshHandle> result;
+        result.swap(shadingEdits_);
+        return result;
+    }
 
     // ------------------------------------------------------------------
     // Skeletal skin (the Northlight data path, touranim.h + mesh.h).
@@ -725,6 +733,7 @@ struct WorldPage {
     std::vector<std::pair<WorldPageDecalHandle, smvk::StringViewT>> decalUriLedger_;
     bool retainUploads_ = false;
     std::unordered_map<uint32_t, MeshData> retainedUploads_;
+    std::vector<WorldPageStaticMeshHandle> shadingEdits_;
     // Impostor RT proxies keyed by the BASE mesh pool index (sparse — only
     // meshes with a baked proxy get a record; the value is the proxy's heap
     // offsets, see RegisterImpostorProxy). Load-time only.

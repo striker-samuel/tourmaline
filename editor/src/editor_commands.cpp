@@ -12,6 +12,7 @@
 #include "editor_hierarchy.h"
 #include "editor_recovery.h"
 #include "editor_transform_trs.h"
+#include <Engine/Asset/vertex_colors.h>
 #include <Engine/Utils/parallel.h>
 #include <charconv>
 
@@ -421,6 +422,17 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
         }
         ::tour::markAsChanged(scene, int(c.node));
         ::tour::recalculateGlobalTransforms(scene);
+        break;
+    }
+    case EditVerb::SetVertexColors: {
+        const auto* row = FindMesh(scene, c.node);
+        if (row && row->mesh < m_world->meshLocations.size()) {
+            const auto& loc = m_world->meshLocations[row->mesh];
+            if (loc.cluster &&
+                loc.cluster->SetVertexColors(loc.handle, forward ? c.afterText : c.beforeText))
+                break;
+        }
+        Log("Mesh topology changed. Vertex paint was not applied.", console::Level::Warning);
         break;
     }
     case EditVerb::AssignMaterial: {
@@ -4155,6 +4167,8 @@ static std::string VerbName(editor::EditVerb v) {
         return "rotate";
     case editor::EditVerb::Scale:
         return "scale";
+    case editor::EditVerb::SetVertexColors:
+        return "paint vertex colours";
     case editor::EditVerb::AssignMaterial:
         return "assign material";
     case editor::EditVerb::SetMatAttr:
@@ -4442,6 +4456,12 @@ bool EditorApp::CmdToTour(const EditorApp& app,
         out.vec = c.afterVec;
         return true;
     }
+    case EditVerb::SetVertexColors:
+        if (!needNode())
+            return false;
+        out.verb = tour::Verb::SetVertexColors;
+        out.text = c.afterText;
+        return true;
     case EditVerb::AssignMaterial: {
         if (!needNode())
             return false;
@@ -5399,6 +5419,7 @@ void EditorApp::RecordSceneChange(const EditCmd& c, bool undo) {
         break;
     case EditVerb::AssignMaterial:
     case EditVerb::SetMatAttr:
+    case EditVerb::SetVertexColors:
         change.kind = SceneChangeKind::Material;
         break;
     case EditVerb::CreateLight:
@@ -5821,8 +5842,9 @@ bool EditorApp::SaveTourTo(const std::string& tp,
         // needNode; the identity map persists it for the replay.
         else if (c.verb == EditVerb::Rename || c.verb == EditVerb::Translate ||
                  c.verb == EditVerb::Rotate || c.verb == EditVerb::Scale ||
-                 c.verb == EditVerb::AssignMaterial || c.verb == EditVerb::SetNoLightmap ||
-                 c.verb == EditVerb::SetLightmap || c.verb == EditVerb::SetDitherCloseup ||
+                 c.verb == EditVerb::AssignMaterial || c.verb == EditVerb::SetVertexColors ||
+                 c.verb == EditVerb::SetNoLightmap || c.verb == EditVerb::SetLightmap ||
+                 c.verb == EditVerb::SetDitherCloseup ||
                  c.verb == EditVerb::SetCastsVolumetricShadow ||
                  c.verb == EditVerb::SetIgnoreSdfBake || c.verb == EditVerb::SetStatic ||
                  c.verb == EditVerb::SetVisibility) {
@@ -6321,6 +6343,17 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         out.afterVec = tc.vec;
         out.beforeMat = app.m_world->m_hierarchy.localTransform[node];
         return true;
+    case tour::Verb::SetVertexColors: {
+        if (!needNode())
+            return false;
+        const auto* mesh = app.NodeMeshUpload(node);
+        if (!mesh || !tour::vertex_colors::matches(*mesh, tc.text))
+            return false;
+        out.verb = EditVerb::SetVertexColors;
+        out.beforeText = tour::vertex_colors::encode(*mesh);
+        out.afterText = tc.text;
+        return true;
+    }
     case tour::Verb::AssignMaterial: {
         if (!needNode())
             return false;

@@ -2377,7 +2377,11 @@ void EditorApp::DrawFrame() {
         SMVK_PROFILE_SCOPE_COLOR("Editor_BoundaryWait", Optick::Color::Red);
         m_wysiwygBoundaryQuiesce = false;
         const auto start = std::chrono::steady_clock::now();
-        WaitForDeviceIdle();
+        // The completed frame can leave a whole set of superseded render
+        // targets in the retirement queue. A second resize before the
+        // timeline margin elapses can otherwise exhaust the view shard.
+        WaitIdleAndCollectRetiredResources();
+        DropPrefabTexture(m_retiredPrefabTexture);
         if (const char* e = std::getenv("TOURMALINE_WINDOW_TIMING")) {
             if (std::atoi(e) != 0) {
                 const auto ms = std::chrono::duration<double, std::milli>(

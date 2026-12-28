@@ -462,6 +462,13 @@ void protocol() {
     assert(action("v2 layout 1 light").action->layout == Layout::Light);
     assert(action("v2 lighting 1 readback 1").action->lighting == Lighting::Readback);
     assert(!action("v2 lighting 1 readback 2").action);
+    assert(action("v2 vertex-paint 1").action->layerOp == LayerOp::Status);
+    assert(action("v2 vertex-paint 1 stroke 0.1,0.2,0.7 0.5,0.2,1").action->contactCount == 2);
+    assert(!action("v2 vertex-paint 1 stroke 0.1,-0.5,1").action);
+    assert(!action("v2 vertex-paint 1 layer 4").action);
+    assert(!action("v2 vertex-paint 1 radius nan").action);
+    assert(!action("v2 vertex-paint 1 strength 1.1").action);
+    assert(!action("v2 vertex-paint 1 save other").action);
     assert(action("v2 console 1").action->consoleOp == ConsoleOp::Status);
     assert(action("v2 console 1 next 123").action->consoleDefault);
     assert(action("v2 console 1 next 1 error").action->consoleLevel ==

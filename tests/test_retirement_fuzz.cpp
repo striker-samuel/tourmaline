@@ -319,6 +319,11 @@ int main() {
         SDL_Quit();
         return 1;
     }
+    // Release the Vulkan surface before its native window, even on setup failure.
+    const std::unique_ptr<SDL_Window, void (*)(SDL_Window*)> host(window, [](SDL_Window* w) {
+        SDL_DestroyWindow(w);
+        SDL_Quit();
+    });
     std::printf("[fuzz] stage: ResourceManager ctor...\n");
     smvk::ResourceManager rm(window);
     std::printf("[fuzz] stage: AllocateStaticVertexFmt...\n");
@@ -330,6 +335,43 @@ int main() {
     auto cluster = std::make_unique<tour::WorldPage>(&rm);
     auto* vctx = static_cast<smvk::VulkanResourceManager*>(rm.GetVulkanOpaque());
     const VkDevice dev = vctx->VkDeviceHandle();
+
+    // Resize stress can fill the image-view shard before the image or
+    // bindless shard. A failed view must not leak a parent reference or
+    // publish a slot referencing the empty handle. No timeline yet, so
+    // releasing a view here also exercises immediate capacity recovery.
+    {
+        smvk::ImageCreateInfo ci{};
+        ci.type = smvk::ImageType::Image2D;
+        ci.extent = {4, 4, 1};
+        ci.format = smvk::Format::RGBA16_Float;
+        ci.usage = smvk::ImageUsage::Sampled;
+        ci.name = "fuzz view pressure";
+        auto image = rm.CreateImage(ci, nullptr);
+        if (image.empty())
+            Fail("setup", 0, "view shard", "image allocation failed");
+        smvk::ImageViewCreateInfo info{};
+        info.viewType = smvk::ImageViewType::View2D;
+        info.subresourceRange = {smvk::ImageAspect::Color, 0, 1, 0, 1};
+        std::vector<smvk::Holder<smvk::ImageViewHandle>> views;
+        while (vctx->imageViews_.canCreate()) {
+            auto view = rm.CreateImageView(image, info);
+            if (view.empty())
+                Fail("setup", 0, "view shard", "premature refusal");
+            views.push_back(std::move(view));
+        }
+        const auto* parent = vctx->images_.get(image);
+        if (!parent || views.empty())
+            Fail("setup", 0, "view shard", "empty pool");
+        const auto live = parent->liveViewCount;
+        auto refused = rm.CreateImageView(image, info);
+        if (!refused.empty() || parent->liveViewCount != live ||
+            !rm.CreateBindlessImage(refused, smvk::ImageLayout::ShaderReadOnlyOptimal).empty())
+            Fail("setup", 0, "view shard", "view overflow published resources");
+        views.pop_back();
+        if (rm.CreateImageView(image, info).empty())
+            Fail("setup", 0, "view shard", "slot not recovered");
+    }
 
     VkSemaphoreTypeCreateInfo semType{
         VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, nullptr, VK_SEMAPHORE_TYPE_TIMELINE, 0};
@@ -675,6 +717,14 @@ int main() {
     }
     ++g_checks; // full-reclaim check
 
+    // A host signal does not complete queue submissions that waited on
+    // this semaphore. Drain the last uploads and detach the fake timeline
+    // before tearing down the renderer's remaining resources.
+    vctx->FlushUploads();
+    vctx->WaitForUploads();
+    if (vkDeviceWaitIdle(dev) != VK_SUCCESS)
+        Fail("finalDrain", iters, op, "device wait failed");
+    vctx->NotifyGraphicsSubmit(VK_NULL_HANDLE, 0);
     vkDestroySemaphore(dev, gpuTimeline, nullptr);
 
     std::printf("[fuzz] checks=%d failures=0\n", g_checks);
@@ -682,7 +732,5 @@ int main() {
         "PASS retirement_fuzz (seed %llu, %u iterations)\n", (unsigned long long)g_seed, iters);
     // rm dies on scope exit (before window: the core's surface teardown
     // needs the live window), then the window + SDL.
-    SDL_DestroyWindow(window);
-    SDL_Quit();
     return 0;
 }
