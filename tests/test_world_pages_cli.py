@@ -67,6 +67,9 @@ def run(exe, base):
     assert send(11, submit(5))[0]["status"] == "blocked"
     review = send(11, dict(op="conflicts", attempt=identity(5)), offline=True)[0][0]
     assert review["incoming"]["nodes"][0]["name"] == name
+    rejected, = send(11, dict(op="review-merge", attempt=identity(5)), offline=True)
+    assert not rejected["ready"] and rejected["node"] == identity(5) and not rejected["edits"]
+    send(11, dict(op="resolve", choice="merge", attempt=identity(5)), offline=True, expect_error=True)
     send(11, dict(op="resolve", choice="local", attempt=identity(5)), freeze(6), offline=True)
     assert send(11, submit(6))[0]["revision"] == 2
     old, new = send(10, *[dict(op="fetch", scope=cells[0], at=i) for i in [1, 2]])
@@ -78,7 +81,21 @@ def run(exe, base):
     send(10, dict(op="sync", at=2, pages=[{"x": 2**64-1, "z": 1}]), expect_error=True)
     assert send(10, dict(op="history", after=0, at=2))[0][1]["workspace"] == identity(11)
     assert send(10, dict(op="head")) == [2]
-    print("Independent offline edits, deferred conflict, history and SHA-256 verified.")
+    send(10, sync(2))
+    send(10, change("Spruce"), freeze(7), offline=True)
+    send(11, dict(position, position=[-3, 5, 0]), freeze(8), offline=True)
+    assert send(10, submit(7))[0]["revision"] == 3
+    assert send(11, submit(8))[0]["status"] == "blocked"
+    plan, = send(11, dict(op="review-merge", attempt=identity(8)), offline=True)
+    tree = plan["edits"][0]["nodes"][0]
+    assert plan["ready"] and tree["name"] == "Spruce" and tree["position"] == [-3, 5, 0]
+    send(11, dict(op="resolve", choice="merge", attempt=identity(8)), offline=True)
+    assert send(11, dict(op="undo"), dict(op="redo"), offline=True) == [True, True]
+    assert send(11, dict(op="head")) == [3]
+    send(11, freeze(9), offline=True)
+    assert send(11, submit(9))[0]["revision"] == 4
+    assert send(10, dict(op="fetch", scope=cells[0], at=4))[0]["nodes"] == [tree]
+    print("Independent offline edits, conflict review, merge, history and SHA-256 verified.")
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -1002,6 +1003,91 @@ std::vector<Conflict> Workspace::conflicts(const std::string& attempt) const {
         return {};
     return Json::parse(q.getColumn(0).getString()).get<std::vector<Conflict>>();
 }
+// Compare the entire attempt in one pass so a cross-page move is a
+// change of ownership, never an unrelated delete and insertion.
+MergePlan ReviewMerge(const Level& level, std::span<const Conflict> review) {
+    require(!review.empty() && review.size() <= MaxScopes, "Invalid comparison");
+    struct Site {
+        Scope page{};
+        const Node* node = nullptr;
+        bool operator==(const Site& other) const {
+            if (!node || !other.node)
+                return node == other.node;
+            return page == other.page && *node == *other.node;
+        }
+    };
+    MergePlan result;
+    std::map<Scope, size_t> pages;
+    std::map<std::string_view, std::array<Site, 3>> sites;
+    for (const auto& row : review) {
+        const auto page = row.base.version.scope;
+        require(page == row.incoming.version.scope &&
+                    pages.emplace(page, result.edits.size()).second,
+                "Invalid comparison scope");
+        result.edits.push_back({page, {}});
+        const Page* sides[] = {&row.base.nodes, &row.working, &row.incoming.nodes};
+        for (size_t side = 0; side < 3; ++side) {
+            for (const auto& node : *sides[side]) {
+                auto& slot = sites[node.id][side];
+                if (slot.node)
+                    return {{}, node.id, "Duplicate owner"};
+                slot = {page, &node};
+            }
+        }
+    }
+    const auto placement = [](const Site& site) {
+        const auto& n = *site.node;
+        return std::tie(site.page, n.parent, n.position, n.rotation, n.scale);
+    };
+    for (const auto& [id, group] : sites) {
+        const auto& [base, ours, theirs] = group;
+        if (ours == theirs || base == theirs || base == ours) {
+            const auto& chosen = base == ours ? theirs : ours;
+            if (chosen.node)
+                result.edits[pages.at(chosen.page)].nodes.push_back(*chosen.node);
+            continue;
+        }
+        if (!base.node)
+            return {{}, std::string(id), "Different additions"};
+        if (!ours.node || !theirs.node)
+            return {{}, std::string(id), "Delete versus edit"};
+
+        // Selecting a parent from one branch and a local pose from the
+        // other can silently move an object. Treat all four as one field.
+        if (placement(base) != placement(ours) && placement(base) != placement(theirs) &&
+            placement(ours) != placement(theirs))
+            return {{}, std::string(id), "Different transforms or parents"};
+        const auto& pose = placement(base) == placement(ours) ? theirs : ours;
+        auto& node = result.edits[pages.at(pose.page)].nodes.emplace_back(*pose.node);
+        const auto merge = [&](std::string Node::* field) {
+            const auto& old = base.node->*field;
+            const auto& local = ours.node->*field;
+            const auto& incoming = theirs.node->*field;
+            if (local != incoming && local != old && incoming != old)
+                return false;
+            node.*field = local == old ? incoming : local;
+            return true;
+        };
+        if (!merge(&Node::name))
+            return {{}, node.id, "Different names"};
+        if (!merge(&Node::asset))
+            return {{}, node.id, "Different asset references"};
+    }
+    // A combination of valid inputs can still introduce cycles,
+    // a dangling child or a page overflow.
+    try {
+        size_t bytes = 0;
+        for (auto& write : result.edits) {
+            canonical(level, write.scope, write.nodes);
+            bytes += json(write.nodes).size();
+            require(bytes <= MaxChangeBytes, "Combined edit exceeds limit");
+        }
+    } catch (const std::runtime_error& e) {
+        return {{}, {}, e.what()};
+    }
+    return result;
+}
+
 void Workspace::resolve(const std::string& attempt, Resolution choice, std::vector<Write> manual) {
     Tx tx(db->conn, WriteLock);
     auto review = conflicts(attempt);
@@ -1014,18 +1100,26 @@ void Workspace::resolve(const std::string& attempt, Resolution choice, std::vect
     require(receipt.status == Status::Blocked, "Invalid conflict state");
     require(choice == Resolution::Manual ? manual.size() == review.size()
                                          : manual.empty() && (choice == Resolution::KeepLocal ||
-                                                              choice == Resolution::TakeIncoming),
+                                                              choice == Resolution::TakeIncoming ||
+                                                              choice == Resolution::Merge),
             "Review the complete change");
+    if (choice == Resolution::Merge) {
+        auto plan = ReviewMerge(db->level, review);
+        require(plan.ready(), plan.reason.c_str());
+        manual = std::move(plan.edits);
+    }
     std::set<Scope> group;
+    bool changed = false;
     for (auto& row : review) {
         const auto s = row.base.version.scope;
         group.insert(s);
         auto local = db->get(s);
         require(local.base.version == row.base.version && db->reserved(s), "Stale conflict");
-        if (choice != Resolution::KeepLocal) {
+        if (choice == Resolution::KeepLocal)
+            manual.push_back({s, std::move(local.working)});
+        else
             require(local.working == row.working, "There are newer local edits");
-            local.working = row.incoming.nodes;
-        }
+        local.working = row.incoming.nodes;
         local.base = std::move(row.incoming);
         local.snapshot = receipt.revision;
         const auto newer = incoming(s);
@@ -1034,12 +1128,22 @@ void Workspace::resolve(const std::string& attempt, Resolution choice, std::vect
         else
             db->replace(local);
     }
-    if (choice == Resolution::Manual) {
-        for (auto& w : manual)
-            require(group.contains(w.scope), "Foreign resolution scope");
-        db->write(manual);
-    }
     db->checkpoint(group, true);
+    // Keep the new local delta as one undoable operation on top of the
+    // reviewed incoming base. Both ends of any move must stay linked.
+    if (!manual.empty()) {
+        auto remaining = group;
+        std::set<std::string_view> ids;
+        for (const auto& w : manual) {
+            require(remaining.erase(w.scope) == 1, "Duplicate or foreign resolution scope");
+            for (const auto& n : w.nodes)
+                require(ids.insert(n.id).second, "Duplicate owner");
+            changed |= w.nodes != db->get(w.scope).working;
+        }
+        require(remaining.empty(), "Incomplete resolution");
+        if (changed)
+            db->record(std::move(manual));
+    }
     run(db->conn, "UPDATE changes SET archived=1 WHERE attempt=?", attempt);
     run(db->conn, "DELETE FROM frozen WHERE attempt=?", attempt);
     tx.commit();

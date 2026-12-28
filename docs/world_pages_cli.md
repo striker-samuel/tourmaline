@@ -93,11 +93,29 @@ Reconnect by passing both file paths. Publication is always explicit.
 - `frozen` and `conflicts` take `attempt`. A blocked group stays private.
   Review the base, frozen, incoming and working versions. Disjoint edits
   may still be committed and submitted. Use `resolve` with `attempt` and
-  `choice` set to `local`, `incoming`, or `manual`. Manual requires a
-  complete `edits` list for that group. Incoming and manual reject newer
+  `choice` set to `local`, `incoming`, `manual` or `merge`. Manual requires a
+  complete `edits` list for that group. Incoming, manual and merge reject newer
   local edits. Commit again with a fresh ID before publication. Another
   intervening write can block that new attempt. Earlier comparisons remain
   accessible by their original IDs.
+
+### Combine independent changes offline
+
+Run `review-merge` with the blocked `attempt` to see the proposed `edits`.
+The comparison uses the base, incoming version and working copy recorded
+when the change was blocked. This includes local changes made after the
+commit was frozen. Stable node IDs follow moves between reviewed pages.
+Names and asset references merge independently. The owning page, parent
+and full local transform must agree or have changed on only one side.
+The preview reports the first unresolved node and reason when possible.
+A cycle, a missing parent or a delete against an edit blocks the whole group.
+
+If `ready` is true, use `resolve` with `choice` set to `merge`. The workspace
+checks the recorded working copy again under its writer lock. The new
+local change has one undo step relative to the incoming version. Keeping
+local edits and providing a manual merge also preserve linked pages.
+An identical result leaves no edits. Submit a new commit to validate the
+result against current ownership, including pages outside the comparison.
 
 ### Export published placements for a recipe
 

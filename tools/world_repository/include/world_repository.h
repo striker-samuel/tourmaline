@@ -242,7 +242,17 @@ struct Conflict {
     Record incoming;
     Page working;
 };
-enum class Resolution { KeepLocal, TakeIncoming, Manual };
+struct MergePlan {
+    std::vector<Write> edits;
+    std::string node, reason;
+    bool ready() const {
+        return reason.empty() && !edits.empty();
+    }
+};
+// Preview the complete group against the recorded working copy. A proposal
+// is never published here. The ledger validates current ownership on submit.
+MergePlan ReviewMerge(const Level& level, std::span<const Conflict> review);
+enum class Resolution { KeepLocal, TakeIncoming, Manual, Merge };
 
 // The workspace owns its own database. Only sync, submit and reconciliation
 // contact a ledger. A missing read is a cold page, never an empty page.

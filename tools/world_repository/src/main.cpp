@@ -178,13 +178,22 @@ struct Client {
             return ws->frozen(req.at("attempt"));
         if (op == "conflicts")
             return ws->conflicts(req.at("attempt"));
+        if (op == "review-merge") {
+            const auto plan = ReviewMerge(info.level, ws->conflicts(req.at("attempt")));
+            return Json{{"ready", plan.ready()},
+                        {"node", plan.node},
+                        {"reason", plan.reason},
+                        {"edits", plan.edits}};
+        }
         if (op == "resolve") {
             const auto choice = req.at("choice").get<std::string>();
-            need(choice == "local" || choice == "incoming" || choice == "manual",
-                 "Expected local, incoming or manual");
+            need(choice == "local" || choice == "incoming" || choice == "manual" ||
+                     choice == "merge",
+                 "Expected local, incoming, manual or merge");
             ws->resolve(req.at("attempt"),
                         choice == "local"      ? Resolution::KeepLocal
                         : choice == "incoming" ? Resolution::TakeIncoming
+                        : choice == "merge"    ? Resolution::Merge
                                                : Resolution::Manual,
                         choice == "manual" ? edits(req) : std::vector<Write>{});
             return true;

@@ -285,6 +285,76 @@ void defer(const std::string& path, const std::string& alice, const std::string&
               a.conflicts(id(3)).size() == 1,
           "take incoming retains comparison");
 }
+void mergeFields(const std::string& path, const std::string& alice, const std::string& bob) {
+    Ledger db(path, level);
+    Workspace a(alice, level, id(41));
+    Workspace b(bob, level, id(42));
+    a.sync(db, {A, B}, 0);
+    auto oak = root(1, -3, "Oak");
+    auto leaf = root(2, 4, "Leaves");
+    leaf.parent = oak.id;
+    a.edit({{A, {oak, leaf}}});
+    a.freeze(id(1), "Forest", {A});
+    check(a.submit(db, id(1)).revision == 1, "merge baseline");
+    b.sync(db, {A, B}, 1);
+
+    b.setPosition(*b.read(A), oak.id, {6, 8, 0});
+    b.freeze(id(2), "Move whole tree", {A, B});
+    b.setPosition(*b.read(B), oak.id, {7, 8, 0});
+    oak.name = "Winter oak";
+    leaf.asset = id(35);
+    a.edit({{A, {oak, leaf}}});
+    a.freeze(id(2), "Rename and replace foliage", {A});
+    check(a.submit(db, id(2)).revision == 2 && !b.submit(db, id(2)).published(),
+          "competing placement pages");
+    auto rows = b.conflicts(id(2));
+    const auto plan = ReviewMerge(level, rows);
+    check(plan.ready() && plan.edits.size() == 2 && plan.edits[0].nodes.empty() &&
+              plan.edits[1].nodes[0].name == oak.name && plan.edits[1].nodes[0].position[0] == 7 &&
+              plan.edits[1].nodes[1].asset == leaf.asset,
+          "combine rename, move, successor and child asset by stable IDs");
+    check(db.head() == 2 && b.pending().size() == 1, "preview has no side effects");
+    b.setPosition(*b.read(B), oak.id, {20, 8, 0});
+    reject([&] { b.resolve(id(2), Resolution::Merge); }, "stale working copy prevents merge");
+    check(b.read(B)->working[0].position[0] == 20 && b.pending().size() == 1 && b.undo(),
+          "failed merge leaves newer work intact");
+    b.resolve(id(2), Resolution::Merge);
+    check(b.read(A)->working.empty() && b.read(B)->working == plan.edits[1].nodes &&
+              b.conflicts(id(2)).size() == 2 && b.pending().empty(),
+          "merge and preserve review");
+    check(b.undo() && b.read(B)->working.empty() && b.read(A)->working[0].name == oak.name &&
+              b.redo() && b.reviewGroup(B).size() == 2,
+          "undo and redo complete merge against incoming");
+    reject([&] { b.freeze(id(5), "half a tree", {B}); }, "merged ownership cannot be split");
+    b.freeze(id(3), "Merge", {A, B});
+    check(b.submit(db, id(3)).revision == 3 && db.read(B, 3).nodes == plan.edits[1].nodes,
+          "new attempt after merge");
+
+    auto diverge = rows;
+    diverge.front().incoming.nodes[0].scale[1] = 2;
+    auto bad = ReviewMerge(level, diverge);
+    check(!bad.ready() && bad.node == oak.id && bad.reason.find("transform") != std::string::npos,
+          "parent, translation, scale and rotation form one property");
+    diverge = rows;
+    diverge.back().working[0].name = "Poplar";
+    check(ReviewMerge(level, diverge).reason == "Different names", "divergent edits of one field");
+    diverge = rows;
+    diverge.front().incoming.nodes.clear();
+    check(ReviewMerge(level, diverge).reason == "Delete versus edit", "delete versus move");
+    diverge = rows;
+    diverge.front().working.push_back(oak);
+    check(ReviewMerge(level, diverge).reason == "Duplicate owner", "ambiguous ownership");
+    auto one = root(3, 5, "A");
+    auto two = root(4, 6, "B");
+    auto local = one, incoming = two;
+    local.parent = two.id;
+    incoming.parent = one.id;
+    Conflict cycle{{Version{B}, {one, two}}, {}, {Version{B}, {one, incoming}}, {local, two}};
+    check(ReviewMerge(level, std::span(&cycle, 1)).reason.find("Cycle") != std::string::npos,
+          "two valid hierarchies can combine into a cycle");
+    cycle.incoming.nodes = {local, two};
+    check(ReviewMerge(level, std::span(&cycle, 1)).ready(), "coalesce identical edits");
+}
 void retry(const std::string& path) {
     Ledger db(path, level);
     std::barrier gate(2);
@@ -555,6 +625,7 @@ int main() {
         history(path("history"));
         move(path("moves"), path("offline"));
         defer(path("store"), path("ana"), path("ben"));
+        mergeFields(path("merge"), path("mAlice"), path("mBob"));
         retry(path("concurrent"));
         reservations(path("locks"));
         assets(path("events"), path("notices"));
@@ -567,6 +638,9 @@ int main() {
                           "store",
                           "ana",
                           "ben",
+                          "merge",
+                          "mAlice",
+                          "mBob",
                           "concurrent",
                           "locks",
                           "events",
