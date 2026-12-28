@@ -150,7 +150,9 @@ set_target_properties(ImpostorAssetTests PROPERTIES
 add_test(NAME impostor_asset_tests COMMAND ImpostorAssetTests)
 
 
-add_executable(EditorGameSessionTests test_editor_game_session.cpp)
+add_executable(EditorGameSessionTests test_editor_game_session.cpp
+    ${CMAKE_SOURCE_DIR}/editor/src/editor_play_v1.cpp)
+target_include_directories(EditorGameSessionTests PRIVATE ${CMAKE_SOURCE_DIR}/editor/src)
 target_link_libraries(EditorGameSessionTests PRIVATE tourmaline::editor_entry)
 set_target_properties(EditorGameSessionTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
