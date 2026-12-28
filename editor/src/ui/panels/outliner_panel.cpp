@@ -285,7 +285,12 @@ void EditorApp::DrawOutlinerNode(uint32_t node, bool filtering) {
         pos.y += (ImGui::GetItemRectSize().y - side) * .5f;
         ImDrawList* dl = ImGui::GetWindowDrawList();
         if (icon != IconType::Count && m_icons[size_t(icon)].imgui) {
-            dl->AddImage(m_icons[size_t(icon)].imgui, pos, {pos.x + side, pos.y + side});
+            dl->AddImage(m_icons[size_t(icon)].imgui,
+                         pos,
+                         {pos.x + side, pos.y + side},
+                         {0, 0},
+                         {1, 1},
+                         IsLightTheme() ? color : IM_COL32_WHITE);
             pos.x += side + ImGui::GetStyle().ItemInnerSpacing.x;
         }
         dl->AddText(pos, color, name.data(), name.data() + name.size());
