@@ -2867,21 +2867,20 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             if (!lmExportThisFrame)
                 Log("Lightmap export skipped. Check atlas, UV shaders and render targets.");
         }
-        // One-shot MATERIAL BALL sidecar (the same export pattern): the
-        // queued material's offscreen ball records into this frame's
-        // graph; the post-submit wait + readback + PNG write land the
-        // sidecar next to the source .material asset.
-        const bool matBallThisFrame =
-            m_showMaterialPreview && m_matBallQueuedMat != UINT32_MAX && EnsureMatBallResources();
-        if (matBallThisFrame) {
-            RecordMatBallPass();
-            smvk::ImageSyncRequest read{};
-            read.layout = smvk::ImageLayout::ShaderReadOnlyOptimal;
-            read.barrierMasks.stageMask = smvk::PipelineStageBit_Fragment;
-            read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-            m_rendergraph->AddComputePass("MaterialPreviewRelease")
-                .AddImageHint(m_matBallLogical, read)
-                .SetRecordFn(&smvk::RecordNoop);
+        // A live preview uses only the GPU view. Read back only on explicit save.
+        const bool saveThumbnail = !m_matBallOutPath.empty();
+        const auto* previewMaterial =
+            (m_showMaterialPreview || saveThumbnail) && m_world && m_matBallQueuedMat != UINT32_MAX
+                ? m_world->GetMaterial(m_matBallQueuedMat)
+                : nullptr;
+        using Primitive = app::ThumbnailGenerator::Primitive;
+        const bool recordedThumbnail =
+            previewMaterial && m_thumbnails.Prepare(*m_context, *m_rendergraph) &&
+            m_thumbnails.Record(*previewMaterial,
+                                m_materialPreviewPrimitive == 1 ? Primitive::Cube : Primitive::Sphere);
+        if (saveThumbnail && !recordedThumbnail) {
+            Log("Thumbnail unavailable.");
+            m_matBallOutPath.clear();
         }
 
         if (legacyImageLane) {
@@ -2938,11 +2937,12 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         fc.rg = m_rendergraph.get();
         m_rendergraph->Execute(fb, &fc);
         m_context->ProcessDeferredTasks();
-        if (lmExportThisFrame) {
-            // The export pass ran in this submit: read it back + write PNG.
+        if (lmExportThisFrame || (saveThumbnail && recordedThumbnail))
             WaitForDeviceIdle();
+        if (lmExportThisFrame)
             ExportLightmapPng();
-        }
+        if (saveThumbnail && recordedThumbnail)
+            ExportMatBallPng();
     } // Editor_Round2Scene
     ++m_frameCounter;
 }

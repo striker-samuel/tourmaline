@@ -208,10 +208,10 @@ bool NativeSaveFile(std::string& outPath, const std::string& suggestedName) {
     return ok;
 }
 
-// Save an authored .tour document via the Windows shell picker.
+// Save a document via the Windows shell picker.
 // The full suggested path determines both the starting folder and name;
 // the shell handles existing-file confirmation and the default extension.
-bool NativeSaveTourFile(std::string& outPath, const std::string& suggestedPath) {
+static bool SaveDocument(std::string& outPath, const std::string& suggestedPath, bool png) {
     const HRESULT coInit =
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     const bool coOwns = SUCCEEDED(coInit);
@@ -221,14 +221,14 @@ bool NativeSaveTourFile(std::string& outPath, const std::string& suggestedPath) 
     IFileSaveDialog* dlg = nullptr;
     if (SUCCEEDED(CoCreateInstance(
             CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
-        static const COMDLG_FILTERSPEC filters[] = {
-            {L"Tour scenes", L"*.tour"},
+        const COMDLG_FILTERSPEC filters[] = {
+            {png ? L"PNG images" : L"Tour scenes", png ? L"*.png" : L"*.tour"},
             {L"All files", L"*.*"},
         };
         dlg->SetFileTypes(ARRAYSIZE(filters), filters);
         dlg->SetFileTypeIndex(1);
-        dlg->SetDefaultExtension(L"tour");
-        dlg->SetTitle(L"Save tour as");
+        dlg->SetDefaultExtension(png ? L"png" : L"tour");
+        dlg->SetTitle(png ? L"Save thumbnail" : L"Save tour as");
         if (suggestedPath.size() > 0) {
             const int count = MultiByteToWideChar(
                 CP_UTF8, MB_ERR_INVALID_CHARS, suggestedPath.c_str(), -1, nullptr, 0);
@@ -282,6 +282,14 @@ bool NativeSaveTourFile(std::string& outPath, const std::string& suggestedPath) 
     if (coOwns)
         CoUninitialize();
     return ok;
+}
+
+bool NativeSaveTourFile(std::string& outPath, const std::string& suggestedPath) {
+    return SaveDocument(outPath, suggestedPath, false);
+}
+
+bool NativeSaveThumbnail(std::string& outPath) {
+    return SaveDocument(outPath, "thumbnail.png", true);
 }
 
 // Native Windows FOLDER picker (IFileOpenDialog + FOS_PICKFOLDERS):
@@ -450,6 +458,13 @@ bool NativeSaveFile(std::string& outPath, const std::string& suggestedName) {
     if (HaveZenity())
         return RunZenity(outPath, args.c_str());
     return PromptPath("Save pak", outPath);
+}
+
+bool NativeSaveThumbnail(std::string& outPath) {
+    if (HaveZenity())
+        return RunZenity(outPath, "--save --confirm-overwrite --filename=thumbnail.png "
+                                  "--file-filter='PNG images | *.png'");
+    return PromptPath("Save thumbnail (.png)", outPath);
 }
 
 bool NativePickFolder(std::string& outPath) {

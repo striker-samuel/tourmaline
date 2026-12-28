@@ -20,6 +20,10 @@ message(STATUS "APP_DIR = ${APP_DIR}")
 # Content/shader staging lives in the shared cmake/HostSetup.cmake (see
 # the root CMakeLists include).
 # ---------------------------------------------------------------------------
+add_library(tourmaline_thumbnails STATIC src/ThumbnailGenerator.cpp)
+target_include_directories(tourmaline_thumbnails PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(tourmaline_thumbnails PUBLIC engine)
+
 add_library(tourmaline_apphost STATIC
     src/PakApp.cpp
     src/RuntimeProcedurals.cpp
@@ -50,6 +54,7 @@ target_include_directories(tourmaline_apphost
 target_link_libraries(tourmaline_apphost
     PUBLIC
         engine
+        tourmaline_thumbnails
         source_import
     PRIVATE
         # DeployCheck's content-address digest (the pak name hash):

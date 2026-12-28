@@ -11,16 +11,13 @@
 //     by SchlickFresnel — a cheap stand-in for the 1-integral prefiltered
 //     IBL the runtime chain bakes; honest for a thumbnail's glance read)
 //     + the bindless texture slots (base/MR/occlusion, glTF channels).
-// Everything is HDR (pre-exposure units like the runtime sky); the final
-// color gets a fixed filmic tonemap + gamma so the PNG lands display-ready
-// (the offscreen is RGBA8_SRGB, but the tonemap is the look — a raw
-// 5.0-HDR sun would clip to flat white without it).
+// Tonemap in linear space. The sRGB attachment applies the transfer curve.
 #define MATBALL_PASS
 #include "common.hlsli"
 #include "environment.hlsli"
 #include "gpu_platform.hlsli"
 
-// Mirrors editor::MatBallPush (editor_app.h) exactly.
+// Mirrors app::MatBallPush (ThumbnailGenerator.cpp) exactly.
 struct MatBallPush
 {
     float4x4 viewProj;      // 0
@@ -77,7 +74,7 @@ static float G_Smith(float NdotV, float NdotL, float rough)
 }
 
 // Fixed filmic (Unreal-2-ish ACES approximation — the same family the
-// runtime tonemap uses) + the sRGB transfer curve: a self-contained
+// runtime tonemap uses): a self-contained
 // display path for the thumbnail bytes.
 static float3 TonemapFilmic(float3 x)
 {
@@ -85,24 +82,21 @@ static float3 TonemapFilmic(float3 x)
     const float3 b = x * (2.43f * x + 0.59f) + 0.14f;
     return saturate(a / b);
 }
-static float3 ToSrgb(float3 c)
-{
-    return saturate(lerp(c * 12.92f,
-        1.055f * pow(c, 1.0f / 2.4f) - 0.055f, step(0.0031308f, c)));
-}
-
 float4 mainPS(VSOut IN) : SV_Target0
 {
     if (IN.flag < 0.5f) {
         // ---- The default-sky BACKGROUND ------------------------------
         const float3 dir = normalize(IN.normal); // the CPU-built ray
-        return float4(ToSrgb(TonemapFilmic(
-            EvaluateSkyColor(dir, kDefaultEnv))), 1.0f);
+        return float4(TonemapFilmic(
+            EvaluateSkyColor(dir, kDefaultEnv)), 1.0f);
     }
 
     // ---- The BALL --------------------------------------------------
     const float3 N = normalize(IN.normal);
     const float3 V = normalize(mb.eye.xyz - IN.worldPos);
+    // Both primitives are convex. Reject their far surfaces without a depth target.
+    if (dot(N, V) <= 0.0f)
+        discard;
     const float3 L = normalize(kDefaultEnv.sunDirection.xyz);
     const float3 H = normalize(V + L);
     const float NdotV = max(dot(N, V), 1e-4f);
@@ -133,7 +127,7 @@ float4 mainPS(VSOut IN) : SV_Target0
     const float a = rough * rough;
     const float3 F = F0
         + (1.0f - F0) * pow(1.0f - saturate(dot(V, H)), 5.0f);
-    const float3 spec = (D_GGX(NdotH, a) * G_Smith(NdotV, NdotL, rough)
+    const float3 spec = (D_GGX(NdotH, a) * G_Smith(NdotV, NdotL, rough) * NdotL
         * F * kDefaultEnv.sunColor.rgb * kDefaultEnv.sunColor.w)
         / (4.0f * NdotV * max(NdotL, 1e-4f) + 1e-4f);
     const float3 kd = (1.0f - F) * (1.0f - metal);
@@ -154,5 +148,5 @@ float4 mainPS(VSOut IN) : SV_Target0
         * max(mb.emissiveFactor.w, 0.0f);
 
     const float3 hdr = diffuse + spec + ambDiff + ambSpec + emissive;
-    return float4(ToSrgb(TonemapFilmic(hdr)), 1.0f);
+    return float4(TonemapFilmic(hdr), 1.0f);
 }

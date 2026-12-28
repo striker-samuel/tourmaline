@@ -996,11 +996,8 @@ void EditorApp::DrawAssetsPanel() {
         }
         // icon centered (SVG texture, drawn shapes as fallback).
         const ImVec2 ico(bmin.x + (tileSz.x - iconS) * 0.5f, bmin.y + 6.0f);
-        // THE .material SIDECAR PREVIEW (the matball pass's PNG): the
-        // ball-under-default-sky thumbnail replaces the generic icon
-        // when the sidecar exists (the Material tab's Ball preview
-        // button renders it). Missing/stale = the generic icon (the
-        // button regenerates on demand).
+        // Save a preview as <file>.material.png beside the material to
+        // replace its generic icon. AssetSidecarThumb tracks file changes.
         ImTextureID sidecar = 0;
         if (!e.dir) {
             const std::string name = e.name.Str();

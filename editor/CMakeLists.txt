@@ -18,6 +18,7 @@ file(GLOB_RECURSE EDITOR_SOURCES CONFIGURE_DEPENDS
 # code as the real editor, without compiling the editor twice.
 list(REMOVE_ITEM EDITOR_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 add_library(EditorCore OBJECT ${EDITOR_SOURCES})
+target_link_libraries(EditorCore PUBLIC tourmaline_thumbnails)
 add_executable(Editor src/main.cpp)
 target_link_libraries(Editor PRIVATE EditorCore)
 # Only this panel accesses an opt-in authoring workspace. No game host or
