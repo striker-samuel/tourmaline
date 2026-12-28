@@ -978,6 +978,8 @@ Request control(Text rest, Text token, bool& authorized) {
             a.rayOp = Op::Stats;
         else if (n == 3 && args[2] == "rebuild")
             a.rayOp = Op::Rebuild;
+        else if (n == 3 && args[2] == "rebuild-crowns")
+            a.rayOp = Op::RebuildCrowns;
         else if (n == 3 && args[2] == "save")
             a.rayOp = Op::Save;
         else if (n == 3 && args[2] == "load")

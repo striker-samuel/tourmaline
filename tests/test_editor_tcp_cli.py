@@ -205,6 +205,7 @@ class EditorClientTests(unittest.TestCase):
             ("rayscene 3 inspect layers auto 20", "v2 rayscene 3 inspect layers auto 20"),
             ("rayscene 3 inspect base 4 25 12", "v2 rayscene 3 inspect base 4 25 12"),
             ("rayscene 3 stats", "v2 rayscene 3 stats"),
+            ("rayscene 3 rebuild-crowns", "v2 rayscene 3 rebuild-crowns"),
             ("rayscene 3 rebuild", "v2 rayscene 3 rebuild"),
             ("rayscene 3 save", "v2 rayscene 3 save"),
             ("rayscene 3 load", "v2 rayscene 3 load"),

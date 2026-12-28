@@ -316,7 +316,17 @@ enum class AnimationOp {
 
 struct Action {
     Verb verb = Verb::State;
-    enum class RayOp { Device, Status, Set, Close, Rebuild, Save, Load, Stats } rayOp{};
+    enum class RayOp {
+        Device,
+        Status,
+        Set,
+        Close,
+        Rebuild,
+        RebuildCrowns,
+        Save,
+        Load,
+        Stats
+    } rayOp{};
     RayInspection ray;
     uint64_t scene = 0;
     uint32_t node = UINT32_MAX;

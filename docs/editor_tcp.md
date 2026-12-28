@@ -982,6 +982,7 @@ stays the same.
 | `rayscene S stats` | Read the published anchor tile, stamps, occupied cells, holes, splits and triangles. |
 | `rayscene S inspect VIEW CELL OPENINGS [RADIUS]` | Open live ray inspection and set the draft for the next explicit bake. |
 | `rayscene S rebuild` | Force a new offline placement hull bake around the viewport pivot. |
+| `rayscene S rebuild-crowns` | Run the same offline rebuild using the current project’s measured canopy bundle. A missing or invalid source leaves the published result intact. |
 | `rayscene S save` or `rayscene S load` | Save or reload the current world's project bake. No arbitrary paths. |
 | `rayscene S close` | Leave ray inspection and restore normal rendering. |
 | `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |

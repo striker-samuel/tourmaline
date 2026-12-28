@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
+#include "editor_ray_crowns.h"
 #include <Engine/Placement/baked_placement_runtime.h>
 #include <Engine/Placement/placement_canopy.h>
+#include <Engine/Placement/placement_eval.h>
 #include <Engine/Renderer/ray_hulls.h>
 #include <Engine/WorldPartition/env_tile_pak.h>
 #include <chrono>
@@ -30,11 +32,13 @@ struct HullJob {
         return uint32_t(palette.size() - 1);
     }
 
-    bool canopy() {
+    bool canopy(const crowns::Library* library, std::string_view contentPrefix) {
+        crowns::Projector projector;
+        std::vector<const crowns::Shape*> samples;
         const auto& src = world.terrainSource;
         const auto& collections = src.ecotopeCollections;
         if (!src.hasTerrain || !collections || collections->canopy.empty())
-            return true;
+            return !library;
         const auto& field = src.hfield;
         const auto& meta = field.meta;
         const float side = tour::CanopyConfig::TileSize(meta);
@@ -48,6 +52,18 @@ struct HullJob {
             if (id >= collections->assets.size())
                 return false;
             const auto& uri = collections->assets[id].uri;
+            if (library) {
+                const auto* shape = crowns::Find(*library, uri, contentPrefix);
+                if (!shape) {
+                    std::fprintf(stderr, "[HullBake] Missing crown asset '%s'\n", uri.c_str());
+                    return false;
+                }
+                samples.push_back(shape);
+                const auto extent = shape->reach * tour::CanopyConfig::MaxScale;
+                if (extent > Plan::Width)
+                    return false;
+                reach = std::max(reach, extent);
+            }
             const auto resolved = world.ResolveMeshAcrossClusters(uri);
             if (!resolved)
                 return false;
@@ -102,6 +118,19 @@ struct HullJob {
                 trees.clear();
                 tour::QueryCanopy(data, {x, 0, z}, shapes, lo, hi, trees);
                 for (const auto& tree : trees) {
+                    if (library) {
+                        if (!projector.add(bake,
+                                           plan,
+                                           *samples[tree.species],
+                                           {tree.root.x, tree.root.y, tree.root.z},
+                                           tour::YawFromId(tree.id),
+                                           tree.scale,
+                                           materials[tree.species])) {
+                            bake.overflow = true;
+                            return false;
+                        }
+                        continue;
+                    }
                     const float y = tree.root.y + tree.scale * bottom[tree.species];
                     bake.Add({tree.root.x,
                               tree.root.z,
@@ -190,7 +219,20 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
     const auto vfs = "gi/" + file;
     std::vector<uint8_t> bytes;
     const auto start = std::chrono::steady_clock::now();
-    if (op == Op::Rebuild) {
+    const bool measured = op == Op::RebuildCrowns;
+    const bool rebuild = op == Op::Rebuild || measured;
+    std::error_code ec;
+    fs::path path;
+    if (measured || !rebuild) {
+        const auto project = fs::canonical(m_projectRoot, ec);
+        if (m_projectRoot.empty() || ec ||
+            fs::weakly_canonical(project / "bakes", ec) != project / "bakes" || ec)
+            return "project_required";
+        path = project / "bakes" / (measured ? "canopy.crowns" : file);
+        if (fs::weakly_canonical(path, ec) != path || ec)
+            return "invalid_bake_path";
+    }
+    if (rebuild) {
         if (!m_raySettings.cell)
             return "select_hull_cells";
         const auto target = ActiveCam().target;
@@ -203,24 +245,34 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
                   m_raySettings.radius};
         if (!plan.valid())
             return "invalid_hull_plan";
+        crowns::Library library;
+        if (measured) {
+            std::ifstream input(path, std::ios::binary | std::ios::ate);
+            const auto size = input.tellg();
+            if (size <= 0 || size > std::streamoff(crowns::MaxBytes))
+                return "missing_crown_library";
+            std::vector<uint8_t> data(static_cast<size_t>(size));
+            input.seekg(0);
+            if (!input.read(reinterpret_cast<char*>(data.data()), size) ||
+                !crowns::Decode(data, library))
+                return "invalid_crown_library";
+        }
         HullJob job{*m_world, plan, {}, {}};
         job.placed();
-        if (!job.canopy() && !job.bake.overflow)
-            return "missing_canopy_source";
+        const auto placed = job.bake.stats.stamps;
+        if (!job.canopy(measured ? &library : nullptr,
+                        (fs::path(m_cook.contentDir) / "").generic_string()))
+            return job.bake.overflow ? "reduce_hull_area"
+                   : measured        ? "incomplete_crown_sources"
+                                     : "missing_canopy_source";
+        if (measured && placed == job.bake.stats.stamps)
+            return "no_crowns_in_area";
         if (!job.bake.stats.stamps)
             return "no_placements_in_area";
         if (!job.bake.Build(plan.lod, plan.openings, plan.x, plan.z) ||
             !Encode(job.bake, plan, job.palette, bytes))
             return "reduce_hull_area";
     } else {
-        std::error_code ec;
-        const auto project = fs::canonical(m_projectRoot, ec);
-        if (m_projectRoot.empty() || ec ||
-            fs::weakly_canonical(project / "bakes", ec) != project / "bakes" || ec)
-            return "project_required";
-        const auto path = project / "bakes" / file;
-        if (fs::weakly_canonical(path, ec) != path || ec)
-            return "invalid_bake_path";
         if (op == Op::Save) {
             const auto live = m_world->ReadBakeBytes(vfs);
             if (live.empty() || !m_wysiwyg->RayInspectionStatus().loaded)
@@ -268,14 +320,16 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
     m_raySettings.cell = state.plan.lod + 1;
     m_raySettings.radius = state.plan.radius;
     m_raySettings.openings = state.plan.openings;
-    m_hullUnsaved = op == Op::Rebuild;
+    m_hullUnsaved = rebuild;
     m_wysiwyg->InvalidateBakeAll();
     const auto end = std::chrono::steady_clock::now();
     using Ms = std::chrono::duration<double, std::milli>;
     std::fprintf(stderr,
                  "[HullBake] %s x=%d z=%d radius=%d lod=%d openings=%d stamps=%u triangles=%u "
                  "build_ms=%.2f install_ms=%.2f\n",
-                 m_hullUnsaved ? "rebuild" : "load",
+                 measured  ? "rebuild-crowns"
+                 : rebuild ? "rebuild"
+                           : "load",
                  state.plan.x,
                  state.plan.z,
                  state.plan.radius,

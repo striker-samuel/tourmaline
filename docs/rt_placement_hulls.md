@@ -39,6 +39,11 @@ setting for small triangles.
    leave the published geometry untouched. A rebuild replaces the entire
    region, including any previous unsaved result. Moving the pivot alone
    has no effect until the next rebuild.
+   Use the arrow beside **Rebuild hulls** and select **Rebuild with crown samples**
+   to use [measured canopy columns](isosurface_baker.md#native-placement-hulls).
+   This requires a complete `bakes/canopy.crowns` in the project. The ordinary
+   button always uses mesh bounds. Both commands follow the same idle checks
+   and replace the active hulls only on success.
 3. **Save bake** writes `bakes/world-<id>.rayhulls` in the project. **Load
    bake** restores it and its settings. Reload is disabled with an unsaved
    bake. Save before closing the scene. The world holds a copy of the
@@ -59,6 +64,10 @@ project recipe. The file is a tracked cook input. With Pak directly use
 <file>` for a single scene. Pak validates the entire payload before staging
 it as `gi/<stem>.rayhulls` in the world's bake channel. The standalone
 pak uses the output stem. Independent worlds use their world identifiers.
+Pak keeps exact mesh URIs first. It drops a leading content directory only
+when the complete remaining URI resolves in the cooked scene tables. It
+reports unresolved material ranges, which fall back to neutral shading.
+The source bake and the indexed geometry stay unchanged.
 
 Enable **RT placement hulls** in App or set `TOURMALINE_RAY_HULLS=1`.
 The default is off. The activation switch alone does not request any rays.
@@ -194,6 +203,18 @@ Five rounds rotated the order. The first run of each configuration is
 separate. Repeat values are medians of four per-run results. Frame times
 include all 355 measured frames, GPU timings use the final 300 of 353
 retired samples. Launch seeds were unpinned.
+These initial runs predate content-relative material rebinding. They
+measure geometry and timing, with neutral shading on unresolved ranges.
+
+A later test used measured canopy columns, a 0.55 normal blend on both
+tree tiers, the same view and a fixed seed of 42. The 4 m editor bake
+covered 4,319 placements over 224 occupied tiles and produced 113,556
+triangles in 2,271,563 bytes. Pak rebound all seven material ranges.
+Three 355-frame runs each installed one generation. First / repeat loop
+p95 measured 26.11 / 26.07 ms. The corresponding GPU p95 was 20.93 /
+20.96 ms over the final 300 retired frames. Repeat is the mean of two
+runs. These are separate workloads, so the difference does not isolate
+the cost of measured columns.
 
 | Cells | Triangles | Asset bytes | First frame-loop p50/p95 (ms) | Repeat loop p50/p95/p99 (ms) | Repeat GPU p50/p95 (ms) | RT sun / DDGI trace p50 (µs) |
 | --- | ---: | ---: | --- | --- | --- | --- |

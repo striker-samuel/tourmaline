@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
+#include "../editor/src/editor_ray_crowns.h"
+#include "../tools/pak_cooker/ray_hull_paths.h"
 #include <Engine/Renderer/ray_hulls.h>
 #ifdef NDEBUG
 #undef NDEBUG // Keep the bake and validation calls active in Release.
@@ -63,7 +65,23 @@ static void OfflineAsset() {
     std::memcpy(damaged.data() + 8, &checksum, sizeof(checksum));
     assert(!Decode(damaged, live));
     assert(live.plan == area && live.ranges.size() == 2);
+    tool::HullMaterials report;
+    auto all = [](const std::string&) { return true; };
+    assert(!tool::BindHullMaterials(damaged, "art/", all, report));
     assert(!Encode(bake, area, {}, damaged));
+    const std::array<std::string, 2> local{"art/rock", "art/tree"};
+    auto target = [](const std::string& uri) { return uri == "rock" || uri == "tree"; };
+    std::vector<uint8_t> source;
+    assert(Encode(bake, area, local, source));
+    const auto original = source;
+    assert(tool::BindHullMaterials(source, "art/", all, report));
+    assert(report.exact == 2 && !report.relative && source == original);
+    assert(tool::BindHullMaterials(source, "other/", target, report));
+    assert(report.missing == 2 && source == original);
+    assert(tool::BindHullMaterials(source, "art/", target, report));
+    assert(report.relative == 2 && !report.missing && source == bytes);
+    assert(tool::BindHullMaterials(source, "art/", target, report));
+    assert(report.exact == 2 && source == bytes);
     assert(!Plan{.radius = 33}.valid());
     // An intentional all-open canopy is a valid, empty replacement.
     bake.Reset();
@@ -74,7 +92,75 @@ static void OfflineAsset() {
     assert(Decode(bytes, live) && live.ranges.empty() && live.stats.holes);
 }
 
+static void MeasuredSources() {
+    using namespace editor::crowns;
+    const Column samples[] = {
+        {-3, 0, 1, 4, .65f}, {0, 0, 2, 9, .8f}, {.4f, 0, 1, 7, .6f}, {3, 0, 2, 5, .7f}};
+    auto bundle = [&](uint32_t meshes, float radius) {
+        std::vector<uint8_t> bytes;
+        auto put = [&](const auto& data) {
+            auto* p = reinterpret_cast<const uint8_t*>(&data);
+            bytes.insert(bytes.end(), p, p + sizeof(data));
+        };
+        const uint32_t header[] = {0x4e524354, 1, 0, meshes};
+        put(header);
+        for (uint32_t i = 0; i < meshes; ++i) {
+            put(3u);
+            put(4u);
+            const char name[] = {'o', 'a', 'k'};
+            put(name);
+            for (auto v : samples) {
+                v.radius = radius;
+                put(v);
+            }
+        }
+        auto sum = wire::Checksum(bytes);
+        std::memcpy(bytes.data() + 8, &sum, sizeof(sum));
+        return bytes;
+    };
+    Library lib;
+    auto bytes = bundle(1, .8f);
+    assert(editor::crowns::Decode(bytes, lib) && lib.at("oak").columns.size() == 4);
+    for (size_t n = 0; n < bytes.size(); ++n)
+        assert(!editor::crowns::Decode(std::span(bytes).first(n), lib));
+    bytes.back() ^= 1;
+    assert(!editor::crowns::Decode(bytes, lib));
+    assert(!editor::crowns::Decode(bundle(2, .8f), lib));
+    assert(!editor::crowns::Decode(bundle(1, std::numeric_limits<float>::quiet_NaN()), lib));
+    assert(!editor::crowns::Decode(bundle(1, 0), lib));
+    assert(Find(lib, "oak", "art/") == &lib.at("oak"));
+    assert(Find(lib, "art/oak", "art/") == &lib.at("oak"));
+    assert(!Find(lib, "art/oak", "content/") && !Find(lib, "art/other/oak", "art/"));
+    assert(lib.size() == 1 && lib.at("oak").reach > 3.7f);
+
+    // Independent raw column stamping and the bounded editor reduction must
+    // cover the same cells across negative boundaries and the Auto LOD rings.
+    Projector projector;
+    for (int lod : {0, 1, 2, 3})
+        for (int openings : {0, 15, 100})
+            for (float angle : {0.f, .3f, 1.57f, -2.7f}) {
+                Plan plan{lod, openings, -4, -1, 8};
+                Bake raw, reduced;
+                for (float x : {-384.f, -224.f, -160.f, -.5f, 128.f}) {
+                    Point p{x, 9.2f, -32};
+                    raw.AddColumns(lib.at("oak").columns, p, angle, 1.1f, 3, true, &plan);
+                    assert(projector.add(reduced, plan, lib.at("oak"), p, angle, 1.1f, 3));
+                }
+                for (auto* b : {&raw, &reduced}) {
+                    assert(b->Build(lod, openings, plan.x, plan.z));
+                    Validate(*b);
+                }
+                assert(reduced.stats.stamps == 5 && reduced.stats.stamps < raw.stats.stamps);
+                assert(reduced.indices == raw.indices &&
+                       reduced.vertices.size() == raw.vertices.size());
+                for (size_t i = 0; i < raw.vertices.size(); ++i)
+                    assert(!std::memcmp(&reduced.vertices[i], &raw.vertices[i], sizeof(Point)));
+                assert(reduced.stats.holes == raw.stats.holes);
+            }
+}
+
 int main() {
+    MeasuredSources();
     OfflineAsset();
     Bake b;
     b.Add({0, 0, 0, 1, 0, 1, 0, false});

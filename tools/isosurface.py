@@ -3,6 +3,8 @@
 """Bake Y-up point clouds or triangle soups into reusable asset-local density grids."""
 from dataclasses import dataclass
 from pathlib import Path
+import struct
+import tempfile
 
 import numpy as np
 from scipy import ndimage
@@ -140,6 +142,36 @@ class Field:
     def write_stamps(self, path):
         with Path(path).open("w", encoding="utf-8") as out:
             np.savetxt(out, self.columns(), fmt="{%.9ef, %.9ef, %.9ef, %.9ef, %.9ef},")
+
+
+def write_crowns(path, fields):
+    """Publish one bounded, URI-keyed library for the offline editor hull bake."""
+    if not 1 <= len(fields) <= 4096:
+        raise ValueError("Expected 1..4096 canopy meshes")
+    body = bytearray(struct.pack("<I", len(fields)))
+    for uri, field in sorted(fields.items()):
+        name = uri.encode("utf-8")
+        columns = np.asarray(field.columns(), dtype="<f4")
+        if (not 1 <= len(name) <= 4096 or b"\0" in name or not 1 <= len(columns) <= 65536
+                or columns.shape != (len(columns), 5) or not np.isfinite(columns).all()
+                or np.any(columns[:, 4] <= 0) or np.any(columns[:, 2] >= columns[:, 3])
+                or np.abs(columns[:, 2:4]).max() > 1024
+                or np.max(np.hypot(*columns[:, :2].T) + columns[:, 4]) > 256):
+            raise ValueError(f"Invalid crown samples for {uri}")
+        body.extend(struct.pack("<II", len(name), len(columns)))
+        body.extend(name)
+        body.extend(columns.tobytes())
+        if len(body) + 12 > 16 << 20:
+            raise ValueError("Crown library exceeds 16 MiB")
+    checksum = 2166136261
+    for byte in body:
+        checksum = ((checksum ^ byte) * 16777619) & 0xffffffff
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / "crowns.tmp"
+        staged.write_bytes(struct.pack("<4sII", b"TCRN", 1, checksum) + body)
+        staged.replace(path)
 
 
 def _rasterize(grid, points, faces, uv, alpha):

@@ -859,24 +859,26 @@ class Tree:
                    indices, colors=np.vstack(rgba))
 
 
-def emit(folder, library, *, roundness=1., iso_blend=0., iso_folder=None):
+def emit(folder, library, *, roundness=1., iso_blend=0., iso_folder=None, crown_file=None):
     folder.mkdir(exist_ok=True, parents=True)
     scan = root_scan(library / "boughs/root.obj")
     alpha = atlas(library, folder, scan)
     model = Model(folder / "Trees.gltf", canopy=False)
     material = model.plant_material("Sprays")
-    references = {}
+    references, fields = {}, {}
     for reduced in (False, True):
         fitter = CardFitter(alpha)
         for i, form in enumerate(FORMS):
             label = f"{form[0]}_{i}" + ("_reduced" if reduced else "")
             tree = Tree(i, reduced, scan, roundness, fitter).grow()
-            if iso_blend or iso_folder is not None:
+            if iso_blend or iso_folder is not None or crown_file is not None:
                 from isosurface import bake
                 from touriso import export
                 if not reduced:
                     p, f, uv = tree.crown_mesh()
                     field = bake(p, f, resolution=24, uv=uv, alpha=alpha)
+                    if crown_file is not None:
+                        fields[canopy_mesh_uri(i)] = field
                     references[i] = (export(field, iso_folder / label) if iso_folder is not None
                                      else field.surface())
                 if iso_blend:
@@ -884,6 +886,9 @@ def emit(folder, library, *, roundness=1., iso_blend=0., iso_folder=None):
             tree.append(model, label, material)
         fitter.report("Reduced canopy" if reduced else "Canopy")
     model.save()
+    if crown_file is not None:
+        from isosurface import write_crowns
+        write_crowns(crown_file, fields)
 
 
 def import_trees(folder, tools, resolution=96):
@@ -905,9 +910,13 @@ STANDS = (
 )
 
 
+def canopy_mesh_uri(i, suffix=""):
+    return f"models/Trees/Trees{suffix}.geometry#mesh.{i}/prim.0"
+
+
 def canopy_rules():
     def mesh(i, suffix=""):
-        return f'"models/Trees/Trees{suffix}.geometry#mesh.{i}/prim.0"'
+        return f'"{canopy_mesh_uri(i, suffix)}"'
     palette = "".join(f'canopy {mesh(i)} {mesh(i+len(FORMS))} {mesh(i, "_Octahedral")}\n'
                       for i in range(len(FORMS)))
     return palette + "".join(f"canopyMix {row} {tint} " + " ".join(map(str, weights)) + "\n"

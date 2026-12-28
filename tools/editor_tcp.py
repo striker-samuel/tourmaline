@@ -417,7 +417,7 @@ def main():
             cmd.add_argument("points", nargs="*", metavar="ARG",
                              help="pick U V, map X Z PX_PER_M, id HEX32, or value SLOT")
         elif name == "rayscene":
-            cmd.add_argument("mode", nargs="?", choices=("inspect", "close", "rebuild", "save", "load", "stats"))
+            cmd.add_argument("mode", nargs="?", choices=("inspect", "close", "rebuild", "rebuild-crowns", "save", "load", "stats"))
             cmd.add_argument("hit", nargs="?", choices=("lit", "layers", "base", "probe", "diffuse", "metallic", "roughness", "emissive"))
             cmd.add_argument("cell", nargs="?", choices=("off", "auto", "2", "4", "8"))
             cmd.add_argument("openings", nargs="?", type=int)

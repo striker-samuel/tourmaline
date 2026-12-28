@@ -12,7 +12,7 @@ sys.path.insert(0, str(TOOLS))
 try:
     import numpy as np
     import skimage.measure
-    from isosurface import bake, Field
+    from isosurface import bake, Field, write_crowns
 except ModuleNotFoundError as e:
     if e.name not in {"numpy", "scipy", "skimage"}:
         raise
@@ -23,6 +23,31 @@ finally:
 
 @unittest.skipIf(bake is None, "Install NumPy, SciPy and scikit-image")
 class BakeTests(unittest.TestCase):
+    def test_offline_crown_library(self):
+        import struct
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bakes/canopy.crowns"
+            field = bake([[0., 0, 0]], pitch=.5, radius=2)
+            fields = {"tree.geometry#mesh.2": field, "a": field}
+            write_crowns(path, fields)
+            original = path.read_bytes()
+            magic, version, checksum, meshes = struct.unpack_from("<4sIII", original)
+            self.assertEqual((magic, version, meshes), (b"TCRN", 1, 2))
+            fnv = 2166136261
+            for value in original[12:]:
+                fnv = ((fnv ^ value) * 16777619) & 0xffffffff
+            self.assertEqual(fnv, checksum)
+            n, count = struct.unpack_from("<II", original, 16)
+            self.assertEqual((n, count, original[24:25]), (1, len(field.columns()), b"a"))
+            np.testing.assert_allclose(np.frombuffer(original, "<f4", count*5, 25).reshape(-1, 5),
+                                       field.columns())
+            write_crowns(path, dict(reversed(list(fields.items()))))
+            self.assertEqual(path.read_bytes(), original)
+            for bad in ({}, {"": field}, {"bad\0uri": field}, {"x"*4097: field}):
+                with self.assertRaises(ValueError):
+                    write_crowns(path, bad)
+                self.assertEqual(path.read_bytes(), original)
+
     def test_sphere_closed_outward_and_repeatable(self):
         center = [-12., 5., 8.]
         field = bake([center], pitch=.25, radius=8)

@@ -617,7 +617,8 @@ def build(base, forest, out, tools, bake=True, weather=None, waterways=True, lib
             raise ValueError("Scanned trees require a prepared library")
         import island_trees
         island_trees.emit(content / "models/Trees", library, roundness=canopy_roundness,
-                          iso_blend=canopy_iso, iso_folder=out / "crowns" if export_crowns else None)
+                          iso_blend=canopy_iso, iso_folder=out / "crowns" if export_crowns else None,
+                          crown_file=out / "bakes/canopy.crowns" if export_crowns else None)
         rules = 'ecotopes1\nrule "GPU canopy" 3 4 5 6\n' + island_trees.canopy_rules()
     else:
         rules = trees(forest, content / "models/Trees")
@@ -666,7 +667,7 @@ if __name__ == "__main__":
     parser.add_argument("--canopy-iso", type=float, default=0.,
                         help="Blend scanned foliage normals toward the detailed crown hull [0,1]")
     parser.add_argument("--export-crowns", action="store_true",
-                        help="Write one isosurface bundle per scanned tree species under crowns/")
+                        help="Write the editor crown library and per-species bundles under crowns/")
     parser.add_argument("--canopy-roundness", type=float, default=1.,
                         help="Baked leaf normal blend, 0 for individual sprigs to 1 for rounded crowns")
     parser.add_argument("--scanned-trees", action="store_true",

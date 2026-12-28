@@ -82,6 +82,7 @@
 #include "ktx.h"
 
 #include "pak_tool.h"
+#include "ray_hull_paths.h"
 #include "terrain_cook.h"
 #include <Engine/App/SettingsRegistry.h>
 #include <Engine/App/static_merge.h>
@@ -107,7 +108,6 @@
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/cubemap_placement.h>
 #include <Engine/Renderer/cubemap_prefilter.h>
-#include <Engine/Renderer/ray_hull_asset.h>
 #include <Engine/Scene/light_orientation.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/Scene/skybox_asset.h>
@@ -1792,17 +1792,33 @@ int Run(const PakArgs& c) {
             return true;
         std::ifstream input(path, std::ios::binary | std::ios::ate);
         const auto size = input.tellg();
-        tour::ray_hulls::Asset asset;
+        auto root = std::filesystem::path(args.contentDir).lexically_normal();
+        if (!root.has_filename())
+            root = root.parent_path();
+        const auto dir = root.filename().generic_string();
+        const auto prefix = dir.empty() || dir == "." || dir == ".." ? std::string{} : dir + "/";
+        const auto hasMesh = [&](const std::string& uri) {
+            return std::any_of(scenePages.begin(), scenePages.end(), [&](const auto& page) {
+                return page && page->FindMeshByUri({uri.data(), uri.size()}).has_value();
+            });
+        };
+        tool::HullMaterials materials;
         std::vector<uint8_t> bytes;
         if (size > 0 && size <= std::streamoff(tour::ray_hulls::Asset::MaxBytes)) {
             bytes.resize(size_t(size));
             input.seekg(0);
         }
         if (bytes.empty() || !input.read(reinterpret_cast<char*>(bytes.data()), size) ||
-            !tour::ray_hulls::Decode(bytes, asset)) {
+            !tool::BindHullMaterials(bytes, prefix, hasMesh, materials)) {
             tool::err() << "Invalid or missing placement hull bake '" << path << "'\n";
             return false;
         }
+        tool::out() << "[RayHulls] " << stem << " material ranges exact=" << materials.exact
+                    << " rebound=" << materials.relative << " unresolved=" << materials.missing
+                    << "\n";
+        if (materials.missing)
+            tool::err() << "Warning: unresolved placement hull materials in '" << path
+                        << "' will use the neutral fallback\n";
         giBlobs.emplace_back("gi/" + stem + ".rayhulls", std::move(bytes));
         return true;
     };

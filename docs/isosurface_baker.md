@@ -90,6 +90,25 @@ For large worlds bake individual assets and reuse them.
 
 ## Native placement hulls
 
+For the editor, `--export-crowns` also writes `bakes/canopy.crowns`
+under the output root. Other generators can call
+`isosurface.write_crowns(path, {mesh_uri: field})`. Use the same keys
+as the canopy placement collection, including mesh and primitive suffixes.
+The editor tries the full URI first, then its content-relative form.
+Choose **View → Ray scene**, set the cell size, then use the arrow next
+to **Rebuild hulls** and select **Rebuild with crown samples**. Save the
+result explicitly. Neither moving the camera nor opening the file runs
+the baker. Only the finished `.rayhulls` payload goes into a package.
+
+The editor reads the checksummed TCRN v1 bundle only on request. The
+limits are 16 MiB, 4096 mesh keys, 65536 columns per key, 32 m scaled
+horizontal reach and 32 million input columns per bake. Missing canopy
+keys, malformed data or an exhausted budget leave the previous result
+intact. Reduce the region or the source resolution and retry.
+
+For a separate native baker, a small asset can use the generated include
+directly. The material parameter indexes the offline URI palette.
+
 ```cpp
 #include <Engine/Renderer/ray_hulls.h>
 using namespace tour::ray_hulls;
@@ -104,15 +123,16 @@ bool BakeOak(Bake& bake, uint32_t material) {
 }
 ```
 
-Use a project include path containing the exported crowns. Supply a live hit
-material and set the final flag false for lower-layer rocks. Each occupied XZ
+Use a project include path containing the exported crowns. Set the final flag false for lower-layer rocks. Each occupied XZ
 sample contributes a circumscribed circle and the full lowest-to-highest
 occupied interval including half-cell margins. Vertical gaps collapse.
 Measured columns bypass the conventional 55% crown crop and height clustering.
 The existing tile budget, quantization and opening controls still apply.
-Check Build before uploading. The default renderer still uses one bounds
-stamp per placed tree. Hundreds of columns per instance can exhaust the entry
-budget on a forest. Use this adapter selectively or pre-bake static groups.
+Check Build before encoding. The default editor bake uses one bounds
+stamp per placed tree. The measured editor path combines the columns
+of each tree per target cell before sorting, retaining distinct tree
+materials and separate height intervals between trees. This keeps the
+raw samples out of the shared million-entry budget.
 See [placement hulls](rt_placement_hulls.md) for renderer diagnostics.
 
 ## Acceptance checks

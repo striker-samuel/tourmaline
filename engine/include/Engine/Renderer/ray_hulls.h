@@ -89,6 +89,23 @@ struct Bake {
         stats.stamps += start != entries.size();
     }
 
+    // Shared by the regular tile pass and the offline per-crown reduction.
+    template <class Fn>
+    static void ForCells(const Stamp& s, float ox, float oz, int step, Fn visit) {
+        const int n = Width / step;
+        const auto from = [&](float p) { return std::clamp(int(std::floor(p / step)), 0, n); };
+        const int x0 = from(s.x - s.rx - ox), z0 = from(s.z - s.rz - oz);
+        for (int z = z0; z < n && oz + z * step < s.z + s.rz; ++z)
+            for (int x = x0; x < n && ox + x * step < s.x + s.rx; ++x) {
+                // Closest point on the cell to the ellipse centre.
+                const float dx = std::max(0.f, std::abs(ox + (x + .5f) * step - s.x) - .5f * step);
+                const float dz = std::max(0.f, std::abs(oz + (z + .5f) * step - s.z) - .5f * step);
+                if (dx * dx / (s.rx * s.rx) + dz * dz / (s.rz * s.rz) >= 1.f)
+                    continue;
+                visit(x, z);
+            }
+    }
+
     // tools/touriso.py columns.inc initializer. Use for selected detailed
     // prototypes only. Every column consumes the normal tile entry budget.
     void AddColumns(std::span<const Column> columns,
@@ -117,6 +134,13 @@ struct Bake {
         }
     }
 
+    static int CellSize(int lod, int x, int z, int anchorX, int anchorZ) {
+        if (lod)
+            return 1 << lod;
+        const double d = std::hypot(double(x) - anchorX, double(z) - anchorZ);
+        return d < 3 ? 2 : d < 8 ? 4 : 8;
+    }
+
     // Fixed LOD pins make comparisons repeatable. Auto uses the centre of
     // the authored 32 m anchor tile. Camera movement never changes the bake.
     bool Build(int lod, int breach, int eyeX = 0, int eyeZ = 0) {
@@ -135,8 +159,7 @@ struct Bake {
             size_t end = i + 1;
             while (end < entries.size() && entries[end].x == x && entries[end].z == z)
                 ++end;
-            const double d = std::hypot(double(x) - eyeX, double(z) - eyeZ);
-            const int step = lod ? 1 << lod : d < 3 ? 2 : d < 8 ? 4 : 8;
+            const int step = CellSize(lod, x, z, eyeX, eyeZ);
             Tile(i, end, x * Width, z * Width, step, uint32_t(breach));
             if (overflow)
                 return false;
@@ -212,27 +235,17 @@ struct Bake {
             const auto& s = entries[i].s;
             const float h = s.top - s.bottom;
             const bool upper = split && !s.measured ? h > (a + b) * .5f : s.crown;
-            const auto from = [&](float p) { return std::clamp(int(std::floor(p / step)), 0, n); };
-            const int x0 = from(s.x - s.rx - ox), z0 = from(s.z - s.rz - oz);
-            for (int z = z0; z < n && oz + z * step < s.z + s.rz; ++z)
-                for (int x = x0; x < n && ox + x * step < s.x + s.rx; ++x) {
-                    // Closest point on the cell to the ellipse centre.
-                    const float dx =
-                        std::max(0.f, std::abs(ox + (x + .5f) * step - s.x) - .5f * step);
-                    const float dz =
-                        std::max(0.f, std::abs(oz + (z + .5f) * step - s.z) - .5f * step);
-                    if (dx * dx / (s.rx * s.rx) + dz * dz / (s.rz * s.rz) >= 1.f)
-                        continue;
-                    float bottom = s.bottom + (s.crown && !s.measured ? .55f * h : 0.f);
-                    // Several sub-cell samples cover one output prism. The
-                    // sorted last sample owns its top, retain the lowest base.
-                    const auto prev = grid[upper][z * n + x];
-                    if (s.measured && prev.valid() && prev.material == s.material &&
-                        prev.crown == s.crown)
-                        bottom = std::min(bottom, prev.lo);
-                    grid[upper][z * n + x] = {
-                        std::floor(bottom / q) * q, std::ceil(s.top / q) * q, s.material, s.crown};
-                }
+            ForCells(s, ox, oz, step, [&](int x, int z) {
+                float bottom = s.bottom + (s.crown && !s.measured ? .55f * h : 0.f);
+                // Several sub-cell samples cover one output prism. The
+                // sorted last sample owns its top, retain the lowest base.
+                const auto prev = grid[upper][z * n + x];
+                if (s.measured && prev.valid() && prev.material == s.material &&
+                    prev.crown == s.crown)
+                    bottom = std::min(bottom, prev.lo);
+                grid[upper][z * n + x] = {
+                    std::floor(bottom / q) * q, std::ceil(s.top / q) * q, s.material, s.crown};
+            });
         }
         for (int i = 0; i < n * n; ++i) {
             auto& high = grid[1][i];

@@ -107,6 +107,17 @@ void EditorApp::DrawRayInspection() {
             if (ImGui::Button("Rebuild hulls"))
                 m_hullIssue = HullAction(Op::Rebuild);
             ui::PendingBar(info.pending);
+            ImGui::SameLine(0, 1);
+            if (ImGui::ArrowButton("##hullSources", ImGuiDir_Down))
+                ImGui::OpenPopup("Hull sources");
+            ImGui::SetItemTooltip("Choose the canopy source for this rebuild");
+            if (ImGui::BeginPopup("Hull sources")) {
+                if (ImGui::MenuItem("Rebuild with crown samples"))
+                    m_hullIssue = HullAction(Op::RebuildCrowns);
+                ImGui::SetItemTooltip(
+                    "Use bakes/canopy.crowns from the project. Regular rebuild uses mesh bounds.");
+                ImGui::EndPopup();
+            }
             ImGui::SameLine();
             if (ui::SaveChanges(info.unsaved, "Save bake"))
                 m_hullIssue = HullAction(Op::Save);
@@ -121,8 +132,20 @@ void EditorApp::DrawRayInspection() {
                                    "%s",
                                    info.generation ? "Settings changed. Showing previous bake."
                                                    : "Rebuild or load an existing bake.");
-            if (m_hullIssue)
-                ImGui::TextColored(ui::changeColors.conflict, "%s", m_hullIssue);
+            if (m_hullIssue) {
+                std::string_view code(m_hullIssue);
+                const char* message =
+                    code == "missing_crown_library"   ? "Export bakes/canopy.crowns first."
+                    : code == "invalid_crown_library" ? "Crown library is damaged. Export it again."
+                    : code == "incomplete_crown_sources"
+                        ? "Check crown sizes and mesh URIs in the library."
+                    : code == "no_crowns_in_area" ? "No crowns near the pivot."
+                    : code == "reduce_hull_area"  ? "Reduce the bake radius or use coarser cells."
+                                                  : m_hullIssue;
+                ImGui::PushStyleColor(ImGuiCol_Text, ui::changeColors.conflict);
+                ImGui::TextWrapped("%s", message);
+                ImGui::PopStyleColor();
+            }
         }
         if (opt.view == 1 || info.fallback) {
             ImGui::TextColored({.77f, .84f, .94f, 1}, "Scene");
