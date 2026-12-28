@@ -7,7 +7,7 @@
 // and valid World resource bindings before the hierarchy is published.
 // Unsupported component types fail through World::InstantiateSceneHierarchy.
 //
-// ASYNC MODEL: tile page IO (ReadMapTile) and per-placement Scene resolution
+// ASYNC MODEL: tile page IO (ReadMapTileBatch) and per-placement Scene resolution
 // run OFF the render thread on a single dedicated worker. The worker never
 // touches World; it only produces resolved, resource-backed scene payloads.
 // The render thread PUBLISHES at a safe point — the provider's pre-dispatch
@@ -21,6 +21,7 @@
 #include <Engine/WorldPartition/map_tile_pak.h>
 
 #include <algorithm>
+#include <array>
 #include <condition_variable>
 #include <functional>
 #include <map>
@@ -242,7 +243,7 @@ class DirectMapSceneStreaming {
         DirectScenePayload payload;
     };
     struct LoadRequest {
-        WorldTileKey tile;
+        SceneTileDescriptor descriptor;
         uint64_t ticket = 0;
         uint64_t generation = 0;
         float priority = 1.0f;
@@ -271,9 +272,10 @@ class DirectMapSceneStreaming {
     // Worker-side: resolve every placement into an independent, resource-
     // backed scene payload. Never mutates World. Thread-safe: resolve_ is
     // immutable after construction and must itself be World-free.
-    bool ResolvePlacements(const std::vector<tour::CookedMapPlacement>& placements,
+    bool ResolvePlacements(std::span<const tour::CookedMapPlacement> placements,
                            std::vector<ResolvedPlacement>& out,
                            std::string& err) {
+        out.reserve(placements.size());
         for (const auto& placement : placements) {
             DirectScenePayload payload;
             std::string resolveErr;
@@ -330,14 +332,17 @@ class DirectMapSceneStreaming {
         }
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            pending_.push_back(
-                LoadRequest{descriptor.tile, ticket, generation_, priority, reader_});
-            std::stable_sort(
-                pending_.begin(), pending_.end(), [](const LoadRequest& a, const LoadRequest& b) {
-                    if (a.priority != b.priority)
-                        return a.priority > b.priority;
-                    return WorldTileKeyLess{}(a.tile, b.tile);
-                });
+            LoadRequest request{descriptor, ticket, generation_, priority, reader_};
+            const auto pos = std::upper_bound(pending_.begin(),
+                                              pending_.end(),
+                                              request,
+                                              [](const LoadRequest& a, const LoadRequest& b) {
+                                                  if (a.priority != b.priority)
+                                                      return a.priority > b.priority;
+                                                  return WorldTileKeyLess{}(a.descriptor.tile,
+                                                                            b.descriptor.tile);
+                                              });
+            pending_.insert(pos, request);
         }
         cvRequest_.notify_one();
         inFlight_[descriptor.tile] = ticket;
@@ -354,43 +359,63 @@ class DirectMapSceneStreaming {
     }
 
     void WorkerMain() {
+        // Drain only already available requests. Never wait to fill a batch.
+        constexpr size_t width = 8;
+        std::array<LoadRequest, width> requests;
+        std::array<SceneTileDescriptor, width> descriptors;
+        std::array<MapTileUploadRange, width> ranges;
+        std::vector<CookedMapPlacement> records;
         for (;;) {
-            LoadRequest req;
+            size_t count{};
             {
-                std::unique_lock<std::mutex> lock(mutex_);
+                std::unique_lock lock(mutex_);
                 cvRequest_.wait(lock, [this] { return stop_ || !pending_.empty(); });
-                if (pending_.empty()) {
-                    if (stop_) {
-                        cvIdle_.notify_all();
-                        return;
-                    }
-                    continue;
-                }
-                // Highest-priority request first (kept sorted at enqueue).
-                req = std::move(pending_.front());
-                pending_.erase(pending_.begin());
+                if (stop_)
+                    return;
+                count = std::min(width, pending_.size());
+                std::copy_n(pending_.begin(), count, requests.begin());
+                pending_.erase(pending_.begin(), pending_.begin() + count);
                 busy_ = true;
             }
-
-            // Blocking tile IO + Scene resolution on THIS thread only. The
-            // reader pointer is captured at enqueue; the render thread owns
-            // the reader's lifetime and joins this worker before release.
-            LoadResult result;
-            result.tile = req.tile;
-            result.ticket = req.ticket;
-            result.generation = req.generation;
-            std::vector<tour::CookedMapPlacement> records;
-            if (!req.reader || !tour::ReadMapTile(*req.reader, req.tile, records)) {
-                result.ok = false;
-                result.error = "missing or corrupt Map tile";
-            } else {
-                result.ok = ResolvePlacements(records, result.placements, result.error);
+            // One binding until UnbindMap joins all outstanding reads.
+            for (size_t i = 0; i < count; i++)
+                descriptors[i] = requests[i].descriptor;
+            for (size_t start = 0; start < count;) {
+                const auto tiles = std::span(descriptors).subspan(start, count - start);
+                auto n = ReadMapTileBatch(*requests[start].reader, {tiles}, records, ranges);
+                // A single valid tile always fits the default budget.
+                if (!n) {
+                    ranges[0] = {};
+                    n = 1;
+                }
+                for (size_t i = 0; i < n; ++i) {
+                    const auto& req = requests[start + i];
+                    LoadResult result;
+                    result.tile = req.descriptor.tile;
+                    result.ticket = req.ticket;
+                    result.generation = req.generation;
+                    if (!ranges[i].valid)
+                        result.error = "missing or corrupt Map tile";
+                    else
+                        result.ok = ResolvePlacements(
+                            ranges[i].records(records), result.placements, result.error);
+                    std::lock_guard lock(mutex_);
+                    if (generation_ != req.generation || stop_)
+                        break;
+                    done_.push_back(std::move(result));
+                }
+                start += n;
+                std::lock_guard lock(mutex_);
+                if (generation_ != requests[0].generation || stop_)
+                    break;
             }
-
+            // Contain exceptional one-off tiles instead of retaining a
+            // large scratch allocation for the rest of the session.
+            if (records.capacity() > 32768)
+                std::vector<CookedMapPlacement>().swap(records);
             {
-                std::lock_guard<std::mutex> lock(mutex_);
+                std::lock_guard lock(mutex_);
                 busy_ = false;
-                done_.push_back(std::move(result));
                 if (pending_.empty())
                     cvIdle_.notify_all();
             }

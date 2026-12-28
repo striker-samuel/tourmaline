@@ -93,7 +93,26 @@ old `ProjectScenes, World, ResourceManager, TextureStreamer`
 constructor must supply the new resolver or explicitly opt into the
 compatibility adapter.
 
-**Async execution model (landed):** tile page IO (`ReadMapTile`) and
+**Runtime data path.** Discovery validates each canonical spatial path once and
+carries the SMPA slot plus one in the manifest descriptor. Keep the reader
+and its manifest together. Submit a `MapTileBatchRequest` with that descriptor
+span and a placement limit, a reusable array of placements and one
+`MapTileUploadRange` per request. The returned prefix is complete. Resume at
+the first unconsumed descriptor if storage was too small. Invalid ranges
+mark failed pages independently. Each valid range indexes the staging vector
+in whole placements until that vector is reused. These are CPU records for
+scene resolution, with no GPU layout or lifetime implied.
+
+On a matching little-endian host MTL2 records copy directly into aligned
+storage after validating the page length. IDs, ordering and finite transforms
+are still checked before exposure. File-backed reads use uncached verified
+payloads. Image-backed reads borrow the verified page. The worker takes up to
+eight available requests in priority order without waiting for more.
+`WorldMapTests --bench` compares resident single lookups with manifest batches.
+No workspace data, authoring ledger, Protobuf, or registry subscription is
+needed to load a tile.
+
+**Async execution model.** Tile page IO (`ReadMapTileBatch`) and
 per-placement `ResolveScene` run OFF the render thread on a dedicated
 worker. The worker never mutates `World`; it only produces resolved,
 resource-backed payloads. The render thread publishes at a safe point —

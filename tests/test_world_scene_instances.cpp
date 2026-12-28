@@ -115,7 +115,8 @@ int main() {
             mappedTarget, regionStore, drawable2, 9020, glm::dmat4(1.0), {}, error, &remap);
         CHECK(instance != 0 && error.empty());
         if (const auto* inst = direct.Find(instance)) {
-            const ::tour::NodeId mappedNode = ::tour::NodeHandleSlot(inst->sourceNodes[size_t(node)]);
+            const ::tour::NodeId mappedNode =
+                ::tour::NodeHandleSlot(inst->sourceNodes[size_t(node)]);
             const auto* binding = FindMesh(mappedTarget, mappedNode);
             CHECK(binding && binding->mesh == 77);
         } else
@@ -186,6 +187,12 @@ int main() {
         tiled.sceneAssetId = 9001;
         tiled.worldTransform = glm::dmat4(1.0);
         compiled.tiles[{0, 0}] = {tiled};
+        for (int x = 1; x <= 11; ++x) {
+            auto neighbour = tiled;
+            neighbour.mapNodeId = uint64_t(2 + x);
+            neighbour.worldTransform[3][0] = 256.0 * x;
+            compiled.tiles[{x, 0}] = {neighbour};
+        }
         tour::CookedMapPlacement persistent = tiled;
         persistent.mapNodeId = 2;
         compiled.persistent = {persistent};
@@ -223,11 +230,14 @@ int main() {
                   mapWorld.pages.empty());
             CHECK(stream.BindMap(*reader, 300));
             partition.AddProvider(&stream.Provider());
+            stream.Provider().SetMaxNewRequestsPerFrame(12);
+            interest.radiusMeters = 12 * 256;
             partition.SetInterests(&interest, 1);
-            partition.UpdateFrame(4); // enqueue again
+            partition.UpdateFrame(4); // more than one batch
             stream.WaitForWorkerIdle();
             partition.UpdateFrame(5); // fold
-            CHECK(stream.ActiveTileCount() == 1);
+            CHECK(stream.ActiveTileCount() == 12 && stream.InFlightTileCount() == 0 &&
+                  mapWorld.worldSceneInstances.Count() == 13 && mapWorld.pages.empty());
             partition.SetInterests(nullptr, 0);
             partition.UpdateFrame(6);
             partition.ClearProviders();
