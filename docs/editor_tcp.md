@@ -350,7 +350,13 @@ Use `particle S stage` to query playback, camera, selected solo emitter,
 simulation tick and target readiness. Inside an active block append one of
 `solo ID`, `graph`, `play`, `pause`, `step`, `restart`, `camera YAW PITCH DISTANCE`
 (degrees and metres), or `off`. Use `panel S stage detach` to separate
-the preview window. With the window visible, `particle S stage pixels`
+the preview window. In the Particles workspace the stage follows the
+active effect asset. It sits below the asset browser when space permits.
+Use **Stats** on compact panels and with multiple mesh emitters. Both
+`panel S stage hide` and `panel S stage show` operate on this workspace's
+preview. Poll the panel until `pending=0` before checking visibility.
+
+With the window visible, `particle S stage pixels`
 synchronously summarizes the last rendered 512×320 image. The reply
 includes RGB statistics and an FNV hash for repeatable pause checks.
 A hidden or stale target returns `stage_unavailable`. Stage commands never

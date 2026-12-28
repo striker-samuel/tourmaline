@@ -82,6 +82,9 @@ static void CheckSecondaryQuality() {
 
 int main() {
     CheckSecondaryQuality();
+    CHECK(editor::AssetStageHeight(420) == 0);
+    CHECK(editor::AssetStageHeight(680) >= 300 && editor::AssetStageHeight(680) <= 380);
+    CHECK(editor::AssetStageHeight(1020) == 460);
     using namespace editor::prefab_sync;
     std::unordered_map<uint32_t, glm::mat4> original, applied;
     glm::mat4 sceneA = At(1), sceneB = At(1), overridden = At(8);

@@ -2565,7 +2565,7 @@ class EditorApp : public tour::App {
     bool m_particleStageWanted{};
     ImTextureID RegisterPreviewImage(smvk::ImageViewHandle view);
     ImTextureID PrepareParticleStage();
-    void DrawParticleStage();
+    void DrawParticleStage(ImVec2 anchor = {}, ImVec2 area = {});
     void RecordParticleStage(uint32_t flight);
     void DropParticleStage();
     tcp::Result TcpParticleStage(const particles::Command&);

@@ -8,6 +8,11 @@ namespace editor {
 inline float AssetPreviewWidth(float width) {
     return width >= 1280.f ? std::min(780.f, width * .33f) : 0.f;
 }
+// Keep enough of the library visible to switch sources while auditioning.
+// On a short display the existing resizable floating preview is preferable.
+inline float AssetStageHeight(float height) {
+    return height < 540.f ? 0.f : std::min(460.f, height * .52f);
+}
 // Both views record into one frame. A secondary TLAS publication would
 // invalidate the descriptor set already bound by the scene. Automatic GI
 // can also request live DDGI when a capture source is present.

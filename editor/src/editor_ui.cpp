@@ -1054,16 +1054,30 @@ void EditorApp::DrawAssetWorkspace() {
         ImGui::EndPopup();
     }
     ImGui::Separator();
+    // A click in the document can open the stage after the column was laid
+    // out. Submit it with its reserved space on the next frame.
+    const bool showStage = m_workspace == Workspace::Particles && m_effect.lab.showStage;
+    ImVec2 previewAnchor{}, previewArea{};
     if (m_workspace != Workspace::World) {
-        const float width = ImGui::GetContentRegionAvail().x;
+        const auto room = ImGui::GetContentRegionAvail();
+        const float width = room.x;
+        const float stageHeight = showStage && !m_panelWindows.separate("Particle Preview")
+                                      ? AssetStageHeight(room.y)
+                                      : 0.f;
+        const auto gap = ImGui::GetStyle().ItemSpacing.y;
+        const float libraryHeight = stageHeight ? room.y - stageHeight - gap : 0.f;
         ImGui::SetNextWindowSizeConstraints({std::min(width * .35f, 260.f), 0},
                                             {width * .6f, FLT_MAX});
         if (ImGui::BeginChild("##library",
-                              {std::min(460.f, width * .33f), 0},
+                              {std::min(460.f, width * .33f), libraryHeight},
                               ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX)) {
             DrawAssetsPanel();
         }
         ImGui::EndChild();
+        if (stageHeight) {
+            previewAnchor = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + gap};
+            previewArea = {ImGui::GetItemRectSize().x, stageHeight};
+        }
         ImGui::SameLine();
         if (ImGui::BeginChild("##document", {0, 0}, ImGuiChildFlags_Borders)) {
             if (m_workspace == Workspace::Particles) {
@@ -1096,8 +1110,10 @@ void EditorApp::DrawAssetWorkspace() {
     }
     ImGui::End();
     DrawPrefabWindow();
-    if (m_workspace == Workspace::Particles && m_effect.lab.showStage)
-        DrawParticleStage();
+    if (showStage && m_workspace == Workspace::Particles && m_effect.lab.showStage)
+        DrawParticleStage(previewAnchor, previewArea);
+    if (m_requestedPanel == "Particle Preview")
+        m_requestedPanel = {};
     if (m_placement.showGraph)
         DrawPlacementGraph();
     DrawVerbToast();
@@ -2350,7 +2366,7 @@ std::array<EditorApp::PanelBinding, 24> EditorApp::WorkspacePanels() {
              {"console", "Console", m_showConsolePanel},
              {"placement", "Placement Graph", m_placement.showGraph},
              {"particles", "Particle Lab", m_showParticleSourcePanel},
-             {"stage", "Particle Preview", m_particleLab.showStage},
+             {"stage", "Particle Preview", ActiveParticleLab().showStage},
              {"components", "Component Spreadsheet", m_showComponentTable},
              {"paths", "Path editor", m_showPathsPanel},
              {"references", "Reference editor", m_showReferencesPanel},
@@ -2366,7 +2382,7 @@ std::array<EditorApp::PanelBinding, 24> EditorApp::WorkspacePanels() {
 void EditorApp::SetPanelOpen(const PanelBinding& panel, bool open) {
     panel.open = open;
     if (open) {
-        if (!m_uiMode)
+        if (!m_uiMode && m_workspace == Workspace::World)
             ModalUiToggle();
         m_requestedPanel = panel.title;
         if (ImGui::GetCurrentContext() && ImGui::FindWindowByName(panel.title))
@@ -2417,8 +2433,9 @@ tcp::Result EditorApp::TcpPanel(const tcp::Action& a) {
         auto* window = ImGui::GetCurrentContext() ? ImGui::FindWindowByName(panel.title) : nullptr;
         // The menu check and a submitted, visible tab are distinct. A
         // requested tab may take another frame to become the selected tab.
+        const bool panelsVisible = m_uiMode || m_workspace != Workspace::World;
         bool visible =
-            m_uiMode && window && window->Active && !window->Hidden && !window->Collapsed;
+            panelsVisible && window && window->Active && !window->Hidden && !window->Collapsed;
         tcp::Result result;
         result.scene = m_tcpScene;
         result.data =

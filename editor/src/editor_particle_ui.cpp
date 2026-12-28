@@ -42,14 +42,27 @@ void fitGraph(graphui::CanvasState& canvas, ImVec2 size) {
 } // namespace
 
 using particles::Transport;
-void EditorApp::DrawParticleStage() {
+void EditorApp::DrawParticleStage(ImVec2 anchor, ImVec2 area) {
     auto& lab = ActiveParticleLab();
     auto& p = lab.playback;
-    ImGui::SetNextWindowSize({548, 440}, ImGuiCond_FirstUseEver);
-    m_panelWindows.prepare("Particle Preview");
-    if (!ImGui::Begin("Particle Preview",
-                      &lab.showStage,
-                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+    constexpr auto title = "Particle Preview";
+    const bool asset = m_workspace == Workspace::Particles;
+    const bool pinned = asset && area.x > 0 && area.y > 0;
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollWithMouse;
+    m_panelWindows.prepare(title, !asset);
+    if (pinned) {
+        // Keep the preview in the library column without consuming graph
+        // width or obscuring the asset grid. Never move a native popup.
+        ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+        ImGui::SetNextWindowDockID(0, ImGuiCond_Always);
+        ImGui::SetNextWindowPos(anchor);
+        ImGui::SetNextWindowSize(area);
+        flags |= ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
+    } else if (!m_panelWindows.separate(title)) {
+        ImGui::SetNextWindowSize({548, 440}, ImGuiCond_FirstUseEver);
+    }
+    if (!ImGui::Begin(title, &lab.showStage, flags)) {
         ImGui::End();
         return;
     }
@@ -60,6 +73,14 @@ void EditorApp::DrawParticleStage() {
         c.value = camera;
         particles::Info result;
         ParticleAction(c, result);
+    };
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const auto fit = [&](const char* label) {
+        const auto& style = ImGui::GetStyle();
+        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + style.FramePadding.x * 2 +
+                ImGui::CalcTextSize(label).x <=
+            right)
+            ImGui::SameLine();
     };
     const bool solo = p.mode == particles::PreviewMode::Solo;
     const auto text = solo ? "Emitter " + std::to_string(p.solo)
@@ -80,30 +101,42 @@ void EditorApp::DrawParticleStage() {
         }
         ImGui::EndCombo();
     }
+    if (asset && ui::PanelWindows::available()) {
+        const bool detached = m_panelWindows.separate(title);
+        const char* action = detached ? "Dock preview" : "Detach";
+        fit(action);
+        if (ImGui::Button(action))
+            m_panelWindows.request(title, !detached);
+    }
     if (p.mode == particles::PreviewMode::Off) {
         ImGui::TextWrapped(
             "Choose an emitter to preview at the origin or inspect live graph sources.");
         ImGui::End();
         return;
     }
-    if (ImGui::GetContentRegionAvail().x > 375)
-        ImGui::SameLine();
+    fit("Pause   Step   Restart   Home      ");
     if (ImGui::Button(p.playing ? "Pause" : "Play"))
         control(p.playing ? Transport::Pause : Transport::Play);
-    ImGui::SameLine();
+    fit("Step");
     if (ImGui::Button("Step"))
         control(Transport::Step);
-    ImGui::SameLine();
+    fit("Restart");
     if (ImGui::Button("Restart"))
         control(Transport::Restart);
-    ImGui::SameLine();
+    fit("Home");
     if (ImGui::Button("Home"))
         control(Transport::Camera,
                 0,
                 p.mode == particles::PreviewMode::Solo ? particles::Playback{}.camera
                                                        : std::array<float, 3>{0, 25, 16});
-    ImGui::TextDisabled(
-        "%.2f s     %.2f m     Right drag to orbit    Scroll to zoom", p.seconds, p.camera[2]);
+    const auto space = ImGui::GetContentRegionAvail();
+    const bool compact = space.x < 400 || space.y < 240;
+    ImGui::TextDisabled("%.2f s    %.2f m", p.seconds, p.camera[2]);
+    if (!compact) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("Right drag to orbit    Scroll to zoom");
+    } else
+        ImGui::SetItemTooltip("Right drag to orbit. Scroll to zoom.");
     if (p.mode == particles::PreviewMode::Graph && lab.rows.empty() && lab.origins.empty()) {
         ImGui::TextWrapped("No live sprites. Use the lit world view with connected point sources. "
                            "Mesh emitters use the world viewport.");
@@ -112,7 +145,7 @@ void EditorApp::DrawParticleStage() {
     }
     if (p.mode == particles::PreviewMode::Graph && lab.meshes > lab.origins.size())
         ImGui::TextDisabled("World mesh bins stay in the scene.");
-    if (lab.motionSink() && m_particleStage) {
+    const auto stats = [&] {
         if (auto id = m_particleStage->screenSink) {
             auto& s = m_particleStage->screen;
             const auto& r = s.stats();
@@ -139,16 +172,31 @@ void EditorApp::DrawParticleStage() {
                                 report.released ? "   Released" : "");
             if (report.hasMeasurement) {
                 const auto& m = report.measured;
-                ImGui::TextDisabled(
-                    "GPU %u / %u   %u dropped   %u expired   sampled %llu frames ago",
-                    m.granted,
-                    m.requested,
-                    m.dropped,
-                    m.expired,
-                    static_cast<unsigned long long>(report.measurementAge));
+                ImGui::TextDisabled("GPU %u/%u   %u dropped   %u expired   %llu frames ago",
+                                    m.granted,
+                                    m.requested,
+                                    m.dropped,
+                                    m.expired,
+                                    static_cast<unsigned long long>(report.measurementAge));
             }
             if (!report.warning.empty())
                 ImGui::TextWrapped("%s", report.warning.c_str());
+        }
+    };
+    if (lab.motionSink() && m_particleStage) {
+        // Several mesh sinks must never push the preview itself out of the panel.
+        if (compact || m_particleStage->bursts.size() + (m_particleStage->screenSink != 0) > 1) {
+            fit("Stats");
+            if (ImGui::SmallButton("Stats"))
+                ImGui::OpenPopup("##stage_stats");
+            if (ImGui::BeginPopup("##stage_stats")) {
+                stats();
+                ImGui::EndPopup();
+            }
+        } else {
+            ImGui::PushTextWrapPos(0.f);
+            stats();
+            ImGui::PopTextWrapPos();
         }
     }
     auto room = ImGui::GetContentRegionAvail();
