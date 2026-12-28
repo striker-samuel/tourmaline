@@ -12,6 +12,7 @@
 #include <Engine/Graph/world_effects.h>
 #include <Engine/ImGui/imgui_overlay.h>
 #include <Engine/ImGui/world_map_canvas.h>
+#include <Engine/Utils/staged_output.h>
 #include <Engine/WorldPartition/EcotopeCollections.h>
 #include <SDL3/SDL_events.h>
 #include <atomic>
@@ -1824,7 +1825,8 @@ void interruptedSave(const fs::path& dir) {
         } catch (const std::exception& e) {
             error = e.what();
         }
-        check(error == expected, "save must refuse at the intended stage");
+        if (error != expected)
+            throw std::runtime_error("Expected '" + expected + "', received '" + error + "'");
         for (const auto& [path, original] : source)
             check(bytes(path) == original, "save error must preserve every original file");
         check(d.dirtyCount() == 4 && d.profileChanged() && d.canUndo(),
@@ -1888,6 +1890,42 @@ void interruptedSave(const fs::path& dir) {
     check(bytes(dir / "terrain.meta").ends_with("# concurrent change\n") && d.profileChanged(),
           "save conflict preserves both external bytes and editor work");
 #endif
+    // Exercise the exact gap between the last byte check and the OS rename.
+    // A writer that opens here used to report success and lose its edit.
+    {
+        using Output = tour::io::StagedOutput;
+        struct ResetHook {
+            Output::Fault previous = Output::testFault;
+            ~ResetHook() {
+                Output::testFault = previous;
+            }
+        } reset;
+        static bool attempted, wrote;
+        attempted = wrote = false;
+        Output::testFault = [](Output::Step step, const fs::path& target) {
+            if (step == Output::Step::Install && target.filename() == "terrain.meta") {
+                attempted = true;
+                std::ofstream external(target, std::ios::app | std::ios::binary);
+                external << "# late writer\n";
+                external.close();
+                wrote = bool(external);
+            }
+            return std::error_code{};
+        };
+        Document racing;
+        racing.load(dir);
+        racing.resolution.world = tour::worldchannels::Resolution::Half;
+        bool refused = false;
+        try {
+            racing.save();
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        check(attempted && wrote && refused && racing.profileChanged() &&
+                  bytes(dir / "terrain.meta").ends_with("# late writer\n"),
+              "restore a concurrent write at the installation step and keep our edit dirty");
+    }
+
     for (const auto& entry : fs::directory_iterator(dir))
         check(entry.path().string().find(".painting") == std::string::npos, "no staging litter");
 }
