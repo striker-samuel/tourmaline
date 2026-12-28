@@ -26,8 +26,8 @@ add_library(level_snapshot STATIC src/level_snapshot.cpp)
 target_include_directories(level_snapshot PRIVATE ../../engine/include)
 target_link_libraries(level_snapshot PUBLIC world_repository PRIVATE glm)
 
-add_executable(WorldPages src/main.cpp)
-target_link_libraries(WorldPages PRIVATE level_snapshot nlohmann_json::nlohmann_json)
+add_executable(WorldPages src/main.cpp src/ledger_maintenance.cpp)
+target_link_libraries(WorldPages PRIVATE level_snapshot nlohmann_json::nlohmann_json SQLiteCpp)
 
 option(TOURMALINE_WORLD_SERVICE "Build the same-user Level ledger service and client" OFF)
 if(TOURMALINE_WORLD_SERVICE)

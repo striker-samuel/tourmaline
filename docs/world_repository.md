@@ -17,6 +17,8 @@ batched reads and subscriptions to committed registry changes.
 The editor previews independent field merges for entire blocked groups.
 The [optional sparse index](world_pages_cli.md#compare-page-content-across-snapshots)
 accelerates content comparisons. Exact generations still govern all writes.
+[Verified backups](world_pages_cli.md#verify-back-up-and-restore-a-ledger)
+replay published history and restore to a fresh ledger with a new asset feed.
 Remote networking and automatic cutover remain proposals.
 
 ## 1. Decisions and scope

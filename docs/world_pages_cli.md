@@ -313,6 +313,50 @@ from the local base. No live world nodes participate in these operations.
 
 See [editor TCP](editor_tcp.md#level-pages) for the corresponding controls.
 
+### Verify, back up and restore a ledger
+
+Run these maintenance commands on the service host. They work with the
+service disabled as well. Choose a trusted local directory with hard link
+support. Each destination must be a new file.
+
+```text
+WorldPages --verify-ledger history.db
+WorldPages --backup-ledger history.db checkpoint.db
+WorldPages --verify-ledger checkpoint.db
+WorldPages --restore-ledger checkpoint.db recovered.db west.leveldb
+WorldPages --verify-ledger recovered.db
+```
+
+The optional workspace argument to restore checks the project GUID, Level
+GUID and WorldId against a local working copy. A successful command prints
+one JSON report. Compare its revision, record counts and digest across
+the checkpoint and recovered file. Failure exits with code 1.
+
+* **Backup** copies one consistent SQLite snapshot, including committed WAL
+  pages. Run it during a quiet interval. Copying can hold a read lock on
+  the source. Verification then runs on the staged copy. The archive has a
+  distinct identity header so it cannot be served or edited as a ledger.
+* **Verify** checks the SQLite structure, replays all revisions and
+  validates canonical object bytes, page generations, dependencies, node
+  ownership, receipt versions and shelf bases. It holds a page body at a
+  time and uses temporary SQLite storage for node ownership. A live ledger
+  has no prior seal. A backup also checks a digest covering the Level,
+  commit metadata, terminal receipts, shelves and settled asset states.
+  This detects accidental damage. Only restore trusted files.
+* **Restore** repeats verification before publishing the new database.
+  Stop the old service before switching clients. Point the service at
+  the recovered file, enroll workspaces again with `authorize`, and
+  explicitly grant access to shelves as needed. Private shelves survive.
+  Client registrations, sharing grants, reservations, leases, event replay
+  and optional summaries do not transfer. Renewed subscriptions need a
+  fresh baseline. Reacquire reservations and review outstanding work
+  against the recovered head before submitting.
+
+A checkpoint contains published placement history and private shelf data.
+Protect it accordingly. Keep separate backups of each `.leveldb` workspace,
+source assets and project registry. They are outside the ledger. Restoring
+does not change existing scene saves or published packages.
+
 ### Same-user service
 
 For IPC install Protobuf with the C++ runtime, CMake config and `protoc`.

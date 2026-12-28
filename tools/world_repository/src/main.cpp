@@ -4,6 +4,7 @@
 // Local JSON Lines adapter. A workspace can be opened with no ledger path.
 // Only an explicit submit ever advances published history.
 #include "codec.h"
+#include "ledger_maintenance.h"
 #include "level_snapshot.h"
 #ifdef TOURMALINE_WORLD_SERVICE
 #include "world_repository_ipc.h"
@@ -341,6 +342,22 @@ struct Client {
 } // namespace
 
 int main(int argc, char** argv) {
+    const std::string_view verb = argc > 1 ? argv[1] : "";
+    if ((verb == "--verify-ledger" && argc == 3) || (verb == "--backup-ledger" && argc == 4) ||
+        (verb == "--restore-ledger" && (argc == 4 || argc == 5))) {
+        try {
+            auto task = verb == "--verify-ledger"   ? LedgerTask::Verify
+                        : verb == "--backup-ledger" ? LedgerTask::Backup
+                                                    : LedgerTask::Restore;
+            std::cout << MaintainLedger(
+                             argv[2], argc >= 4 ? argv[3] : "", argc >= 5 ? argv[4] : "", task)
+                      << '\n';
+            return 0;
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << '\n';
+            return 1;
+        }
+    }
     bool remote = false;
 #ifdef TOURMALINE_WORLD_SERVICE
     if (argc > 1 && std::string_view(argv[1]) == "--serve") {
@@ -362,7 +379,10 @@ int main(int argc, char** argv) {
         std::cerr << "WorldPages --serve NAME ledger.db [--registry project-root]\n"
                      "WorldPages <workspace.leveldb> --pipe NAME\n";
 #endif
-        std::cerr << "WorldPages <workspace.leveldb> [ledger.db]\nRead one JSON request per line "
+        std::cerr << "WorldPages --verify-ledger ledger.db\n"
+                     "WorldPages --backup-ledger ledger.db backup.db\n"
+                     "WorldPages --restore-ledger backup.db new.db [workspace.leveldb]\n"
+                     "WorldPages <workspace.leveldb> [ledger.db]\nRead one JSON request per line "
                      "on stdin. See docs/world_pages_cli.md.\n";
         return argc == 2 && std::string_view(argv[1]) == "--help" ? 0 : 64;
     }

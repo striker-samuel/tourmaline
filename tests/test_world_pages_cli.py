@@ -144,6 +144,108 @@ def run(exe, base):
     assert send(10, dict(op="fetch", scope=cells[0], at=4))[0]["nodes"] == [tree]
     print("Independent offline edits, conflict review, merge, history and SHA-256 verified.")
 
+    # A backup sees the committed WAL, not the next writer's partial edit.
+    def maintain(op, *paths, reject=False):
+        result = subprocess.run([exe, "--" + op + "-ledger", *paths],
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode == int(reject), (op, result.stdout, result.stderr)
+        if not reject:
+            return json.loads(result.stdout)
+        assert not result.stdout
+
+    archive = base / "checkpoint.db"
+    restored = base / "restored.db"
+    send(10, dict(op="authorize"))
+    send(11, dict(op="authorize"), dict(op="shelve", attempt=identity(9)),
+         dict(op="share-shelf", attempt=identity(9), recipient=identity(10)))
+    watch = dict(op="watch", extra=[identity(7)])
+    request = dict(op="reserve", reason="recovery", attempt=identity(61), pages=cells,
+                   exclusive=True, ttl=60)
+    old, active = send(11, watch, request)
+    assert active["granted"]
+    db = sqlite3.connect(repo)
+    try:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        db.execute("PRAGMA wal_autocheckpoint=0")
+        db.execute("UPDATE commits SET description='Last published edit' WHERE revision=4")
+        db.commit()
+        db.execute("DELETE FROM owners")
+        report = maintain("verify", repo)
+        saved = maintain("backup", repo, archive)
+        assert saved == dict(report, backup=True)
+        assert saved["revision"] == saved["versions"] == 4 and saved["nodes"] == 1
+        assert saved["receipts"] == 6 and saved["shelves"] == 1
+    finally:
+        db.rollback()
+        db.close()
+
+    assert maintain("verify", archive) == saved
+    maintain("verify", base / "10.leveldb", reject=True)
+    maintain("backup", repo, archive, reject=True)
+    maintain("backup", archive, restored, reject=True)
+    maintain("restore", repo, restored, reject=True)
+    assert not restored.exists()
+    # Protect a different WorldId even when both GUIDs are identical.
+    send(12, dict(init(12), world=99), offline=True)
+    maintain("restore", archive, restored, base / "12.leveldb", reject=True)
+    assert not restored.exists()
+    # A backup is deliberately not a writable ledger. Verify each failure
+    # before allowing even one restored file to appear.
+    live = repo
+    repo = archive
+    send(10, dict(op="head"), expect_error=True)
+    assert maintain("verify", archive) == saved
+    for sql in [
+            "UPDATE objects SET payload='bad' WHERE digest=(SELECT digest FROM versions WHERE revision=1)",
+            "DELETE FROM owners",
+            "DELETE FROM dependencies",
+            "UPDATE versions SET generation=55 WHERE revision=2",
+            "DELETE FROM receipts WHERE workspace=(SELECT workspace FROM commits WHERE revision=3) "
+            "AND attempt=(SELECT attempt FROM commits WHERE revision=3)",
+            "UPDATE commits SET description='wrong' WHERE revision=2",
+            "UPDATE shelves SET payload='bad'",
+            "UPDATE object_sizes SET bytes=0",
+            "UPDATE identity SET value=replace(value,'"+identity(1)+"','"+identity(3)+"')"]:
+        broken = base / "broken.db"
+        broken.write_bytes(archive.read_bytes())
+        with sqlite3.connect(broken) as db:
+            db.execute(sql)
+            assert db.execute("SELECT changes()").fetchone()[0] > 0
+        db.close()
+        maintain("verify", broken, reject=True)
+        maintain("restore", broken, restored, reject=True)
+        assert not restored.exists()
+        assert not list(base.glob(".worldpages-*.tmp*"))
+
+    assert maintain("restore", archive, restored, base / "11.leveldb") == report
+    assert maintain("verify", restored) == report
+    maintain("restore", archive, restored, reject=True)
+    repo = restored
+    after, leases, private, tip = send(
+        11, dict(watch, cursor=old["cursor"]), dict(op="leases", min=cells[0], max=cells[1]),
+        dict(op="read-shelf", attempt=identity(9)), dict(op="history", after=3, at=4))
+    assert after["reset"] and leases == [] and private["workspace"] == identity(11)
+    assert tip[0]["description"] == "Last published edit"
+    assert send(10, dict(op="shelves")) == [[]]
+    with sqlite3.connect(repo) as db:
+        assert db.execute("SELECT count(*) FROM clients").fetchone()[0] == 0
+    db.close()
+    assert send(11, submit(9))[0]["revision"] == 4
+    token, = send(11, dict(request, attempt=identity(62)))
+    assert token["granted"] and token["leases"][0]["fence"] > active["leases"][-1]["fence"]
+    stale = dict(scope=cells[0], fence=active["leases"][0]["fence"])
+    send(11, dict(op="release", fences=[stale]), expect_error=True)
+    send(11, dict(op="release", fences=[
+        dict(scope=x["scope"], fence=x["fence"]) for x in token["leases"]]))
+    # Move the root across a page boundary. Replaying a removal and a
+    # fresh placement in one revision must accept the same stable ID.
+    send(11, sync(4), position, dict(freeze(10), pages=cells))
+    assert send(11, submit(10))[0]["revision"] == 5
+    later = maintain("verify", repo)
+    assert later["versions"] == 6 and later["nodes"] == 1
+    assert maintain("verify", archive) == saved and maintain("verify", live) == report
+    print("Verified backup, isolated restore, WAL, corruption rejection and a subsequent page move.")
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:

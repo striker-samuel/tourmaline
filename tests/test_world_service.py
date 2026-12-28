@@ -259,7 +259,28 @@ def run(exe, base):
         assert new["granted"] and new["leases"][0]["fence"] > first["fence"]
         call(10 if race[0]["granted"] else 11, dict(op="release", fences=[first]), error="stale")
         assert call(11, head) == [2]
+        archive = base / "checkpoint.db"
+        saved = subprocess.run([exe, "--backup-ledger", repo, archive], text=True,
+                               capture_output=True, check=True, timeout=30)
+        assert json.loads(saved.stdout)["backup"]
+        assert call(10, head) == [2]
     print("IPC restart, stale owner, exclusive race, shelf, receipt and three subscription policies passed.")
+    # Switch only the test service to a fresh destination. Old authorization,
+    # lease tokens and cursors have no effect on the restored timeline.
+    repo = base / "restored.db"
+    restored = subprocess.run([exe, "--restore-ledger", archive, repo, base / "11.leveldb"],
+                              text=True, capture_output=True, check=True, timeout=30)
+    assert json.loads(restored.stdout)["digest"] == json.loads(saved.stdout)["digest"]
+    with service():
+        call(11, head, error="denied")
+        call(10, enroll, mode="local")
+        call(11, enroll, mode="local")
+        call(12, head, error="denied")
+        assert call(11, head, leases, op("read-shelf", 31)) == [2, [], frozen]
+        assert call(10, op("lookup", 30)) == [receipt]
+        assert call(10, dict(watch, cursor=cursor))[0]["reset"]
+        assert grant(11, 130, [b])["leases"][0]["fence"] > new["leases"][0]["fence"]
+    print("Restored service required enrollment and preserved receipts and private shelves.")
 
 
 if __name__ == "__main__":
