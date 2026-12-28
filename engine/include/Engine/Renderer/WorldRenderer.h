@@ -6170,6 +6170,12 @@ class WorldRenderer : public IRenderer {
     smvk::RayTracingDebugSummary m_rayTracingDebugSummary;
     // A generation names an immutable, uploaded offline asset. Camera
     // position, canopy residency and the inspection mode are independent.
+    // Ground is independent of the optional offline vegetation bake.
+    smvk::StaticMeshAllocation m_rayGroundAllocation{};
+    std::vector<smvk::RayTracingInstance> m_rayGroundInstances;
+    std::vector<unsigned> m_rayGroundSlots;
+    const tour::World* m_rayGroundWorld = nullptr;
+    uint64_t m_rayGroundRevision = 1;
     uint64_t m_hullGeneration{};
     ray_hulls::Plan m_hullPlan;
     ray_hulls::Stats m_hullStats;
@@ -6192,6 +6198,8 @@ class WorldRenderer : public IRenderer {
         uint64_t acceleration = 0;
         tour::gi::DdgiRegion region{};
         uint64_t hull{};
+        uint64_t ground{};
+        tour::worldchannels::WorldPalette groundPalette{};
         bool operator==(const RaySceneInputs&) const = default;
     };
     RaySceneInputs m_rayTracingInputs{};
