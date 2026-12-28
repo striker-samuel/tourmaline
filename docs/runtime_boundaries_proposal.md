@@ -27,8 +27,19 @@ snapshot. The coarse switch retains its original presence-based behavior.
 Windows Release passed 268 run configuration checks and 311 host checks.
 An isolated three-page package with an invalid 8192 MiB environment
 setting logged 28,521,267 vertices out of 33,554,432 through both loader
-paths. Those first runs failed later in GPU rendering after two skinned
-pages streamed in. The limits were verified independently of drawing.
+paths. Those first runs lost the device after two skinned pages arrived.
+Both now finish the same test with synchronization validation enabled.
+An 8 MiB environment cap admitted 524,288 vertices. A 1536 MiB aggregate
+CLI budget overrode a 1 MiB environment cap and kept the automatic
+headroom.
+
+Each animated page now uploads its own palette per flight. One renderer
+output covers the union of heap vertex IDs across the view, with parity
+advanced once and previous poses invalidated on topology changes.
+The shader declares 64 Mi words per half. An incomplete or excessively
+sparse set renders in bind pose with a diagnostic instead of publishing
+a partially valid address. Single-page consumers can still request a
+separate output directly from the page.
 
 ## 2. Remove the renderer's importer include
 

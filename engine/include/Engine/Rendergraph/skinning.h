@@ -9,9 +9,8 @@
 // draw passes): everything downstream (the mesh-shader's deformed fetch,
 // the culling) reads the deformed buffer written here.
 //
-// The palette: ONE skinned cluster per frame for now (the knight demo
-// has exactly one; a per-draw palette table is the multi-cluster
-// generalization - deferred with the slice-3 culling work).
+// Each animated page has its own palette per flight. All page dispatches
+// in a view write disjoint ranges of the same deformed vertex buffer.
 
 #include <Engine/Memory/pool.h>
 #include <Engine/RHI/resource_manager.h>
@@ -53,15 +52,12 @@ static_assert(sizeof(SkinPush) == 64);
 struct SkinVisual {
     Holder<ShaderModuleHandle> csModule;
     ShaderProgram program{};
-    // Per-flight palette buffers (kSkinPaletteMax mat4s = 16KB each):
-    // the frame's single palette upload lands in the flight's buffer so
-    // the next frame's overwrite can never race this frame's reads (the
-    // meshParamsBuffers pattern).
-    Holder<BufferHandle> paletteBuffers[smvk::limits::MaxFramesInFlight] = {};
+    // A later dispatch in this frame must not overwrite an earlier
+    // dispatch's palette before the command buffer reaches the GPU.
+    std::vector<Holder<BufferHandle>> paletteBuffers[smvk::limits::MaxFramesInFlight];
     bool valid = false;
 
-    // Compiles the compute shader + creates the per-flight palette
-    // buffers. Non-fatal on shader failure (AppendPass checks valid).
+    // Creates the compute program. AppendPass allocates palette slots lazily.
     bool Ensure(ResourceManager& ctx);
     void Destroy();
 
@@ -84,7 +80,8 @@ struct SkinVisual {
                     RenderGraph& rg,
                     uint32_t frameIndex,
                     const SkinPush& push,
-                    std::span<const glm::mat4> palette);
+                    std::span<const glm::mat4> palette,
+                    uint32_t pageSlot = 0);
 };
 
 } // namespace smvk::skinning

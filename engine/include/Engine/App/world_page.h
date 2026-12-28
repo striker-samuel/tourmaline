@@ -356,6 +356,13 @@ struct WorldPage {
         uint32_t heapVertexBase = 0; // the bind-pose heap range base (vertex units)
         uint32_t skinBase = 0;       // offset into the skinned stream buffer (vertex units)
     };
+    // Renderers share one output across all pages in a view. Only the
+    // input streams and range table belong to each participating page.
+    [[nodiscard]] bool HasSkinInputs() const {
+        return !skinStreams_.empty();
+    }
+    bool EnsureSkinnedInputs(smvk::ResourceManager& ctx);
+    // Standalone single-page consumers may still request a private output.
     // Builds + uploads the skinned-stream buffer (concatenated per
     // mesh, static data - once) + allocates the deformed buffer
     // covering the skinned meshes' heap span. Idempotent; false when

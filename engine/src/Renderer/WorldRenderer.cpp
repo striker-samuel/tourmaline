@@ -23464,121 +23464,108 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
 
     // ---- GPU SKINNING (the Northlight compute box) ------------------
-    // The frame's skinned clusters: Ensure the static GPU data (the
-    // skinned-stream + deformed buffers + the ranges table - once),
-    // run the CPU bone-eval box (SampleAnimation: the track samples ->
-    // joint locals -> the global walk -> the palette; NO clip = the
-    // bind-pose palette - the pass still runs, nothing moves), then
-    // append the skinning compute pass EARLY (the pass-order contract
-    // the probe pre-mix uses): the gfx filter's culling + the
-    // mesh-shader draws read the DEFORMED heap this pass writes.
-    // ONE skinned cluster per frame for now (the knight demo has
-    // exactly one; the per-draw palette table is the multi-cluster
-    // generalization - still deferred). The deformed-bounds slice
-    // GfxSkinBounds rebuilds (spheres + cones + the per-draw union
-    // tail) is NOT deferred anymore - it runs every frame below.
-    // The host advances animation (including legacy ::tour::WorldPage clips)
-    // before rendering. Skinning only consumes the published joint pose.
+    // All raster paths address the pose through a single BDA and a
+    // heap-global vertex ID. Plan the full span before recording any page.
+    // The host owns playback. Rendering only consumes the published pose.
     if (m_world) {
-        // Optick: the CPU half of the skinning box (static-data
-        // ensure, bone eval, palette build, the compute-pass append)
-        // — the GPU deformation itself is graph-profiled, this splits
-        // what feeds it.
         SMVK_PROFILE_RENDER("Skinning_Update");
-        tour::State& gfx = m_gfxRenderer.State();
-        // PREV-half capture (BEFORE the reset consumes the old cur):
-        // the deformed buffer is a parity DOUBLE buffer — last
-        // frame's cur half IS this frame's prev (the motion vector
-        // leg reads cur + prev for the skinned motion vectors —
-        // static-heap vectors ghosted every animated mesh through
-        // the SMAA T2x resolve's history blending). The validity
-        // refinement (same-heap consecutive runs) happens at the
-        // ok-write below.
+        auto& gfx = m_gfxRenderer.State();
         gfx.skinDeformedPrevBda = gfx.skinDeformedBda;
-        gfx.skinPrevValid =
-            (gfx.skinDeformedBda != 0 && gfx.skinDeformedBase != UINT32_MAX) ? 1u : 0u;
+        gfx.skinPrevValid = 0;
         gfx.skinDeformedBda = 0;
         gfx.skinDeformedBase = UINT32_MAX;
-        const uint64_t lastSkinHeapBda = m_skinLastHeapBda;
-        const uint32_t lastSkinDeformedBase = m_skinLastDeformedBase;
-        for (const auto& clusterPtr : m_world->pages) {
-            tour::WorldPage* c = clusterPtr.get();
-            if (!c || !c->hasSkeleton)
+        m_skinDumpBuf = {};
+        m_skinDumpBytes = 0;
+
+        tour::FrameVector<tour::WorldPage*> pages{
+            tour::LinearAllocatorSTL<tour::WorldPage*>{&tour::FrameAllocator()}};
+        tour::SkinOutputSpan span;
+        bool complete = true;
+        for (const auto& page : m_world->pages) {
+            if (!page || !page->hasSkeleton || !page->HasSkinInputs())
                 continue;
-            {
-                // First-use static GPU data (the skinned stream +
-                // deformed heap + ranges table) — one-time per
-                // cluster, the first-frame cost.
-                SMVK_PROFILE_RENDER("Skinning_EnsureGpuData");
-                if (!c->EnsureSkinnedGpuData(*m_context))
-                    continue;
+            SMVK_PROFILE_RENDER("Skinning_EnsureGpuData");
+            if (!page->EnsureSkinnedInputs(*m_context) ||
+                !span.Include(page->GetSkinnedDeformedVertexBase(),
+                              page->GetSkinnedDeformedSpanBytes())) {
+                complete = false;
+                break;
             }
-            tour::FrameVector<glm::mat4> palette{
-                tour::LinearAllocatorSTL<glm::mat4>{&tour::FrameAllocator()}};
-            {
-                // Read the pose supplied by the application. Never advance
-                // animation cursors or write the world from a render.
-                SMVK_PROFILE_RENDER("Skinning_BuildPalette");
-                tour::BuildSkinPalette(c->m_hierarchy, c->skeleton, palette);
-            }
-            smvk::skinning::SkinPush push{};
-            push.skin = m_context->GetBufferDeviceAddress(c->GetSkinnedStreamBuffer());
-            push.ranges = m_context->GetBufferDeviceAddress(c->GetSkinnedRangesBuffer());
-            // Parity flip: the pass writes the cur HALF of the
-            // double-buffered deformed heap (the BDA points there;
-            // every render fetch follows the BDA — no consumer
-            // arithmetic changes), while the other half keeps last
-            // frame's pose for the motion vector leg's prev fetch.
-            const uint64_t skinHeapBda =
-                m_context->GetBufferDeviceAddress(c->GetSkinnedDeformedBuffer());
-            const uint64_t skinSpanBytes = c->GetSkinnedDeformedSpanBytes();
-            m_skinHeapParity = m_skinHeapParity ? 0u : 1u;
-            push.deformed = skinHeapBda + (m_skinHeapParity ? skinSpanBytes : 0);
-            push.deformedBase = c->GetSkinnedDeformedVertexBase();
-            push.paletteCount = std::min(uint32_t(palette.size()), smvk::skinning::kSkinPaletteMax);
-            push.rangeCount = uint32_t(c->GetSkinnedRanges().size());
-            bool ok = false;
-            {
+            pages.push_back(page.get());
+        }
+        const uint64_t bytes = span.HalfBytes();
+        const bool resized = complete && bytes > m_skinHalfCapacity;
+        if (resized) {
+            m_skinOutput =
+                m_context->CreateBuffer(bytes * 2, smvk::BufferType_Storage, "world skinned poses");
+            m_skinHalfCapacity = m_skinOutput.empty() ? 0 : bytes;
+        }
+        if (complete && !pages.empty()) {
+            const uint64_t heap =
+                m_skinOutput.empty() ? 0 : m_context->GetBufferDeviceAddress(m_skinOutput);
+            complete = heap && m_skinning.Ensure(*m_context);
+            const uint32_t parity = m_skinHeapParity ^ 1u;
+            const uint64_t offset = parity * m_skinHalfCapacity;
+            uint32_t slot = 0;
+            for (auto* page : pages) {
+                if (!complete)
+                    break;
+                tour::FrameVector<glm::mat4> palette{
+                    tour::LinearAllocatorSTL<glm::mat4>{&tour::FrameAllocator()}};
+                {
+                    SMVK_PROFILE_RENDER("Skinning_BuildPalette");
+                    tour::BuildSkinPalette(page->m_hierarchy, page->skeleton, palette);
+                }
+                smvk::skinning::SkinPush push{};
+                push.skin = m_context->GetBufferDeviceAddress(page->GetSkinnedStreamBuffer());
+                push.ranges = m_context->GetBufferDeviceAddress(page->GetSkinnedRangesBuffer());
+                push.deformed = heap + offset;
+                push.deformedBase = span.first;
+                push.paletteCount = uint32_t(palette.size());
+                push.rangeCount = uint32_t(page->GetSkinnedRanges().size());
                 SMVK_PROFILE_RENDER("Skinning_AppendPass");
                 SMVK_PROFILE_TAG("paletteJoints", push.paletteCount);
                 SMVK_PROFILE_TAG("skinnedRanges", push.rangeCount);
-                ok =
-                    m_skinning.Ensure(*m_context) &&
-                    m_skinning.AppendPass(*m_context, *m_rendergraph, fb.frameIndex, push, palette);
+                complete = m_skinning.AppendPass(
+                    *m_context, *m_rendergraph, fb.frameIndex, push, palette, slot++);
             }
-            if (std::getenv("TOURMALINE_KD")) {
-                static uint32_t s_c = 0;
-                if (s_c++ < 6)
+            if (complete) {
+                // Flip once for the view. A page arriving, leaving or being
+                // replaced invalidates the previous pose even at the same base.
+                gfx.skinPrevValid = !resized && gfx.skinDeformedPrevBda &&
+                                    span.HistoryMatches(m_skinLastSpan) &&
+                                    m_skinLastWorld == m_world &&
+                                    m_skinLastTopology == m_world->gpuSceneTopologyRevision;
+                gfx.skinDeformedBda = heap + offset;
+                gfx.skinDeformedBase = span.first;
+                m_skinHeapParity = parity;
+                m_skinLastSpan = span;
+                m_skinLastWorld = m_world;
+                m_skinLastTopology = m_world->gpuSceneTopologyRevision;
+                m_skinDumpBuf = m_skinOutput;
+                m_skinDumpOff = offset;
+                m_skinDumpBytes = bytes;
+                if (std::getenv("TOURMALINE_KD"))
                     std::fprintf(stderr,
-                                 "[KD] skin driver cluster=%p ok=%d ranges=%u pal=%u defBase=%u "
-                                 "parity=%u prevValid=%u\n",
-                                 (void*)c,
-                                 (int)ok,
-                                 push.rangeCount,
-                                 push.paletteCount,
-                                 push.deformedBase,
-                                 m_skinHeapParity,
+                                 "[KD] skin pages=%u base=%u end=%u parity=%u prevValid=%u\n",
+                                 span.pages,
+                                 span.first,
+                                 span.end,
+                                 parity,
                                  gfx.skinPrevValid);
             }
-            if (ok) {
-                gfx.skinDeformedBda = push.deformed;
-                gfx.skinDeformedBase = push.deformedBase;
-                // The prev half is valid only while consecutive runs
-                // wrote the SAME heap + span layout (a rebuild or a
-                // cluster swap leaves a stale/foreign prev - the
-                // motion leg falls back to zero mesh motion).
-                gfx.skinPrevValid =
-                    (gfx.skinDeformedPrevBda != 0 && lastSkinHeapBda == skinHeapBda &&
-                     lastSkinDeformedBase == push.deformedBase)
-                        ? 1u
-                        : 0u;
-                m_skinLastHeapBda = skinHeapBda;
-                m_skinLastDeformedBase = push.deformedBase;
-                // TMP-DIAG (TOURMALINE_SKINBOUNDS_DUMP): the just-written
-                // cur half for the post-Execute sanity dump.
-                m_skinDumpBuf = c->GetSkinnedDeformedBuffer();
-                m_skinDumpOff = m_skinHeapParity ? skinSpanBytes : 0;
-                m_skinDumpBytes = skinSpanBytes;
+        }
+        // Never expose a partial pose. Skipped page entries could otherwise
+        // read uninitialized bytes or wrap an unsigned vertex offset.
+        if (!complete && !m_skinFailed)
+            std::fprintf(stderr, "[Skinning] incomplete or oversized page set, using bind pose\n");
+        m_skinFailed = !complete;
+        if (!complete || pages.empty()) {
+            m_skinLastSpan = {};
+            gfx.skinDeformedPrevBda = 0;
+            if (pages.empty()) {
+                m_skinOutput = {};
+                m_skinHalfCapacity = 0;
             }
         }
         // Direct-path skin tail (default.vert.hlsl's 208..240 overlay):

@@ -6,8 +6,8 @@
 
 #include <Engine/Rendergraph/skinning.h>
 
-#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 
 #include <cstdio>
 #include <fstream>
@@ -68,7 +68,7 @@ bool SkinVisual::Ensure(ResourceManager& ctx) {
 
 void SkinVisual::Destroy() {
     for (auto& b : paletteBuffers)
-        b = {};
+        b.clear();
     csModule = {};
     program = ShaderProgram();
     valid = false;
@@ -92,13 +92,12 @@ bool SkinVisual::AppendPass(ResourceManager& ctx,
                             RenderGraph& rg,
                             uint32_t frameIndex,
                             const SkinPush& push,
-                            std::span<const glm::mat4> palette) {
+                            std::span<const glm::mat4> palette,
+                            uint32_t pageSlot) {
     // Fail closed on oversized palettes/ranges: the palette buffer is sized
     // kSkinPaletteMax mat4s and the shader's ranges table is SKIN_RANGES_MAX
     // rows, so a caller-provided count above either cap would overrun the
-    // destination upload / the declared BDA bounds. The caller already clamps
-    // paletteCount, but this seam is the one audited gate (never rely on the
-    // caller for the allocation bound).
+    // destination upload or the declared BDA bounds.
     if (!valid || push.paletteCount == 0 || push.paletteCount > kSkinPaletteMax ||
         push.rangeCount == 0 || push.rangeCount > kSkinRangesMax || push.skin == 0 ||
         push.ranges == 0 || push.deformed == 0 || palette.size() < push.paletteCount)
@@ -106,10 +105,16 @@ bool SkinVisual::AppendPass(ResourceManager& ctx,
 
     // This flight's palette buffer (lazily created).
     const uint32_t f = frameIndex % smvk::limits::MaxFramesInFlight;
-    if (paletteBuffers[f].empty()) {
-        paletteBuffers[f] = ctx.CreateBuffer(
+    auto& buffers = paletteBuffers[f];
+    if (pageSlot > buffers.size())
+        return false;
+    if (pageSlot == buffers.size())
+        buffers.emplace_back();
+    auto& buffer = buffers[pageSlot];
+    if (buffer.empty()) {
+        buffer = ctx.CreateBuffer(
             kSkinPaletteMax * sizeof(glm::mat4), BufferType_Storage, "skinning palette");
-        if (paletteBuffers[f].empty()) {
+        if (buffer.empty()) {
             std::fprintf(stderr, "[Skinning] palette buffer alloc failed\n");
             return false;
         }
@@ -118,7 +123,7 @@ bool SkinVisual::AppendPass(ResourceManager& ctx,
     // The palette upload (the CPU bone-eval box's output - the joint
     // matrices the cluster's SampleAnimation built this frame) lands in
     // this flight's buffer; the push reads it back by BDA.
-    ctx.UploadDataToBuffer(paletteBuffers[f],
+    ctx.UploadDataToBuffer(buffer,
                            palette.data(),
                            push.paletteCount * sizeof(glm::mat4),
                            PipelineStage(PipelineStageBit_Compute),
@@ -126,7 +131,7 @@ bool SkinVisual::AppendPass(ResourceManager& ctx,
                            0,
                            0);
     SkinPush p = push;
-    p.palette = ctx.GetBufferDeviceAddress(paletteBuffers[f]);
+    p.palette = ctx.GetBufferDeviceAddress(buffer);
     // The bind-pose heap BDAs (the pass's input side; the same static
     // heaps every draw path reads - the RHI globals from vulcan_impl.h;
     // they stay the bind pose FOREVER, the pass only READS them).

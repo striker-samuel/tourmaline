@@ -335,6 +335,7 @@ void tour::WorldPage::SetMeshSkinStream(WorldPageStaticMeshHandle handle,
     skinStreams_[handle.index()] = std::move(stream);
     if (StaticMesh* mesh = staticMeshes.get(handle))
         mesh->skinned = true;
+    skinnedDeformed_ = {};
     skinnedGpuValid_ = false; // re-Ensure picks up the new stream
 }
 
@@ -347,6 +348,15 @@ void tour::WorldPage::SetMeshSkinStream(WorldPageStaticMeshHandle handle,
 // The heaps stay the BIND POSE (the pass's input).
 // ---------------------------------------------------------------------------
 bool tour::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
+    if (!EnsureSkinnedInputs(ctx))
+        return false;
+    if (skinnedDeformed_.empty())
+        skinnedDeformed_ =
+            ctx.CreateBuffer(skinnedDeformedSpanBytes_ * 2, BufferType_Storage, "skinned deformed");
+    return !skinnedDeformed_.empty();
+}
+
+bool tour::WorldPage::EnsureSkinnedInputs(ResourceManager& ctx) {
     if (skinnedGpuValid_)
         return !skinnedRanges_.empty();
     if (skinStreams_.empty() || !ctx_) {
@@ -453,8 +463,10 @@ bool tour::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
     // Reject a span that escaped the uint32 heap-id space (the deferred
     // base + every draw's (vi - base) math are 32-bit) instead of sizing a
     // truncated buffer and letting the skinning compute write past it.
-    if (maxEnd > UINT32_MAX)
+    if (maxEnd > UINT32_MAX) {
+        skinnedRanges_.clear();
         return false;
+    }
     skinnedDeformedBase_ = minBase;
     const uint32_t span = uint32_t(maxEnd) - minBase;
 
@@ -464,17 +476,7 @@ bool tour::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
     const size_t skinBytes = streamData.size() * sizeof(tour::PackedSkinInfluences);
     skinnedStream_ =
         ctx_->CreateBuffer(skinBytes > 0 ? skinBytes : 4, BufferType_Storage, "skinned stream");
-    // The deformed buffer is a PARITY DOUBLE BUFFER (two halves of the
-    // span): the driver flips a per-frame parity and points the pass's
-    // deformed BDA at the cur half (every render fetch follows the BDA -
-    // no consumer arithmetic changes), while the motion vector leg reads
-    // cur + PREV halves for the skinned motion vectors (this frame's +
-    // last frame's animated pose - the SMAA T2x resolve / DLSS / motion
-    // blur histories need TRUE mesh motion; static-heap vectors ghosted
-    // every animated mesh through those temporal consumers).
-    const size_t deformBytes = size_t(span) * 5 * sizeof(uint32_t);
-    skinnedDeformedSpanBytes_ = deformBytes;
-    skinnedDeformed_ = ctx_->CreateBuffer(deformBytes * 2, BufferType_Storage, "skinned deformed");
+    skinnedDeformedSpanBytes_ = size_t(span) * 5 * sizeof(uint32_t);
     // The ranges table: (heapBase, count, skinBase) rows (the compute
     // pass's per-range dispatch inputs; one workgroup per range).
     struct SkinnedRangeGpu {
@@ -489,7 +491,7 @@ bool tour::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
         table.push_back({r.heapVertexBase, r.vertexCount, r.skinBase, 0});
     skinnedRangesBuf_ = ctx_->CreateBuffer(
         table.size() * sizeof(SkinnedRangeGpu), BufferType_Storage, "skinned ranges");
-    if (skinnedStream_.empty() || skinnedDeformed_.empty() || skinnedRangesBuf_.empty()) {
+    if (skinnedStream_.empty() || skinnedRangesBuf_.empty()) {
         skinnedRanges_.clear();
         skinnedDeformedBase_ = UINT32_MAX;
         return false;

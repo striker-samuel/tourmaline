@@ -30,6 +30,7 @@
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/touranim.h>
 #include <Engine/Renderer/WorldRenderTiming.h>
+#include <Engine/Renderer/skin_output_span.h>
 #include <Engine/Scene/scene.h>
 
 namespace {
@@ -1899,6 +1900,26 @@ static void TestRenderPoseSnapshot() {
 }
 
 int main() {
+    {
+        using Span = tour::SkinOutputSpan;
+        Span span;
+        Check(!span.HalfBytes() && !span.HistoryMatches(span), "skin.empty-no-history");
+        Check(span.Include(100, 16 * Span::Stride) && span.Include(12, 48 * Span::Stride) &&
+                  span.first == 12 && span.end == 116 && span.HalfBytes() == 104 * Span::Stride,
+              "skin.cover-both-pages-unordered");
+        const auto previous = span;
+        Span reordered;
+        Check(reordered.Include(12, 48 * Span::Stride) &&
+                  reordered.Include(100, 16 * Span::Stride) && reordered.HistoryMatches(span),
+              "skin.same-ranges-same-layout");
+        Check(!span.Include(42, 0) && !span.Include(40, Span::Stride + 1) &&
+                  !span.Include(UINT32_MAX - 1, 2 * Span::Stride) &&
+                  !span.Include(1u << 26, Span::Stride) && span.HistoryMatches(previous),
+              "skin.reject-invalid-span-atomically");
+        Check(span.Include(120, 12 * Span::Stride) && !span.HistoryMatches(previous),
+              "skin.invalidate-motion-on-growth");
+    }
+
     TestRenderPoseSnapshot();
     TestSingleClusterBulkResolve();
     TestSceneNodeBudget();

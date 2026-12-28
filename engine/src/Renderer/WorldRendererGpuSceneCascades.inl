@@ -9,19 +9,9 @@
 // RecordGpuCascade / HintGpuCascade are WorldRenderer member/static helpers.
 std::array<WorldRenderer::GpuCascadeSubmission, smvk::kMaxCascades> gpuCascades{};
 
-// The skinning pass publishes one deformed span per view. Reuse its
-// current parity for every cascade, including fused submissions. Other
-// pages must never address this page's heap with their global vertex IDs.
-uint32_t cascadeSkinCount = 0;
-if (fc.skinDeformedValid) {
-    for (const auto& page : m_world->pages) {
-        if (page && page->hasSkeleton &&
-            page->GetSkinnedDeformedVertexBase() == fc.skinDeformedBase) {
-            cascadeSkinCount = uint32_t(page->GetSkinnedDeformedSpanBytes() / (5 * sizeof(uint32_t)));
-            break;
-        }
-    }
-}
+// Every animated page shares the current pose buffer and global base.
+const uint32_t cascadeSkinCount =
+    fc.skinDeformedValid ? m_skinLastSpan.end - m_skinLastSpan.first : 0;
 const auto attachCascadePose = [&](tour::gpu_scene::RasterVsPush& vs) {
     if (cascadeSkinCount) {
         vs.skinDeformed = fc.skinDeformedBda;

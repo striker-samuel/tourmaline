@@ -77,6 +77,7 @@
 #include <Engine/Renderer/gpu_visibility_runtime.h>
 #include <Engine/Renderer/ray_tracing_debug.h>
 #include <Engine/Renderer/renderview.h>
+#include <Engine/Renderer/skin_output_span.h>
 #include <Engine/Renderer/texture_streamer.h>
 #include <Engine/Renderer/texture_viewer_replay.h>
 #include <Engine/Rendergraph/bloom.h>
@@ -4313,16 +4314,14 @@ class WorldRenderer : public IRenderer {
     // (the skinning block near the probe pre-mix append) runs per frame
     // over the world's skinned clusters.
     smvk::skinning::SkinVisual m_skinning{};
-    // The deformed heap's PARITY bookkeeping (the double-buffered
-    // deformed heap - see WorldPage::EnsureSkinnedGpuData): the flip picks
-    // the half the skinning pass writes (every render fetch follows the
-    // cur BDA), and the last-run heap identity gates the PREV half's
-    // validity for the motion vector leg (consecutive runs on the same
-    // heap - a rebuild or a swap leaves the prev stale and the motion
-    // leg falls back to zero mesh motion).
+    // One parity pair per view, covering all resident skinned pages.
+    smvk::Holder<smvk::BufferHandle> m_skinOutput;
+    uint64_t m_skinHalfCapacity = 0;
     uint32_t m_skinHeapParity = 0;
-    uint64_t m_skinLastHeapBda = 0;
-    uint32_t m_skinLastDeformedBase = UINT32_MAX;
+    SkinOutputSpan m_skinLastSpan{};
+    const tour::World* m_skinLastWorld = nullptr;
+    uint64_t m_skinLastTopology = 0;
+    bool m_skinFailed = false;
     // TMP-DIAG (TOURMALINE_SKINBOUNDS_DUMP=<frame>): the last ok skin push's
     // deformed half (handle + parity offset + bytes) for the post-Execute
     // sanity dump in DrawFrame — settles garbage-vs-legit for the far-out
