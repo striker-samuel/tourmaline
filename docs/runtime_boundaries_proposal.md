@@ -107,11 +107,15 @@ As before, 32-bit voice handles are transient and may wrap.
 
 ## 5. Enforce RHI boundaries before extending backends
 
-[test_architecture.cpp L481-511](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/tests/test_architecture.cpp#L481-L511) enumerates individual headers. A new RHI header can escape this check. Device capability flags at [impl.cpp L128-159](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/engine/src/Vulkan/impl.cpp#L128-L159) also need a clear lifetime.
+[Architecture tests](../tests/test_architecture.cpp) now discover all public RHI
+headers recursively and retain the two top-level entry headers. R4 and R5 share
+the same roots, include parsing and reviewed infrastructure dependencies. The
+transitive walk visits each header once with no fixed hop limit. Keep the D3D12
+experiment in #519 independent.
 
-Discover RHI headers recursively, retaining the two top-level entry headers and reviewed exceptions. In a separate follow-up, group device capabilities under device initialization and teardown. Keep the D3D12 experiment in #519 independent.
-
-- [ ] Add a synthetic nested RHI header with a forbidden include. Require architecture_tests to identify its path. Repeat with quoted and angle-bracket includes and a clean control.
+- [x] An otherwise unreferenced nested header reports its exact offending edge for
+  quoted, angle-bracket and relative includes. A second fixture checks indirect
+  leaks through a shared dependency, comments and clean cycles. All 20 checks pass.
 - [ ] For the capability change, test sequential initialization with different mocked feature sets and teardown after partial initialization. Confirm no stale flags.
 - [ ] On hardware, compare selected rendering paths and run rhi_upload_barriers_gpu_tests and retirement_fuzz_tests. Record device and driver.
 
