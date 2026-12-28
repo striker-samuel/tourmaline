@@ -14,7 +14,7 @@
 // (The SGGI half — the baked .sggi world-field lattice dots — is
 // RETIRED with the legacy octree: stage 3 of the octree retirement.)
 //
-// Draws in the ImGui foreground per viewport (no depth test — occluded
+// Draws in the viewport window (no depth test — occluded
 // markers stay visible, like the App's probe overlays); the
 // baked-manifest capture overlay keeps its own (distance) colors, so
 // predicted-vs-baked never share a channel: predicted cubemap probes
@@ -208,7 +208,7 @@ void EditorApp::RefreshCubemapDensity() {
     Log(std::string("Cubemap density (") + m_cubemapDensityScene + "): " + m_cubemapDensityInfo);
 }
 
-void EditorApp::DrawBakeDensityOverlay() {
+void EditorApp::DrawBakeDensityOverlay(ImDrawList* dl) {
     // MODAL: GI authoring previews belong to LIGHTING mode.
     if (!ProbeToolsVisible())
         return;
@@ -220,7 +220,6 @@ void EditorApp::DrawBakeDensityOverlay() {
     // read live like DrawCaptureBallOverlay so the two never disagree).
     std::vector<CubemapProbeRow> bakedRows;
     CubemapProbeRowsFromFile(bakedRows);
-    ImDrawList* dl = ImGui::GetForegroundDrawList(StageHost());
     const auto offset = StageHost()->Pos;
     for (int i = 0; i < ViewportCount(); ++i) {
         const EditorViewport& vp = m_viewports[i];

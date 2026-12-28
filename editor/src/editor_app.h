@@ -2529,7 +2529,7 @@ class EditorApp : public tour::App {
     // like every other editorSet line.
     void DrawPlacementGraph(); // canvas window (View menu toggle)
     void DrawPlacementParams(placement::GraphDoc& doc, placement::PNode& n);
-    void DrawPlacementOverlay(); // viewport point preview
+    void DrawPlacementOverlay(ImDrawList* dl); // viewport point preview
     void SavePlacementToDoc(tour::Doc& doc) const;
     void LoadPlacementFromDoc(const tour::Doc& doc);
     void MarkPlacementDirty();
@@ -3325,9 +3325,9 @@ class EditorApp : public tour::App {
     // The editor's injected per-volume content paths in the source
     // cluster; discarded on rebake/reopen (the registry resolves bytes).
     std::vector<std::string> m_editorGiInjectedPaths;
-    void DrawGiVolumePreviewOverlay(); // editor_viewports.cpp (ImGui foreground)
+    void DrawGiVolumePreviewOverlay(ImDrawList* dl); // editor_viewports.cpp
     // Capture balls + App-parity probe overlay (editor_viewports.cpp,
-    // ImGui foreground, LIGHTING mode only): the scene's LOADED probe
+    // viewport layer, LIGHTING mode only): the scene's LOADED probe
     // rows (the cubemap bake manifest - see CubemapProbeRowsFromFile)
     // drawn exactly like the App's probe-location overlay (dot + C<idx>
     // + influence/fade rings, camera-distance colored), plus black balls
@@ -3335,7 +3335,7 @@ class EditorApp : public tour::App {
     // rendered here yet"). Honors m_showProbeOverlay (loaded rows) and
     // m_showCubemapGizmos (pins); m_showProbeOctahedra swaps the dot for
     // a shaded octahedron marker (same rows, same colors).
-    void DrawCaptureBallOverlay();
+    void DrawCaptureBallOverlay(ImDrawList* dl);
     // One loaded probe row (the bake manifest's placement half).
     struct CubemapProbeRow {
         glm::vec3 center{0.0f};
@@ -3374,15 +3374,15 @@ class EditorApp : public tour::App {
     std::vector<OctreeTile> m_octreeTiles;
     glm::vec3 m_octreeMn{0.0f};
     glm::vec3 m_octreeMx{0.0f};
-    void UpdateOctreePreview();      // recompute tiles from the live scene
-    void DrawOctreePreviewOverlay(); // wire tiles + world bounds
-    void MarkOctreeDirty();          // scene edit -> all tiles dirty
+    void UpdateOctreePreview();                    // recompute tiles from the live scene
+    void DrawOctreePreviewOverlay(ImDrawList* dl); // wire tiles + world bounds
+    void MarkOctreeDirty();                        // scene edit -> all tiles dirty
     // ---- bake-DENSITY visualization (LIGHTING GI authoring overlays) ----
     // The density view answering "do the bake density settings fit the
     // scene" WITHOUT baking: the cubemap probe set the current cook
     // settings would place (octree placement, or the 8 m grid mirror
     // when the octree is off - same code + same BVH occlusion as the
-    // cooker). Draws in the ImGui foreground per viewport (no depth
+    // cooker). Draws in the viewport window (no depth
     // test, like the App's probe overlays). Refresh is MANUAL (GI panel
     // buttons, same contract as "Update precook") plus auto-refresh when
     // the mode is toggled on with an empty cache. (The baked .sggi
@@ -3402,9 +3402,9 @@ class EditorApp : public tour::App {
     // (The SGGI density overlay — m_sggiDensity, RefreshSggiDensity, the
     // loaded .sggi lattice dots — is RETIRED with the octree: stage 3 of
     // the octree retirement. Cubemap density above is the live half.)
-    void DrawBakeDensityOverlay(); // ImGui foreground markers + captions
-    bool m_wireframeAll = false;   // Z: whole-scene wireframe (wire program)
-    int m_debugMeshletMode = 0;    // F4 color mode: 0 random, 1 cone heat
+    void DrawBakeDensityOverlay(ImDrawList* dl); // viewport markers + captions
+    bool m_wireframeAll = false;                 // Z: whole-scene wireframe (wire program)
+    int m_debugMeshletMode = 0;                  // F4 color mode: 0 random, 1 cone heat
     // ---- dockable editor workspace -----------------------------------
     // ImGui owns user positioning/tabbing. The Vulkan renderer reads the
     // last completed Viewport client rectangle (one-frame drag latency).

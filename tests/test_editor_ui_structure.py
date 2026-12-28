@@ -26,6 +26,12 @@ for name, owners in definitions.items():
     assert len(owners) == 1, f"Duplicate {name}: {owners}"
 
 main = (src / "editor_ui.cpp").read_text(encoding="utf-8")
+# Viewport overlays must respect panel stacking, including floating tools.
+viewports = (src / "editor_viewports.cpp").read_text(encoding="utf-8")
+for name in ("GiVolumePreview", "CaptureBall", "BakeDensity", "OctreePreview", "Placement"):
+    assert f"Draw{name}Overlay(dl);" in viewports
+for file in ("editor_density.cpp", "editor_placement_ui.cpp", "editor_viewports.cpp"):
+    assert "GetForegroundDrawList(" not in (src / file).read_text(encoding="utf-8")
 panel_call = re.search(r'PanelRegistry::DrawAll\(\s*uiContext,\s*\{', main)
 assert panel_call, "Missing workspace panel registry"
 registry = main[panel_call.end():].split("DrawStatusBar(workspace.status)", 1)[0]

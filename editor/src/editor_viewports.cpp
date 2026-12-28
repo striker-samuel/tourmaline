@@ -666,6 +666,14 @@ void EditorApp::DrawViewportChrome() {
     auto* viewport = m_uiMode ? ImGui::FindWindowByName("Viewport") : nullptr;
     ImDrawList* dl = viewport ? viewport->DrawList : ImGui::GetBackgroundDrawList();
     DrawTerrainHelpers(dl);
+    // Keep projected markers with the stage image, behind its tools, menus
+    // and floating windows. This also covers detached and helper viewports
+    // where the live renderer's debug pass may not be present.
+    DrawGiVolumePreviewOverlay(dl);
+    DrawCaptureBallOverlay(dl);
+    DrawBakeDensityOverlay(dl);
+    DrawOctreePreviewOverlay(dl);
+    DrawPlacementOverlay(dl);
     if (m_world && m_showSculptChanges && !m_landscape.before.empty()) {
         for (int i = 0; i < ViewportCount(); ++i) {
             const auto& vp = m_viewports[i];
@@ -1007,27 +1015,21 @@ void EditorApp::DrawViewportChrome() {
                     1.5f);
         dl->PopClipRect();
     }
-    //  Convex GI volume preview (LIGHTING 'V': off/wireframe/solid).
-    DrawGiVolumePreviewOverlay();
-    DrawCaptureBallOverlay();
-    DrawBakeDensityOverlay();
-    DrawOctreePreviewOverlay();
-    DrawPlacementOverlay();
 }
 
 // X-ray preview of the convex GI volumes (probes-only pivot): each
 // volume's hull (bake AABB clipped by its plane set, built in
-// TryLoadGiVolumes) drawn in the ImGui FOREGROUND per viewport —
+// TryLoadGiVolumes) drawn in each viewport window —
 // wireframe at mode 1, + translucent priority-coded fill at mode 2,
 // and the dense bake-lattice sample at mode 3 (green dots = nonzero
 // radiance, red = zero/invalid voxels — the coverage answer; the hull
 // rides along as a faint wire for spatial context).
-// Foreground = no depth, so the volumes read through geometry (the
+// No depth test, so the volumes read through geometry (the
 // point of the view: authoring shapes against walls/roofs).
 // Authored GI volume nodes label here too (their boxes ride the 3D
 // gizmo batches instead — depth-tested scene objects, all view
 // modes): name + priority at the box center, same priority hue.
-void EditorApp::DrawGiVolumePreviewOverlay() {
+void EditorApp::DrawGiVolumePreviewOverlay(ImDrawList* dl) {
     // MODAL: GI authoring previews belong to LIGHTING mode.
     if (m_mode != EditorMode::Lighting)
         return;
@@ -1036,7 +1038,6 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
         m_showGiVolumeGizmos && m_world && !m_world->m_hierarchy.tables.giVolumes.empty();
     if (!showBaked && !showAuthored)
         return;
-    ImDrawList* dl = ImGui::GetForegroundDrawList(StageHost());
     // Priority -> stable hue (stacked override volumes read at a glance).
     const auto priorityColor = [](uint32_t priority, int alpha) {
         const float hue = std::fmod(float(priority) * 0.13f, 1.0f);
@@ -1267,13 +1268,12 @@ void EditorApp::UpdateOctreePreview() {
         std::to_string(ts) + "m) — all dirty.");
 }
 
-void EditorApp::DrawOctreePreviewOverlay() {
+void EditorApp::DrawOctreePreviewOverlay(ImDrawList* dl) {
     // MODAL: GI authoring previews belong to LIGHTING mode.
     if (m_mode != EditorMode::Lighting)
         return;
     if (!m_octreePreviewOn || !m_world)
         return;
-    ImDrawList* dl = ImGui::GetForegroundDrawList(StageHost());
     for (int i = 0; i < ViewportCount(); ++i) {
         if (m_vpLayout == 2 && i == 1)
             continue;
@@ -1500,7 +1500,7 @@ void DrawProbeOctahedron(ImDrawList* dl, const ImVec2& cpt, float r, ImU32 col) 
     }
 }
 
-void EditorApp::DrawCaptureBallOverlay() {
+void EditorApp::DrawCaptureBallOverlay(ImDrawList* dl) {
     if (!ProbeToolsVisible())
         return;
     if (!m_world)
@@ -1518,7 +1518,6 @@ void EditorApp::DrawCaptureBallOverlay() {
                 return true;
         return false;
     };
-    ImDrawList* dl = ImGui::GetForegroundDrawList(StageHost());
     const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     const float maxDist = std::max(m_probeOverlayMaxDist, 1.0f);
     const float maxDist2 = maxDist * maxDist;
