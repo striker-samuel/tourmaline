@@ -1556,6 +1556,70 @@ void TestProjectScenes() {
             audio->onUpdate(0.0f);
             Check(audible(), "audio.autoplay-cached-clip");
             Check(app::ReleaseSound(0x4000), "audio.release-after-autoplay");
+
+            // The route belongs to A. B has a different mixer and a real emitter
+            // with the same node index. Neither the factory nor a foreign World
+            // may redirect imperative calls.
+            auto hostB = std::make_unique<tour::App>();
+            auto worldB = std::make_unique<tour::World>();
+            Check(hostB->m_audio.Init(cfg), "audio.offline-second-device");
+            def.playOnLoad = false;
+            const auto emitterB = worldB->SpawnAudioSource(glm::mat4(1.0f), UINT32_MAX, def);
+            const auto nodeB = worldB->AudioSourceNode(emitterB);
+            auto sessionB = app::ProjectRuntime::Load(tapp.generic_string(), audioErr);
+            auto sharedB = std::make_shared<app::ProjectRuntime>(std::move(*sessionB));
+            const auto makeB = [&] {
+                return app::MakeAudioRuntime(
+                    *hostB, sharedB, std::make_shared<tour::World*>(worldB.get()), nullptr);
+            };
+            auto refused = makeB();
+            Check(!refused, "audio.reject-second-host");
+            refused.reset();
+            Check(app::SetAudioSourceVolume(world, node, .75f) &&
+                      !app::SetAudioSourceVolume(*worldB, nodeB, .1f) &&
+                      !app::PlaySound(*worldB, nodeB, 0x4000).valid(),
+                  "audio.reject-foreign-world");
+            const auto queued = app::PlaySound(world, node, 0x4000);
+            Check(queued.valid(), "audio.rejection-keeps-original-route");
+
+            // The game thread detaches while only the mixer thread consumes
+            // queued commands. Drain once more after detach to cover both orders.
+            std::atomic<bool> running{false}, done{false};
+            std::thread mixer([&] {
+                do {
+                    host.m_audio.PumpOffline(samples.data(), 16);
+                    running = true;
+                } while (!done);
+            });
+            while (!running)
+                std::this_thread::yield();
+            audio->onDetach();
+            done = true;
+            mixer.join();
+            host.m_audio.PumpOffline(samples.data(), 16);
+            Check(!host.m_audio.IsVoicePlaying(queued) &&
+                      !app::SetAudioSourceVolume(world, node, .2f),
+                  "audio.detach-drains-queued-voice");
+            auto audioB = makeB();
+            Check(bool(audioB), "audio.admit-after-detach");
+            audio.reset(); // stale owner must not remove B
+            auto refusedA = app::MakeAudioRuntime(
+                host, tapp.generic_string(), std::make_shared<tour::World*>(&world), nullptr);
+            Check(!refusedA, "audio.reject-lazy-second-host");
+            const auto voiceB = app::PlaySound(*worldB, nodeB, 0x4000);
+            app::StopSound(voice);
+            Check(voiceB.valid() && voiceB.id != voice.id &&
+                      hostB->m_audio.PumpOffline(samples.data(), 16) &&
+                      hostB->m_audio.IsVoicePlaying(voiceB),
+                  "audio.stale-stop-cannot-touch-next-mixer");
+            audioB.reset();
+            refusedA.reset();
+            Check(!app::ReleaseSound(0x4000) && !app::PlaySound(world, node, 0x4000).valid(),
+                  "audio.no-route-after-destruction");
+            audio = app::MakeAudioRuntime(
+                host, tapp.generic_string(), std::make_shared<tour::World*>(&world), nullptr);
+            Check(audio && app::SetAudioSourceVolume(world, node, .5f),
+                  "audio.fresh-owner-after-destruction");
         } else {
             Check(false, "audio.offline-init");
         }

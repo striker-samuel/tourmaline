@@ -329,7 +329,6 @@ class AudioEngine {
     bool initialized_ = false;
     bool stopMixer_ = false;
     bool paused_ = false;
-    uint32_t nextVoiceId_ = 1;
     int mixerCore_ = -2;
     std::string lastError_;
 };

@@ -17,6 +17,7 @@
 #include <SDL3/SDL_thread.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -225,7 +226,15 @@ struct AudioEngine::Core {
     ma_engine engine{};
     bool engineInit = false;
     std::deque<ClipData> clips; // stable element addresses
-    std::vector<Voice> voices;  // legacy fire-and-forget lane
+    // StoreClip may append on another thread. Only the mixer retires
+    // existing slots, so its pointer is stable after this lookup.
+    ClipData* MixerClip(void* mutex, uint32_t index) {
+        SDL_LockMutex(static_cast<SDL_Mutex*>(mutex));
+        auto* clip = index < clips.size() && clips[index].alive ? &clips[index] : nullptr;
+        SDL_UnlockMutex(static_cast<SDL_Mutex*>(mutex));
+        return clip;
+    }
+    std::vector<Voice> voices; // legacy fire-and-forget lane
     // Instance states by slot index (null/absent when never built or
     // torn down; validated by generation at every use).
     std::vector<GraphInstanceState*> instances;
@@ -258,7 +267,7 @@ struct AudioEngine::Core {
     // The instance engine (all mixer-thread-only; see the free
     // functions below for the pure-math halves).
     void UninitInstance(GraphInstanceState* st);
-    GraphInstanceState* BuildInstance(AudioEngine::CreatePayload* payload);
+    GraphInstanceState* BuildInstance(AudioEngine::CreatePayload* payload, void* mutex);
     void ApplyInstanceParam(GraphInstanceState& st, uint32_t paramOrdinal, float value);
     void AdvanceInstance(GraphInstanceState& st, double dt);
     void ApplyInstancePlay(GraphInstanceState& st, uint32_t cueOrdinal);
@@ -504,7 +513,8 @@ void AudioEngine::Core::UninitInstance(GraphInstanceState* st) {
 // on a structural failure (all failure modes that matter were
 // validated by the parser + the caller-thread clip resolution; ma
 // init failures are the remaining, unlikely ones).
-GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload* payload) {
+GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload* payload,
+                                                     void* mutex) {
     const tour::AudioGraphDoc& doc = *payload->doc;
     const ma_uint32 channels = ma_engine_get_channels(&engine);
     const ma_uint32 rate = ma_engine_get_sample_rate(&engine);
@@ -723,7 +733,8 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
         const int nodeOrdinal = st->nodeOfSource[s];
         const tour::AudioGraphNode& a = doc.nodes[nodeOrdinal];
         const ClipHandle clip = payload->clips[nodeOrdinal];
-        if (!clip.valid()) {
+        const auto* data = MixerClip(mutex, clip.index);
+        if (!data) {
             std::cerr << "[Audio] instance create: source '" << a.name
                       << "' has no resolved clip (the create was validated "
                          "caller-side — a pak or clip went away?)\n";
@@ -743,7 +754,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
             // would fight over it. Each voice wraps the clip's bytes
             // in its OWN ref).
             {
-                const ClipData& cd = clips[clip.index];
+                const ClipData& cd = *data;
                 const ma_uint64 frames =
                     channels > 0 ? cd.samples.size() / static_cast<ma_uint64>(channels) : 0;
                 if (frames == 0 ||
@@ -1516,19 +1527,16 @@ void AudioEngine::UnloadClip(ClipHandle clip) {
     if (!clip.valid() || !mutex_)
         return;
     SDL_LockMutex(static_cast<SDL_Mutex*>(mutex_));
-    if (clip.index < core_->clips.size() && core_->clips[clip.index].alive) {
-        core_->clips[clip.index].alive = false;
-        if (clip.index < clipAlive_.size())
-            clipAlive_[clip.index] = 0;
+    // Invalidate the public handle immediately, but the slot and its PCM
+    // remain occupied until the mixer has detached every dependent cursor.
+    if (clip.index < clipAlive_.size() && clipAlive_[clip.index]) {
+        clipAlive_[clip.index] = 0;
+        Command c{};
+        c.type = Command::Type::UnloadClip;
+        c.clipIndex = clip.index;
+        pending_.push_back(std::move(c));
     }
     SDL_UnlockMutex(static_cast<SDL_Mutex*>(mutex_));
-    // The mixer stops + frees dependents and the bytes at the next
-    // boundary (no read can touch them in between — reads follow
-    // drains inside every mixer iteration).
-    Command c{};
-    c.type = Command::Type::UnloadClip;
-    c.clipIndex = clip.index;
-    PushCommand(std::move(c));
 }
 
 bool AudioEngine::ClipValid(ClipHandle clip) const {
@@ -1564,9 +1572,12 @@ VoiceHandle AudioEngine::Play(ClipHandle clip,
     c.pitch = std::clamp(pitch, 0.1f, 4.0f);
     c.loop = loop;
     c.route = route == AudioRoute::WorldSfx ? 1u : 0u;
-    c.voiceId = nextVoiceId_++;
-    if (nextVoiceId_ == 0)
-        nextVoiceId_ = 1;
+    // A previous host can leave gameplay with handles to its mixer. Do
+    // not restart the ID sequence when replacing a device or host.
+    static std::atomic<uint32_t> nextId{1};
+    do {
+        c.voiceId = nextId.fetch_add(1, std::memory_order_relaxed);
+    } while (c.voiceId == 0);
     PushCommand(std::move(c));
     return VoiceHandle{c.voiceId};
 }
@@ -1710,7 +1721,7 @@ smvk::AudioInstanceHandle AudioEngine::CreateInstance(const tour::AudioGraphDoc&
         bool ok = h.valid();
         if (ok) {
             SDL_LockMutex(static_cast<SDL_Mutex*>(mutex_));
-            ok = h.index < core_->clips.size() && core_->clips[h.index].alive;
+            ok = h.index < clipAlive_.size() && clipAlive_[h.index];
             SDL_UnlockMutex(static_cast<SDL_Mutex*>(mutex_));
         }
         if (!ok)
@@ -1822,7 +1833,8 @@ void AudioEngine::DrainCommands() {
     for (const auto& c : cmds) {
         switch (c.type) {
         case Command::Type::Play: {
-            if (c.clipIndex >= core_->clips.size() || !core_->clips[c.clipIndex].alive)
+            const auto* clip = core_->MixerClip(mutex_, c.clipIndex);
+            if (!clip)
                 break; // the clip died between Play and the drain
             Voice* slot = nullptr;
             for (auto& v : core_->voices) {
@@ -1842,7 +1854,7 @@ void AudioEngine::DrainCommands() {
             // never the clip's own buffer (whose shared cursor the
             // last voice may have exhausted).
             {
-                const ClipData& cd = core_->clips[c.clipIndex];
+                const ClipData& cd = *clip;
                 const ma_uint64 frames =
                     config_.channels > 0
                         ? cd.samples.size() / static_cast<ma_uint64>(config_.channels)
@@ -1931,10 +1943,8 @@ void AudioEngine::DrainCommands() {
             }
             break;
         case Command::Type::UnloadClip: {
-            if (c.clipIndex >= core_->clips.size())
-                break;
-            ClipData& cd = core_->clips[c.clipIndex];
-            if (!cd.alive)
+            ClipData* clip = core_->MixerClip(mutex_, c.clipIndex);
+            if (!clip)
                 break;
             // Stop + uninit every dependent BEFORE freeing the bytes
             // (reads only happen after drains — nothing can touch the
@@ -1963,8 +1973,10 @@ void AudioEngine::DrainCommands() {
                     }
                 }
             }
-            cd.samples.clear();
-            cd.samples.shrink_to_fit();
+            std::vector<float>().swap(clip->samples);
+            SDL_LockMutex(static_cast<SDL_Mutex*>(mutex_));
+            clip->alive = false;
+            SDL_UnlockMutex(static_cast<SDL_Mutex*>(mutex_));
             break;
         }
         case Command::Type::InstanceCreate: {
@@ -1978,7 +1990,7 @@ void AudioEngine::DrainCommands() {
                 core_->UninitInstance(existing);
                 core_->instances[c.slot] = nullptr;
             }
-            GraphInstanceState* st = core_->BuildInstance(payload.get());
+            GraphInstanceState* st = core_->BuildInstance(payload.get(), mutex_);
             if (!st) {
                 std::cerr << "[Audio] instance create failed (slot " << c.slot
                           << ") — the slot stays empty\n";

@@ -89,12 +89,21 @@ verified packages and a launch manifest.
 
 ## 4. Make audio host selection explicit
 
-[AudioRuntime.cpp L111-119](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/app/src/AudioRuntime.cpp#L111-L119) replaces the active instance on registration and clears it on teardown. [AudioRuntime.cpp L685-725](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/app/src/AudioRuntime.cpp#L685-L725) routes free functions through that slot. With overlapping hosts, the earlier instance can remain alive with no route to it.
+Implemented the existing one-host contract in [AudioRuntime.cpp](../app/src/AudioRuntime.cpp).
+Both factories explicitly reject a second registration. Detach is terminal and frees
+the route immediately. Releasing a retained, detached element cannot remove a new
+owner. Game-thread emitter commands check world identity. Only tracked voices can
+be stopped, and the mixer no longer restarts its voice counter with each host.
+As before, 32-bit voice handles are transient and may wrap.
 
-Decide whether overlapping hosts are supported. Prefer per-session routing with compatibility wrappers. If the supported contract is one host, reject a second registration explicitly.
-
-- [ ] Exercise A alone, A then B, both destruction orders and a fresh host after teardown. Verify the supported routing or explicit rejection and no cross-host voice operations.
-- [ ] Cover teardown concurrent with a queued operation under the documented threading contract. Run audiograph_tests and add host-level lifecycle coverage.
+- [x] Tested both factory overloads, rejection with both destruction orders,
+  foreign emitters, a stale voice stop, and fresh registration after teardown.
+- [x] Tested detach with the offline mixer pumping on another thread. Game-facing
+  calls stay on the main thread. The mixer alone retires decoded samples after
+  unbinding all dependent cursors. The public clip handle becomes invalid at
+  unload, and its slot is unavailable until the drain.
+- Windows Release passed 334 host checks and 109 graph checks, including immediate
+  unload and reload. Both test programs also passed 30 consecutive runs each.
 
 ## 5. Enforce RHI boundaries before extending backends
 

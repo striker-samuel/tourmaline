@@ -125,8 +125,8 @@ void TestParse() {
     failsWith("node -name \"a\" -type gain\n", "version", "ag.parse.missing-version");
     failsWith("version 1\nnode -name \"a\" -type gain -gain nan\n", "-gain needs", "ag.nan");
     failsWith("version 1\nnode -name \"a\" -type lpf -order -1\n", "-order needs", "ag.negative");
-    failsWith("version 1\nnode -name \"a\" -type lpf -order 4294967296\n",
-              "-order needs", "ag.overflow");
+    failsWith(
+        "version 1\nnode -name \"a\" -type lpf -order 4294967296\n", "-order needs", "ag.overflow");
     failsWith(std::string(kGoodGraph) + "node -name \"wind\" -type gain\n",
               "duplicate node",
               "ag.parse.duplicate-node");
@@ -278,6 +278,47 @@ tour::ClipHandle ResolveClip(void* user, const char* path) {
         if (p == path)
             return h;
     return {};
+}
+
+void TestClipRetirement() {
+    using namespace tour;
+    AudioEngine audio;
+    Config cfg{};
+    cfg.deviceless = true; // deterministic offline rendering
+    cfg.framesPerChunk = 1024;
+    if (!audio.Init(cfg)) {
+        Check(false, "ag.retire.engine-init");
+        std::cout << "  (err: " << audio.LastError() << ")\n";
+        return;
+    }
+    Check(true, "ag.retire.engine-init");
+
+    const std::vector<uint8_t> windWav = MakeWavSine(220.0f, 2.0f, 0.5f);
+    const std::vector<uint8_t> blipWav = MakeWavSine(880.0f, 0.1f, 0.5f);
+    // Old mixer cursors must be retired before the store may reuse a slot.
+    {
+        const auto first = audio.LoadWavFromMemory(windWav.data(), windWav.size());
+        const auto playing = audio.Play(first, 1.0f, true);
+        float chunk[128]{};
+        audio.PumpOffline(chunk, 64);
+        Check(audio.IsVoicePlaying(playing), "ag.retire.playing");
+        audio.UnloadClip(first);
+        audio.UnloadClip(first);
+        const auto next = audio.LoadWavFromMemory(blipWav.data(), blipWav.size());
+        Check(!audio.ClipValid(first) && audio.ClipValid(next) && next.index != first.index,
+              "ag.retire.no-reuse-before-drain");
+        const auto survivor = audio.Play(next, 1.0f, true);
+        audio.PumpOffline(chunk, 64);
+        Check(!audio.IsVoicePlaying(playing) && audio.IsVoicePlaying(survivor),
+              "ag.retire.drains-only-old-dependents");
+        const auto reused = audio.LoadWavFromMemory(windWav.data(), windWav.size());
+        Check(reused.index == first.index, "ag.retire.reuse-after-drain");
+        audio.UnloadClip(reused);
+        audio.UnloadClip(next);
+        audio.PumpOffline(chunk, 64);
+    }
+
+    audio.Shutdown();
 }
 
 void TestInstances() {
@@ -1165,6 +1206,7 @@ int main() {
     TestParse();
     std::cout << "[audiograph] parse done\n";
     TestInstances();
+    TestClipRetirement();
     std::cout << "[audiograph] instances done\n";
     TestReverb();
     std::cout << "[audiograph] reverb done\n";
