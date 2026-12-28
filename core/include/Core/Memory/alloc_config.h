@@ -226,6 +226,20 @@ struct RuntimeConfig {
     size_t targetHeapBlock = kTargetHeapBlock;
 };
 
+// Only GPU residency changes between hosts. Allow another 4 GiB for render
+// targets, driver and transient allocations in either planning estimate.
+enum class GpuMemoryProfile { Runtime, Editor };
+
+constexpr RuntimeConfig ProfileDefaults(GpuMemoryProfile profile) {
+    RuntimeConfig sizes{};
+    if (profile == GpuMemoryProfile::Editor) {
+        // 12 GiB target: 3 GiB geometry + 3 GiB textures + 4 GiB other.
+        sizes.SetGeometryMb(3072);
+        sizes.textureHeap = 3 * kGiB;
+    }
+    return sizes;
+}
+
 // The process-wide runtime sizes, parsed from TOURMALINE_MEM_* on first use
 // (InitMemory calls it first thing; any earlier lazy use parses then).
 // Never mutated after this function returns — callers hold a const ref.
@@ -238,9 +252,9 @@ const RuntimeConfig& Runtime();
 // / the first Runtime() call — the config is a function-local static that
 // BAKES on first use, so a late apply is silently ignored (RunPakApp's
 // apply site sits directly above its InitMemory call for exactly that
-// reason). Fields are in MiB, the same units as the TOURMALINE_MEM_* env
+// reason). Size fields are in MiB, the same units as the TOURMALINE_MEM_* env
 // spellings; 0 = the flag was not given, the env/compile-time default
-// stands. Precedence: CLI > env > compile-time default (an explicit
+// stands. Precedence: CLI > env > profile defaults (an explicit
 // launch flag beats the ambient environment). Single-threaded by
 // contract: written once on the main thread before any allocator exists.
 struct MemCliOverrides {
@@ -249,6 +263,7 @@ struct MemCliOverrides {
     size_t transientReserveMb = 0;
     size_t geometryBudgetMb = 0;
     size_t textureBudgetMb = 0;
+    GpuMemoryProfile gpuProfile = GpuMemoryProfile::Runtime;
 };
 void ApplyMemCliOverrides(const MemCliOverrides& o);
 
