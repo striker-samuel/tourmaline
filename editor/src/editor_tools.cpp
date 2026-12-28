@@ -74,10 +74,29 @@ void EditorApp::BeginBrush(Tool tool, uint32_t group) {
                                               : "terrain.height";
     m_interaction = &BrushTargets().Find(key)->impl;
     m_strokeGroup = group;
+    m_gesture.mode = tool == Tool::Scatter ? m_scatterStroke
+                     : tool == Tool::Sculpt ? m_sculptStroke
+                                             : brush::Stroke::Freehand;
+    m_gestureRadius = tool == Tool::Scatter ? m_scatterBrushRadius : m_paintRadius;
+    BrushGap();
+}
+
+void EditorApp::BrushGap() {
+    m_gesture.gap();
     m_interaction->gap(*this);
 }
 
+void EditorApp::SampleBrush(const BrushContact& contact) {
+    m_gesture.sample(contact, [&](const BrushContact& c) { m_interaction->apply(*this, c); });
+}
+
+void EditorApp::ReleaseBrush() {
+    m_gesture.release(m_gestureRadius,
+                      [&](const BrushContact& c) { m_interaction->apply(*this, c); });
+}
+
 void EditorApp::EndBrush(tour::brush::StrokeEnd reason) {
+    m_gesture.gap();
     if (m_interaction) {
         const auto* active = std::exchange(m_interaction, nullptr);
         active->finish(*this, reason);

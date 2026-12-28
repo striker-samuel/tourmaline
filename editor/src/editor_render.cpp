@@ -2236,21 +2236,21 @@ void EditorApp::ApplyBrushInput(const BrushPointerInput& brushPointer, bool brus
                                            xz,
                                            BrushRadius(brushRadiusScale),
                                            m_tool == Tool::Sculpt ? &m_landscape : nullptr)) {
-                m_interaction->gap(*this);
+                BrushGap();
             }
         }
-        m_interaction->apply(
-            *this,
-            {hit,
-             brushStrengthScale,
-             brushRadiusScale,
-             brushPointer.eraser || (m_tool == Tool::Channels && brushPointer.ctrl),
-             brushPointer.shift});
+        SampleBrush({hit,
+                     brushStrengthScale,
+                     brushRadiusScale,
+                     brushPointer.eraser || (m_tool == Tool::Channels && brushPointer.ctrl),
+                     brushPointer.shift});
     } else if (m_brushPressed) {
-        m_interaction->gap(*this);
+        BrushGap();
     }
     if (m_brushPressed && (brushPointer.released || !brushPointer.held)) {
         brush_trace::Span commit(&brush_trace::Sample::commit);
+        if (brushPointer.released)
+            ReleaseBrush();
         EndBrush(tour::brush::StrokeEnd::Commit);
         m_dragVp = -1;
     }

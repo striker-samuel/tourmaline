@@ -1808,6 +1808,13 @@ target_include_directories(ShapeSceneTests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/glm)
 add_test(NAME shape_scene_tests COMMAND ShapeSceneTests)
 
+add_executable(EditorStrokeTests test_editor_stroke.cpp)
+target_include_directories(EditorStrokeTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/engine/include
+    ${CMAKE_SOURCE_DIR}/editor/src
+)
+add_test(NAME editor_stroke_tests COMMAND EditorStrokeTests)
+
 # Reusable terrain / scatter brush asset serialization, no GPU dependency.
 add_executable(BrushPresetTests test_brush_presets.cpp)
 target_include_directories(BrushPresetTests PRIVATE

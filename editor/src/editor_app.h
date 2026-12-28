@@ -3,6 +3,7 @@
 
 #pragma once
 #include "editor_brush_path.h"
+#include "editor_stroke.h"
 #include "editor_day_night.h"
 #include "editor_isolate_visibility.h"
 #include "editor_outliner.h"
@@ -1496,7 +1497,13 @@ class EditorApp : public tour::App {
     static const SurfaceTargets& BrushTargets();
     const SurfaceInteraction* m_interaction = nullptr;
     uint32_t m_strokeGroup = UINT32_MAX;
+    brush::Stroke m_sculptStroke{}, m_scatterStroke{};
+    brush::Gesture<BrushContact> m_gesture;
+    float m_gestureRadius = 1.f;
     void BeginBrush(Tool tool, uint32_t group);
+    void SampleBrush(const BrushContact& contact);
+    void BrushGap();
+    void ReleaseBrush();
     void EndBrush(tour::brush::StrokeEnd reason);
     void CancelGesture();
     bool m_brushPressed = false;

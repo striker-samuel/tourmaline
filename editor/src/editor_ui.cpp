@@ -155,6 +155,8 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
         ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("Brush preset. Select a tip or save your own under Pen and presets.");
+    brush::DrawStrokePicker(scatter ? m_scatterStroke : m_sculptStroke,
+                            scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing);
     brush::DrawTipControls(tip,
                            !scatter && m_paintOp == 4,
                            scatter ? m_scatterBrushRadius : m_paintRadius,
@@ -757,12 +759,15 @@ void EditorApp::DrawWorldMapPanel() {
                 const auto y = at == cursor ? ground : height(at);
                 const auto scales = penSettings.scales(sample.pressure);
                 if (y)
-                    m_interaction->apply(
-                        *this, {{at.x, *y, at.y}, scales.strength, scales.radius, sample.eraser});
+                    SampleBrush({{at.x, *y, at.y}, scales.strength, scales.radius, sample.eraser});
+                else
+                    BrushGap();
             },
-            [&] { m_interaction->gap(*this); });
+            [&] { BrushGap(); });
+        if (released)
+            ReleaseBrush();
     } else if (m_mapPainting) {
-        m_interaction->gap(*this);
+        BrushGap();
     }
     if (!ImGui::IsMouseDown(0) || !paint)
         FinishMapStroke();

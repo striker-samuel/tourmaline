@@ -4,6 +4,31 @@ A brush describes a footprint and a gesture. A target decides what the
 gesture means, who may edit it, and how changes reach the world. The same
 tip can carve a heightfield, paint a placement mask or mix palette entries.
 
+## Stroke and depth controls
+
+Choose **Stroke** under the sculpt or scatter preset in the viewport, or
+open **Preset...** on the World Map. Each tool remembers its stroke for
+the session. Preset files still store spacing and the tip independently.
+
+- **Freehand** paints continuously with the current spacing.
+- **Dot** stamps the press point. **Drag dot** stamps the release point.
+- **Line** connects the endpoints using the target's spacing and dab limit.
+- **Drag size** sets the radius from horizontal world distance (0.5–256 m).
+  A click keeps the pressure-adjusted radius.
+- **Drag force** scales strength from 1% to 100% over one brush radius.
+
+Only Freehand edits during the drag. Other modes apply on release. Leaving
+the editable surface clears the pending points. Re-entering starts a new
+segment. Cancel to discard the gesture.
+
+For sculpt or World Channels, open **Profile** and enable **Depth mask**.
+The horizontal line represents the sampled terrain height. Drag the orange
+diagram vertically to move the band, or double-click to center it. Positive
+**Imbed** moves down. **Half depth** sets the distance to either boundary.
+The scale adapts to show both limits in metres. The strip on the right
+shows how strongly heights contribute, from black (protected) to white
+(full weight). The separate profile graph controls radial falloff.
+
 ## Inspect the terrain
 
 Press **F5** over the primary viewport to see the selected terrain geometry
