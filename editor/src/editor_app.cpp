@@ -533,8 +533,8 @@ void EditorApp::Shutdown() {
             m_rendergraph->FreeBuffer(patch.logical);
         patch = {};
     }
-    m_clayProgram = {};
-    m_clayGroundProgram = {};
+    m_clayProgram = smvk::ShaderProgram();
+    m_clayGroundProgram = smvk::ShaderProgram();
     m_clayFs = {};
     m_clayGroundVs = {};
     m_textureStreamer.reset();
