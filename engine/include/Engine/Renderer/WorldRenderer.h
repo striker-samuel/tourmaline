@@ -2349,10 +2349,14 @@ class WorldRenderer : public IRenderer {
         ray_hulls::Stats stats;
         ray_hulls::Plan plan;
         uint64_t generation;
+        uint64_t groundGeneration;
+        uint32_t groundTriangles;
+        bool groundStale, groundFailed;
     };
     // Authoring tools publish completed assets between frames. Failed
     // replacements preserve both the current allocation and generation.
     bool InstallPlacementHulls(std::span<const uint8_t> bytes);
+    bool InstallRayGround(std::shared_ptr<const ray_hulls::GroundPage> page);
     void SetRayInspection(int view, bool hulls) {
         if (view >= 0 && view <= 6) {
             SetDebugView(ViewMode::ContactShadows);
@@ -2375,7 +2379,11 @@ class WorldRenderer : public IRenderer {
                 m_hullGeneration != 0,
                 m_hullStats,
                 m_hullPlan,
-                m_hullGeneration};
+                m_hullGeneration,
+                m_rayGroundRevision,
+                m_rayGroundTriangles,
+                m_rayGroundStale,
+                m_rayGroundFailed};
     }
     // The GI debug views (R/F8) render through the LIT shader: callers
     // activating one (the cycle keybinds, the combo) snap the base view
@@ -6170,6 +6178,15 @@ class WorldRenderer : public IRenderer {
     smvk::RayTracingDebugSummary m_rayTracingDebugSummary;
     // A generation names an immutable, uploaded offline asset. Camera
     // position, canopy residency and the inspection mode are independent.
+    // Ground is independent of the optional offline vegetation bake.
+    smvk::StaticMeshAllocation m_rayGroundAllocation{};
+    std::vector<smvk::RayTracingInstance> m_rayGroundInstances;
+    std::array<unsigned, 3> m_rayGroundSlots{};
+    std::shared_ptr<const ray_hulls::GroundPage> m_rayGroundPage;
+    uint64_t m_rayGroundRevision{};
+    uint32_t m_rayGroundTriangles{};
+    bool m_rayGroundStale{}, m_rayGroundFailed{};
+    void InvalidateRayGround();
     uint64_t m_hullGeneration{};
     ray_hulls::Plan m_hullPlan;
     ray_hulls::Stats m_hullStats;
@@ -6192,6 +6209,8 @@ class WorldRenderer : public IRenderer {
         uint64_t acceleration = 0;
         tour::gi::DdgiRegion region{};
         uint64_t hull{};
+        uint64_t ground{};
+        tour::worldchannels::WorldPalette groundPalette{};
         bool operator==(const RaySceneInputs&) const = default;
     };
     RaySceneInputs m_rayTracingInputs{};

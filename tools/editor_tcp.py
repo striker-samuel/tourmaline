@@ -434,7 +434,7 @@ def main():
                 "connect NAME | disconnect | watch WS X Z notify/refresh/ignore | unwatch | "
                 "reserve/exclusive WS X Z TTL | renew WS X Z FENCE TTL | release WS X Z FENCE"))
         elif name == "rayscene":
-            cmd.add_argument("mode", nargs="?", choices=("inspect", "close", "rebuild", "rebuild-crowns", "save", "load", "stats"))
+            cmd.add_argument("mode", nargs="?", choices=("inspect", "close", "rebuild", "rebuild-crowns", "save", "load", "stats", "ground", "rebuild-ground"))
             cmd.add_argument("hit", nargs="?", choices=("lit", "layers", "base", "probe", "diffuse", "metallic", "roughness", "emissive"))
             cmd.add_argument("cell", nargs="?", choices=("off", "auto", "2", "4", "8"))
             cmd.add_argument("openings", nargs="?", type=int)

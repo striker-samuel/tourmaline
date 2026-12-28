@@ -62,6 +62,7 @@ struct Bake {
 
     void Reset() {
         entries.clear();
+        patches.clear();
         vertices.clear();
         indices.clear();
         runs.clear();
@@ -165,36 +166,168 @@ struct Bake {
                 return false;
             i = end;
         }
+        if (!Mesh(lod, eyeX, eyeZ)) {
+            overflow = true;
+            return false;
+        }
         stats.triangles = uint32_t(indices.size() / 3);
         return true;
     }
 
   private:
-    // The top-down material map is categorical. Each strip uses its winning
-    // prototype's hit material, so a metallic rock never averages into leaves.
-    void Box(float x, float z, float X, float Z, Cell c, bool upper) {
-        if (vertices.size() + 8 > MaxVertices) {
-            overflow = true;
-            return;
+    // Build the whole field before welding. Adjacent tiles may have
+    // different cell sizes, materials and placement ordering.
+    struct Patch {
+        Cell c;
+        int x, z, step;
+        bool upper;
+        uint32_t first{}, count{};
+    };
+    std::vector<Patch> patches;
+
+    // One directed boundary segment per side, split at finer LOD vertices.
+    // Only opposite edges glue corners together. Diagonally touching stands
+    // keep separate vertex fans, even at exactly the same world coordinate.
+    struct Corner {
+        int x, z;
+        uint32_t next, parent;
+        bool exposed = true;
+    };
+    struct Fit {
+        double top{}, bottom{}, dx{}, dz{};
+        uint32_t samples{}, index = UINT32_MAX;
+        int step = 8;
+        bool rim{};
+    };
+    bool Mesh(int lod, int ax, int az) {
+        struct Edge {
+            int x, z, kind;
+            uint32_t from;
+        };
+        std::vector<Corner> corners;
+        std::vector<Edge> edges;
+        for (auto& p : patches) {
+            const int d = p.step;
+            const int xs[] = {p.x, p.x, p.x + d, p.x + d};
+            const int zs[] = {p.z, p.z + d, p.z + d, p.z};
+            p.first = uint32_t(corners.size());
+            for (int k = 0; k < 4; ++k) {
+                const int dx = (xs[(k + 1) % 4] - xs[k]) / d;
+                const int dz = (zs[(k + 1) % 4] - zs[k]) / d;
+                // Sample just across the edge. Floor is essential west of zero.
+                const int tx = int(std::floor((xs[k] + .5 * dx - .5 * dz) / Width));
+                const int tz = int(std::floor((zs[k] + .5 * dz + .5 * dx) / Width));
+                const int stride = std::min(d, CellSize(lod, tx, tz, ax, az));
+                for (int j = 0; j < d; j += stride) {
+                    const int x = xs[k] + dx * j, z = zs[k] + dz * j;
+                    const auto id = uint32_t(corners.size());
+                    corners.push_back({x, z, id + 1, id});
+                    // Material boundaries share positions. A rock and a crown
+                    // in the same statistical band must remain separate.
+                    const int kind = stride * 8 + 4 * p.upper + 2 * p.c.crown + (dx != 0);
+                    edges.push_back(
+                        {x + std::min(dx, 0) * stride, z + std::min(dz, 0) * stride, kind, id});
+                }
+            }
+            corners.back().next = p.first;
+            p.count = uint32_t(corners.size()) - p.first;
         }
-        if (runs.empty() || runs.back().material != c.material || runs.back().upper != upper)
-            runs.push_back({c.material, uint32_t(indices.size()), 0, upper});
-        const auto base = uint32_t(vertices.size());
-        vertices.insert(vertices.end(),
-                        {{x, c.lo, z},
-                         {X, c.lo, z},
-                         {X, c.lo, Z},
-                         {x, c.lo, Z},
-                         {x, c.hi, z},
-                         {X, c.hi, z},
-                         {X, c.hi, Z},
-                         {x, c.hi, Z}});
-        // Outward winding, including the underside seen by probes below.
-        constexpr uint32_t faces[] = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1,
-                                      1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0};
-        for (auto k : faces)
-            indices.push_back(base + k);
-        runs.back().count += 36;
+        const auto key = [](const Edge& e) { return std::tie(e.x, e.z, e.kind); };
+        std::sort(edges.begin(), edges.end(), [&](const Edge& a, const Edge& b) {
+            return key(a) < key(b);
+        });
+        const auto root = [&](uint32_t i) {
+            while (corners[i].parent != i)
+                i = corners[i].parent;
+            return i;
+        };
+        for (size_t i = 1; i < edges.size(); ++i) {
+            if (key(edges[i - 1]) != key(edges[i]))
+                continue;
+            const auto a = edges[i - 1].from, b = edges[i].from;
+            corners[a].exposed = corners[b].exposed = false;
+            corners[root(a)].parent = root(corners[b].next);
+            corners[root(b)].parent = root(corners[a].next);
+        }
+        std::vector<Fit> fits(corners.size());
+        for (const auto& p : patches) {
+            for (uint32_t i = p.first; i < p.first + p.count; ++i) {
+                const auto& v = corners[i];
+                auto& f = fits[root(i)];
+                f.top += p.c.hi;
+                f.bottom += p.c.lo;
+                f.dx += p.x + p.step * .5 - v.x;
+                f.dz += p.z + p.step * .5 - v.z;
+                f.step = std::min(f.step, p.step);
+                ++f.samples;
+                if (v.exposed)
+                    f.rim = fits[root(v.next)].rim = true;
+            }
+        }
+        // Each shared vertex has one roof and one underside position. Pull
+        // the crown rim down and inward to round the exposed silhouette.
+        // Leave the interior free of vertical walls, even across materials.
+        for (const auto& p : patches) {
+            if (runs.empty() || runs.back().material != p.c.material ||
+                runs.back().upper != p.upper)
+                runs.push_back({p.c.material, uint32_t(indices.size()), 0, p.upper});
+            const auto vertex = [&](uint32_t i) {
+                auto& f = fits[root(i)];
+                if (f.index == UINT32_MAX) {
+                    f.index = uint32_t(vertices.size());
+                    const float x = float(corners[i].x), z = float(corners[i].z);
+                    const float lo = float(f.bottom / f.samples), hi = float(f.top / f.samples);
+                    const float rim = f.rim && p.c.crown ? 1.f : 0.f;
+                    const float limit = .5f * f.step;
+                    const float dx = rim * std::clamp(float(f.dx / f.samples), -limit, limit);
+                    const float dz = rim * std::clamp(float(f.dz / f.samples), -limit, limit);
+                    vertices.push_back({x + .36f * dx, hi - rim * .22f * (hi - lo), z + .36f * dz});
+                    vertices.push_back({x + .70f * dx, lo, z + .70f * dz});
+                }
+                return f.index;
+            };
+            const auto cap = [&](uint32_t a, uint32_t b, uint32_t c) {
+                indices.insert(indices.end(), {a, b, c, c + 1, b + 1, a + 1});
+            };
+            const uint32_t first = p.first;
+            // Preserve a local peak on an isolated crown. Without a centre
+            // sample all four rim vertices would lower the entire tree.
+            const bool island = p.c.crown && std::all_of(corners.begin() + first,
+                                                         corners.begin() + first + p.count,
+                                                         [](const Corner& c) { return c.exposed; });
+            if (p.count == 4 && !island) {
+                const auto a = vertex(first), b = vertex(first + 1);
+                const auto c = vertex(first + 2), d = vertex(first + 3);
+                if (std::abs(vertices[a].y - vertices[c].y) <=
+                    std::abs(vertices[b].y - vertices[d].y)) {
+                    cap(a, b, c);
+                    cap(a, c, d);
+                } else {
+                    cap(a, b, d);
+                    cap(b, c, d);
+                }
+            } else {
+                // Transition fan meets each fine edge without T-junctions.
+                const auto center = uint32_t(vertices.size());
+                const float x = p.x + .5f * p.step, z = p.z + .5f * p.step;
+                vertices.push_back({x, p.c.hi, z});
+                vertices.push_back({x, p.c.lo, z});
+                for (uint32_t i = first; i < first + p.count; ++i) {
+                    const auto a = vertex(i);
+                    cap(center, a, vertex(corners[i].next));
+                }
+            }
+            for (uint32_t i = first; i < first + p.count; ++i) {
+                if (!corners[i].exposed)
+                    continue;
+                const auto a = vertex(i), b = vertex(corners[i].next);
+                indices.insert(indices.end(), {b, a, a + 1, b, a + 1, b + 1});
+            }
+            runs.back().count = uint32_t(indices.size()) - runs.back().first;
+            if (vertices.size() > MaxVertices || indices.size() > Asset::MaxIndices)
+                return false;
+        }
+        return true;
     }
 
     void Tile(size_t first, size_t end, int ox, int oz, int step, uint32_t breach) {
@@ -237,14 +370,24 @@ struct Bake {
             const bool upper = split && !s.measured ? h > (a + b) * .5f : s.crown;
             ForCells(s, ox, oz, step, [&](int x, int z) {
                 float bottom = s.bottom + (s.crown && !s.measured ? .55f * h : 0.f);
-                // Several sub-cell samples cover one output prism. The
+                // Several sub-cell samples cover one patch. The
                 // sorted last sample owns its top, retain the lowest base.
                 const auto prev = grid[upper][z * n + x];
                 if (s.measured && prev.valid() && prev.material == s.material &&
                     prev.crown == s.crown)
                     bottom = std::min(bottom, prev.lo);
+                float top = s.top;
+                if (s.crown && !s.measured) {
+                    // A broad unmeasured tree has a rounded shoulder.
+                    // Measured columns already carry their own profile.
+                    const float u = (ox + (x + .5f) * step - s.x) / s.rx;
+                    const float v = (oz + (z + .5f) * step - s.z) / s.rz;
+                    top -= .2f * h * std::min(1.f, u * u + v * v);
+                    if (prev.valid() && prev.hi > std::ceil(top / q) * q)
+                        return;
+                }
                 grid[upper][z * n + x] = {
-                    std::floor(bottom / q) * q, std::ceil(s.top / q) * q, s.material, s.crown};
+                    std::floor(bottom / q) * q, std::ceil(top / q) * q, s.material, s.crown};
             });
         }
         for (int i = 0; i < n * n; ++i) {
@@ -260,34 +403,20 @@ struct Bake {
             if (high.valid() && low.valid() && high.lo < low.hi && high.hi > low.lo)
                 low.hi = high.lo;
         }
-        // Greedy equal-height rectangles keep disconnected islands and holes.
         for (int layer = 0; layer < 2; ++layer) {
-            auto& cells = grid[layer];
-            for (int z = 0; z < n; ++z)
-                for (int x = 0; x < n; ++x) {
-                    const Cell c = cells[z * n + x];
-                    if (!c.valid())
-                        continue;
-                    int X = x + 1, Z = z + 1;
-                    while (X < n && cells[z * n + X] == c)
-                        ++X;
-                    while (Z < n && std::all_of(
-                                        cells.begin() + Z * n + x,
-                                        cells.begin() + Z * n + X,
-                                        [c](Cell v) { return v == c; }))
-                        ++Z;
-                    // Count the occupied area from the rectangles that actually
-                    // survive clipping, independent of the hole-punching pass.
-                    (layer ? stats.upper : stats.lower) += uint32_t((X - x) * (Z - z));
-                    Box(float(ox + x * step),
-                        float(oz + z * step),
-                        float(ox + X * step),
-                        float(oz + Z * step),
-                        c,
-                        layer != 0);
-                    for (int row = z; row < Z; ++row)
-                        std::fill(cells.begin() + row * n + x, cells.begin() + row * n + X, Cell{});
+            for (int i = 0; i < n * n; ++i) {
+                const auto& c = grid[layer][i];
+                if (!c.valid())
+                    continue;
+                // Each cell contributes at least one pair of vertices
+                // amortized over a regular grid. Bound temporary storage.
+                if (patches.size() >= MaxVertices / 2) {
+                    overflow = true;
+                    return;
                 }
+                ++(layer ? stats.upper : stats.lower);
+                patches.push_back({c, ox + i % n * step, oz + i / n * step, step, layer != 0});
+            }
         }
     }
 };
@@ -299,15 +428,26 @@ inline bool Encode(Bake& bake,
                    std::span<const std::string> palette,
                    std::vector<uint8_t>& output) {
     if (bake.overflow || !plan.valid() || !bake.stats.stamps ||
-        bake.vertices.size() > Asset::MaxVertices ||
-        bake.indices.size() != bake.vertices.size() / 8 * 36 ||
+        bake.vertices.size() > Asset::MaxVertices || bake.indices.size() > Asset::MaxIndices ||
+        bake.indices.size() % 3 || bake.indices.empty() != bake.vertices.empty() ||
         bake.stats.triangles != bake.indices.size() / 3)
+        return false;
+    for (const auto index : bake.indices)
+        if (index >= bake.vertices.size())
+            return false;
+    uint32_t total = 0;
+    for (const auto& run : bake.runs) {
+        if (!run.count || run.count % 3 || run.count > bake.indices.size() - total)
+            return false;
+        total += run.count;
+    }
+    if (total != bake.indices.size())
         return false;
     std::sort(bake.runs.begin(), bake.runs.end(), [](Run a, Run b) {
         return std::tie(a.upper, a.material, a.first) < std::tie(b.upper, b.material, b.first);
     });
     wire::Header h{wire::Magic,
-                   1,
+                   2,
                    0,
                    plan,
                    bake.stats,

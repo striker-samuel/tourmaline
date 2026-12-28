@@ -6,9 +6,11 @@
 #ifdef NDEBUG
 #undef NDEBUG // Keep the bake and validation calls active in Release.
 #endif
+#include <Engine/Renderer/ray_terrain.h>
 #include <cassert>
 #include <cstdio>
 #include <limits>
+#include <map>
 using namespace tour::ray_hulls;
 
 static void Validate(const Bake& b) {
@@ -16,24 +18,149 @@ static void Validate(const Bake& b) {
     assert(b.indices.size() == b.stats.triangles * 3);
     size_t cursor = 0;
     for (const auto& r : b.runs) {
-        assert(cursor == r.first && r.count % 36 == 0);
+        assert(cursor == r.first && r.count && r.count % 3 == 0);
         cursor += r.count;
     }
     assert(cursor == b.indices.size());
     for (auto i : b.indices)
         assert(i < b.vertices.size());
-    // Each face must point away from the centroid, including the floor.
+    // A closed stand has two opposite uses of every edge, including
+    // mixed-resolution seams. Reject duplicate faces and collapsed triangles.
+    std::map<std::pair<uint32_t, uint32_t>, unsigned> edges;
+    double volume = 0;
     for (size_t i = 0; i < b.indices.size(); i += 3) {
-        const auto v = [&](size_t j) { return b.vertices[b.indices[i + j]]; };
-        const auto p = v(0), q = v(1), r = v(2);
-        const auto a = b.vertices[i / 36 * 8], c = b.vertices[i / 36 * 8 + 6];
+        for (size_t j = 0; j < 3; ++j)
+            ++edges[{b.indices[i + j], b.indices[i + (j + 1) % 3]}];
+        const auto p = b.vertices[b.indices[i]];
+        const auto q = b.vertices[b.indices[i + 1]];
+        const auto r = b.vertices[b.indices[i + 2]];
         const float nx = (q.y - p.y) * (r.z - p.z) - (q.z - p.z) * (r.y - p.y);
         const float ny = (q.z - p.z) * (r.x - p.x) - (q.x - p.x) * (r.z - p.z);
         const float nz = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-        assert(nx * (2 * p.x - a.x - c.x) + ny * (2 * p.y - a.y - c.y) +
-                   nz * (2 * p.z - a.z - c.z) >
-               0);
+        assert(nx * nx + ny * ny + nz * nz > 0);
+        volume += nx * double(p.x) + ny * double(p.y) + nz * double(p.z);
     }
+    for (const auto& [edge, count] : edges)
+        assert(count == 1 && edges.at({edge.second, edge.first}) == 1);
+    assert(b.indices.empty() || volume > 0);
+}
+
+static void ConnectedCrowns() {
+    Bake b;
+    b.Add({1, 1, 0, 10, .8f, .8f, 1, true});
+    b.Add({3, 1, 0, 12, .8f, .8f, 2, true});
+    assert(b.Build(1, 0));
+    Validate(b);
+    // Two neighbouring materials share both endpoints of the seam on
+    // both surfaces. No interface walls or coincident independent boxes.
+    assert(b.vertices.size() == 12 && b.stats.triangles == 20 && b.runs.size() == 2);
+    assert(b.vertices[b.indices[0]].y != b.vertices[b.indices[2]].y);
+    for (int x : {-256, -96, 96, 256}) {
+        b.Reset();
+        b.Add({float(x), 16, 0, 15, 11, 12, 0, true});
+        assert(b.Build(0, 0));
+        Validate(b);
+        bool crossed = false;
+        for (size_t i = 0; i < b.indices.size(); i += 3) {
+            const auto v = [&](int k) { return b.vertices[b.indices[i + k]]; };
+            if (v(0).x == x && v(1).x == x && v(2).x == x)
+                assert(false && "wall on shared LOD boundary");
+            crossed |= v(0).x == x && v(0).z == 16;
+        }
+        assert(crossed);
+    }
+    b.Reset();
+    for (int z = 1; z < 7; z += 2)
+        for (int x = 1; x < 7; x += 2)
+            if (x != 3 || z != 3)
+                b.Add({float(x), float(z), 0, 10, .8f, .8f, 0, true});
+    assert(b.Build(1, 0) && b.stats.upper == 8);
+    Validate(b);
+    // The central 2 m clearing remains unobstructed on both surfaces.
+    for (size_t i = 0; i < b.indices.size(); i += 3) {
+        const auto a = b.vertices[b.indices[i]], c = b.vertices[b.indices[i + 1]];
+        const auto d = b.vertices[b.indices[i + 2]];
+        assert(std::max({a.x, c.x, d.x}) < 3 || std::min({a.x, c.x, d.x}) > 3 ||
+               std::max({a.z, c.z, d.z}) < 3 || std::min({a.z, c.z, d.z}) > 3);
+    }
+}
+
+static void Terrain() {
+    Asset g;
+    std::vector<unsigned> slots;
+    auto height = [](float x, float z) { return x * .25f - z; };
+    auto mask = [](float x, float z) { return x < 0 ? 2 : z < 0 ? -1 : 0; };
+    assert(Ground(g, slots, -16, -16, 32, 2, height, mask));
+    assert(g.vertices.size() == 9 && g.indices.size() == 18);
+    assert(g.ranges.size() == 2 && slots[0] == 0 && slots[1] == 2);
+    assert(g.ranges[0].count == 6 && g.ranges[1].count == 12);
+    std::vector<uint8_t> bytes;
+    assert(WriteGround(g, slots, 2, bytes));
+    std::vector<uint8_t> shifted{42};
+    shifted.insert(shifted.end(), bytes.begin(), bytes.end());
+    GroundView view;
+    assert(ReadGround(std::span(shifted).subspan(1), view));
+    assert(view.header.counts[0] == 6 && view.header.counts[1] == 0 && view.header.counts[2] == 12);
+    assert(view.positions.data() == shifted.data() + 1 + sizeof(GroundHeader));
+    for (size_t size = 0; size < bytes.size(); ++size)
+        assert(!ReadGround(std::span(bytes).first(size), view));
+    const auto invalid = [&](size_t at, uint32_t value) {
+        auto malformed = bytes;
+        std::memcpy(malformed.data() + at, &value, sizeof(value));
+        return !GroundPage::Own(std::move(malformed));
+    };
+    assert(invalid(0, 0) && invalid(4, 513) && invalid(8, 3) && invalid(12, ~0u));
+    assert(invalid(sizeof(GroundHeader), 0x7fc00000)); // NaN
+    assert(invalid(bytes.size() - 4, 9));
+    assert(invalid(sizeof(GroundHeader) + 9 * sizeof(Point), 2)); // wraps the row
+    auto held = GroundPage::Own(bytes);
+    assert(held && held->mesh().indices.size() == 18 * sizeof(uint32_t));
+    assert(!GroundPage::Open(bytes, {}));
+    Asset holes;
+    std::vector<unsigned> empty;
+    assert(Ground(holes, empty, 0, 0, 20, 1, height, [](float, float) { return -1; }));
+    assert(WriteGround(holes, empty, 1, bytes));
+    assert(ReadGround(bytes, view) && view.indices.empty());
+    assert(!WriteGround(g, empty, 2, bytes));
+    for (const auto v : g.vertices)
+        assert(v.y == height(v.x, v.z));
+    for (size_t i = 0; i < g.indices.size(); i += 3) {
+        const auto a = g.vertices.at(g.indices[i]), b = g.vertices.at(g.indices[i + 1]);
+        const auto c = g.vertices.at(g.indices[i + 2]);
+        assert((b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z) > 0);
+        assert(mask((a.x + b.x + c.x) / 3, (a.z + b.z + c.z) / 3) >= 0);
+    }
+    Asset full;
+    slots.clear();
+    assert(Ground(full, slots, -2048, -2048, 4096, 256, height, [](float, float) { return 0; }));
+    assert(full.vertices.size() == 257 * 257 && full.indices.size() == 131072 * 3);
+    assert(full.vertices.front().x == -2048 && full.vertices.back().z == 2048);
+}
+
+static void LegacyAsset() {
+    // A genuine v1 closed prism remains readable without rebaking.
+    wire::Header h{wire::Magic, 1, 0, Plan{}, Stats{1, 1, 0, 0, 1, 0, 12}, 8, 36, 1};
+    const uint32_t range[] = {36, 1, 0};
+    const Point vertices[] = {
+        {0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}, {0, 1, 0}, {1, 1, 0}, {1, 1, 1}, {0, 1, 1}};
+    const uint32_t faces[] = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1,
+                              1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0};
+    std::vector<uint8_t> bytes(sizeof(h));
+    const auto put = [&](const auto& data) {
+        const auto* p = reinterpret_cast<const uint8_t*>(&data);
+        bytes.insert(bytes.end(), p, p + sizeof(data));
+    };
+    put(range);
+    put(vertices);
+    put(faces);
+    std::memcpy(bytes.data(), &h, sizeof(h));
+    h.checksum = wire::Checksum(bytes);
+    std::memcpy(bytes.data(), &h, sizeof(h));
+    Asset a;
+    assert(Decode(bytes, a) && a.vertices.size() == 8 && a.ranges[0].upper);
+    h.version = 3;
+    std::memcpy(bytes.data(), &h, sizeof(h));
+    assert(!Decode(bytes, a));
 }
 
 static void OfflineAsset() {
@@ -48,6 +175,9 @@ static void OfflineAsset() {
     const std::array<std::string, 2> names{"rock", "tree"};
     std::vector<uint8_t> bytes;
     assert(Encode(bake, area, names, bytes));
+    wire::Header header{};
+    std::memcpy(&header, bytes.data(), sizeof(header));
+    assert(header.version == 2);
     Asset live;
     assert(Decode(bytes, live) && live.plan == area && live.ranges.size() == 2);
     assert(!live.ranges.front().upper && live.ranges.front().uri == "rock");
@@ -160,7 +290,10 @@ static void MeasuredSources() {
 }
 
 int main() {
+    Terrain();
+    ConnectedCrowns();
     MeasuredSources();
+    LegacyAsset();
     OfflineAsset();
     Bake b;
     b.Add({0, 0, 0, 1, 0, 1, 0, false});
@@ -178,8 +311,11 @@ int main() {
     assert(b.Build(1, 0));
     Validate(b);
     assert(b.stats.upper == 1 && !b.stats.lower && b.runs.front().material == 23);
-    assert(b.vertices[0].x == 4 && b.vertices[0].z == 4);
-    assert(b.vertices[0].y == 12 && b.vertices[6].y == 24);
+    const auto [low, high] = std::minmax_element(
+        b.vertices.begin(), b.vertices.end(), [](Point a, Point c) { return a.y < c.y; });
+    assert(low->y == 12 && high->y == 24);
+    for (const auto& p : b.vertices)
+        assert(p.x >= 4 && p.x <= 6 && p.z >= 4 && p.z <= 6);
     b.Reset();
     b.AddColumns(crown, {5, 10, 9}, 0, 1, 23, true);
     assert(b.Build(1, 100) && b.stats.holes == 1 && b.indices.empty());

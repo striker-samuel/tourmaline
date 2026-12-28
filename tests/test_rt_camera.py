@@ -47,10 +47,15 @@ class RayCamera(unittest.TestCase):
         upload = (renderer / "ray_hull_upload.inl").read_text(encoding="utf-8")
         self.assertIn("InstallPlacementHulls(ReadBakeBytes(path))", source)
         self.assertIn("ray_hulls::Decode(bytes, asset)", upload)
-        for token in ("ray_hulls::Bake", "CollectPlaced(", "CollectCanopy(", "bake.Build("):
+        for token in ("ray_hulls::Bake", "CollectPlaced(", "CollectCanopy(", "bake.Build(",
+                      "ray_hulls::Ground(", "GroundBake", "ray_ground_bake.h", "ray_terrain.h"):
             self.assertNotIn(token, source + upload)
         editor = (ROOT / "editor/src/editor_hull_bake.cpp").read_text(encoding="utf-8")
         self.assertIn("job.bake.Build(", editor)
+        self.assertIn("GroundBake grid", editor)
+        cooker = (ROOT / "tools/pak_cooker/terrain_cook.cpp").read_text(encoding="utf-8")
+        self.assertIn("rayGround.Finish(", cooker)
+        self.assertIn("m_rayTracingInputs.ground == rayInputs.ground", source)
         self.assertNotIn("rt.active", editor)
 
     def test_procedural_color_supplies_four_debug_components(self):

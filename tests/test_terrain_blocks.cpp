@@ -13,6 +13,7 @@
 #include <iostream>
 #include <vector>
 
+#include <Engine/Renderer/ray_ground_bake.h>
 #include <Engine/Rendergraph/terrain.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_fog_shadow.h>
@@ -94,9 +95,80 @@ smvk::terrain::MaskSet CheckerMasks() {
     return m;
 }
 
+// Model cooker input one tile at a time and compare every byte with
+// independent CPU terrain sampling, including extent clamps and seams.
+bool RayGroundAgreement(bool packed) {
+    namespace t = smvk::terrain;
+    using namespace tour::worldchannels;
+    using namespace tour::ray_hulls;
+    t::TerrainHField field;
+    auto& m = field.meta;
+    m.worldSize = 3072.f;
+    m.originX = -237.5f;
+    m.originZ = 875.f;
+    m.gBlock = 512.f;
+    m.hTileSize = 1024.f;
+    m.heightR16 = packed;
+    if (packed) {
+        m.resolution.world = Resolution::Quarter;
+        m.resolution.overrides[size_t(Surface::Coverage)] = Resolution::Half;
+        m.resolution.overrides[size_t(Surface::Density)] = Resolution::Full;
+    }
+    m.hRes = m.resolution.Cells(Surface::Height, 1024);
+    GroundBake samples(m);
+    std::vector<uint8_t> result;
+    if (samples.Finish(result) || samples.Height(0, 0, {}))
+        return false;
+    const auto nh = field.tilesPerAxis(), ns = t::BlocksPerAxis(m);
+    field.tiles.resize(nh * nh);
+    for (unsigned z = 0; z < nh; ++z)
+        for (unsigned x = 0; x < nh; ++x) {
+            auto& tile = field.tiles[z * nh + x];
+            tile.resize(m.HeightBytes());
+            for (size_t i = 0; i < tile.size(); ++i)
+                tile[i] = uint8_t(i * 123u + (i >> 11) + 71 * x + 47 * z);
+            if (!samples.Height(x, z, tile))
+                return false;
+        }
+    std::vector<std::vector<uint8_t>> masks(ns * ns);
+    for (unsigned z = 0; z < ns; ++z)
+        for (unsigned x = 0; x < ns; ++x) {
+            auto& tile = masks[z * ns + x];
+            tile.resize(m.resolution.MaskBytes(t::kMaskTileRes));
+            for (size_t i = 0; i < tile.size(); ++i)
+                tile[i] = uint8_t((i * 97u) ^ (i >> 8) ^ (53 * x + 91 * z));
+            if (!samples.Mask(x, z, tile))
+                return false;
+        }
+    const t::MaskSet grid{&masks, ns, t::kMaskTileRes, {}};
+    const auto cell = [&](float x, float z) {
+        const auto v = t::SampleMaskRGBA(grid, m, m.worldSize, x, z);
+        const auto w = WorldPalette::Weights(v.r, v.b);
+        return v.a < .5f ? -1 : w.x >= std::max(w.y, w.z) ? 0 : (w.y >= w.z ? 1 : 2);
+    };
+    Asset ref;
+    std::vector<unsigned> slots;
+    const unsigned n = ns * t::kBlockLods[2];
+    std::vector<uint8_t> expected;
+    if (!samples.Finish(result) ||
+        !Ground(
+            ref,
+            slots,
+            m.originX,
+            m.originZ,
+            m.worldSize,
+            n,
+            [&](float x, float z) { return t::SampleHeight(field, x, z); },
+            cell) ||
+        slots.size() != 3 || !WriteGround(ref, slots, n, expected))
+        return false;
+    return result == expected && !samples.Finish(result, true) && !samples.Mask(0, 0, masks[0]);
+}
 } // namespace
 
 int main() {
+    Check(RayGroundAgreement(false), "terrain.ray-ground-rgba-seams");
+    Check(RayGroundAgreement(true), "terrain.ray-ground-r16-mixed-resolution");
     {
         using tour::terrain_rivers::Decode;
         std::vector<uint8_t> data{'T', 'R', 'V', '1'};

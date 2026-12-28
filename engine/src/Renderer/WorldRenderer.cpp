@@ -617,6 +617,7 @@ bool WorldRenderer::UpdateTerrainHeights(terrain_lod::HeightEdit rect) {
     if (!m_passes.terrain || !m_world || !m_context ||
         !m_terrain.UpdateHeights(*m_context, m_world->terrainSource, rect))
         return false;
+    InvalidateRayGround();
     const auto& field = m_world->terrainSource.hfield;
     const auto& meta = field.meta;
     const glm::vec2 origin(meta.originX, meta.originZ);
@@ -638,6 +639,7 @@ bool WorldRenderer::RefreshTerrainSource() {
     // The old patch buffers may still be referenced by earlier flights.
     // Keep the viewport, temporal history and all other renderer resources.
     m_host.WaitForDeviceIdle();
+    InvalidateRayGround();
     m_terrain.ReleasePatchBindings(*m_rendergraph);
     m_terrainGeometry = {};
     if (!m_terrain.BuildFromSource(*m_context, m_world->terrainSource, m_terrain.desc))
@@ -1216,6 +1218,8 @@ struct WorldRenderer::EcotopeStream {
 void WorldRenderer::InvalidateTerrainMasks(std::span<const uint32_t> tiles,
                                            std::span<const uint32_t> stands,
                                            bool membershipChanged) {
+    if (!tiles.empty())
+        InvalidateRayGround();
     m_terrain.MarkMaskTiles(tiles);
     if (!stands.empty() && m_world && m_context)
         m_terrain.UpdateCanopyCover(*m_context, m_world->terrainSource, stands);
@@ -4300,6 +4304,15 @@ void WorldRenderer::onDetach() {
         m_context->ClearRayTracingWorld();
     smvk::FreeStaticMeshRangesNow(
         m_hullAllocation.vertexAllocation, m_hullAllocation.indexAllocation, 0);
+    smvk::FreeStaticMeshRangesNow(
+        m_rayGroundAllocation.vertexAllocation, m_rayGroundAllocation.indexAllocation, 0);
+    m_rayGroundAllocation = {};
+    m_rayGroundInstances.clear();
+    m_rayGroundSlots = {};
+    m_rayGroundPage.reset();
+    m_rayGroundRevision = 0;
+    m_rayGroundTriangles = 0;
+    m_rayGroundStale = m_rayGroundFailed = false;
     m_hullAllocation = {};
     m_hullInstances.clear();
     m_hullMaterials.clear();
@@ -18974,6 +18987,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             std::fprintf(stderr, "[RayHulls] missing or invalid bake '%s'\n", path.c_str());
     }
     const uint64_t hull = m_hullsEnabled ? m_hullGeneration : 0;
+    // A renderer may enter RT later via the inspector or a bake. Only
+    // upload the immutable cooked page once. Brush edits detach it.
+    const bool wantsGround = needRayScene && m_passes.terrain && m_terrainEnabled &&
+                             m_terrain.valid && m_world->terrainSource.hasTerrain &&
+                             m_world->terrainSource.rayGround;
+    if (wantsGround && m_rayGroundPage != m_world->terrainSource.rayGround && !m_rayGroundFailed) {
+        m_rayGroundFailed = !InstallRayGround(m_world->terrainSource.rayGround);
+        if (m_rayGroundFailed)
+            std::fprintf(stderr, "[RayGround] failed to upload cooked terrain\n");
+    }
+    const bool rayGround = wantsGround && !m_rayGroundFailed;
     const RaySceneInputs rayInputs =
         needRayScene ? RaySceneInputs{m_world,
                                       m_world->gpuSceneTopologyRevision,
@@ -18986,7 +19010,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                       m_opacityMicromapsEnabled,
                                       m_context->RayTracingWorldRevision(),
                                       region,
-                                      hull}
+                                      hull,
+                                      rayGround ? m_rayGroundRevision : 0,
+                                      rayGround ? m_world->terrainSource.hfield.meta.palette
+                                                : worldchannels::WorldPalette{}}
                      : RaySceneInputs{};
     const bool raySceneHit =
         m_rayTracingCacheValid && m_rayTracingInputs == rayInputs && !s_impostorEnabled &&
@@ -19222,6 +19249,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                          s_impostorRadius);
         }
         const auto& prev = m_rayTracingInputs;
+        // Ordinary ground is independent of the two inspector hull layers.
+        for (size_t i = 0; rayGround && i < m_rayGroundInstances.size(); ++i) {
+            auto ground = m_rayGroundInstances[i];
+            glm::vec3 weights(0.f);
+            weights[m_rayGroundSlots[i]] = 1.f;
+            const auto soil =
+                rayInputs.groundPalette.Blend(worldchannels::PaletteBank::Ground, weights);
+            ground.albedoEmissive = {soil.x, soil.y, soil.z, 0.f};
+            ground.pbr = {0.f, soil.w, 0.f, 0.f};
+            rtInstances.push_back(ground);
+        }
         m_hullFirst = uint32_t(rtInstances.size());
         // Rebind references if the world's material table was renumbered.
         // Ordinary value/texture edits use the same immutable triangles.
@@ -19248,6 +19286,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     m_rayTracingInputs.topology == rayInputs.topology &&
                                     m_rayTracingInputs.geometry == rayInputs.geometry &&
                                     m_rayTracingInputs.hull == rayInputs.hull &&
+                                    m_rayTracingInputs.ground == rayInputs.ground &&
                                     m_rayTracingInputs.acceleration == rayInputs.acceleration &&
                                     m_context->RayTracingWorldReady();
         const bool changed =

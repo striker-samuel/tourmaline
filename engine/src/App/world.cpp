@@ -26,6 +26,7 @@
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/mesh.h>
+#include <Engine/Renderer/ray_ground_asset.h>
 #include <Engine/Renderer/renderview.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_meta.h>
@@ -364,9 +365,26 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
             return false;
         }
     }
-    const size_t legacy = (effects ? 1 : 0) + 1 + size_t(nH) * nH + size_t(nS) * nS +
-                          (surfaces ? 1 : 0) + (rivers ? 1 : 0) + (spline ? 1 : 0) +
-                          (palette ? 1 : 0) + (collections ? 1 : 0);
+    const auto* groundPage = reader.Find(PakAssetKind::Terrain, ray_hulls::GroundPath);
+    if (groundPage) {
+        if (groundPage->flags || groundPage->size > ray_hulls::MaxGroundBytes) {
+            err = "invalid terrain/rt/ground page";
+            return false;
+        }
+        auto& page = terrainSource.rayGround;
+        if (imagePin && imagePin->data() == reader.ImageData())
+            page = ray_hulls::GroundPage::Open(reader.Payload(*groundPage), imagePin);
+        else
+            page = ray_hulls::GroundPage::Own(reader.PayloadCopyUncached(*groundPage));
+        if (!page || page->mesh().header.quads !=
+                         std::min(nS * terrain::kBlockLods[2], ray_hulls::GroundHeader::Limit)) {
+            err = "terrain/rt/ground mismatch";
+            return false;
+        }
+    }
+    const size_t legacy = (groundPage ? 1 : 0) + (effects ? 1 : 0) + 1 + size_t(nH) * nH +
+                          size_t(nS) * nS + (surfaces ? 1 : 0) + (rivers ? 1 : 0) +
+                          (spline ? 1 : 0) + (palette ? 1 : 0) + (collections ? 1 : 0);
     const size_t occlusion = size_t(nH) * nH + 1;
     if (blobs.size() != legacy && blobs.size() != legacy + occlusion) {
         err = "Terrain blob count mismatch (expected legacy or occlusion layout)";

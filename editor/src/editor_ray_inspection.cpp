@@ -31,6 +31,10 @@ tcp::RayInspectionInfo EditorApp::RayInspectionStatus() const {
     result.failed = state.failed;
     result.fallback = state.fallback;
     result.generation = state.generation;
+    result.groundGeneration = state.groundGeneration;
+    result.groundTriangles = state.groundTriangles;
+    result.groundStale = state.groundStale;
+    result.groundFailed = state.groundFailed;
     result.pending =
         m_raySettings.cell && (!state.loaded || state.plan.lod + 1 != m_raySettings.cell ||
                                state.plan.openings != m_raySettings.openings ||
@@ -132,20 +136,42 @@ void EditorApp::DrawRayInspection() {
                                    "%s",
                                    info.generation ? "Settings changed. Showing previous bake."
                                                    : "Rebuild or load an existing bake.");
-            if (m_hullIssue) {
-                std::string_view code(m_hullIssue);
-                const char* message =
-                    code == "missing_crown_library"   ? "Export bakes/canopy.crowns first."
-                    : code == "invalid_crown_library" ? "Crown library is damaged. Export it again."
-                    : code == "incomplete_crown_sources"
-                        ? "Check crown sizes and mesh URIs in the library."
-                    : code == "no_crowns_in_area" ? "No crowns near the pivot."
-                    : code == "reduce_hull_area"  ? "Reduce the bake radius or use coarser cells."
-                                                  : m_hullIssue;
-                ImGui::PushStyleColor(ImGuiCol_Text, ui::changeColors.conflict);
-                ImGui::TextWrapped("%s", message);
-                ImGui::PopStyleColor();
-            }
+        }
+        if (m_world && m_world->terrainSource.hasTerrain) {
+            ImGui::SeparatorText("Terrain");
+            ImGui::BeginDisabled(!m_wysiwyg || m_wysiwyg->BakeBusy() || m_bakeRunning ||
+                                 m_cookRunning || m_gameSession.Active() || m_previewUnlit);
+            if (ImGui::Button("Rebuild ground"))
+                m_hullIssue = HullAction(Op::RebuildGround);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Preview the whole heightfield. Export bakes the saved terrain.");
+            if (info.groundFailed)
+                ImGui::TextColored(ui::changeColors.conflict, "Upload failed.");
+            else if (info.groundStale)
+                ImGui::TextColored(ui::changeColors.pending,
+                                   "Terrain changed. Rebuild to preview.");
+            else if (info.groundGeneration)
+                ImGui::Text("%u ground triangles", info.groundTriangles);
+            else
+                ImGui::TextDisabled("No ground preview");
+        }
+        if (m_hullIssue) {
+            std::string_view code(m_hullIssue);
+            const char* message =
+                code == "invalid_ground_tiles" ? "Check the terrain height and mask tiles."
+                : code == "ground_upload_failed"
+                    ? "Ground upload failed. Check the geometry budget."
+                : code == "missing_crown_library" ? "Export bakes/canopy.crowns first."
+                : code == "invalid_crown_library" ? "Crown library is damaged. Export it again."
+                : code == "incomplete_crown_sources"
+                    ? "Check crown sizes and mesh URIs in the library."
+                : code == "no_crowns_in_area" ? "No crowns near the pivot."
+                : code == "reduce_hull_area"  ? "Reduce the bake radius or use coarser cells."
+                                              : m_hullIssue;
+            ImGui::PushStyleColor(ImGuiCol_Text, ui::changeColors.conflict);
+            ImGui::TextWrapped("%s", message);
+            ImGui::PopStyleColor();
         }
         if (opt.view == 1 || info.fallback) {
             ImGui::TextColored({.77f, .84f, .94f, 1}, "Scene");

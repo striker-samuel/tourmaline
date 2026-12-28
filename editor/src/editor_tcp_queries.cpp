@@ -397,7 +397,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             return {"not_ready"};
         using RayOp = tcp::Action::RayOp;
         if (a.rayOp != RayOp::Device) {
-            if (a.rayOp != RayOp::Status && a.rayOp != RayOp::Stats) {
+            if (a.rayOp != RayOp::Status && a.rayOp != RayOp::Stats && a.rayOp != RayOp::Ground) {
                 if (a.mode != tcp::WorkMode::Active)
                     return {"active_required"};
                 if (m_dragVp >= 0 || m_pending.active || m_gizmoDragging || m_transposeDrag)
@@ -413,6 +413,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             }
             auto info = RayInspectionStatus();
             info.statsOnly = a.rayOp == RayOp::Stats;
+            info.groundOnly = a.rayOp == RayOp::Ground || a.rayOp == RayOp::RebuildGround;
             result.data = info;
             return result;
         }

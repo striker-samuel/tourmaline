@@ -1123,6 +1123,10 @@ Request control(Text rest, Text token, bool& authorized) {
             a.rayOp = Op::Rebuild;
         else if (n == 3 && args[2] == "rebuild-crowns")
             a.rayOp = Op::RebuildCrowns;
+        else if (n == 3 && args[2] == "ground")
+            a.rayOp = Op::Ground;
+        else if (n == 3 && args[2] == "rebuild-ground")
+            a.rayOp = Op::RebuildGround;
         else if (n == 3 && args[2] == "save")
             a.rayOp = Op::Save;
         else if (n == 3 && args[2] == "load")
@@ -2114,6 +2118,12 @@ std::string format(const Result& r) {
         if (!q.valid() || v->cell < 0 || size_t(v->cell) >= RayInspection::cells.size())
             return "v2 error invalid_view\n";
         const auto generation = " generation=" + std::to_string(v->generation);
+        if (v->groundOnly)
+            return prefix + " open=" + decimal(unsigned(v->open)) +
+                   " generation=" + std::to_string(v->groundGeneration) +
+                   " tris=" + decimal(v->groundTriangles) +
+                   " stale=" + decimal(unsigned(v->groundStale)) +
+                   " failed=" + decimal(unsigned(v->groundFailed)) + "\n";
         if (v->statsOnly)
             return prefix + generation + " tile_x=" + decimal(v->x) + " tile_z=" + decimal(v->z) +
                    " stamps=" + decimal(v->stamps) + " tiles=" + decimal(v->tiles) +
