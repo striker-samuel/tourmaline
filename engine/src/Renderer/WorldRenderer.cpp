@@ -12900,9 +12900,8 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
     auto drawMotionNode = [&](const tour::World::RenderItem& item, bool maskedPhase) {
         if (item.material == tour::World::kInvalidIndex)
             return;
-        // GPU-owned items are drawn by the batched task/mesh OR indexed-raster
-        // motion leg; the direct per-node loop only covers the legacy tail.
-        if ((f.gpuSceneMotionActive || f.rasterMotionActive) &&
+        // The direct tail must also skip sources culled by an empty Main view.
+        if (f.motionOwnsGpuSources &&
             self->m_gpuSceneRasterOwnership.OwnsGpu(self->m_gpuSceneSync.SourceForNode(item.node)))
             return;
         if (((item.flags & tour::IteratorFlagBit_Masked) != 0) != maskedPhase)
@@ -12992,8 +12991,7 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
             cmd.DrawIndexed(draw_set.indexCount, 1, draw_set.firstIndex, draw_set.baseVertex);
         };
     };
-    if ((!f.gpuSceneMotionActive && !f.rasterMotionActive) ||
-        self->m_gpuSceneRasterLegacyCount != 0) {
+    if (!f.motionOwnsGpuSources || self->m_gpuSceneRasterLegacyCount != 0) {
         cmd.BindRenderPipeline(self->m_viewportResources.motionVectors.program,
                                ::tour::Static,
                                motionDepth,
@@ -25610,6 +25608,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             motionFrame.cameraSeeded = motionSeeded;
             motionFrame.motionPC = motionPC;
             motionFrame.gpuSceneMotionActive = gpuSceneMotionActive;
+            motionFrame.motionOwnsGpuSources =
+                gpu_scene::MotionOwnsGpuSources(gpuSceneMotionActive,
+                                                rasterMotionActive,
+                                                m_gpuSceneRasterDrawActive,
+                                                m_gpuSceneTaskMeshActive,
+                                                m_gpuSceneRasterDrawCapacity);
             motionFrame.taskMeshPush = m_gpuSceneTaskMeshPlan.graphics;
             motionFrame.taskMeshIndirect = m_gpuSceneTaskMeshPlan.indirectHandle;
             motionFrame.renderViewsAddress = renderViewsAddress;

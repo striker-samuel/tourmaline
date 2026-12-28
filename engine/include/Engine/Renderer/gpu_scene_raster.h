@@ -111,6 +111,17 @@ struct RasterIndirectCommand {
     return !taskActive || nativeSuffix;
 }
 
+// A successfully prepared empty raster view owns its GPU sources too.
+// No motion shader runs for it. Failed admission, missing motion programs
+// with nonempty work and genuinely legacy items still need direct draws.
+[[nodiscard]] constexpr bool MotionOwnsGpuSources(bool taskMotion,
+                                                  bool indexedMotion,
+                                                  bool rasterActive,
+                                                  bool taskActive,
+                                                  uint32_t commandCapacity) noexcept {
+    return taskMotion || indexedMotion || (rasterActive && !taskActive && commandCapacity == 0);
+}
+
 // The compact kernel only emits the four StandardLit classes and cannot
 // address native geometry appended after the cooked meshlet table.
 [[nodiscard]] constexpr bool CanCompactIndexedMeshlets(uint32_t projectLitCount,

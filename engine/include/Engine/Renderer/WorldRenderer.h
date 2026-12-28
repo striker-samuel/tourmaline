@@ -4730,6 +4730,7 @@ class WorldRenderer : public IRenderer {
         bool cameraSeeded = false;
         IRenderer::PushConstants motionPC{};
         bool gpuSceneMotionActive = false;
+        bool motionOwnsGpuSources = false;
         tour::gpu_scene::TaskMeshGpuPush taskMeshPush{};
         smvk::BufferHandle taskMeshIndirect{};
         uint64_t renderViewsAddress = 0;
