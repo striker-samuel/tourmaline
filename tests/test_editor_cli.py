@@ -40,7 +40,44 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(replies[4]["line"], r'rename -n 0 "Hall \"A\"";')
         self.assertEqual(replies[-1]["pending"], 0)
         self.assertEqual(self.scene.read_bytes(), self.original +
-                         b'\nrename -n 0 "Hall \\"A\\"";\nsetAttr -n 0 -at translate -type "double3" -t -1 2.5 0;\n')
+                         b'\r\nrename -n 0 "Hall \\"A\\"";\r\n'
+                         b'setAttr -n 0 -at translate -type "double3" -t -1 2.5 0;\r\n')
+
+    def test_logical_target(self):
+        uid = "0123456789abcdef0123456789abcdef"
+        session = cli.Session(self.scene, True)
+        self.assertEqual(session.candidate(), self.original)
+        session.run(dict(uuid=uid, op="rename", value="For\u00eat"))
+        session.run(dict(uuid=uid, op="rotate", value=[15, -90, 0]))
+        session.run(dict(uuid=uid, op="scale", value=[1, 2, 1]))
+        self.assertEqual(session.pending, [
+            f'rename -uuid {uid} "For\u00eat";',
+            f'setAttr -uuid {uid} -at rotate -type "double3" -t 15 -90 0;',
+            f'setAttr -uuid {uid} -at scale -type "double3" -t 1 2 1;'])
+        for bad in (dict(RENAME, uuid=uid), dict(RENAME, value="bad/node"),
+                    dict(uuid=uid[:-1], op="rename", value="Tree"),
+                    dict(uuid=uid[:-1]+";", op="translate", value=[0, 0, 0])):
+            with self.assertRaises(ValueError):
+                session.run(bad)
+        self.assertEqual(len(session.pending), 3)
+        self.assertEqual(self.scene.read_bytes(), self.original)
+
+    def test_interrupted_save(self):
+        sink = io.BytesIO()
+        source = io.BytesIO(batch(RENAME, SAVE).rstrip(b"\n"))
+        self.assertEqual(cli.process(cli.Session(self.scene, True), source, sink, framed=True), 1)
+        self.assertEqual(self.scene.read_bytes(), self.original)
+
+    def test_read_only_file(self):
+        self.scene.chmod(0o444)
+        self.addCleanup(self.scene.chmod, 0o600)
+        session = cli.Session(self.scene, True)
+        session.run(MOVE)
+        with self.assertRaisesRegex(ValueError, "read-only"):
+            session.run(SAVE)
+        self.assertEqual(self.scene.read_bytes(), self.original)
+        self.assertEqual(len(session.pending), 1)
+        self.assertEqual(list(self.scene.parent.iterdir()), [self.scene])
 
     def test_protect_scene(self):
         for req in (dict(RENAME, value="bad\nline"), dict(MOVE, node=True),
@@ -63,10 +100,15 @@ class EditorTests(unittest.TestCase):
         session = cli.Session(self.scene, True, validator)
         session.run(RENAME)
         session.run(MOVE)
+        session.run(dict(uuid="01"*16, op="translate", value=[1.25, 2, -3]))
+        session.run(dict(uuid="01"*16, op="rename", value="Trail"))
         session.run(SAVE)
         self.scene.write_bytes(b'rename -n 0 "";\n')
+        invalid = cli.Session(self.scene, True, validator)
+        invalid.run(RENAME)
         with self.assertRaisesRegex(ValueError, "validation failed"):
-            cli.Session(self.scene, True, validator).run({"op": "validate"})
+            invalid.run(SAVE)
+        self.assertEqual(self.scene.read_bytes(), invalid.original)
 
     @unittest.skipUnless(shutil.which("openssl"), "requires openssl")
     def test_tls(self):
@@ -77,8 +119,10 @@ class EditorTests(unittest.TestCase):
                         "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert],
                        check=True, capture_output=True)
         env = dict(os.environ, **{cli.TOKEN: "a" * 64})
-        server = subprocess.Popen(COMMAND + ["serve", str(self.scene), "--cert", cert,
-                                             "--key", key, "--write"], env=env, stdout=subprocess.PIPE)
+        args = COMMAND + ["serve", str(self.scene), "--cert", cert, "--key", key, "--write"]
+        if validator := os.getenv("EDITOR_VALIDATE_TEST"):
+            args.extend(["--validator", validator])
+        server = subprocess.Popen(args, env=env, stdout=subprocess.PIPE)
         try:
             address = json.loads(server.stdout.readline())
             client = COMMAND + ["connect", address["bind"], str(address["port"])]
@@ -94,9 +138,13 @@ class EditorTests(unittest.TestCase):
             self.assertNotIn(b"b" * 64, rejected.stderr)
             self.assertEqual(call(RENAME).returncode, 0)
             self.assertEqual(self.scene.read_bytes(), self.original)
-            result = call(MOVE, SAVE)
+            logical = dict(op="scale", uuid="01"*16, value=[1, 2, 1])
+            result = call(MOVE, logical, SAVE)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(len(result.stdout.splitlines()), 2)
+            responses = [json.loads(row) for row in result.stdout.splitlines()]
+            self.assertEqual(len(responses), 3)
+            self.assertEqual(responses[0]["validator"], bool(validator))
+            self.assertIn(b"-uuid " + b"01" * 16, self.scene.read_bytes())
             self.assertNotIn(b"rename", self.scene.read_bytes())
             self.assertIn(b"translate", self.scene.read_bytes())
         finally:

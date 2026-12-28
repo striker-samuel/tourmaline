@@ -22,20 +22,29 @@ TOKEN = "TOURMALINE_EDITOR_CLI_TOKEN"
 
 def edit(request):
     node = request.get("node")
-    if type(node) is not int or not 0 <= node < 0xffffffff:
-        raise ValueError("expected a node index")
+    if "uuid" in request:
+        uid = request["uuid"]
+        if "node" in request or not isinstance(uid, str) or not re.fullmatch("[0-9a-fA-F]{32}", uid):
+            raise ValueError("expected a 32-digit hexadecimal uuid instead of a node index")
+        # A logical-only target must never fall back to another numeric slot.
+        target = f"-uuid {uid}"
+    elif type(node) is int and 0 <= node < 0xffffffff:
+        target = f"-n {node}"
+    else:
+        raise ValueError("expected a node index or uuid")
     op = request["op"]
     value = request.get("value")
     if op == "rename":
         if (not isinstance(value, str) or not value.strip() or len(value) > 256
-                or not value.isprintable() or value.startswith("-") or ";" in value):
+                or not value.isprintable() or value.startswith("-") or ";" in value
+                or "/" in value):
             raise ValueError("invalid name")
-        return f'rename -n {node} {json.dumps(value, ensure_ascii=False)};'
+        return f'rename {target} {json.dumps(value, ensure_ascii=False)};'
     if (not isinstance(value, list) or len(value) != 3
             or not all(type(v) in (float, int) and abs(v) <= 3.4e38 for v in value)):
         raise ValueError("expected three finite float coordinates")
     values = " ".join(str(v) for v in value)
-    return f'setAttr -n {node} -at {op} -type "double3" -t {values};'
+    return f'setAttr {target} -at {op} -type "double3" -t {values};'
 
 
 class Session:
@@ -52,8 +61,13 @@ class Session:
         self.redo = []
 
     def candidate(self):
-        separator = b"" if not self.original or self.original.endswith(b"\n") else b"\n"
-        return self.original + separator + "".join(s + "\n" for s in self.pending).encode()
+        if not self.pending:
+            return self.original
+        # Follow the last complete line, even when the file lacks a final LF.
+        last = self.original.rfind(b"\n")
+        eol = b"\r\n" if last > 0 and self.original[last-1] == 13 else b"\n"
+        separator = b"" if not self.original or self.original.endswith(b"\n") else eol
+        return self.original + separator + b"".join(s.encode() + eol for s in self.pending)
 
     def validate(self):
         if not self.validator:
@@ -72,13 +86,20 @@ class Session:
         if self.validator:
             self.validate()
         data = self.candidate()
-        with tempfile.NamedTemporaryFile(dir=self.path.parent, delete=False) as out:
-            temp = Path(out.name)
+        out = tempfile.NamedTemporaryFile(dir=self.path.parent, delete=False)
+        temp = Path(out.name)
         try:
-            temp.write_bytes(data)
-            temp.chmod(stat.S_IMODE(self.path.stat().st_mode))
-            if self.path.is_symlink() or self.path.read_bytes() != self.original:
+            with out:
+                out.write(data)
+                out.flush()
+                os.fsync(out.fileno())
+            if (self.path.is_symlink() or not self.path.is_file()
+                    or self.path.read_bytes() != self.original):
                 raise ValueError("scene changed on disk")
+            mode = self.path.stat().st_mode
+            if not mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH):
+                raise ValueError("scene is read-only on disk")
+            temp.chmod(stat.S_IMODE(mode))
             os.replace(temp, self.path)
         finally:
             temp.unlink(missing_ok=True)
@@ -132,9 +153,11 @@ def read(stream):
     return line
 
 
-def process(session, source, sink):
+def process(session, source, sink, *, framed=False):
     while line := read(source):
         try:
+            if framed and not line.endswith(b"\n"):
+                raise ValueError("incomplete request")
             result = session.run(json.loads(line.decode()))
             send(sink, {"ok": True, **result})
         except (ValueError, RecursionError) as exc:
@@ -174,7 +197,7 @@ def serve(args):
                         tls.settimeout(60)
                         session = Session(args.scene, args.write, args.validator)
                         send(stream, {"ok": True, "protocol": 1})
-                        process(session, stream, stream)
+                        process(session, stream, stream, framed=True)
                 except (OSError, ValueError):
                     print("connection or scene error", file=sys.stderr)
 

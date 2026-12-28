@@ -2,8 +2,9 @@
 
 Use Python 3.10+ from the repository root. This edits the UTF-8 command log
 directly, preserving existing bytes including comments and unknown verbs.
-It needs no display, GPU or project import. Use a copy first. A numeric node
-index must refer to the intended node in the source hierarchy. This tool
+It needs no display, GPU or project import. Use a copy first. Prefer an existing
+node UUID when available. A numeric index must refer to the intended node
+in the source hierarchy. This tool
 cannot verify that binding, resolve references or show evaluated transforms.
 For a running GUI use [Editor TCP](editor_tcp.md), a separate protocol.
 
@@ -22,6 +23,19 @@ python tools/editor_cli.py local room.tour --write <<'JSON'
 {"op":"save"}
 JSON
 ```
+
+Each edit takes either `node` (an integer) or `uuid` (the node’s existing
+32 hexadecimal digits, case preserved). Copy the node UUID from the overlay,
+not the GUID of a referenced asset. For example, a rename followed by a
+translation can target the same node even if an import reorders the hierarchy.
+
+```jsonl
+{"op":"rename","uuid":"35712de9204b4cde8febaf73e90131c1","value":"CopperTent"}
+{"op":"translate","uuid":"35712de9204b4cde8febaf73e90131c1","value":[-7691.25,543.5,-4084]}
+```
+
+A UUID edit omits the numeric fallback. Strict replay fails when the
+target cannot be resolved. Syntax validation alone cannot detect this.
 
 With a configured editor build, run
 `cmake --build <build-dir> --target EditorValidate` and add
@@ -81,13 +95,17 @@ after a lost save reply before retrying.
 | --- | --- |
 | status | Returns saved line count, pending and redo counts, write and validator flags |
 | line | Zero-based index across saved lines followed by pending statements |
-| rename | Numeric node and printable value up to 256 characters, no leading dash or semicolon |
-| translate, rotate, scale | Numeric node and three numbers in value, XYZ degrees for rotate |
+| rename | Node or UUID and a printable name up to 256 characters. No leading dash, slash or semicolon |
+| translate, rotate, scale | Node or UUID and three numbers in value, XYZ degrees for rotate |
 | undo, redo | Move one pending edit, up to 4096 pending edits |
 | validate | Run the configured native check |
 | save | Check for external changes, atomically replace the file and clear history |
 
-Disconnect or EOF drops pending changes. Earlier saves persist. Avoid concurrent
-writers since another process can still change the file between comparison
-and replacement. Use a trusted directory. Replacement preserves permission
+The server requires a terminating LF before it processes a request.
+Disconnect or EOF drops pending changes. Earlier saves persist. New commands
+follow the last complete line’s LF or CRLF convention. A read-only file
+stays read-only even with `--write`.
+
+Avoid concurrent writers. Another process can still change the file
+between comparison and replacement. Use a trusted directory. Replacement preserves permission
 bits but can change ownership, ACLs and hard links.
