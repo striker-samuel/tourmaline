@@ -34,6 +34,11 @@ actual frustum. The scale bar switches between metres and kilometres.
   Contours adapt to the sampled height range. This is an overview, so
   fine features may disappear at a distance. Zoom in for a closer look.
 
+Relief is lit from the northwest. Without overlays, low ground is dark teal,
+middle elevations green and high ground sandstone. On the ecotope overlay,
+teal indicates the base, gold heath and indigo wet ground. Mixed weights
+blend these colors. The display palette leaves authored channel values intact.
+
 ## Viewer
 
 In **Navigate**, click to relocate the camera without changing heading.
