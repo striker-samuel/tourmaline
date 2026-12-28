@@ -98,6 +98,12 @@ void EditorApp::RequestReturnFromPrefab(bool save) {
 }
 
 void EditorApp::ProcessFullPrefabNavigation() {
+    if ((m_fullPrefabReturnRequested || !m_fullPrefabRequestedPath.empty()) &&
+        !AllowHullReplacement()) {
+        m_fullPrefabReturnRequested = false;
+        m_fullPrefabRequestedPath.clear();
+        return;
+    }
     if (m_fullPrefabReturnRequested) {
         m_fullPrefabReturnRequested = false;
         if (m_fullPrefabParentSnapshot.empty())

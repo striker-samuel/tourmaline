@@ -205,17 +205,28 @@ struct HullJob {
 };
 } // namespace
 
+bool EditorApp::AllowHullReplacement() {
+    if (m_pendingHullFile.empty())
+        return true;
+    m_showHullPrompt = true;
+    return false;
+}
+
 const char* EditorApp::HullAction(tcp::Action::RayOp op) {
     using Op = tcp::Action::RayOp;
     namespace fs = std::filesystem;
-    if (!m_world || !m_wysiwyg || !m_wysiwygValid || m_previewUnlit || !m_rayPanel)
+    // Saving only copies already published CPU bytes. It must still work
+    // from the exit dialog with the panel closed or a different view active.
+    const bool saving = op == Op::Save;
+    if (!m_world || (!saving && (!m_wysiwyg || !m_wysiwygValid || m_previewUnlit || !m_rayPanel)))
         return "lit_required";
-    if (m_bakeRunning || m_cookRunning || m_gameSession.Active() || m_wysiwyg->BakeBusy() ||
-        m_dragVp >= 0 || m_pending.active || m_gizmoDragging || m_transposeDrag)
+    if (m_bakeRunning || m_cookRunning || m_gameSession.Active() ||
+        (m_wysiwyg && m_wysiwyg->BakeBusy()) || m_dragVp >= 0 || m_pending.active ||
+        m_gizmoDragging || m_transposeDrag)
         return "busy";
     const auto worldName = fs::path(m_tourPath).stem().string();
     const auto stem = tour::SceneBakeStem(worldName.empty() ? SceneIdForHost() : worldName);
-    const auto file = stem + ".rayhulls";
+    const auto file = saving && !m_pendingHullFile.empty() ? m_pendingHullFile : stem + ".rayhulls";
     const auto vfs = "gi/" + file;
     std::vector<uint8_t> bytes;
     const auto start = std::chrono::steady_clock::now();
@@ -275,7 +286,8 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
     } else {
         if (op == Op::Save) {
             const auto live = m_world->ReadBakeBytes(vfs);
-            if (live.empty() || !m_wysiwyg->RayInspectionStatus().loaded)
+            if (live.empty() || (m_pendingHullFile.empty() &&
+                                 (!m_wysiwyg || !m_wysiwyg->RayInspectionStatus().loaded)))
                 return "no_bake";
             fs::create_directory(path.parent_path(), ec);
             if (ec)
@@ -292,13 +304,13 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
                 fs::remove(temp, ec);
                 return "save_failed";
             }
-            m_hullUnsaved = false;
+            m_pendingHullFile.clear();
             Log("Saved bakes/" + file);
             return nullptr;
         }
         if (op != Op::Load)
             return "invalid_hull_action";
-        if (m_hullUnsaved)
+        if (!m_pendingHullFile.empty())
             return "unsaved_bake";
         std::ifstream input(path, std::ios::binary | std::ios::ate);
         const auto size = input.tellg();
@@ -320,7 +332,8 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
     m_raySettings.cell = state.plan.lod + 1;
     m_raySettings.radius = state.plan.radius;
     m_raySettings.openings = state.plan.openings;
-    m_hullUnsaved = rebuild;
+    if (rebuild)
+        m_pendingHullFile = file;
     m_wysiwyg->InvalidateBakeAll();
     const auto end = std::chrono::steady_clock::now();
     using Ms = std::chrono::duration<double, std::milli>;

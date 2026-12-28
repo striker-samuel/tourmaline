@@ -3144,6 +3144,39 @@ void EditorApp::DrawMenuDialogs() {
         m_showSaveDialog = false;
     }
     DrawSaveDialog();
+    // A replacement may be a file open, a project switch or a reference
+    // reload. Never replay a stale request behind a modal.
+    if (m_showHullPrompt) {
+        ImGui::OpenPopup("Unsaved placement hulls");
+        m_showHullPrompt = false;
+    }
+    ui::PrepareSystemModal();
+    if (ImGui::BeginPopupModal("Unsaved placement hulls",
+                               nullptr,
+                               ui::kSystemModalFlags | ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (ui::SystemModalCloseRequested() || m_pendingHullFile.empty())
+            ImGui::CloseCurrentPopup();
+        else {
+            ImGui::Text("Save bakes/%s before replacing this world?", m_pendingHullFile.c_str());
+            ImGui::TextUnformatted("Save or discard this bake, then retry your action.");
+            if (ImGui::Button("Save bake")) {
+                m_hullIssue = HullAction(tcp::Action::RayOp::Save);
+                if (!m_hullIssue)
+                    ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Discard bake")) {
+                m_pendingHullFile.clear();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel"))
+                ImGui::CloseCurrentPopup();
+            if (m_hullIssue)
+                ImGui::TextWrapped("Check the project and wait for any active bakes to finish.");
+        }
+        ImGui::EndPopup();
+    }
     // Esc exit confirmation: only opened for unsaved scene changes.
     // No implicit write occurs on Cancel or Discard.
     if (m_showExitPrompt) {
@@ -3157,6 +3190,8 @@ void EditorApp::DrawMenuDialogs() {
         if (ui::SystemModalCloseRequested())
             ImGui::CloseCurrentPopup(); // OS X is Cancel, never Discard
         else {
+            if (!m_pendingHullFile.empty())
+                ImGui::Text("Unsaved placement hulls in bakes/%s", m_pendingHullFile.c_str());
             if (m_ecotopes.dirty())
                 ImGui::TextWrapped("World channel settings or paint have unsaved changes.");
             if (m_tourDirty)
@@ -3172,7 +3207,8 @@ void EditorApp::DrawMenuDialogs() {
             ImGui::TextWrapped("Save changes before closing Tourmaline Editor?");
             ImGui::Separator();
             if (ImGui::Button("Save and exit", ImVec2(140, 0))) {
-                if (SaveAllCueChanges() &&
+                if ((m_pendingHullFile.empty() || !HullAction(tcp::Action::RayOp::Save)) &&
+                    SaveAllCueChanges() &&
                     (!m_effect.dirty || !EffectAction(particles::FileOp::Save)) &&
                     (!m_stateGraph.Dirty() || m_stateGraph.Save()) &&
                     (!m_prefab.dirty || SavePrefab()) &&

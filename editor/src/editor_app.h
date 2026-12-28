@@ -3353,7 +3353,10 @@ class EditorApp : public tour::App {
     // selection. Updated by DrawPlacementGraph, reset in DrawUI.
     bool m_imguiFocusInPlacementGraph = false;
     RayInspection m_raySettings;
-    bool m_rayPanel{}, m_hullUnsaved{};
+    bool m_rayPanel{}, m_showHullPrompt{};
+    // Keep the original payload key even after Save As or closing the panel.
+    std::string m_pendingHullFile;
+    bool AllowHullReplacement();
     const char* m_hullIssue{};
     const char* HullAction(tcp::Action::RayOp op);
     void SetRayInspection(const RayInspection* next);

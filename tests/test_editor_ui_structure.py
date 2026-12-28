@@ -157,6 +157,10 @@ assert '!m_tourDirty && !m_ecotopes.dirty() && !m_stateGraph.Dirty() && !m_effec
 assert '(!m_effect.dirty || !EffectAction(particles::FileOp::Save))' in main
 assert re.search(r'if \(AllowWindowClose\(\)\)\s*RequestClose\(\);', modal)
 assert 'SaveAllCueChanges()' in main
+assert 'm_pendingHullFile.empty()' in modal
+assert 'm_pendingHullFile.empty() || !HullAction(tcp::Action::RayOp::Save)' in main
+assert main.count('HullAction(tcp::Action::RayOp::Save)') >= 2
+assert app_cpp.count('if (!AllowHullReplacement())') >= 2
 assert '(!m_prefab.dirty || SavePrefab())' in main
 assert '(!m_stateGraph.Dirty() || m_stateGraph.Save())' in main
 assert '(!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())' in main

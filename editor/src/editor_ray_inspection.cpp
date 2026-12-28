@@ -23,13 +23,13 @@ void EditorApp::SetRayInspection(const RayInspection* next) {
 
 tcp::RayInspectionInfo EditorApp::RayInspectionStatus() const {
     tcp::RayInspectionInfo result{m_raySettings, m_rayPanel};
+    result.unsaved = !m_pendingHullFile.empty();
     if (!m_rayPanel || !m_wysiwyg || m_previewUnlit)
         return result;
     const auto state = m_wysiwyg->RayInspectionStatus();
     result.active = state.view == m_raySettings.view - 1 && state.active;
     result.failed = state.failed;
     result.fallback = state.fallback;
-    result.unsaved = m_hullUnsaved;
     result.generation = state.generation;
     result.pending =
         m_raySettings.cell && (!state.loaded || state.plan.lod + 1 != m_raySettings.cell ||

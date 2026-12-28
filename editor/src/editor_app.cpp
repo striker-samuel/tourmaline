@@ -751,6 +751,8 @@ bool EditorApp::OpenCacheDb() {
 }
 
 void EditorApp::CloseScene() {
+    if (!AllowHullReplacement())
+        return;
     EndBrush(tour::brush::StrokeEnd::Commit);
     RestoreIsolation();
     CancelReferenceRender();
@@ -864,6 +866,8 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
                                   const std::string& tourOverride,
                                   tour::Doc* definition,
                                   bool keepReferenceLayout) {
+    if (!AllowHullReplacement())
+        return false;
     StopGamePlay(); // all load funnels invalidate active gameplay
     // Empty path = sourceless tour (DEPRECATED source mechanism): no
     // source to import — an empty world whose geometry comes entirely
@@ -1164,7 +1168,6 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
     // reference source.
     m_gltfPath = path.empty() ? rootSource : path;
     m_gltfHostPath = loadPath;
-    m_hullUnsaved = false;
     m_hullIssue = nullptr;
     m_tourPath = TourPath(); // fresh scene: default target (save-as changes it)
     m_hasSglm = false;

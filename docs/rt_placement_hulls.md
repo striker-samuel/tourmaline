@@ -46,7 +46,10 @@ setting for small triangles.
    and replace the active hulls only on success.
 3. **Save bake** writes `bakes/world-<id>.rayhulls` in the project. **Load
    bake** restores it and its settings. Reload is disabled with an unsaved
-   bake. Save before closing the scene. The world holds a copy of the
+   bake. Switching worlds requires saving or discarding a pending bake
+   and retrying the switch. Closing the ray panel leaves the bake pending.
+   **Save and exit** writes it even with the panel closed or in an unlit
+   view, using the original bake key. The world holds a copy of the
    current result alongside the other editor bake payloads. The editor
    can work entirely from source.
 4. To compare coverage, rebuild with the same pivot at 8 m and 2 m. At

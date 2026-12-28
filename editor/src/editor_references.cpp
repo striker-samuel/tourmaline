@@ -647,7 +647,7 @@ void EditorApp::ProcessReferenceRequest() {
         return;
     auto request = std::move(*m_pendingReference);
     m_pendingReference.reset();
-    if (request.scene != m_tcpScene || !m_world || m_cookRunning)
+    if (request.scene != m_tcpScene || !m_world || m_cookRunning || !AllowHullReplacement())
         return;
     // Serialize the same working definition as Save without a disk round trip.
     // Keep source-relative resolution, unsaved edits and the real save target.

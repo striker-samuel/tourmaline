@@ -161,6 +161,8 @@ bool EditorApp::OpenProject(const std::string& dir) {
         Log("Not a project (no " + std::string(kProjMarker) + "): " + root);
         return false;
     }
+    if (root != m_projectRoot && !AllowHullReplacement())
+        return false;
     if (root != m_projectRoot &&
         (m_stateGraph.Dirty() || m_prefab.dirty || m_effect.dirty || !m_cueEdits.empty())) {
         Log("Save or discard pending asset edits before changing projects.");
