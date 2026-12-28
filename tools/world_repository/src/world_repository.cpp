@@ -5,7 +5,11 @@
 #include <Engine/WorldPartition/LevelPageAddress.h>
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <algorithm>
+#include <charconv>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <set>
@@ -21,6 +25,7 @@
 #include <bcrypt.h>
 #else
 #include <openssl/evp.h>
+#include <openssl/rand.h>
 #endif
 
 namespace tour::authoring {
@@ -50,6 +55,16 @@ void valid(Scope s) {
 }
 std::string json(const Json& value) {
     return value.dump(-1, ' ', true);
+}
+std::string credentialSeed() {
+    unsigned char data[32];
+#ifdef _WIN32
+    require(BCryptGenRandom(nullptr, data, sizeof(data), BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0,
+            "Missing system entropy");
+#else
+    require(RAND_bytes(data, sizeof(data)) == 1, "Missing system entropy");
+#endif
+    return {reinterpret_cast<const char*>(data), sizeof(data)};
 }
 std::string hash(const std::string& raw) {
     std::array<unsigned char, 32> bytes{};
@@ -162,18 +177,29 @@ struct Database {
 };
 } // namespace
 
-WorkspaceInfo InspectWorkspace(const std::string& path) {
+static WorkspaceInfo inspect(const std::string& path, bool ledger) {
     SQLite::Database conn(path, SQLite::OPEN_READONLY, 300);
     const auto key = conn.execAndGet("SELECT value FROM identity").getString();
     require(key.size() <= 1024, "Invalid workspace header");
     auto data = Json::parse(key);
     WorkspaceInfo result{data.at(2).get<Level>(), data.at(3).get<std::string>()};
     valid(result.level);
-    require(guid(result.id) && key == json(Json::array({"LevelPages", 1, result.level, result.id})),
-            "Not a supported workspace");
+    require((ledger ? result.id.empty() : guid(result.id)) &&
+                key == json(Json::array({"LevelPages", 1, result.level, result.id})),
+            "Unsupported database type or version");
     return result;
 }
 
+WorkspaceInfo InspectWorkspace(const std::string& path) {
+    return inspect(path, false);
+}
+Level InspectLedger(const std::string& path) {
+    return inspect(path, true).level;
+}
+
+std::string ObjectDigest(const std::string& bytes) {
+    return hash(bytes);
+}
 Scope RootScope(const Level& level, const Node& root) {
     valid(level);
     require(root.parent.empty(), "Only roots define page addresses");
@@ -214,9 +240,27 @@ Page DecodePage(const Level& level, Scope scope, const std::string& raw) {
 }
 
 struct Ledger::Store : Database {
+    struct Registry {
+        std::string root;
+        std::unique_ptr<SQLite::Database> index, cache;
+        int64_t indexVersion{-1}, cacheVersion{-1};
+    } registry;
     Store(std::string path, Level id) : Database(std::move(path), std::move(id), "") {
         Tx tx(conn, WriteLock);
         conn.exec(R"sql(
+CREATE TABLE IF NOT EXISTS clients(workspace TEXT PRIMARY KEY,secret TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS leases(fence INTEGER PRIMARY KEY AUTOINCREMENT,
+ x INTEGER,z INTEGER,workspace TEXT,exclusive INTEGER,expires INTEGER,reason TEXT,UNIQUE(x,z,workspace));
+CREATE INDEX IF NOT EXISTS lease_expiry ON leases(expires);
+CREATE TABLE IF NOT EXISTS reservations(workspace TEXT,attempt TEXT,body TEXT,result TEXT,PRIMARY KEY(workspace,attempt));
+CREATE TABLE IF NOT EXISTS revocations(fence INTEGER PRIMARY KEY,at INTEGER,lease TEXT,reason TEXT);
+CREATE TABLE IF NOT EXISTS shelves(workspace TEXT,attempt TEXT,digest TEXT,payload TEXT,PRIMARY KEY(workspace,attempt));
+CREATE TABLE IF NOT EXISTS registry(guid TEXT PRIMARY KEY,state TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS feed(epoch TEXT NOT NULL);
+INSERT INTO feed SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM feed);
+CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,guid TEXT,state TEXT,previous TEXT);
+CREATE TABLE IF NOT EXISTS dependencies(digest TEXT,guid TEXT,PRIMARY KEY(digest,guid));
+CREATE TABLE IF NOT EXISTS dependency_index(digest TEXT PRIMARY KEY,refs INTEGER);
 CREATE TABLE IF NOT EXISTS commits(
  revision INTEGER PRIMARY KEY, workspace TEXT NOT NULL, attempt TEXT NOT NULL,
  description TEXT NOT NULL, created INTEGER NOT NULL, UNIQUE(workspace,attempt));
@@ -276,18 +320,45 @@ int64_t Ledger::head() const {
     return db->conn.execAndGet("SELECT coalesce(max(revision),0) FROM commits").getInt64();
 }
 Record Ledger::read(Scope s, int64_t snapshot) const {
+    auto rows = readBatch({s}, snapshot);
+    return std::move(rows.front());
+}
+std::vector<Record> Ledger::readBatch(const std::vector<Scope>& pages, int64_t snapshot) const {
+    require(!pages.empty() && pages.size() <= MaxScopes, "Invalid fetch size");
+    Tx tx(db->conn);
     db->check(snapshot);
-    Record result{db->at(s, snapshot), {}};
-    auto& digest = result.version.digest;
-    if (!digest.empty()) {
-        Query q(db->conn, "SELECT payload FROM objects WHERE digest=?");
-        q.bind(1, digest);
-        require(q.executeStep(), "Missing published object");
-        auto data = q.getColumn(0).getString();
-        require(hash(data) == digest, "Corrupt published object");
-        result.nodes = DecodePage(db->level, s, data);
+    Query q(db->conn,
+            "SELECT generation,revision,coalesce(v.digest,''),payload FROM versions v "
+            "LEFT JOIN objects o ON v.digest=o.digest WHERE x=? AND z=? AND revision<=? ORDER BY "
+            "revision DESC LIMIT 1");
+    size_t bytes = 0;
+    std::set<Scope> seen;
+    std::vector<Record> rows;
+    rows.reserve(pages.size());
+    for (auto s : pages) {
+        valid(s);
+        require(seen.insert(s).second, "Duplicate fetch scope");
+        auto& row = rows.emplace_back();
+        row.version.scope = s;
+        bindAll(q, s.x, s.z, snapshot);
+        if (q.executeStep()) {
+            row.version.generation = q.getColumn(0).getInt64();
+            row.version.changedAt = q.getColumn(1).getInt64();
+            auto& digest = row.version.digest;
+            digest = q.getColumn(2).getString();
+            if (!digest.empty()) {
+                require(!q.isColumnNull(3), "Missing published object");
+                auto data = q.getColumn(3).getString();
+                bytes += data.size();
+                require(bytes <= MaxChangeBytes, "Reduce the fetch batch to 32 MiB");
+                require(hash(data) == digest, "Corrupt published object");
+                row.nodes = DecodePage(db->level, s, data);
+            }
+        }
+        q.reset();
     }
-    return result;
+    tx.commit();
+    return rows;
 }
 std::vector<Version> Ledger::scan(Scope min, Scope max, int64_t snapshot) const {
     valid(min);
@@ -301,8 +372,10 @@ std::vector<Version> Ledger::scan(Scope min, Scope max, int64_t snapshot) const 
         ORDER BY x,z)sql");
     bindAll(q, min.x, max.x, min.z, max.z, snapshot);
     std::vector<Version> rows;
-    while (q.executeStep())
+    while (q.executeStep()) {
+        require(rows.size() < 65536, "Narrow the scan region");
         rows.push_back(Store::version(q));
+    }
     return rows;
 }
 std::vector<Commit> Ledger::history(int64_t after, int64_t through) const {
@@ -314,7 +387,9 @@ std::vector<Commit> Ledger::history(int64_t after, int64_t through) const {
             "revision,x,z");
     bindAll(q, after, through);
     std::vector<Commit> out;
+    size_t count = 0;
     while (q.executeStep()) {
+        require(++count <= 65536 && out.size() < 8192, "Narrow the history range");
         auto v = Store::version(q);
         if (out.empty() || out.back().revision != v.changedAt)
             out.push_back({v.changedAt,
@@ -329,6 +404,8 @@ std::vector<Commit> Ledger::history(int64_t after, int64_t through) const {
 std::optional<Receipt> Ledger::lookup(const std::string& who, const std::string& attempt) const {
     return db->lookup(who, attempt, nullptr);
 }
+#include "leases.inl"
+
 Receipt Ledger::prepare(const Change& c) const {
     return db->evaluate(c, false);
 }
@@ -371,12 +448,15 @@ Receipt Ledger::Store::evaluate(Change change, bool submit) {
     }
     std::map<std::string, Scope> candidate;
     std::vector<size_t> delta;
+    const auto atTime = nowMs();
     for (size_t i = 0; i < change.edits.size(); ++i) {
         auto& e = change.edits[i];
         const Scope s = e.before.scope;
         require(e.snapshot >= 0 && e.snapshot <= head && at(s, e.snapshot) == e.before,
                 "Invalid historical page base");
         const auto current = at(s, head);
+        if (auto issue = guardLease(conn, s, change.workspace, e.fence, atTime))
+            receipt.issues.push_back({current, issue});
         const auto key = content[i].empty() ? std::string{} : hash(content[i]);
         receipt.versions.push_back(current);
         if (key != current.digest) {
@@ -444,6 +524,18 @@ Receipt Ledger::Store::evaluate(Change change, bool submit) {
                 v.generation,
                 v.changedAt,
                 v.digest);
+            if (!v.digest.empty()) {
+                std::set<std::string> deps;
+                for (const auto& n : edit.desired)
+                    if (!n.asset.empty())
+                        deps.insert(n.asset);
+                for (const auto& id : deps)
+                    run(conn, "INSERT OR IGNORE INTO dependencies VALUES(?,?)", v.digest, id);
+                run(conn,
+                    "INSERT OR IGNORE INTO dependency_index VALUES(?,?)",
+                    v.digest,
+                    int(deps.size()));
+            }
             for (const auto& n : edit.desired) {
                 bindAll(claim, n.id, s.x, s.z);
                 claim.exec();
@@ -466,11 +558,17 @@ struct Workspace::Store : Database {
         : Database(std::move(path), std::move(level), std::move(id)) {
         Tx tx(conn, WriteLock);
         conn.exec(R"sql(
+CREATE TABLE IF NOT EXISTS access(secret TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS streams(name TEXT PRIMARY KEY,interest TEXT NOT NULL,cursor TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS observed(name TEXT,guid TEXT,state TEXT NOT NULL,PRIMARY KEY(name,guid));
+CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY AUTOINCREMENT,policy INTEGER,event TEXT);
 CREATE TABLE IF NOT EXISTS pages(x INTEGER,z INTEGER,data TEXT NOT NULL,incoming TEXT,PRIMARY KEY(x,z));
 CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY,prior TEXT NOT NULL,updated TEXT NOT NULL,undone INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS changes(attempt TEXT PRIMARY KEY,body TEXT NOT NULL,receipt TEXT,review TEXT,archived INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS frozen(x INTEGER,z INTEGER,attempt TEXT NOT NULL REFERENCES changes,PRIMARY KEY(x,z));
 )sql");
+        if (!conn.execAndGet("SELECT count(*) FROM access").getInt())
+            run(conn, "INSERT INTO access VALUES(?)", hash(credentialSeed()));
         tx.commit();
     }
     std::optional<Local> find(Scope s) {
@@ -573,6 +671,17 @@ Workspace::Workspace(std::string path, Level level, std::string id) {
     db = std::make_unique<Store>(std::move(path), std::move(level), std::move(id));
 }
 Workspace::~Workspace() = default;
+int64_t Workspace::externalRevision() const {
+    return db->conn.execAndGet("PRAGMA data_version").getInt64();
+}
+std::optional<Receipt> Workspace::receipt(const std::string& attempt) const {
+    Query q(db->conn, "SELECT receipt FROM changes WHERE attempt=?");
+    q.bind(1, attempt);
+    require(q.executeStep(), "No such local commit");
+    if (q.isColumnNull(0))
+        return std::nullopt;
+    return Json::parse(q.getColumn(0).getString()).get<Receipt>();
+}
 std::optional<Local> Workspace::read(Scope s) const {
     return db->find(s);
 }
@@ -583,13 +692,19 @@ std::vector<Scope> Workspace::pages() const {
         out.push_back({q.getColumn(0).getInt64(), q.getColumn(1).getInt64()});
     return out;
 }
-void Workspace::sync(const Ledger& source, std::vector<Scope> scopes, int64_t snapshot) {
+void Workspace::sync(const Repository& source, std::vector<Scope> scopes, int64_t snapshot) {
     require(source.identity() == db->level, "Foreign Level");
     require(!scopes.empty() && scopes.size() <= MaxScopes, "Invalid fetch size");
+    // Resolve the complete immutable snapshot before taking a workspace lock.
+    auto rows = source.readBatch(scopes, snapshot);
+    require(rows.size() == scopes.size(), "Incomplete snapshot");
     Tx tx(db->conn, WriteLock);
     std::set<Scope> changed;
-    for (auto s : scopes) {
-        auto remote = source.read(s, snapshot);
+    for (size_t i = 0; i < scopes.size(); i++) {
+        const auto s = scopes[i];
+        const auto& remote = rows[i];
+        require(remote.version.scope == s && remote.version.changedAt <= snapshot,
+                "Wrong snapshot");
         auto local = db->find(s);
         require(!local || local->snapshot <= snapshot, "Refusing to rewind workspace");
         if (local && (db->reserved(s) || local->dirty())) {
@@ -621,7 +736,10 @@ bool Workspace::undo() {
 bool Workspace::redo() {
     return db->step(true);
 }
-Change Workspace::freeze(std::string attempt, std::string description, std::vector<Scope> scopes) {
+Change Workspace::freeze(std::string attempt,
+                         std::string description,
+                         std::vector<Scope> scopes,
+                         std::vector<Fence> fences) {
     require(guid(attempt) && !description.empty() && description.size() <= 2048 &&
                 !scopes.empty() && scopes.size() <= MaxScopes,
             "Invalid changelist");
@@ -635,6 +753,13 @@ Change Workspace::freeze(std::string attempt, std::string description, std::vect
         bytes += json(local.working).size();
         require(bytes <= MaxChangeBytes, "Changelist exceeds limit");
         c.edits.push_back({local.base.version, local.snapshot, std::move(local.working)});
+    }
+    for (const auto& fence : fences) {
+        auto it = std::find_if(c.edits.begin(), c.edits.end(), [&](const Edit& e) {
+            return e.before.scope == fence.scope;
+        });
+        require(it != c.edits.end() && !it->fence && fence.fence > 0, "Invalid commit fence");
+        it->fence = fence.fence;
     }
     db->checkpoint(seen, true);
     run(db->conn, "INSERT INTO changes(attempt,body) VALUES(?,?)", c.attempt, json(c));
@@ -667,12 +792,22 @@ std::optional<Local> Workspace::incoming(Scope s) const {
         return std::nullopt;
     return Json::parse(q.getColumn(0).getString()).get<Local>();
 }
-Receipt Workspace::submit(Ledger& dest, const std::string& attempt) {
+Receipt Workspace::submit(Repository& dest, const std::string& attempt) {
     require(dest.identity() == db->level, "Foreign Level");
     auto change = frozen(attempt);
     // No local write transaction spans publication. A lost response is
     // recovered by sending the immutable body with the original ID.
     auto reply = dest.submit(change);
+    require(reply.status != Status::Ready && reply.versions.size() == change.edits.size(),
+            "Invalid receipt");
+    std::vector<Record> incomingPages;
+    if (!reply.published()) {
+        std::vector<Scope> pages;
+        for (auto& edit : change.edits)
+            pages.push_back(edit.before.scope);
+        incomingPages = dest.readBatch(pages, reply.revision);
+        require(incomingPages.size() == pages.size(), "Incomplete comparison");
+    }
     Tx tx(db->conn, WriteLock);
     Query q(db->conn, "SELECT receipt FROM changes WHERE attempt=?");
     q.bind(1, attempt);
@@ -683,15 +818,21 @@ Receipt Workspace::submit(Ledger& dest, const std::string& attempt) {
     }
     q.reset();
     std::vector<Conflict> review;
-    for (const auto& edit : change.edits) {
+    for (size_t i = 0; i < change.edits.size(); i++) {
+        auto& edit = change.edits[i];
+        const auto& version = reply.versions[i];
         const auto s = edit.before.scope;
+        require(version.scope == s && version.changedAt <= reply.revision, "Wrong receipt version");
         auto local = db->get(s);
         require(db->reserved(s) && local.base.version == edit.before, "Pending base was replaced");
-        auto published = dest.read(s, reply.revision);
         if (reply.published()) {
-            require(published.nodes == edit.desired, "Publication differs from frozen page");
+            // The immutable working copy already contains the bytes. A
+            // digest match avoids a second read of every submitted page.
+            auto expected =
+                edit.desired.empty() ? std::string{} : hash(EncodePage(db->level, s, edit.desired));
+            require(version.digest == expected, "Publication differs from frozen page");
             local.snapshot = reply.revision;
-            local.base = std::move(published);
+            local.base = {version, std::move(edit.desired)};
             // Preserve any successor edit made after the commit was frozen.
             auto newer = incoming(s);
             if (newer && newer->snapshot > reply.revision)
@@ -699,7 +840,9 @@ Receipt Workspace::submit(Ledger& dest, const std::string& attempt) {
             else
                 db->replace(local);
         } else {
-            review.push_back({local.base, edit.desired, std::move(published), local.working});
+            require(incomingPages[i].version == version, "Comparison differs from receipt");
+            review.push_back(
+                {local.base, std::move(edit.desired), std::move(incomingPages[i]), local.working});
         }
     }
     run(db->conn,
@@ -763,4 +906,9 @@ void Workspace::resolve(const std::string& attempt, Resolution choice, std::vect
     run(db->conn, "DELETE FROM frozen WHERE attempt=?", attempt);
     tx.commit();
 }
+std::string Workspace::credential() const {
+    return db->conn.execAndGet("SELECT secret FROM access").getString();
+}
+
+#include "subscriptions.inl"
 } // namespace tour::authoring

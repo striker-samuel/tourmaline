@@ -633,4 +633,8 @@ endif()
 # this tree as a submodule call tourmaline_assert_no_vulkan_import(<their exe>)
 # at their own target's site; see the module header.
 tourmaline_assert_vulkan_link_guard()
+if(TARGET world_repository)
+    include(cmake/AuthoringLinkGuard.cmake)
+    tourmaline_check_runtime_dependencies(engine tourmaline_apphost App Benchmark CpuBenchmark)
+endif()
 

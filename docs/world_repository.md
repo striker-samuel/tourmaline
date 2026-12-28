@@ -1,7 +1,7 @@
 # RFC: Offline Level workspaces and the world page ledger
 
 **Proposed contract.** This is a specification and a [Protobuf review schema](world_repository.proto).
-There is no daemon, editor migration, new build dependency or change to shipped content in this PR.
+The original proposal describes the full target. Existing map saves remain unchanged.
 
 An artist fetches a region, closes the connection, works for a week and commits locally.
 Another artist may publish in the meantime. On reconnect the first artist can publish
@@ -11,8 +11,10 @@ assets in that same region without acquiring any rights over it.
 **Implementation status.** The opt-in [local Level page tool](world_pages_cli.md)
 implements a native ledger, exact snapshot reads, disconnected workspaces
 and deferred page conflict resolution for transform and placement records.
-The IPC schema and network service remain proposals. See the tool manual
-for the exact supported scope and tests.
+The optional same-user service supports local Protobuf requests, reservations,
+shelves, batched reads and subscriptions to committed registry changes. See
+the tool manual for the exact supported scope and tests. Remote networking,
+cutover and accelerated Merkle coverage remain proposals.
 
 ## 1. Decisions and scope
 

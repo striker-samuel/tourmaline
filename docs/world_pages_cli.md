@@ -3,7 +3,7 @@
 `WorldPages` is a local authoring tool for the [workspace proposal](world_repository.md).
 A workspace stores a private working copy, local history and frozen changes.
 A separate ledger stores published revisions. The C++ library owns both formats.
-The CLI has no network listener. The existing editor scene format, cooked data
+The optional service runs locally for one OS user. The existing editor scene format, cooked data
 and runtime loading are unchanged.
 
 ## Build and try it
@@ -101,10 +101,114 @@ The library validates ownership, canonical bytes, finite transforms, duplicate
 IDs, cycles and missing parents. The ledger keeps every published object and
 tombstone. The format is experimental. Keep test workspaces separate from
 production content. There is no automatic conversion from a tour, prefab
-expansion, pinned asset cooking, named global schema, server, lease protocol,
-subscription feed or Merkle optimization here.
+expansion, pinned asset cooking, named global schema or Merkle optimization here.
 
-Run CTest with `-R "world_repository_tests|world_pages_cli_tests|level_page_address_tests"`.
+Run CTest with `-R "world_repository_tests|world_pages_cli_tests|world_service_tests|level_page_address_tests"`.
 The native fixture interrupts owner transfer and races retries. The CLI
 fixture reopens independent workspaces in separate processes and checks
 published object digests against Python's hashlib.
+
+### Same-user service
+
+For IPC install Protobuf with the C++ runtime, CMake config and `protoc`.
+Configure the top-level Ninja build with `-DTOURMALINE_WORLD_SERVICE=ON`.
+Optionally pass `-DTOURMALINE_PROTOBUF_ROOT=<prefix>`. The dependency and
+generated C++ files belong exclusively to `WorldPages`. Keep the option off
+for the embedded CLI alone. The engine and the game host consume cooked
+SMPA pages. They do not open an authoring database or an IPC connection.
+
+1. Initialize each workspace separately. With an explicit ledger path run
+   `{"op":"authorize"}` once for each one. The local workspace stores a
+   256-bit secret and the ledger stores its digest. Protect the entire
+   workspace like a credential. Never check it into version control.
+2. Run `WorldPages --serve grove history.db`. Add `--registry <project-root>`
+   to follow the committed project asset registry. The existing ledger
+   determines the only project, Level and WorldId served. Wait for `ready`.
+3. Use `WorldPages west.leveldb --pipe grove` with the same JSON operations.
+   Supply the workspace alone for disconnected editing. Stop the foreground
+   service to close the endpoint. After interruption, retry a frozen submission
+   with the same attempt, or look up its receipt.
+4. To withdraw a client's access use `{"op":"deauthorize"}` with its local
+   workspace and ledger paths. Authorization is checked on every call.
+   Revoking access does not release leases. Administrators may explicitly
+   revoke a fence with a reason.
+
+Endpoints use local Windows named pipes with a current-user ACL and remote
+clients disabled, or a Unix domain socket in a private user directory.
+Use 1–48 ASCII letters, digits, underscores or hyphens for the service name.
+This is one trusted OS user's tool. A user with direct file access is an
+administrator. It does not isolate malicious programs running as that user.
+The endpoint never accepts file paths, registry mutations or enrollment.
+Each request and reply is a little-endian 32-bit byte length followed by
+one [local Protobuf message](../tools/world_repository/src/local.proto)
+up to 48 MiB. Service calls are serialized. Local changes carry canonical
+page bytes with their digests. This profile uses bounded polls and inline
+bodies in place of separate stream and staging services.
+
+### Batches and reservations
+
+`batch` reads up to 1,024 distinct scopes in order, at one exact snapshot.
+It includes empty records for missing or deleted pages. `sync` uses that same
+operation, validates the whole reply before writing and refuses to rewind.
+Limit batches to 32 MiB of canonical pages. Narrow larger regions or history
+windows before retrying. `shelve` stores a frozen change in the ledger without
+publishing, even when blocked. `read-shelf` returns the immutable proposal
+to the originating workspace. Both take `attempt`.
+
+```jsonl
+{"op":"batch","at":1,"pages":[{"x":0,"z":0},{"x":-1,"z":0}]}
+{"op":"reserve","attempt":"66666666666666666666666666666666","exclusive":true,"ttl":120,"reason":"Move grove","pages":[{"x":-1,"z":0}]}
+{"op":"leases","min":{"x":-2,"z":-2},"max":{"x":2,"z":2}}
+```
+
+Check `granted` and use the actual returned `fence` for each scope.
+The following examples assume fence 1. Supply it when freezing an edit.
+A replayed reservation returns the original answer including its original
+expiry. Use a fresh attempt to acquire again.
+
+```jsonl
+{"op":"renew","ttl":240,"fences":[{"scope":{"x":-1,"z":0},"fence":1}]}
+{"op":"commit","attempt":"77777777777777777777777777777777","description":"Move grove","pages":[{"x":-1,"z":0}],"fences":[{"scope":{"x":-1,"z":0},"fence":1}]}
+{"op":"submit","attempt":"77777777777777777777777777777777"}
+{"op":"release","fences":[{"scope":{"x":-1,"z":0},"fence":1}]}
+```
+
+Reservations cover exact pages, including empty ones. Acquisition, renewal
+and release are atomic across the requested set. TTL uses server seconds
+from 1 through 3,600. Expiry is Unix milliseconds. Advisory reservations
+coexist with other owners and never block publication. For an exclusive
+lease only the holder with its current fence can publish. Stale tokens
+always fail. Unlocked edits require no token. The local-only administrator
+command `revoke` takes `scope`, `fence` and `reason` and records an audit row.
+
+### Asset subscriptions
+
+Supply exact historical page hints, additional GUIDs, or both. No page
+download, lock or publication is required. With `--registry`, the service
+checks committed registry changes before each subscription request. For
+embedded maintenance use `{"op":"reconcile","projectRoot":"..."}`.
+Versions use the registered path, kind, size, mtime and available artifact
+hashes. Raw file edits that have not changed this registry state are
+invisible. Restart after replacing a registry database file. These tokens
+track invalidations, not content for reproducible asset cooking.
+
+```jsonl
+{"op":"watch","hints":[{"scope":{"x":-1,"z":0},"snapshot":1}]}
+{"op":"poll","policy":"notify","hints":[{"scope":{"x":-1,"z":0},"snapshot":1}],"extra":["44444444444444444444444444444444"]}
+{"op":"notices"}
+{"op":"dismiss","id":1}
+```
+
+`watch` returns a baseline and opaque cursor. Pass it as `cursor` on the next
+request with the same hints. A reset requires a new baseline. A batch
+carries up to 128 matching deltas. The ledger retains 2,048 recent updates.
+Limits per interest are 256 hints, 512 extra GUIDs, 8,192 references and
+4,096 distinct assets. Only direct dependencies and explicit extras are
+tracked. A historical hint keeps working after a later page drops a reference.
+
+`poll` persists the cursor, latest seen states and notifications in one
+workspace transaction. It reconciles automatically after a gap. The first
+baseline initializes state. Subsequent changes support `notify` (inbox),
+`refresh` (request safe editor refresh) or `ignore` (advance silently).
+Poll repeatedly to continue receiving changes. The CLI never loads models,
+runs game logic, discards local edits or replaces an open document.

@@ -246,6 +246,125 @@ void retry(const std::string& path) {
     corrupt.exec("UPDATE objects SET payload='bad'");
     reject([&] { db.read(B, 1); }, "read verifies content");
 }
+void reservations(const std::string& path) {
+    auto alice = id(51), bob = id(52);
+    Ledger db(path, level);
+    auto advisory = db.reserve({alice, id(1), "walkthrough", {B}, false, 30});
+    auto exclusive = db.reserve({bob, id(1), "tree stamps", {B}, true, 60});
+    check(advisory.granted && exclusive.granted && db.leases(A, D).size() == 2,
+          "advisory and exclusive coexist");
+    const auto token = exclusive.leases.front().fence;
+    auto contended = db.reserve({id(53), id(1), "terrain", {A, B}, true, 15});
+    check(!contended.granted && contended.leases.size() == 1 && db.leases(A, A).empty(),
+          "atomic reservation");
+    auto proposal =
+        Change{level, alice, id(2), "locked", {{Version{B}, 0, {root(2, 1, "alder")}}}, {}};
+    db.shelve(proposal);
+    check(db.shelf(alice, id(2)).description == "locked" && db.head() == 0, "shelve while locked");
+    check(db.prepare(proposal).status == Status::Blocked &&
+              db.submit(proposal).status == Status::Blocked,
+          "respect exclusive");
+    reject([&] { db.release(alice, {{B, token}}); }, "wrong holder");
+    reject([&] { db.release(bob, {{B, token}, {A, token}}); }, "partial release");
+    check(db.renew(bob, {{B, token}}, 30).front().fence == token, "renew current token");
+    proposal.workspace = bob;
+    check(db.prepare(proposal).status == Status::Blocked, "holder must supply fence");
+    proposal.edits[0].fence = token;
+    check(db.submit(proposal).status == Status::Published, "submit with current token");
+    {
+        SQLite::Database clock(path, SQLite::OPEN_READWRITE);
+        clock.exec("UPDATE leases SET expires=0");
+    }
+    Ledger reopened(path, level);
+    auto takeover = reopened.reserve({alice, id(3), "recovery", {B}, true, 30});
+    check(takeover.granted && takeover.leases[0].fence > token,
+          "monotonic successor after restart");
+    reject([&] { reopened.renew(bob, {{B, token}}, 30); }, "expired owner cannot renew");
+    reject([&] { reopened.release(bob, {{B, token}}); }, "expired owner cannot release");
+    reopened.revoke({B, takeover.leases[0].fence}, "admin event");
+    proposal.attempt = id(5);
+    check(reopened.prepare(proposal).status == Status::Blocked,
+          "stale supplied token even when unlocked");
+    proposal.edits[0].fence = 0;
+    check(reopened.submit(proposal).status == Status::Unchanged, "explicit unlocked retry");
+    check(reopened.reserve({bob, id(1), "tree stamps", {B}, true, 60}).leases.front().fence ==
+                  token &&
+              reopened.leases(B, B).empty(),
+          "replayed acquisition cannot reacquire");
+}
+void assets(const std::string& path, const std::string& home) {
+    auto owner = id(61), user = id(62);
+    Ledger db(path, level);
+    auto c = Change{level,
+                    owner,
+                    id(1),
+                    "place",
+                    {{Version{B}, 0, {root(1, 1, "one"), root(2, 2, "two")}},
+                     {Version{C}, 0, {root(3, 8350, "three")}}},
+                    {}};
+    db.submit(c);
+    auto g = id(7);
+    db.observe({{g, "v7", Availability::Available}});
+    Interest old{user, {{B, 1}, {C, 1}, {B, 1}}, {}};
+    Interest next{user, {{B, 2}}, {}};
+    auto baseline = db.watch(old, {});
+    check(baseline.baseline && baseline.events.size() == 1 &&
+              baseline.events[0].affected.size() == 2,
+          "distinct dependency baseline");
+    c.attempt = id(2);
+    c.edits = {{db.read(B, 1).version, 1, {}}};
+    db.submit(c);
+    auto noMatch = db.watch(next, {});
+    check(noMatch.events.empty(), "newer hint no longer references tree");
+    Workspace client(home, level, user);
+    check(client.poll(db, old, Policy::Notify).baseline && client.pages().empty(),
+          "hint without loading or locking");
+    db.observe({{g, "v8", Availability::Available}, {g, "v8", Availability::Available}});
+    auto batch = db.watch(old, baseline.cursor);
+    check(batch.events.size() == 1 && batch.events[0].previous == "v7" &&
+              batch.events[0].affected.size() == 2,
+          "historical notification");
+    check(db.watch(next, noMatch.cursor).events.empty() && db.watch(next, batch.cursor).reset,
+          "filter and cursor binding");
+    check(client.poll(db, old, Policy::Notify).events.size() == 1 && client.notices().size() == 1,
+          "notice and cursor committed");
+    Workspace again(home, level, user);
+    check(again.poll(db, old, Policy::Notify).events.empty() && again.notices().size() == 1,
+          "no duplicate after restart");
+    auto beforeDismiss = client.externalRevision();
+    again.dismiss(again.notices()[0].id);
+    check(client.externalRevision() != beforeDismiss && client.notices().empty(),
+          "detect changes across connections");
+    auto batchRows = db.readBatch({A, C, B}, 1);
+    check(batchRows.size() == 3 && batchRows[0].nodes.empty() && batchRows[1].nodes.size() == 1 &&
+              batchRows[2].nodes.size() == 2,
+          "batch preserves requested order including absent scopes");
+    reject([&] { db.readBatch({B, B}, 1); }, "ambiguous duplicate fetch");
+    db.observe({{g, "v7", Availability::Available}});
+    check(again.poll(db, old, Policy::Ignore).events.size() == 1 && again.notices().empty(),
+          "return to previous version");
+    db.observe({{g, "v9", Availability::Available}});
+    again.poll(db, old, Policy::Refresh);
+    check(again.notices().front().policy == Policy::Refresh, "queued refresh");
+    std::vector<AssetState> changes;
+    for (int i = 1; i <= 2050; i++)
+        changes.push_back({id(8), id(i), Availability::Available});
+    changes.push_back({g, "", Availability::Retired});
+    db.observe(changes);
+    auto reset = again.poll(db, old, Policy::Notify);
+    check(reset.reset && reset.baseline &&
+              reset.events[0].state.availability == Availability::Retired,
+          "reconcile after overflow");
+    check(again.notices().size() == 2 && db.head() == 2 && db.leases(A, D).empty() && !again.undo(),
+          "no page, lease or history effects");
+    check(!db.authorized(user, again.credential()), "unregistered client");
+    db.authorize(user, again.credential());
+    check(db.authorized(user, again.credential()) && !db.authorized(owner, again.credential()),
+          "bind to workspace credential");
+    SQLite::Database corrupt(path, SQLite::OPEN_READWRITE);
+    corrupt.exec("DELETE FROM dependencies");
+    reject([&] { db.watch(old, {}); }, "missing dependency index must not hide an asset");
+}
 } // namespace
 int main() {
     const auto dir = std::filesystem::temp_directory_path() /
@@ -259,7 +378,18 @@ int main() {
         move(path("moves"), path("offline"));
         defer(path("store"), path("ana"), path("ben"));
         retry(path("concurrent"));
-        for (auto name : {"history", "moves", "offline", "store", "ana", "ben", "concurrent"})
+        reservations(path("locks"));
+        assets(path("events"), path("notices"));
+        for (auto name : {"history",
+                          "moves",
+                          "offline",
+                          "store",
+                          "ana",
+                          "ben",
+                          "concurrent",
+                          "locks",
+                          "events",
+                          "notices"})
             std::filesystem::remove(dir / name);
         std::filesystem::remove(dir);
         std::cout << checks << " repository checks passed\n";

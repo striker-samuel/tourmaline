@@ -26,6 +26,7 @@ struct WorkspaceInfo {
     std::string id;
 };
 // Read metadata without creating a database or opening it for writing.
+Level InspectLedger(const std::string& path);
 WorkspaceInfo InspectWorkspace(const std::string& path);
 
 struct Scope {
@@ -58,6 +59,7 @@ struct Edit {
     Version before;
     int64_t snapshot{};
     Page desired; // Empty removes the page. History retains the tombstone.
+    int64_t fence{};
 };
 struct Change {
     Level level;
@@ -87,22 +89,121 @@ struct Commit {
 
 // Canonical authoring interchange. Invalid input throws, including an
 // unresolved local parent, a foreign root, duplicate ID or unknown schema.
+std::string ObjectDigest(const std::string& bytes);
 Scope RootScope(const Level&, const Node&);
 std::string EncodePage(const Level&, Scope, Page);
 Page DecodePage(const Level&, Scope, const std::string&);
 
-class Ledger {
+struct Fence {
+    Scope scope;
+    int64_t fence{};
+};
+struct Lease {
+    Scope scope;
+    std::string workspace, reason;
+    bool exclusive{};
+    int64_t fence{}, expires{};
+};
+struct Reservation {
+    std::string workspace, attempt, reason;
+    std::vector<Scope> pages;
+    bool exclusive{};
+    int ttl{};
+};
+struct Grant {
+    bool granted{};
+    std::vector<Lease> leases;
+};
+struct Hint {
+    Scope scope;
+    int64_t snapshot{};
+    auto operator<=>(const Hint&) const = default;
+};
+struct Interest {
+    std::string workspace;
+    std::vector<Hint> hints;
+    std::vector<std::string> extra;
+};
+enum class Availability { Unknown, Available, Missing, Retired };
+struct AssetState {
+    std::string guid, version;
+    Availability availability{};
+    bool operator==(const AssetState&) const = default;
+};
+struct Event {
+    AssetState state;
+    std::string previous;
+    std::vector<Hint> affected;
+};
+struct Batch {
+    std::string cursor;
+    bool baseline{}, reset{};
+    std::vector<Event> events;
+};
+enum class Policy { Notify, Refresh, Ignore };
+struct Notice {
+    int64_t id{};
+    Policy policy{};
+    Event event;
+};
+
+class Repository {
+  public:
+    virtual ~Repository() = default;
+    virtual const Level& identity() const = 0;
+    virtual int64_t head() const = 0;
+    virtual Record read(Scope, int64_t snapshot) const = 0;
+    virtual std::vector<Record> readBatch(const std::vector<Scope>& pages,
+                                          int64_t snapshot) const = 0;
+    virtual std::vector<Version> scan(Scope min, Scope max, int64_t snapshot) const = 0;
+    virtual std::vector<Commit> history(int64_t after, int64_t through) const = 0;
+    virtual Receipt prepare(const Change&) const = 0;
+    virtual Receipt submit(const Change&) = 0;
+    virtual std::optional<Receipt> lookup(const std::string& workspace,
+                                          const std::string& attempt) const = 0;
+    virtual Grant reserve(Reservation request) = 0;
+    virtual std::vector<Lease> renew(const std::string& workspace,
+                                     const std::vector<Fence>&,
+                                     int ttl) = 0;
+    virtual void release(const std::string& workspace, const std::vector<Fence>&) = 0;
+    virtual std::vector<Lease> leases(Scope min, Scope max) const = 0;
+    virtual Batch watch(Interest interest, const std::string& cursor) const = 0;
+    virtual void shelve(const Change&) = 0;
+    virtual Change shelf(const std::string& workspace, const std::string& attempt) const = 0;
+};
+
+class Ledger final : public Repository {
   public:
     Ledger(std::string path, Level level);
-    ~Ledger();
-    const Level& identity() const;
-    int64_t head() const;
-    Record read(Scope, int64_t snapshot) const;
-    std::vector<Version> scan(Scope min, Scope max, int64_t snapshot) const;
-    std::vector<Commit> history(int64_t after, int64_t through) const;
-    Receipt prepare(const Change&) const;
-    Receipt submit(const Change&);
-    std::optional<Receipt> lookup(const std::string& workspace, const std::string& attempt) const;
+    ~Ledger() override;
+
+    const Level& identity() const override;
+    int64_t head() const override;
+    Record read(Scope, int64_t snapshot) const override;
+    std::vector<Record> readBatch(const std::vector<Scope>& pages, int64_t snapshot) const override;
+    std::vector<Version> scan(Scope min, Scope max, int64_t snapshot) const override;
+    std::vector<Commit> history(int64_t after, int64_t through) const override;
+    Receipt prepare(const Change&) const override;
+    Receipt submit(const Change&) override;
+    std::optional<Receipt> lookup(const std::string& workspace,
+                                  const std::string& attempt) const override;
+    Grant reserve(Reservation request) override;
+    std::vector<Lease> renew(const std::string& workspace,
+                             const std::vector<Fence>&,
+                             int ttl) override;
+    void release(const std::string& workspace, const std::vector<Fence>&) override;
+    std::vector<Lease> leases(Scope min, Scope max) const override;
+    Batch watch(Interest interest, const std::string& cursor) const override;
+    void shelve(const Change&) override;
+    Change shelf(const std::string& workspace, const std::string& attempt) const override;
+
+    // Trusted local maintenance only. Clients cannot inject registry events.
+    void observe(const std::vector<AssetState>& settled);
+    void reconcile(const std::string& projectRoot);
+    void revoke(Fence, const std::string& reason);
+    void authorize(const std::string& workspace, const std::string& credential);
+    void deauthorize(const std::string& workspace);
+    bool authorized(const std::string& workspace, const std::string& credential) const;
 
   private:
     struct Store;
@@ -135,18 +236,28 @@ class Workspace {
   public:
     Workspace(std::string path, Level level, std::string id);
     ~Workspace();
+    // A same-connection change detector for editor views. Never a ledger revision.
+    int64_t externalRevision() const;
+    std::optional<Receipt> receipt(const std::string& attempt) const;
     std::optional<Local> read(Scope) const;
     std::optional<Local> incoming(Scope) const;
     std::vector<Scope> pages() const;
-    void sync(const Ledger&, std::vector<Scope>, int64_t snapshot);
+    void sync(const Repository&, std::vector<Scope>, int64_t snapshot);
     void edit(std::vector<Write>);
     bool undo();
     bool redo();
-    Change freeze(std::string attempt, std::string description, std::vector<Scope> scopes);
+    Change freeze(std::string attempt,
+                  std::string description,
+                  std::vector<Scope> scopes,
+                  std::vector<Fence> fences = {});
+    std::string credential() const;
+    Batch poll(const Repository&, Interest, Policy);
+    std::vector<Notice> notices() const;
+    void dismiss(int64_t notice);
     Change frozen(const std::string& attempt) const;
     std::vector<std::string> pending() const;
     // Replaying the same frozen change after a lost reply is safe.
-    Receipt submit(Ledger&, const std::string& attempt);
+    Receipt submit(Repository&, const std::string& attempt);
     std::vector<Conflict> conflicts(const std::string& attempt) const;
     // Resolve the complete blocked change against the reviewed snapshot.
     // The old attempt remains immutable. Publish with a fresh attempt.

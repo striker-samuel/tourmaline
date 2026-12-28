@@ -1669,6 +1669,11 @@ if(Python3_FOUND)
     if(TARGET WorldPages)
         add_test(NAME world_pages_cli_tests COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/test_world_pages_cli.py" "$<TARGET_FILE:WorldPages>")
+        if(TOURMALINE_WORLD_SERVICE)
+            add_test(NAME world_service_tests COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/test_world_service.py" "$<TARGET_FILE:WorldPages>")
+            set_tests_properties(world_service_tests PROPERTIES TIMEOUT 90)
+        endif()
     endif()
     add_test(NAME editor_tcp_loopback_tests COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/editor_tcp_loopback.py" "$<TARGET_FILE:EditorTcpTests>")

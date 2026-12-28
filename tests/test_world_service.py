@@ -1,0 +1,205 @@
+# Copyright (c) 2026 Samuel Martin
+# SPDX-License-Identifier: MIT
+"""Same-user service with independent CLI processes. Run via CTest."""
+import concurrent.futures
+import contextlib
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+
+def guid(n):
+    return f"{n:032x}"
+
+
+def run(exe, base):
+    base = Path(base)
+    repo = base / "publish.db"
+    name = "test_" + uuid.uuid4().hex
+    project, level = guid(1), guid(2)
+    a, b = {"x": -1, "z": 0}, {"x": 0, "z": 0}
+    registry = base / ".tourmaline"
+    registry.mkdir()
+    (base / "project.tourproj").write_text(f"version=2\nguid={project}\n")
+    registry_path = registry / "assets.db"
+
+    @contextlib.contextmanager
+    def registry_writer():
+        with contextlib.closing(sqlite3.connect(registry_path)) as db, db:
+            yield db
+
+    with registry_writer() as db:
+        db.executescript("""
+          CREATE TABLE assets(guid,path,kind,size,mtime);
+          CREATE TABLE content_ids(guid,path,kind,active);
+        """)
+        db.execute("INSERT INTO assets VALUES(?,?,?,?,?)", (guid(7), "fir", 1, 200, 1))
+        db.execute("INSERT INTO content_ids VALUES(?,?,?,1)", (guid(7), "fir", 1))
+
+    @contextlib.contextmanager
+    def service():
+        cmd = [exe, "--serve", name, repo, "--registry", base]
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as server:
+            try:
+                assert server.stdout.readline().strip() == "ready", server.stderr.read()
+                yield
+            finally:
+                server.terminate()
+                server.wait(10)
+
+    def call(user, *ops, mode="remote", error=""):
+        cmd = [exe, base / f"{user}.leveldb"]
+        if mode == "remote":
+            cmd.extend(["--pipe", name])
+        elif mode == "local":
+            cmd.append(repo)
+        p = subprocess.run(cmd, input="".join(json.dumps(op) + "\n" for op in ops),
+                           text=True, capture_output=True, timeout=30)
+        rows = [json.loads(s) for s in p.stdout.splitlines()]
+        assert p.returncode == int(bool(error)), (cmd, p.stdout[-500:], p.stderr)
+        assert len(rows) == len(ops), rows
+        if error:
+            assert error.lower() in rows[-1]["error"].lower(), rows
+            return
+        return [r["result"] for r in rows]
+
+    def init(n):
+        return dict(op="init", project=project, level=level, workspace=guid(n), world=2**63 + 4)
+
+    def node(n, xpos=-1):
+        return dict(id=guid(n), name="Birch", position=[xpos, 2, 0], asset=guid(7))
+
+    def reserve(attempt, pages, ttl=90, exclusive=True):
+        return dict(op="reserve", reason="Adjust trunks", pages=pages, ttl=ttl,
+                    exclusive=exclusive, attempt=guid(attempt))
+
+    def freeze(attempt, **kw):
+        return dict(op="commit", pages=[a], description="Western grove", attempt=guid(attempt), **kw)
+
+    def edit(nodes):
+        return dict(op="edit", edits=[dict(scope=a, nodes=nodes)])
+
+    def op(name, attempt):
+        return dict(op=name, attempt=guid(attempt))
+
+    def token(lease):
+        return dict(scope=lease["scope"], fence=lease["fence"])
+
+    def grant(n, attempt, pages, **kw):
+        return call(n, reserve(attempt, pages, **kw))[0]
+
+    enroll = {"op": "authorize"}
+    head = {"op": "head"}
+    sync = dict(op="sync", pages=[a, b], at=0)
+    leases = dict(op="leases", min=a, max=b)
+    call(10, init(10), dict(op="create-ledger"), enroll, mode="local")
+    for n in (11, 12, 13):
+        call(n, init(n), enroll, mode="local")
+    call(14, init(14), mode="offline")
+    call(10, head, error="unavailable")
+    with service():
+        call(14, head, error="denied")
+        call(10, enroll, error="administration")
+        call(10, dict(op="deauthorize"), mode="local")
+        call(10, head, error="denied")
+        call(10, enroll, mode="local")
+        assert call(10, head, sync, op("lookup", 30)) == [0, True, {"status": "unknown_attempt"}]
+        call(11, sync)
+        assert grant(12, 1, [a], exclusive=False)["granted"]
+        held = grant(10, 2, [a])
+        assert held["granted"] and held == grant(10, 2, [a])
+        fence = token(held["leases"][0])
+        assert not grant(11, 3, [b, a])["granted"]
+        assert len(call(10, leases)[0]) == 2
+        call(11, dict(op="release", fences=[fence]), error="foreign")
+        renewed = call(10, dict(op="renew", ttl=60, fences=[fence]))[0]
+        assert token(renewed[0]) == fence
+        call(11, edit([node(801)]), freeze(31), mode="offline")
+        assert call(11, op("submit", 31))[0]["status"] == "blocked"
+        frozen = call(11, op("frozen", 31))[0]
+        assert call(11, op("shelve", 31), op("read-shelf", 31)) == [True, frozen]
+        call(10, op("read-shelf", 31), error="unavailable")
+        # A multi-buffer payload forces partial reads and writes in the transport.
+        grove = [node(i) for i in range(900, 4000)]
+        call(10, edit(grove), freeze(30, fences=[fence]), mode="offline")
+        prepare, receipt = call(10, op("prepare", 30), op("submit", 30))
+        assert prepare["status"] == "ready" and receipt["status"] == "published"
+        assert call(10, head) == [1]
+        batch = call(10, dict(op="batch", pages=[b, a], at=1))[0]
+        assert [len(row["nodes"]) for row in batch] == [0, len(grove)]
+        call(10, dict(op="batch", pages=[a, a], at=1), error="duplicate")
+        assert call(11, op("lookup", 30)) == [{"status": "unknown_attempt"}]
+        call(10, dict(op="release", fences=[fence]))
+        policies = {11: "notify", 12: "refresh", 13: "ignore"}
+        hints = [dict(scope=a, snapshot=1)]
+        watch = dict(op="watch", hints=hints)
+
+        def poll(n):
+            return call(n, dict(op="poll", hints=hints, policy=policies[n]))[0]
+
+        for n in policies:
+            baseline = poll(n)
+            assert baseline["baseline"] and baseline["events"][0]["state"]["availability"] == "available"
+        cursor = call(10, watch)[0]["cursor"]
+        assert call(10, dict(watch, cursor="wrong"))[0]["reset"]
+        call(10, dict(op="edit", edits=[dict(scope=a, remove=True)]),
+             freeze(32), op("submit", 32))
+        assert call(10, head) == [2]
+        assert grant(10, 4, [b])["granted"]
+    call(10, head, error="unavailable")
+    assert call(10, dict(op="read", scope=a), mode="offline")[0]["working"] == []
+    with registry_writer() as db:
+        db.execute("UPDATE assets SET mtime=2")
+    with service():
+        assert call(10, op("lookup", 30), op("submit", 30)) == [receipt, receipt]
+        assert call(11, op("read-shelf", 31)) == [frozen]
+        assert len(call(10, leases)[0]) == 2
+        assert call(10, dict(op="fetch", scope=a, at=1))[0]["nodes"][0]["id"] == guid(900)
+        assert call(10, dict(op="fetch", scope=a, at=2))[0]["nodes"] == []
+        assert call(10, dict(op="scan", min=a, max=b, at=2))[0][0]["generation"] == 2
+        assert len(call(10, dict(op="history", after=0, at=2))[0]) == 2
+        event = call(10, dict(watch, cursor=cursor))[0]["events"][0]
+        assert event["affected"] == hints and event["previous"] != event["state"]["version"]
+        assert not call(10, dict(op="watch", hints=[dict(scope=a, snapshot=2)]))[0]["events"]
+        for n in policies:
+            assert poll(n)["events"] == [event]
+            assert not poll(n)["events"]
+            notices = call(n, dict(op="notices"), mode="offline")[0]
+            if n == 13:
+                assert not notices
+            else:
+                assert len(notices) == 1 and notices[0]["policy"] == policies[n]
+                call(n, dict(op="dismiss", id=notices[0]["id"]), mode="offline")
+        with registry_writer() as db:
+            db.execute("DELETE FROM assets")
+            db.execute("UPDATE content_ids SET active=0")
+        assert poll(11)["events"][0]["state"]["availability"] == "retired"
+        assert call(10, head) == [2]
+        # Active access is checked again on every call, including resume.
+        call(10, dict(op="deauthorize"), mode="local")
+        call(10, dict(watch, cursor=cursor), error="denied")
+        call(10, enroll, mode="local")
+        old = token(next(l for l in call(11, leases)[0] if l["scope"] == b))
+        call(10, dict(op="revoke", reason="Maintenance", **old), mode="local")
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            race = list(pool.map(lambda user: grant(user, 42, [b], ttl=1), (10, 11)))
+        assert sum(g["granted"] for g in race) == 1
+        winner = next(g for g in race if g["granted"])
+        first = token(winner["leases"][0])
+        assert first["fence"] > old["fence"]
+        time.sleep(1.05)
+        new = grant(12, 99, [b])
+        assert new["granted"] and new["leases"][0]["fence"] > first["fence"]
+        call(10 if race[0]["granted"] else 11, dict(op="release", fences=[first]), error="stale")
+        assert call(11, head) == [2]
+    print("IPC restart, stale owner, exclusive race, shelf, receipt and three subscription policies passed.")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        run(sys.argv[1], Path(directory))

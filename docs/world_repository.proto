@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
-// Review contract only. See world_repository.md for invariants and errors.
+// Full service contract. The local IPC profile reuses these message types.
+// See tools/world_repository/src/local.proto and docs/world_pages_cli.md.
 syntax = "proto3";
 package tourmaline.repository.v1;
 

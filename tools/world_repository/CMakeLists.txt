@@ -22,3 +22,27 @@ endif()
 
 add_executable(WorldPages src/main.cpp)
 target_link_libraries(WorldPages PRIVATE world_repository nlohmann_json::nlohmann_json)
+
+option(TOURMALINE_WORLD_SERVICE "Build the same-user Level ledger service and client" OFF)
+if(TOURMALINE_WORLD_SERVICE)
+    set(TOURMALINE_PROTOBUF_ROOT "" CACHE PATH "Optional Protobuf install prefix for WorldPages only")
+    if(TOURMALINE_PROTOBUF_ROOT)
+        list(PREPEND CMAKE_PREFIX_PATH "${TOURMALINE_PROTOBUF_ROOT}")
+    endif()
+    find_package(Protobuf CONFIG REQUIRED)
+    set(wire_files "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/world_repository.proto"
+                   "${CMAKE_CURRENT_SOURCE_DIR}/src/local.proto")
+    add_custom_command(
+        OUTPUT world_repository.pb.cc world_repository.pb.h local.pb.cc local.pb.h
+        COMMAND protobuf::protoc "--cpp_out=${CMAKE_CURRENT_BINARY_DIR}"
+                "--proto_path=${CMAKE_CURRENT_SOURCE_DIR}/../../docs"
+                "--proto_path=${CMAKE_CURRENT_SOURCE_DIR}/src" ${wire_files}
+        DEPENDS protobuf::protoc ${wire_files} VERBATIM)
+    target_sources(WorldPages PRIVATE src/rpc.cpp src/transport.cpp world_repository.pb.cc local.pb.cc)
+    target_include_directories(WorldPages PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(WorldPages PRIVATE TOURMALINE_WORLD_SERVICE=1)
+    target_link_libraries(WorldPages PRIVATE protobuf::libprotobuf)
+    if(WIN32)
+        target_link_libraries(WorldPages PRIVATE advapi32)
+    endif()
+endif()

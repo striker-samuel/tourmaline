@@ -4,6 +4,9 @@
 // Local JSON Lines adapter. A workspace can be opened with no ledger path.
 // Only an explicit submit ever advances published history.
 #include "codec.h"
+#ifdef TOURMALINE_WORLD_SERVICE
+#include "rpc.h"
+#endif
 #include <filesystem>
 #include <iostream>
 #include <limits>
@@ -64,6 +67,30 @@ std::vector<Write> edits(const Json& in) {
     }
     return out;
 }
+std::vector<Fence> tokens(const Json& req) {
+    std::vector<Fence> out;
+    const auto& list = req.at("fences");
+    need(list.is_array() && !list.empty() && list.size() <= 1024, "Expected 1..1024 lease tokens");
+    for (auto& row : list)
+        out.push_back({scope(row.at("scope")), integer(row.at("fence"))});
+    return out;
+}
+int ttl(const Json& req) {
+    auto value = integer(req.at("ttl"));
+    need(value >= 1 && value <= 3600, "Expected a duration in seconds (1..3600)");
+    return int(value);
+}
+Interest interest(const std::string& who, const Json& req) {
+    Interest out{who};
+    if (req.contains("hints")) {
+        need(req.at("hints").is_array(), "Expected an array of page hints");
+        for (const auto& item : req.at("hints"))
+            out.hints.push_back({scope(item.at("scope")), integer(item.at("snapshot"))});
+    }
+    if (req.contains("extra"))
+        out.extra = req.at("extra").get<std::vector<std::string>>();
+    return out;
+}
 Json report(const Receipt& r) {
     Json out = r;
     switch (r.status) {
@@ -85,7 +112,8 @@ Json report(const Receipt& r) {
 struct Client {
     std::string file, destination;
     std::unique_ptr<Workspace> ws;
-    std::unique_ptr<Ledger> repository;
+    std::unique_ptr<Repository> repository;
+    bool remote{};
     WorkspaceInfo info;
 
     Json execute(const Json& req) {
@@ -122,7 +150,16 @@ struct Client {
         if (op == "redo")
             return ws->redo();
         if (op == "commit")
-            return ws->freeze(req.at("attempt"), req.at("description"), selection(req));
+            return ws->freeze(req.at("attempt"),
+                              req.at("description"),
+                              selection(req),
+                              req.contains("fences") ? tokens(req) : std::vector<Fence>{});
+        if (op == "notices")
+            return ws->notices();
+        if (op == "dismiss") {
+            ws->dismiss(integer(req.at("id")));
+            return true;
+        }
         if (op == "frozen")
             return ws->frozen(req.at("attempt"));
         if (op == "conflicts")
@@ -138,7 +175,11 @@ struct Client {
                         choice == "manual" ? edits(req) : std::vector<Write>{});
             return true;
         }
-        need(!destination.empty(), "Supply the local ledger path for this operation");
+        need(!destination.empty(), "Supply a ledger path or service name for this operation");
+#ifdef TOURMALINE_WORLD_SERVICE
+        if (remote && !repository)
+            repository = ipc::Connect(destination, info, ws->credential());
+#endif
         if (op == "create-ledger") {
             need(!repository && !fs::exists(fs::u8path(destination)), "Ledger already exists");
             repository = std::make_unique<Ledger>(destination, info.level);
@@ -148,13 +189,61 @@ struct Client {
             need(fs::is_regular_file(fs::u8path(destination)), "No local ledger at this path");
             repository = std::make_unique<Ledger>(destination, info.level);
         }
-        const Ledger& db = *repository;
+        if (op == "authorize" || op == "deauthorize" || op == "reconcile" || op == "revoke") {
+            need(!remote, "Local administration requires a ledger path");
+            auto& local = static_cast<Ledger&>(*repository);
+            if (op == "authorize")
+                local.authorize(info.id, ws->credential());
+            if (op == "deauthorize")
+                local.deauthorize(info.id);
+            if (op == "reconcile")
+                local.reconcile(req.at("projectRoot"));
+            if (op == "revoke")
+                local.revoke({scope(req.at("scope")), integer(req.at("fence"))}, req.at("reason"));
+            return true;
+        }
+        const Repository& db = *repository;
+        if (op == "reserve")
+            return repository->reserve({info.id,
+                                        req.at("attempt"),
+                                        req.at("reason"),
+                                        selection(req),
+                                        req.at("exclusive").get<bool>(),
+                                        ttl(req)});
+        if (op == "leases")
+            return db.leases(scope(req.at("min")), scope(req.at("max")));
+        if (op == "renew")
+            return repository->renew(info.id, tokens(req), ttl(req));
+        if (op == "release") {
+            repository->release(info.id, tokens(req));
+            return true;
+        }
+        if (op == "shelve") {
+            repository->shelve(ws->frozen(req.at("attempt")));
+            return true;
+        }
+        if (op == "read-shelf")
+            return db.shelf(info.id, req.at("attempt"));
+        if (op == "watch")
+            return db.watch(interest(info.id, req), req.value("cursor", std::string{}));
+        if (op == "poll") {
+            auto name = req.value("policy", std::string("notify"));
+            need(name == "notify" || name == "refresh" || name == "ignore",
+                 "Unknown asset update policy");
+            return ws->poll(db,
+                            interest(info.id, req),
+                            name == "notify"    ? Policy::Notify
+                            : name == "refresh" ? Policy::Refresh
+                                                : Policy::Ignore);
+        }
         if (op == "head")
             return db.head();
         if (op == "scan")
             return db.scan(scope(req.at("min")), scope(req.at("max")), integer(req.at("at")));
         if (op == "history")
             return db.history(integer(req.at("after")), integer(req.at("at")));
+        if (op == "batch")
+            return db.readBatch(selection(req), integer(req.at("at")));
         if (op == "fetch")
             return db.read(scope(req.at("scope")), integer(req.at("at")));
         if (op == "sync") {
@@ -175,13 +264,36 @@ struct Client {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2 || argc > 3 || std::string_view(argv[1]) == "--help") {
+    bool remote = false;
+#ifdef TOURMALINE_WORLD_SERVICE
+    if (argc > 1 && std::string_view(argv[1]) == "--serve") {
+        if (argc != 4 && !(argc == 6 && std::string_view(argv[4]) == "--registry"))
+            return 64;
+        try {
+            Ledger ledger(argv[3], InspectLedger(argv[3]));
+            ipc::Serve(argv[2], ledger, argc == 6 ? argv[5] : "");
+            return 0;
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << '\n';
+            return 1;
+        }
+    }
+    remote = argc == 4 && std::string_view(argv[2]) == "--pipe";
+#endif
+    if (argc < 2 || (!remote && argc > 3) || std::string_view(argv[1]).starts_with("--")) {
+#ifdef TOURMALINE_WORLD_SERVICE
+        std::cerr << "WorldPages --serve NAME ledger.db [--registry project-root]\n"
+                     "WorldPages <workspace.leveldb> --pipe NAME\n";
+#endif
         std::cerr << "WorldPages <workspace.leveldb> [ledger.db]\nRead one JSON request per line "
                      "on stdin. See docs/world_pages_cli.md.\n";
-        return argc == 2 ? 0 : 64;
+        return argc == 2 && std::string_view(argv[1]) == "--help" ? 0 : 64;
     }
     Client client;
     client.file = argv[1];
+    client.remote = remote;
+    if (remote)
+        client.destination = argv[3];
     if (argc == 3)
         client.destination = argv[2];
     std::string line;
