@@ -3097,8 +3097,10 @@ bool LoadPageBakes(::tour::WorldPage& page,
         // Filter before decompressing. DDGI uses scoped filenames, while
         // captures and volumes keep the canonical paths inside their manifests.
         if (!stem.empty()) {
-            const bool ddgi = e->path.ends_with(".ddgipage") || e->path.ends_with(".ddgimanifest");
-            if (ddgi ? !e->path.starts_with(worldPrefix) : !ownedBakes.contains(e->path))
+            const bool worldBake = e->path.ends_with(".ddgipage") ||
+                                   e->path.ends_with(".ddgimanifest") ||
+                                   e->path.ends_with(".rayhulls");
+            if (worldBake ? !e->path.starts_with(worldPrefix) : !ownedBakes.contains(e->path))
                 continue;
         }
         ::tour::PakTexturePayload p;

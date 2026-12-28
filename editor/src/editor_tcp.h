@@ -7,6 +7,7 @@
 #include "editor_ground.h"
 #include "editor_orientation.h"
 #include "editor_particle_actions.h"
+#include "editor_ray_inspection.h"
 #include "editor_workspace.h"
 #include <array>
 #include <chrono>
@@ -315,6 +316,8 @@ enum class AnimationOp {
 
 struct Action {
     Verb verb = Verb::State;
+    enum class RayOp { Device, Status, Set, Close, Rebuild, Save, Load, Stats } rayOp{};
+    RayInspection ray;
     uint64_t scene = 0;
     uint32_t node = UINT32_MAX;
     Tool tool = Tool::Select;
@@ -661,6 +664,14 @@ struct GpuPassInfo {
     bool truncated{};
     std::array<char, 97> name{};
 };
+struct RayInspectionInfo {
+    RayInspection requested;
+    bool open{}, active{}, failed{}, fallback{};
+    bool unsaved{}, pending{}, statsOnly{};
+    int cell{}, openings{}, radius{}, x{}, z{};
+    uint64_t generation{};
+    uint32_t stamps{}, tiles{}, split{}, lower{}, upper{}, holes{}, triangles{};
+};
 struct RaySceneInfo {
     uint64_t frame, worldRevision, textureRevision, bindingRevision;
     bool supported, micromaps, ready;
@@ -882,6 +893,7 @@ struct Result {
                  NodePage,
                  ViewInfo,
                  RaySceneInfo,
+                 RayInspectionInfo,
                  MemoryInfo,
                  GpuInfo,
                  GpuPassInfo,

@@ -93,6 +93,7 @@ struct RecipeWorld {
     std::string name;
     std::string scene;
     std::string ddgiPages;
+    std::string rayHulls{};
     bool operator==(const RecipeWorld&) const = default;
 };
 

@@ -85,12 +85,18 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     // preserving micromaps. The sun's early-out query would show BVH order.
     if (sp.pad0 >= 2u)
     {
-        float4 nearPoint = mul(frame.invViewProj, float4(uv * 2.0f - 1.0f, 1.0f, 1.0f));
+        // A world-space near-plane point loses most of its bits at 131 km.
+        // Form the ray in view space and rotate without translation.
+        const float4 nearPoint = mul(frame.invProj, float4(uv * 2.0f - 1.0f, 1.0f, 1.0f));
+        const bool ortho = frame.proj[3][3] != 0.0f;
+        const float3 viewRay = ortho ? float3(0, 0, -1) : normalize(nearPoint.xyz);
+        const float3 offset = ortho ? float3(nearPoint.xy / nearPoint.w, 0.0f) : 0.0f;
         RayDesc camera;
-        camera.Origin = frame.cameraPos;
-        camera.Direction = normalize(nearPoint.xyz / nearPoint.w - camera.Origin);
-        camera.TMin = max(frame.nearPlane, 0.001f);
-        camera.TMax = max(frame.farPlane, camera.TMin + 1.0f);
+        camera.Origin = frame.cameraPos + mul((float3x3)frame.invView, offset);
+        camera.Direction = normalize(mul((float3x3)frame.invView, viewRay));
+        const float depthToLength = rcp(max(-viewRay.z, 1e-6f));
+        camera.TMin = max(frame.nearPlane * depthToLength, 0.001f);
+        camera.TMax = max(frame.farPlane * depthToLength, camera.TMin + 1.0f);
         float3 rgb = 0.0f;
         if (sp.mode == 2u)
         {
@@ -115,8 +121,11 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
                     rgb = InspectHit(sp.rayMaterials.Get().items[id], sp.mode);
                 else
                 {
-                    float3 tint = id < sp.pad0 - 2u ? float3(0.6f, 0.7f, 0.85f) :
-                        id < sp.steps ? float3(1.0f, 0.42f, 0.08f) : float3(0.18f, 1.0f, 0.42f);
+                    // Custom ID is the original candidate ordinal. The dense
+                    // committed index above addresses accepted materials only.
+                    const uint source = hit.CommittedInstanceID();
+                    float3 tint = source < sp.pad0 - 2u ? float3(0.6f, 0.7f, 0.85f) :
+                        source < sp.steps ? float3(1.0f, 0.42f, 0.08f) : float3(0.18f, 1.0f, 0.42f);
                     float2 b = hit.CommittedTriangleBarycentrics();
                     float edge = min(min(b.x, b.y), 1.0f - b.x - b.y);
                     float shade = 0.25f + 0.65f / (1.0f + hit.CommittedRayT() * 0.005f);
@@ -135,8 +144,11 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     if (!DofIsBackgroundOrGarbage(depth))
     {
         const float2 ndc = uv * 2.0f - 1.0f;
-        const float4 world = mul(frame.invViewProj, float4(ndc, depth, 1.0f));
-        const float3 worldPos = world.xyz / max(world.w, 1e-9f);
+        // Divide before applying translation. A large translation inside
+        // invViewProj can introduce rows of self-hits on a flat receiver.
+        const float4 view = mul(frame.invProj, float4(ndc, depth, 1.0f));
+        const float3 local = mul((float3x3)frame.invView, view.xyz / max(view.w, 1e-9f));
+        precise float3 worldPos = frame.cameraOriginHigh.xyz + (frame.cameraOriginLow.xyz + local);
         const float3 toSun = normalize(frame.env.sunDirection.xyz + 1e-9f);
 
         // Hardware traversal uses the complete scene TLAS. Avoid a

@@ -3352,6 +3352,13 @@ class EditorApp : public tour::App {
     // graph's own Del handler (node/wire removal) instead of the world
     // selection. Updated by DrawPlacementGraph, reset in DrawUI.
     bool m_imguiFocusInPlacementGraph = false;
+    RayInspection m_raySettings;
+    bool m_rayPanel{}, m_hullUnsaved{};
+    const char* m_hullIssue{};
+    const char* HullAction(tcp::Action::RayOp op);
+    void SetRayInspection(const RayInspection* next);
+    tcp::RayInspectionInfo RayInspectionStatus() const;
+    void DrawRayInspection();
     bool m_showLightGizmos = true; // viewport markers for light nodes
 #if defined(DS_DEBUG_VIZ)
     // Editor-session-only diagnostics: shared engine DS tile visualizers,

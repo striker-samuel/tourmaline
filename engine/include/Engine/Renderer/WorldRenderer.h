@@ -75,11 +75,11 @@
 #include <Engine/Renderer/gpu_scene_validation.h>
 #include <Engine/Renderer/gpu_scene_world.h>
 #include <Engine/Renderer/gpu_visibility_runtime.h>
+#include <Engine/Renderer/ray_hull_asset.h>
 #include <Engine/Renderer/ray_tracing_debug.h>
-#include <Engine/Renderer/ray_hulls.h>
-#include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/Renderer/renderview.h>
 #include <Engine/Renderer/skin_output_span.h>
+#include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/Renderer/texture_streamer.h>
 #include <Engine/Renderer/texture_viewer_replay.h>
 #include <Engine/Rendergraph/bloom.h>
@@ -2340,6 +2340,42 @@ class WorldRenderer : public IRenderer {
 #if defined(DS_DEBUG_VIZ)
         m_dsDebugMode = DsDebugViz::Off;
 #endif
+    }
+    // Camera inspection and placement coverage are session controls. Leave
+    // authored sun, GI and quality settings intact when returning to Lit.
+    struct RayInspectionState {
+        int view;
+        bool active, failed, fallback, loaded;
+        ray_hulls::Stats stats;
+        ray_hulls::Plan plan;
+        uint64_t generation;
+    };
+    // Authoring tools publish completed assets between frames. Failed
+    // replacements preserve both the current allocation and generation.
+    bool InstallPlacementHulls(std::span<const uint8_t> bytes);
+    void SetRayInspection(int view, bool hulls) {
+        if (view >= 0 && view <= 6) {
+            SetDebugView(ViewMode::ContactShadows);
+            m_rayCamera = true;
+            m_rayCameraMode = view;
+        } else if (RayCamera()) {
+            SetDebugView(ViewMode::Lit);
+        }
+        m_hullsEnabled = hulls;
+    }
+    RayInspectionState RayInspectionStatus() const {
+        const bool camera = RayCamera();
+        const bool active = camera ? ContactShadowsActive() && RayTracedSunShadowsActive()
+                                   : m_context && m_context->RayTracingWorldReady() &&
+                                         (m_rayTracedSunShadowsEnabled || LiveDdgiRequested());
+        return {camera ? m_rayCameraMode : -1,
+                active,
+                m_hullsEnabled && m_hullsFailed,
+                camera && m_rayCameraFallback,
+                m_hullGeneration != 0,
+                m_hullStats,
+                m_hullPlan,
+                m_hullGeneration};
     }
     // The GI debug views (R/F8) render through the LIT shader: callers
     // activating one (the cycle keybinds, the combo) snap the base view
@@ -4849,8 +4885,8 @@ class WorldRenderer : public IRenderer {
     // under it (the Ssgi-views-keep-their-inputs pattern; the SSR
     // contribution view chose re-tracing instead - this is cheaper).
     bool RayTracedSunShadowsActive() const {
-        return (m_rayTracedSunShadowsEnabled || RayCamera()) && m_context && m_context->SupportsRayQueries() &&
-               m_context->RayTracingWorldReady() &&
+        return (m_rayTracedSunShadowsEnabled || RayCamera()) && m_context &&
+               m_context->SupportsRayQueries() && m_context->RayTracingWorldReady() &&
                m_viewportResources.contactShadows.RayShadersValid();
     }
     smvk::ContactShadowDesc SunShadowTraceDesc() const {
@@ -4874,7 +4910,8 @@ class WorldRenderer : public IRenderer {
     bool ContactShadowsActive() const {
         return m_passes.contactShadows &&
                (m_contactShadowsEnabled ||
-                ((m_rayTracedSunShadowsEnabled || RayCamera()) && m_context && m_context->SupportsRayQueries() &&
+                ((m_rayTracedSunShadowsEnabled || RayCamera()) && m_context &&
+                 m_context->SupportsRayQueries() &&
                  m_viewportResources.contactShadows.RayShadersValid())) &&
                m_viewportResources.contactShadows.Valid() &&
                m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
@@ -6130,21 +6167,18 @@ class WorldRenderer : public IRenderer {
     std::vector<smvk::RayTracingInstance> m_rayTracingCachedInstances;
     // Derived only when RT caster candidates change; editor inspection is free per frame.
     smvk::RayTracingDebugSummary m_rayTracingDebugSummary;
-    // Only the placement source and LOD policy invalidate the hull mesh.
-    // Rigid actors can still refit without rebuilding the placement field.
-    struct HullInputs {
-        int lod = -1, breach = 0, x = 0, z = 0;
-        uint64_t residency = 0;
-        bool operator==(const HullInputs&) const = default;
-    };
+    // A generation names an immutable, uploaded offline asset. Camera
+    // position, canopy residency and the inspection mode are independent.
+    uint64_t m_hullGeneration{};
+    ray_hulls::Plan m_hullPlan;
+    ray_hulls::Stats m_hullStats;
     bool m_hullsEnabled = false, m_hullsFailed = false, m_rayCamera = false;
-    int m_hullLod = 0, m_hullBreach = 15;
     int m_rayCameraMode = 1; // 0 layers, 1 resolved base colour, 2 probe lighting, 3..6 channels
     bool m_rayCameraFallback = false;
     uint32_t m_hullFirst = 0, m_hullLowerCount = 0;
-    ray_hulls::Bake m_hullBake;
     smvk::StaticMeshAllocation m_hullAllocation{};
     std::vector<smvk::RayTracingInstance> m_hullInstances;
+    std::vector<std::string> m_hullUris;
     std::vector<uint32_t> m_hullMaterials;
     bool RayCamera() const {
         return m_rayCamera && m_debugView == ViewMode::ContactShadows;
@@ -6156,7 +6190,7 @@ class WorldRenderer : public IRenderer {
         bool micromaps = false;
         uint64_t acceleration = 0;
         tour::gi::DdgiRegion region{};
-        HullInputs hull{};
+        uint64_t hull{};
         bool operator==(const RaySceneInputs&) const = default;
     };
     RaySceneInputs m_rayTracingInputs{};

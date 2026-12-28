@@ -3222,6 +3222,11 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
         m_wysiwyg->SetDebugView(lods    ? tour::ViewMode::Lods
                                 : unlit ? tour::ViewMode::Unlit
                                         : tour::ViewMode::Lit);
+        // Reapply session diagnostics after the normal debug view reset.
+        // Leave helpers, unlit tools and bake previews on their own path.
+        const bool inspectRays = m_rayPanel && !unlit && m_litView == 0;
+        m_wysiwyg->SetRayInspection(inspectRays ? m_raySettings.view - 1 : -1,
+                                    inspectRays && m_raySettings.cell != 0);
         using View = tour::TerrainChannelView;
         constexpr View views[] = {View::Ecotope, View::Density, View::Coverage};
         const bool show = m_tool == Tool::Channels && m_ecotopes.showOverlay &&

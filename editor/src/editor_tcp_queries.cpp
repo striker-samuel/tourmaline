@@ -395,6 +395,25 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     if (a.verb == Verb::RayScene) {
         if (!m_context)
             return {"not_ready"};
+        using RayOp = tcp::Action::RayOp;
+        if (a.rayOp != RayOp::Device) {
+            if (a.rayOp != RayOp::Status && a.rayOp != RayOp::Stats) {
+                if (a.mode != tcp::WorkMode::Active)
+                    return {"active_required"};
+                if (m_dragVp >= 0 || m_pending.active || m_gizmoDragging || m_transposeDrag)
+                    return {"busy"};
+                if (a.rayOp == RayOp::Set && !m_context->SupportsRayQueries())
+                    return {"ray_queries_unavailable"};
+                if (a.rayOp == RayOp::Set || a.rayOp == RayOp::Close)
+                    SetRayInspection(a.rayOp == RayOp::Set ? &a.ray : nullptr);
+                else if (const auto* error = HullAction(a.rayOp))
+                    return {error};
+            }
+            auto info = RayInspectionStatus();
+            info.statsOnly = a.rayOp == RayOp::Stats;
+            result.data = info;
+            return result;
+        }
         // Device-wide state. A ready scene may be retained by an editing
         // view that does not currently trace any rays.
         result.data = tcp::RaySceneInfo{m_frameCounter,

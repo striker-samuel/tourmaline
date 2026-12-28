@@ -815,18 +815,25 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::BeginDisabled();
                     ImGui::Checkbox("RT placement hulls (experimental)", &m_hullsEnabled);
                     if (m_hullsEnabled) {
-                        const char* lods[] = {"Auto", "2 m", "4 m", "8 m"};
-                        ImGui::Combo("RT hull cell", &m_hullLod, lods, 4);
-                        ImGui::SliderInt("Upper crown openings", &m_hullBreach, 0, 100, "%d%%");
-                        const auto& s = m_hullBake.stats;
-                        ImGui::Text("%u stamps | %u tiles (%u split) | %u triangles",
-                                    s.stamps, s.tiles, s.splitTiles, s.triangles);
-                        ImGui::Text("Cells: %u lower, %u upper, %u open",
-                                    s.lower, s.upper, s.holes);
-                        if (!m_passes.proceduralPlacement)
-                            ImGui::TextDisabled("Procedural canopy disabled. Cooked instances only.");
-                        if (m_hullsFailed)
-                            ImGui::TextDisabled("Hull budget or upload failed. Using base TLAS.");
+                        if (m_hullGeneration) {
+                            const char* lods[] = {"Auto", "2 m", "4 m", "8 m"};
+                            ImGui::Text("Baked %s, %d%% openings, %d m square",
+                                        lods[m_hullPlan.lod],
+                                        m_hullPlan.openings,
+                                        m_hullPlan.side());
+                            const auto& s = m_hullStats;
+                            ImGui::Text("%u stamps, %u tiles (%u split), %u triangles",
+                                        s.stamps,
+                                        s.tiles,
+                                        s.splitTiles,
+                                        s.triangles);
+                            ImGui::Text(
+                                "Cells: %u lower, %u upper, %u open", s.lower, s.upper, s.holes);
+                        } else {
+                            ImGui::TextDisabled(
+                                m_hullsFailed ? "Bake unavailable. Using scene geometry."
+                                              : "Awaiting ray tracing. Rebuild hulls in Editor.");
+                        }
                     }
                     bool rayCamera = RayCamera();
                     if (ImGui::Checkbox("RT world (camera rays)", &rayCamera)) {
@@ -834,18 +841,25 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         m_rayCamera = rayCamera;
                     }
                     if (rayCamera) {
-                        const char* modes[] = {"Hull layers + edges", "RT base color", "Probe lighting",
-                                               "Diffuse reflectance", "Metallic", "Roughness factor",
+                        const char* modes[] = {"Hull layers + edges",
+                                               "RT base color",
+                                               "Probe lighting",
+                                               "Diffuse reflectance",
+                                               "Metallic",
+                                               "Roughness factor",
                                                "Emissive radiance"};
                         ImGui::Combo("RT hit view", &m_rayCameraMode, modes, 7);
                         if (!m_rayCameraMode || m_rayCameraFallback)
-                            ImGui::TextDisabled("Grey: scene | Orange: lower | Green: upper | Black: miss");
+                            ImGui::TextDisabled(
+                                "Grey: scene | Orange: lower | Green: upper | Black: miss");
                         if (m_rayCameraFallback)
                             ImGui::TextDisabled("Hit buffers unavailable. Showing layers.");
                         else if (m_rayCameraMode)
-                            ImGui::TextDisabled("Probe material: coarse texture mips and hit factors.");
+                            ImGui::TextDisabled(
+                                "Probe material: coarse texture mips and hit factors.");
                         if (!m_passes.contactShadows || !RayTracedSunShadowsActive())
-                            ImGui::TextDisabled("Requires contact pass, ray shader and a built TLAS.");
+                            ImGui::TextDisabled(
+                                "Requires contact pass, ray shader and a built TLAS.");
                     }
                     ImGui::Checkbox("Hardware ray-traced sun shadows (KHR ray query)",
                                     &m_rayTracedSunShadowsEnabled);

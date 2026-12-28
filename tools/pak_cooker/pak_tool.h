@@ -21,6 +21,7 @@ struct WorldInput {
     std::string name;
     std::string tour;
     std::string ddgiPages;
+    std::string rayHulls{}; // explicit editor placement bake
 };
 
 struct PakArgs {
@@ -83,7 +84,8 @@ struct PakArgs {
     glm::vec3 sunColor{1.0f, 0.95f, 0.90f};
     // Probe-volume bake files this pak's scenes sample (repeatable).
     std::vector<std::string> giProbes;
-    std::string ddgiPages; // explicit GPU bake directory containing ddgimanifest
+    std::string rayHulls;           // explicit editor placement bake
+    std::string ddgiPages;          // explicit GPU bake directory containing ddgimanifest
     std::vector<WorldInput> worlds; // independent scenes, mutually exclusive with tour
     // ---- the multi-pak content-set surface (the recipe build) --------
     // VFS paths to embed directly as Texture-kind blobs (an ASSET-ONLY

@@ -18,33 +18,55 @@ A unique baked mesh consumes new static heap space, and one material range
 can cover a very wide area. Compare traversal, build time and memory as
 well as the number of submitted triangles.
 
-## Inspect a frame
+## Bake placement hulls in Editor
 
-1. Build the App and shader library together. Load an authored PointInstancer
-   cloud or a terrain with published canopy tiles on a ray-query device.
-   Enable the contact pass. The procedural source additionally needs the
-   procedural placement pass.
-2. In Lighting, enable **RT world (camera rays)** with hulls off. This is
-   the reference TLAS. **RT hit view** defaults to **RT base color**.
-   Choose **Hull layers + edges** for geometry checks. Black is expected
-   wherever this ray world lacks geometry, including raster-only terrain.
-3. Enable **RT placement hulls (experimental)**. Check stamps, split tile
-   count, triangles and surviving cells. Choose **8 m**, then **2 m** from
-   the same camera. Compare the outline, holes and underside. The overlay
-   is a full-screen primary-ray result with dark triangle edges. Grey
-   indicates existing casters, orange the lower range, green the upper
-   range. Black means a miss. Select full hardware ray resolution for
-   small triangles. Colour bands assume the backend accepts all preceding
-   candidates in order. A rejected candidate can shift the colour boundary.
-4. Sweep **Upper crown openings** from 0 to 100. At 100 every eligible
-   upper crown cell disappears. An orange surface should become visible
-   through the opening where a lower stamp exists. Without one the same
-   ray continues to an ordinary caster or the sky. A vertical test ray
-   and an oblique sun ray can differ because closed side walls still block.
-5. Turn off camera inspection to return to Lit. Enable hardware sun
-   shadows or live DDGI to assess lighting. CSM/EVSM can still darken
-   openings in the combined result. Inspect the raw ray view first.
-   Both features default off and the hull checkbox alone requests no rays.
+Open the source world and set the viewport pivot in the desired stand.
+Choose **View → Ray scene**. The first inspection mode displays base
+colour. **Hull layers and edges** shows existing casters in grey, lower
+hulls in orange, upper hulls in green and misses in black. The instance
+identifier preserves submission order even when the backend rejects a
+candidate. Raster-only terrain is absent. Use the full-resolution ray
+setting for small triangles.
+
+1. Choose a cell size, openings percentage and tile radius. A radius of
+   seven covers 15 × 15 tiles, a 480 m square. The centre is the 32 m
+   tile containing the viewport pivot. A footprint outside the square can
+   still contribute to an edge tile. The radius controls the authored
+   area independently of the camera far plane and streaming distances.
+2. **Rebuild hulls** explicitly runs the CPU baker and uploads the result.
+   This can block the editor. It needs a live Lit viewport and an idle
+   scene. Finish active edits, GI jobs, cooks and Play first. Draft changes
+   leave the published geometry untouched. A rebuild replaces the entire
+   region, including any previous unsaved result. Moving the pivot alone
+   has no effect until the next rebuild.
+3. **Save bake** writes `bakes/world-<id>.rayhulls` in the project. **Load
+   bake** restores it and its settings. Reload is disabled with an unsaved
+   bake. Save before closing the scene. The world holds a copy of the
+   current result alongside the other editor bake payloads. The editor
+   can work entirely from source.
+4. To compare coverage, rebuild with the same pivot at 8 m and 2 m. At
+   100% openings, an eligible upper crown disappears. The ray can reach
+   a lower layer, ordinary casters or the sky. Closed sides still occlude
+   oblique rays. **Lit** leaves the chosen hulls enabled for existing RT
+   lighting. **Close and restore Lit** leaves inspection and disables
+   their contribution in the editor.
+
+### Package and use
+
+Declare `ray-hulls bakes/world-<id>.rayhulls` after its `world` in the
+project recipe. The file is a tracked cook input. With Pak directly use
+`--world-ray-hulls <file>` after `--world <name> <tour>` or `--ray-hulls
+<file>` for a single scene. Pak validates the entire payload before staging
+it as `gi/<stem>.rayhulls` in the world's bake channel. The standalone
+pak uses the output stem. Independent worlds use their world identifiers.
+
+Enable **RT placement hulls** in App or set `TOURMALINE_RAY_HULLS=1`.
+The default is off. The activation switch alone does not request any rays.
+Enable hardware sun shadows, DDGI or **RT world (camera rays)**. The
+renderer loads the prepared indexed geometry once when needed. It has no
+placement baker, opening slider or camera-driven retessellation. To
+change the result, rebuild and save it in Editor and repack the world.
+The device still builds acceleration structures for submitted geometry.
 
 ### What the ray actually samples
 
@@ -87,14 +109,14 @@ visibility during inspection. It runs over background pixels too.
 
 | Stage | Contract | Main source of error |
 | --- | --- | --- |
-| Procedural input | QueryCanopy reconstructs accepted roots from each published tile's harvested CPU data. Use its species, scale and vertical prototype range. Remove the cull padding from the average horizontal diameter. | The snapshot can lag publication by one frame. Wind, seasons and later GPU constraint kills are absent. |
-| Authored input | Resolve tile-local palette IDs, rotate scaled bounds and project the world AABB. Use the first draw material matching the mesh URI. | AABB ellipses exaggerate slender rotated objects. Unresolved materials use neutral solid shading. MASK is a foliage heuristic. |
+| Procedural input | QueryCanopy reconstructs roots from source terrain and ecotope masks in the requested area. Use its species, scale and vertical prototype range. Remove the cull padding from the average horizontal diameter. | Wind, seasons and later GPU constraint kills are absent. |
+| Authored input | Resolve tile-local palette IDs, rotate scaled bounds and project the world AABB. Use the first draw material matching the mesh URI. | AABB ellipses exaggerate slender rotated objects. Unresolved materials use neutral solid shading. Authored solids keep their entire height. |
 | Footprint | Add a stamp to each intersected 32 m tile. Test ellipse versus cell area on a world-aligned XZ grid. | Conservative occupancy expands edges by up to a cell. Very narrow streams can close. |
 | Layer fit | Four iterations of two-means seeded at minimum and maximum object height. Require a gap of at least 2 m and 30% of the taller mean. | A lone outlier can split a tile. Neighbouring tiles can classify a boundary tree differently. |
 | Height and material | Highest top wins within each layer. Keep the top 45% of a crown and the full height of a solid. Quantize vertical bounds outward in quarter-cell increments. | Overhangs, trunks, multiple strata within one band and true foliage density are lost. |
 | Openings | Compare a deterministic grid hash modulo 100 with the slider. Remove an entire upper crown cell before clipping lower overlap. | The slider is an expected area fraction. Individual tiles need not match it. LOD changes resample openings. |
 | Mesh | Merge matching cells into rectangles, emit eight vertices and twelve outward-facing triangles each. Close the underside. | Adjacent prisms can retain internal walls. A probe inside a solid can report a backface. |
-| Publication | Group indices by layer and material, upload once through UploadStaticGeometry and append identity transforms to the existing shared ray scene. | Synchronous upload and BLAS rebuild can hitch. The first experiment rebuilds the whole field on a dirty tile. |
+| Publication | Group indices by layer and material, upload once through UploadStaticGeometry and append identity transforms to the existing shared ray scene. | Explicit publication and BLAS construction can stall. Edits require a fresh bake. |
 
 The fit uses object height above its own base. Two identical trees on
 different terraces should remain in the same class. A weak fit uses crown
@@ -118,29 +140,31 @@ against this palette before adding another texture stream.
 
 ## Lifetime and failure modes
 
-- Auto uses 2 m below three tiles, 4 m below eight and 8 m beyond, measured
-  between tile indices. A fixed pin ignores camera motion. Tile crossings
-  can cause abrupt changes. No hysteresis or streaming queue is implied.
-- Rebuild on a different world, topology, geometry, material topology,
-  published canopy membership or generation, LOD bucket or opening policy.
-  Repack ordinary material and texture changes without reallocating hulls.
-  A moving rigid actor can still take the existing refit path.
-- Cooked bounds cover the world cloud, independently of raster visibility.
-  Procedural coverage extends only to published terrain tiles. Existing
-  normal mesh casters, hierarchy expansion and impostors keep their own
-  policies. This adds coverage for placement sources. It does not replace
-  arbitrary rigid geometry, spline scatter, particles or terrain.
-- Offline bakes bypass the experiment to avoid writing camera-dependent
-  data. Reject invalid or oversized stamps (horizontal radius over 32 m).
-  Stop at 1,048,576 tile entries or vertices. Overflow or failed heap carve
-  publishes no hull subset. Change a pin to retry. Backend AS failure
-  follows the existing clear-and-fallback path. Retire old ranges through
-  the renderer's deferred frees and release on detach after device idle.
-- One retained CPU working set per renderer, one active allocation plus
-  retiring generations. At the vertex ceiling a position and shading
-  stream cost 28 MiB plus 18 MiB of indices. Budget for CPU scratch,
-  staging and AS storage separately. Do not enable by default before
-  profiling a streaming world.
+- Auto uses 2 m below three tiles, 4 m below eight and 8 m beyond,
+  measured from the fixed bake anchor. The selected resolution and
+  deterministic openings are part of the asset. Neither camera movement
+  nor tile publication changes those triangles.
+- Rebuild after changing placements, heights, canopy assets or masks.
+  Changes to density and silhouette are not detected automatically.
+  Material references resolve by mesh URI. Changes to ordinary material
+  values and texture residency can update lighting without retessellation.
+  An unresolved reference uses neutral shading.
+- The RHUL v1 asset contains the plan, counters, material ranges, vertex
+  positions and indices. The reader checks the version, size, checksum,
+  finite bounds, complete index partition, layer ordering and index range.
+  Manual publication swaps complete assets. Failure to decode or allocate
+  a replacement leaves the current generation intact. A missing initial
+  asset leaves ordinary casters available.
+- Stamps with a horizontal radius above 32 m are excluded. The offline
+  budget is 1,048,576 tile entries or vertices and 4,096 material ranges.
+  Use a smaller region when the baker reports overflow. An explicitly
+  baked fully open crown field can validly have zero triangles.
+- The renderer retains the published allocation across toggles and retires
+  previous generations through deferred frees. At the vertex ceiling
+  position and shading streams cost 28 MiB plus 18 MiB of indices. Budget
+  for CPU scratch, upload staging and acceleration structures separately.
+  The experiment adds placement coverage. It leaves ordinary casters,
+  splines, particles and terrain on their existing paths.
 
 ## Validation and release gates
 

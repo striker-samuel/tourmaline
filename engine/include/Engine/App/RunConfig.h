@@ -243,6 +243,8 @@ struct RunConfig {
     bool shadowReceiverCull = true;
     // Multiplier on the directional shadow error budget at the last cascade.
     float shadowFarLodScale = 1.0f;
+    bool rayHulls = false;       // consume the scene's offline placement hull asset
+    float raySunDistance = 0.0f; // 0 leaves the direct RT sun range unchanged
     // Main view, estimated diameter using the GPU Scene LOD metric.
     float gpuSceneMinPixels = 0.0f;
     bool hizKilled = false;

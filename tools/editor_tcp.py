@@ -416,6 +416,12 @@ def main():
             cmd.add_argument("mode", nargs="?", choices=("clear", "pick", "map", "id", "value"))
             cmd.add_argument("points", nargs="*", metavar="ARG",
                              help="pick U V, map X Z PX_PER_M, id HEX32, or value SLOT")
+        elif name == "rayscene":
+            cmd.add_argument("mode", nargs="?", choices=("inspect", "close", "rebuild", "save", "load", "stats"))
+            cmd.add_argument("hit", nargs="?", choices=("lit", "layers", "base", "probe", "diffuse", "metallic", "roughness", "emissive"))
+            cmd.add_argument("cell", nargs="?", choices=("off", "auto", "2", "4", "8"))
+            cmd.add_argument("openings", nargs="?", type=int)
+            cmd.add_argument("radius", nargs="?", type=int, choices=range(33))
         elif name == "gpu":
             cmd.add_argument("--passes", action="store_true",
                              help="retrieve the same frame's individual GPU timers as JSON")
@@ -673,6 +679,10 @@ def main():
         gesture = " ".join(["v2", args.command, str(args.scene), args.mode, *map(str, args.points)])
         if len(gesture) > MAX_BRUSH_LINE:
             parser.error(f"gesture exceeds {MAX_BRUSH_LINE} bytes, use fewer points or shorter coordinates")
+    if args.command == "rayscene" and args.hit:
+        if (args.mode != "inspect" or not args.cell or args.openings is None
+                or not 0 <= args.openings <= 100):
+            parser.error("use rayscene SCENE inspect VIEW CELL OPENINGS (0..100)")
     if args.command == "pacing" and args.mode and (args.limit is None or not 0 <= args.limit <= 1000):
         parser.error("pacing requires both a mode and FPS limit in 0..1000")
     if args.command == "preview" and args.mode == "matcap":
@@ -818,6 +828,10 @@ def main():
                     fields.append(args.mode)
                     if args.command == "pacing":
                         fields.append(str(args.limit))
+                if args.command == "rayscene" and args.hit:
+                    fields.extend((args.hit, args.cell, str(args.openings)))
+                    if args.radius is not None:
+                        fields.append(str(args.radius))
                 if args.command == "snap":
                     if args.clearance is not None or args.embed is not None:
                         fields.append(str(args.clearance or 0.0))

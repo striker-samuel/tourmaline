@@ -28,6 +28,11 @@ class RayCamera(unittest.TestCase):
                       "TraceProbePath(frame, sp.rayMaterials, sp.positions, sp.indices",
                       "baseColor * (1.0f - metallic)", "mat.pbr.y", "mat.albedoEmissive.w"):
             self.assertIn(token, ray)
+        self.assertIn("hit.CommittedInstanceID()", ray)
+        self.assertIn("source < sp.pad0", ray)
+        self.assertIn("source < sp.steps", ray)
+        self.assertIn("mul(frame.invProj,", ray)
+        self.assertNotIn("mul(frame.invViewProj,", ray)
         tonemap = (shaders / "tonemap.frag.hlsl").read_text(encoding="utf-8")
         camera = tonemap.split("tp.debugView == 7u", 1)[1].split("return OUT;", 1)[0]
         self.assertIn("tp.pointSamplerIndex", camera)
@@ -35,3 +40,22 @@ class RayCamera(unittest.TestCase):
         renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
         self.assertIn("frameData.contactShadowIndex = !RayCamera()", renderer)
         self.assertIn("camera.rayMaterials = m_context->RayTracingMaterialAddress()", renderer)
+
+    def test_only_editor_builds_placement_hulls(self):
+        renderer = ROOT / "engine/src/Renderer"
+        source = (renderer / "WorldRenderer.cpp").read_text(encoding="utf-8")
+        upload = (renderer / "ray_hull_upload.inl").read_text(encoding="utf-8")
+        self.assertIn("InstallPlacementHulls(ReadBakeBytes(path))", source)
+        self.assertIn("ray_hulls::Decode(bytes, asset)", upload)
+        for token in ("ray_hulls::Bake", "CollectPlaced(", "CollectCanopy(", "bake.Build("):
+            self.assertNotIn(token, source + upload)
+        editor = (ROOT / "editor/src/editor_hull_bake.cpp").read_text(encoding="utf-8")
+        self.assertIn("job.bake.Build(", editor)
+        self.assertNotIn("rt.active", editor)
+
+    def test_procedural_color_supplies_four_debug_components(self):
+        shaders = ROOT / "engine/shaders"
+        for path in ("default_contact_debug.frag.hlsl", "placement_instanced.vert.hlsl",
+                     "meshparticles_draw.vert.hlsl"):
+            self.assertIn("[[vk::location(0)]] float4 color : COLOR0",
+                          (shaders / path).read_text(encoding="utf-8"), path)

@@ -1597,6 +1597,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     if (m_lightReport.open)
         DrawLightingReport();
 #endif
+    if (m_rayPanel)
+        DrawRayInspection();
     DrawCookWindow();      // floating cook/bake tools (View menu)
     DrawSelectionRadial(); // Q radial: Mesh/Face/Vertex highlight modes
     DrawReferencesPanel(); // Maya-style reference list (View menu)
@@ -2967,6 +2969,10 @@ void EditorApp::DrawMenuBar() {
                                 "Shift+F5 (LIGHTING)"))
                 ModalUvInsetCycle();
             ImGui::EndMenu();
+        }
+        if (ImGui::MenuItem("Ray scene...", nullptr, m_rayPanel, bool(m_world))) {
+            const RayInspection initial{2, 0, 15};
+            SetRayInspection(m_rayPanel ? nullptr : &initial);
         }
         // The retained engine visualizers inspect the actual deferred-
         // shadow tile lists (which also consume Forward+ lights). Their

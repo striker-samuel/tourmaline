@@ -473,6 +473,40 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(!action("v2 pixels 1 0 0 2 1").action);
     assert(action("v2 rayscene 1").action->verb == Verb::RayScene);
     assert(!action("v2 rayscene 1 on").action);
+    assert(action("v2 rayscene 1 inspect").action->rayOp == Action::RayOp::Status);
+    assert(action("v2 rayscene 1 close").action->rayOp == Action::RayOp::Close);
+    assert(action("v2 rayscene 1 stats").action->rayOp == Action::RayOp::Stats);
+    {
+        Result r;
+        r.scene = UINT64_MAX;
+        auto& info = r.data.emplace<RayInspectionInfo>();
+        info.generation = UINT64_MAX;
+        info.requested = {6, 1, 100, 32};
+        info.cell = 1;
+        info.openings = 100;
+        info.radius = 32;
+        info.x = info.z = -31250;
+        info.stamps = info.tiles = info.split = info.lower = info.upper = info.holes =
+            info.triangles = UINT32_MAX;
+        assert(format(r).size() <= maxReply);
+        info.statsOnly = true;
+        assert(format(r).size() <= maxReply && format(r).find(" tris=") != std::string::npos);
+    }
+    assert(action("v2 rayscene 1 rebuild").action->rayOp == Action::RayOp::Rebuild);
+    assert(action("v2 rayscene 1 save").action->rayOp == Action::RayOp::Save);
+    assert(action("v2 rayscene 1 load").action->rayOp == Action::RayOp::Load);
+    assert(action("v2 rayscene 1 inspect base 2 15 32").action->ray.radius == 32);
+    assert(!action("v2 rayscene 1 inspect base 2 15 33").action);
+    assert(!action("v2 rayscene 1 load file").action);
+    const auto rays = action("v2 rayscene 1 inspect layers auto 0");
+    assert(rays.action && rays.action->rayOp == Action::RayOp::Set && rays.action->ray.view == 1 &&
+           rays.action->ray.cell == 1 && rays.action->ray.openings == 0);
+    assert(action("v2 rayscene 1 inspect probe 8 100").action->ray.cell == 4);
+    assert(!action("v2 rayscene 1 inspect base 3 20").action);
+    assert(!action("v2 rayscene 1 inspect me auto 20").action);
+    assert(!action("v2 rayscene 1 inspect base off 101").action);
+    assert(!action("v2 rayscene 1 inspect base 2 -1").action);
+    assert(!action("v2 rayscene 1 inspect layers 4").action);
     assert(action("v2 memory 1").action->verb == Verb::Memory);
     assert(!action("v2 memory 1 extra").action);
     assert(action("v2 gpu 1").action->verb == Verb::Gpu);

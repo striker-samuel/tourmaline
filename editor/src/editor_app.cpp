@@ -1164,6 +1164,8 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
     // reference source.
     m_gltfPath = path.empty() ? rootSource : path;
     m_gltfHostPath = loadPath;
+    m_hullUnsaved = false;
+    m_hullIssue = nullptr;
     m_tourPath = TourPath(); // fresh scene: default target (save-as changes it)
     m_hasSglm = false;
     m_sglm = tour::SgLightmapAtlas{};

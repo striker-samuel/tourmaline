@@ -179,3 +179,42 @@ Rebake pages before comparing live and baked results.
 Time the relocation and trace passes separately in dense and open scenes.
 Relocation searches at most 0.45 cells per axis direction. The longer
 sun rays can increase trace time even when relocation gets cheaper.
+
+### Receiver and blocker regression fixture
+
+For a repeatable comparison use a 32 m square floor, a 1.5 × 2 × 1.5 m
+box and four 2 m posts with widths of 31.25, 62.5, 125 and 250 mm. Set
+both sun angles to 45°, use the eye at (0, 5, 7) looking at the origin
+and translate both camera and geometry. Hold exposure fixed, AA off and
+warm up for 80 frames. At 3840 × 2160 output and 2880 × 1620 internal
+resolution, measure the red visibility channel over [1400,1740) ×
+[845,1220). The hardware sun pass reconstructs the view-space position
+and rotates it before combining the camera origin. This avoids
+cancellation from the translated inverse view-projection matrix.
+
+On the test GPU the negative 131072 m translation had 2,720 receiver
+pixels below 128 of 255 before this change and zero afterward. Both
+other positions had zero and the origin image was unchanged. For the raw
+DDGI comparison also translate by ±131076 m. This is a multiple of both
+the 1.5 and 6 m cascade spacings. A 131072 m shift changes grid phase
+and can alter the raw field independently of numerical precision.
+
+Place a 36 m square blocker 100 m up the sun ray. Set
+`TOURMALINE_RAY_SUN_DISTANCE=12` to shorten direct visibility, then
+compare with the 200 m default. The direct shadow vanished at 12 m while
+the raw DDGI captures agreed pixel for pixel between the two ranges.
+Removing the blocker raised mean red on the receiver from 18 to 68.
+This pin accepts positive metres, clamped to 1–2000.
+
+Three 210-frame immediate-present runs per scene used the shared Vulkan
+cache, bilinear upscale, no AA and 0 additional DDGI bounces. Median
+per-frame GPU times in the first run and the two repeats are below.
+These small fixtures isolate the visibility work and do not estimate
+production scene performance.
+
+| Fixture | Relocation (ms) | DDGI trace (ms) | Hardware sun (ms) |
+| --- | ---: | ---: | ---: |
+| 72 triangles, first | 0.0008 | 0.0050 | 0.0406 |
+| 72 triangles, repeats | 0.0008 | 0.0050–0.0053 | 0.0406–0.0408 |
+| 1,524 triangles, first | 0.0008 | 0.0057 | 0.0529 |
+| 1,524 triangles, repeats | 0.0008 | 0.0054–0.0057 | 0.0527–0.0528 |

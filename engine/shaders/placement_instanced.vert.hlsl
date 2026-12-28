@@ -92,7 +92,8 @@ struct VSOut
 {
     float4 pos : SV_Position;
 
-    [[vk::location(0)]] float3 color : COLOR0;
+    // The shared debug fragment stage consumes all four COLOR0 components.
+    [[vk::location(0)]] float4 color : COLOR0;
     [[vk::location(1)]] float2 uv : TEXCOORD0;
     [[vk::location(2)]] float3 worldPos : TEXCOORD1;
     [[vk::location(3)]] float3 normal : TEXCOORD2;
@@ -239,7 +240,7 @@ VSOut mainVS(VSIn IN)
         if (culled)
         {
             OUT.pos = float4(2.0f, 2.0f, 2.0f, 1.0f);
-            OUT.color = float3(0.0f, 0.0f, 0.0f);
+            OUT.color = float4(float3(0.0f, 0.0f, 0.0f), 1.f);
             OUT.uv = float2(0.0f, 0.0f);
             OUT.worldPos = float3(0.0f, 0.0f, 0.0f);
             OUT.normal = float3(0.0f, 1.0f, 0.0f);
@@ -344,7 +345,7 @@ VSOut mainVS(VSIn IN)
         // Far cards have no lightmap. Pass the local offset to reconstruct
         // the crown centre for shadow reception, independent of camera tilt.
         float reach = radius * sx;
-        OUT.color = float3(fadeCode, -reach, season);
+        OUT.color = float4(float3(fadeCode, -reach, season), 1.f);
         // The raster atlas stores signed object-space normals, independent
         // of capture roll. Export the instance's local Y and X axes.
         OUT.normal = mul(R, float3(0,1,0));
@@ -446,7 +447,7 @@ VSOut mainVS(VSIn IN)
     // Per-vertex authored tint (grass dark-root / bright-tip gradient,
     // flowers, stones); the previous hardcoded white discarded it.
     // The green lane enables near-eye coverage only in a camera draw.
-    OUT.color = canopy ? float3(fadeCode, mainView ? 1.f : 0.f, season) : IN.color.rgb;
+    OUT.color = float4(canopy ? float3(fadeCode, mainView ? 1.f : 0.f, season) : IN.color.rgb, 1.f);
     // Green >= 2 identifies solid snow to all three pixel paths.
     // The signed pivot coordinates must never address the foliage atlas.
     // 2/3 are hanging loads, 4/5 are ground drifts.

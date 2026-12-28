@@ -977,6 +977,12 @@ stays the same.
 | `pacing S [MODE FPS]` | Read or change window presentation and the interactive frame limit in any workspace. No scene required. |
 | `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
 | `rayscene S` | Read the shared device's ray-query and opacity micromap capabilities, acceleration readiness and revision counters. |
+| `rayscene S inspect` | Inspect the live ray panel, requested settings, published generation and save state. |
+| `rayscene S stats` | Read the published anchor tile, stamps, occupied cells, holes, splits and triangles. |
+| `rayscene S inspect VIEW CELL OPENINGS [RADIUS]` | Open live ray inspection and set the draft for the next explicit bake. |
+| `rayscene S rebuild` | Force a new offline placement hull bake around the viewport pivot. |
+| `rayscene S save` or `rayscene S load` | Save or reload the current world's project bake. No arbitrary paths. |
+| `rayscene S close` | Leave ray inspection and restore normal rendering. |
 | `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |
 | `memory S` | Return the startup profile and effective `geometry`, `textures` and `working_set` limits. `capacity`, `budget` and `usage` refer to the largest device-local heap. A zero budget means unavailable. When `streaming=1`, `resident` counts resident mips and `full` counts all mip levels. Sizes are bytes. |
 | `gpu S` | Snapshot the last retired GPU frame, returning its submission number, readback frame, primary view, profile, scale, milliseconds and number of valid pass timers. |
@@ -1497,6 +1503,20 @@ python tools/editor_tcp.py 49321 preview 3 matcap silver -90 2
 python tools/editor_tcp.py 49321 render 3
 python tools/editor_tcp.py 49321 pixels 3 .25 .25 .75 .75
 ```
+
+The ray panel uses the same actions as **View → Ray scene**. Changes require
+an authenticated active work unit. `inspect` without arguments and `stats`
+are queries. `VIEW` accepts `lit`, `layers`, `base`, `probe`, `diffuse`,
+`metallic`, `roughness` or `emissive`. `CELL` accepts `off`, `auto`, `2`, `4`
+or `8`. The opening fraction is an integer percentage from 0 to 100.
+`RADIUS` is 0–32 whole 32 m tiles around the pivot tile, default 7.
+
+Changing the draft never builds geometry. `pending=1` indicates an unapplied
+cell size, radius or opening setting. `unsaved=1` means the published
+geometry has not been saved. A load refuses to discard it. The `generation`
+on both replies identifies the uploaded asset in this renderer instance.
+After a forced rebuild, wait for the next rendered frame before checking
+the device's `world_rev`. See [offline placement hulls](rt_placement_hulls.md).
 
 Use `rayscene` before and after a view switch to detect ray-scene updates.
 `world_rev` advances on builds, transform updates and clears. `texture_rev`

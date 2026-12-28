@@ -88,6 +88,8 @@ void EditorApp::SetLightingMode(lighting::Mode mode) {
     auto& report = m_lightReport;
     if (mode == Mode::Compare && !report.session.pinned())
         return;
+    if (mode != Mode::Off && m_rayPanel)
+        SetRayInspection(nullptr);
     report.select(mode);
     m_dsTileVizMode = tour::DsDebugViz::Off;
     report.open = report.active();

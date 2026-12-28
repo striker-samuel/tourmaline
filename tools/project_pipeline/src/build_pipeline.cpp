@@ -327,6 +327,8 @@ class SubprocessStageAdapter final : public StageAdapter {
             args.insert(args.end(), {"--world", world.name, world.scene});
             if (!world.ddgiPages.empty())
                 args.insert(args.end(), {"--world-ddgi", world.ddgiPages});
+            if (!world.rayHulls.empty())
+                args.insert(args.end(), {"--world-ray-hulls", world.rayHulls});
         }
         if (!a.mapFile.empty()) {
             args.push_back("--map");
@@ -705,6 +707,8 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
             return false;
         }
         for (const auto& world : SceneInputs(pak.scene, pak.worlds)) {
+            if (!world.rayHulls.empty() && !remember(projectRoot / world.rayHulls))
+                return false;
             if (!world.ddgiPages.empty()) {
                 std::vector<std::string> files;
                 if (!ListDdgiInputs((projectRoot / world.ddgiPages).generic_string(), files, err))
@@ -883,6 +887,8 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
                     world.scene = stageTours.at(world.scene).generic_string();
                     if (!world.ddgiPages.empty())
                         world.ddgiPages = (projectRoot / world.ddgiPages).generic_string();
+                    if (!world.rayHulls.empty())
+                        world.rayHulls = (projectRoot / world.rayHulls).generic_string();
                 }
             }
             stage.levelName = options.levelName;
@@ -1251,6 +1257,11 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
                     receipt << "world " << std::quoted(pak.id) << ' ' << std::quoted(world.name)
                             << ' ' << std::quoted(world.scene) << ' '
                             << std::quoted(world.ddgiPages) << "\n";
+                for (const auto& world : pak.worlds)
+                    if (!world.rayHulls.empty())
+                        receipt << "ray-hulls " << std::quoted(pak.id) << ' '
+                                << std::quoted(world.name) << ' ' << std::quoted(world.rayHulls)
+                                << "\n";
                 for (const std::string& artifact : pak.sceneArtifacts)
                     receipt << "scene-artifact " << std::quoted(pak.id) << ' '
                             << std::quoted(artifact) << "\n";

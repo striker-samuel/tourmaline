@@ -799,6 +799,9 @@ RunConfig RunConfig::Parse() {
         std::fprintf(stderr, "[RunConfig] bad %s: %s\n", key, text);
         return 0.0f;
     };
+    c.rayHulls = ToInt(Get("TOURMALINE_RAY_HULLS"), 0) == 1;
+    if (const float v = nonnegative("TOURMALINE_RAY_SUN_DISTANCE"); v > 0.f)
+        c.raySunDistance = std::clamp(v, 1.f, 2000.f);
     c.shadowMinCasterTexels = nonnegative("TOURMALINE_SHADOW_MIN_CASTER_TEXELS");
     c.gpuSceneMinPixels = nonnegative("TOURMALINE_GPU_SCENE_MIN_PIXELS");
     if ((v = Get("TOURMALINE_SHADOW_RECEIVER_CULL")) != nullptr) {
@@ -1125,6 +1128,10 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " GPU_SCENE_MIN_PIXELS=%g", gpuSceneMinPixels);
     if (!shadowReceiverCull)
         std::fprintf(stderr, " SHADOW_RECEIVER_CULL=0");
+    if (rayHulls)
+        std::fprintf(stderr, " RAY_HULLS=1");
+    if (raySunDistance > 0.f)
+        std::fprintf(stderr, " RAY_SUN_DISTANCE=%g", raySunDistance);
     if (shadowFarLodScale > 1.0f)
         std::fprintf(stderr, " SHADOW_FAR_LOD_SCALE=%g", shadowFarLodScale);
     if (shadowMinCasterTexels > 0.0f)
@@ -1207,6 +1214,8 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_MOTION_BLUR",
         "TOURMALINE_LODBUDGET",
         "TOURMALINE_SHADOW_LODBUDGET",
+        "TOURMALINE_RAY_HULLS",
+        "TOURMALINE_RAY_SUN_DISTANCE",
         "TOURMALINE_RAYTRACED_SHADOWS", // WorldRenderer hardware sunlight override
         "TOURMALINE_CULL_DUMP",
         "TOURMALINE_TERRAIN_HFSHADOW",

@@ -967,8 +967,30 @@ Request control(Text rest, Text token, bool& authorized) {
                        a.cursor < 0 || a.cursor > UINT32_MAX))
             return {bad, {}};
         a.verb = Verb::Gpu;
-    } else if (cmd == "rayscene" && n == 2) {
+    } else if (cmd == "rayscene") {
         a.verb = Verb::RayScene;
+        using Op = Action::RayOp;
+        if (n == 3 && args[2] == "inspect")
+            a.rayOp = Op::Status;
+        else if (n == 3 && args[2] == "close")
+            a.rayOp = Op::Close;
+        else if (n == 3 && args[2] == "stats")
+            a.rayOp = Op::Stats;
+        else if (n == 3 && args[2] == "rebuild")
+            a.rayOp = Op::Rebuild;
+        else if (n == 3 && args[2] == "save")
+            a.rayOp = Op::Save;
+        else if (n == 3 && args[2] == "load")
+            a.rayOp = Op::Load;
+        else if ((n == 6 || n == 7) && args[2] == "inspect") {
+            a.rayOp = Op::Set;
+            a.ray.view = RayInspection::index(RayInspection::views, args[3]);
+            a.ray.cell = RayInspection::index(RayInspection::cells, args[4]);
+            if (!number(args[5], a.ray.openings) || (n == 7 && !number(args[6], a.ray.radius)) ||
+                !a.ray.valid())
+                return {bad, {}};
+        } else if (n != 2)
+            return {bad, {}};
     } else if (cmd == "render" && n == 2) {
         a.verb = Verb::Render;
     } else if (cmd == "orient" && (n == 3 || n == 4)) {
@@ -1890,6 +1912,28 @@ std::string format(const Result& r) {
         return prefix + " frame=" + std::to_string(pass->frame) +
                " index=" + std::to_string(pass->index) + " ms=" + decimal(pass->ms) +
                " name=" + label + " truncated=" + std::to_string(cut) + "\n";
+    }
+    if (auto* v = std::get_if<RayInspectionInfo>(&r.data)) {
+        const auto& q = v->requested;
+        if (!q.valid() || v->cell < 0 || size_t(v->cell) >= RayInspection::cells.size())
+            return "v2 error invalid_view\n";
+        const auto generation = " generation=" + std::to_string(v->generation);
+        if (v->statsOnly)
+            return prefix + generation + " tile_x=" + decimal(v->x) + " tile_z=" + decimal(v->z) +
+                   " stamps=" + decimal(v->stamps) + " tiles=" + decimal(v->tiles) +
+                   " split=" + decimal(v->split) + " lower=" + decimal(v->lower) +
+                   " upper=" + decimal(v->upper) + " holes=" + decimal(v->holes) +
+                   " tris=" + decimal(v->triangles) + "\n";
+        return prefix + " view=" + RayInspection::views[q.view] +
+               " cell=" + RayInspection::cells[q.cell] + " openings=" + decimal(q.openings) +
+               " open=" + decimal(unsigned(v->open)) + " active=" + decimal(unsigned(v->active)) +
+               " radius=" + decimal(q.radius) + generation +
+               " baked=" + RayInspection::cells[v->cell] +
+               " baked_openings=" + decimal(v->openings) + " baked_radius=" + decimal(v->radius) +
+               " pending=" + decimal(unsigned(v->pending)) +
+               " unsaved=" + decimal(unsigned(v->unsaved)) +
+               " failed=" + decimal(unsigned(v->failed)) +
+               " fallback=" + decimal(unsigned(v->fallback)) + "\n";
     }
     if (auto* rt = std::get_if<RaySceneInfo>(&r.data))
         return prefix + " frame=" + std::to_string(rt->frame) +

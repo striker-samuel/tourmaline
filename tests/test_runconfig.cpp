@@ -563,6 +563,19 @@ int main() {
           "runconfig.shadow-legacy-shared");
     UnsetVar("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES");
 
+    for (const char* invalid : {"0", "-2", "nan", "inf", "2px"}) {
+        SetVar("TOURMALINE_RAY_SUN_DISTANCE", invalid);
+        Check(tour::RunConfig::Parse().raySunDistance == 0.f, "runconfig.rt-sun-invalid");
+    }
+    SetVar("TOURMALINE_RAY_SUN_DISTANCE", " 12 ");
+    Check(tour::RunConfig::Parse().raySunDistance == 12.f, "runconfig.rt-sun-direct-range");
+    SetVar("TOURMALINE_RAY_SUN_DISTANCE", "3000");
+    Check(tour::RunConfig::Parse().raySunDistance == 2000.f, "runconfig.rt-sun-upper-limit");
+    UnsetVar("TOURMALINE_RAY_SUN_DISTANCE");
+    SetVar("TOURMALINE_RAY_HULLS", "1");
+    Check(tour::RunConfig::Parse().rayHulls, "runconfig.rt-offline-hulls");
+    UnsetVar("TOURMALINE_RAY_HULLS");
+    Check(!tour::RunConfig::Parse().rayHulls, "runconfig.rt-offline-hulls-default");
     UnsetVar("TOURMALINE_SHADOW_MIN_CASTER_TEXELS");
     Check(tour::RunConfig::Parse().shadowMinCasterTexels == 0.0f, "runconfig.caster-default");
     UnsetVar("TOURMALINE_SHADOW_RECEIVER_CULL");
