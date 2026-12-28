@@ -1881,6 +1881,40 @@ Deadlines are 30 seconds idle, five seconds to finish a partial line
 excluding server pauses, and five seconds without write progress. Shutdown
 joins the worker before editor teardown.
 
+## Level pages
+
+The editor opens [private Level workspaces](world_pages_cli.md) independently
+of the loaded world. Use `v2 levelpages S` followed by the operation below.
+Here `S` is the editor scene token, `WS` and `ATTEMPT` are full 32-digit
+hex IDs, and `X Z` are signed page coordinates. No operation accepts file
+paths, secret keys or a remote host.
+
+| Operation | Meaning |
+| --- | --- |
+| `status` or no argument | Panel state, busy flag, counts and last action outcome. |
+| `selection` | Workspace, attempt, coordinates, cached snapshot and dirty flag. |
+| `service` | Connection, last head, lease count, own fence, watching and first notice ID. |
+| `open`, `close`, `refresh` | Show, hide or refresh the panel. |
+| `workspace WS`, `page WS X Z`, `compare ATTEMPT` | Select a private workspace, cached page or pending change. |
+| `connect NAME`, `disconnect` | Use a same-user local service. |
+| `sync WS X Z REVISION` | Fetch an exact revision. |
+| `undo WS`, `redo WS` | Apply one complete local undo group. |
+| `commit WS X Z` | Freeze the changed page currently under review. |
+| `shelve WS ATTEMPT`, `submit WS ATTEMPT` | Shelve or submit the selected change. |
+| `keep-local WS ATTEMPT`, `take-incoming WS ATTEMPT` | Resolve the entire selected group. Take incoming discards the reviewed local version. |
+| `reserve WS X Z TTL`, `exclusive WS X Z TTL` | Request a lease for the selected page, for 1 to 3600 seconds. |
+| `renew WS X Z FENCE TTL`, `release WS X Z FENCE` | Use the exact returned fence. |
+| `watch WS X Z POLICY`, `unwatch`, `dismiss WS ID` | Watch the cached snapshot with `notify`, `refresh` or `ignore`, stop watching, or dismiss an inbox row. |
+
+The three queries are separate to fit bounded replies. Other operations
+require active work. Sync, undo, redo, commit, shelve, submit, resolution,
+leases, starting a watch and dismissing notices also require
+`--editor-tcp-project`. The explicit TCP verb and exact identifiers replace
+mouse confirmation. Wait for `busy=0` before sending another command.
+An initial `busy=1` acknowledges queued work only. Read the resulting
+`outcome` and refresh the selection and service queries before relying on
+any returned identifiers.
+
 ## Repeat the mouse test over TCP
 
 Build `EditorTcpTests` and run `ctest -R editor_tcp` for the CPU protocol

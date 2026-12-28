@@ -5,7 +5,7 @@
 // Only an explicit submit ever advances published history.
 #include "codec.h"
 #ifdef TOURMALINE_WORLD_SERVICE
-#include "rpc.h"
+#include "world_repository_ipc.h"
 #endif
 #include <filesystem>
 #include <iostream>

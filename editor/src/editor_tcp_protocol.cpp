@@ -194,6 +194,97 @@ template <size_t N> bool decodeLabel(Text text, std::array<char, N>& label) {
 bool projectGuid(Text text) {
     return text.size() == 32 && text.find_first_not_of("0123456789abcdef") == Text::npos;
 }
+bool levelAction(const auto& args, size_t n, LevelCommand& out) {
+    using Op = LevelOp;
+    if (n == 2 || (n == 3 && args[2] == "status"))
+        return true;
+    const auto op = args[2];
+    if (n == 3) {
+        if (op == "selection")
+            out.op = Op::Selection;
+        else if (op == "service")
+            out.op = Op::Service;
+        else if (op == "open")
+            out.op = Op::Open;
+        else if (op == "close")
+            out.op = Op::Close;
+        else if (op == "refresh")
+            out.op = Op::Refresh;
+        else if (op == "disconnect")
+            out.op = Op::Disconnect;
+        else if (op == "unwatch")
+            out.op = Op::Unwatch;
+        else
+            return false;
+        return true;
+    }
+    const auto set = [&](Op verb, Text target) {
+        out.op = verb;
+        if (target.size() >= out.target.size())
+            return false;
+        std::copy(target.begin(), target.end(), out.target.begin());
+        return true;
+    };
+    if (n == 4) {
+        if (op == "undo" || op == "redo") {
+            if (!projectGuid(args[3]))
+                return false;
+            std::copy(args[3].begin(), args[3].end(), out.workspace.begin());
+            return set(op == "undo" ? Op::Undo : Op::Redo, {});
+        }
+        if (op == "workspace" || op == "compare")
+            return projectGuid(args[3]) &&
+                   set(op == "workspace" ? Op::Workspace : Op::Compare, args[3]);
+        if (op == "connect")
+            return !args[3].empty() &&
+                   args[3].find_first_not_of(
+                       "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") ==
+                       Text::npos &&
+                   set(Op::Connect, args[3]);
+        return false;
+    }
+    if (!projectGuid(args[3]))
+        return false;
+    std::copy(args[3].begin(), args[3].end(), out.workspace.begin());
+    if (n == 5) {
+        if (op == "dismiss")
+            return number(args[4], out.token) && out.token > 0 && set(Op::Dismiss, {});
+        if (!projectGuid(args[4]))
+            return false;
+        if (op == "keep-local")
+            return set(Op::KeepLocal, args[4]);
+        if (op == "take-incoming")
+            return set(Op::TakeIncoming, args[4]);
+        if (op == "shelve")
+            return set(Op::Shelve, args[4]);
+        if (op == "submit")
+            return set(Op::Submit, args[4]);
+        return false;
+    }
+    if (!number(args[4], out.x) || !number(args[5], out.z))
+        return false;
+    if (n == 6) {
+        if (op == "commit")
+            return set(Op::Commit, {});
+        return op == "page" && set(Op::Page, {});
+    }
+    if (n == 7 && op == "sync")
+        return number(args[6], out.token) && out.token >= 0 && set(Op::Sync, {});
+    if (n == 7 && op == "watch")
+        return (args[6] == "notify" || args[6] == "refresh" || args[6] == "ignore") &&
+               set(Op::Watch, args[6]);
+    auto duration = [&](Text arg) {
+        return number(arg, out.ttl) && out.ttl >= 1 && out.ttl <= 3600;
+    };
+    if (n == 7 && (op == "reserve" || op == "exclusive"))
+        return duration(args[6]) && set(op == "reserve" ? Op::Reserve : Op::Exclusive, {});
+    if (!number(args[6], out.token) || out.token <= 0)
+        return false;
+    if (n == 7 && op == "release")
+        return set(Op::Release, {});
+    return n == 8 && op == "renew" && duration(args[7]) && set(Op::Renew, {});
+}
+
 bool animationAction(const auto& args, size_t n, Action& a) {
     using Op = AnimationOp;
     if (n == 2)
@@ -960,6 +1051,10 @@ Request control(Text rest, Text token, bool& authorized) {
                 return {bad, {}};
         } else
             return {bad, {}};
+    } else if (cmd == "levelpages") {
+        if (!levelAction(args, n, a.level))
+            return {bad, {}};
+        a.verb = Verb::LevelPages;
     } else if (cmd == "memory" && n == 2) {
         a.verb = Verb::Memory;
     } else if (cmd == "gpu" && (n == 2 || n == 4)) {
@@ -1893,6 +1988,26 @@ std::string format(const Result& r) {
                " grid_visible=" + std::to_string(v->gridVisible) +
                " grid_cell=" + decimal(v->gridCell) +
                " grid_extent=" + std::to_string(v->gridExtent) + "\n";
+    if (auto* p = std::get_if<LevelInfo>(&r.data)) {
+        const auto start = prefix + " busy=" + std::to_string(p->working);
+        if (p->detail == LevelOp::Selection)
+            return start + " workspace=" + (p->workspace[0] ? p->workspace.data() : "none") +
+                   " attempt=" + (p->attempt[0] ? p->attempt.data() : "none") +
+                   " x=" + std::to_string(p->x) + " z=" + std::to_string(p->z) +
+                   " snapshot=" + std::to_string(p->snapshot) +
+                   " dirty=" + std::to_string(p->dirty) + "\n";
+        if (p->detail == LevelOp::Service)
+            return start + " connected=" + std::to_string(p->connected) +
+                   " head=" + std::to_string(p->head) + " leases=" + std::to_string(p->leases) +
+                   " fence=" + std::to_string(p->fence) +
+                   " watching=" + std::to_string(p->watching) +
+                   " notice=" + std::to_string(p->notice) + "\n";
+        return start + " open=" + std::to_string(p->open) +
+               " workspaces=" + std::to_string(p->workspaces) +
+               " pages=" + std::to_string(p->pages) + " pending=" + std::to_string(p->pending) +
+               " conflicts=" + std::to_string(p->conflicts) +
+               " notices=" + std::to_string(p->notices) + " outcome=" + p->outcome + "\n";
+    }
     if (auto* m = std::get_if<MemoryInfo>(&r.data))
         return prefix + " profile=" + (m->editorProfile ? "editor" : "runtime") +
                " geometry=" + std::to_string(m->geometry) +

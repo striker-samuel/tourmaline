@@ -199,6 +199,8 @@ class EditorClientTests(unittest.TestCase):
             ("textures 3 19", "v2 textures 3 19"),
             ("render 3", "v2 render 3"),
             ("memory 3", "v2 memory 3"),
+            ("levelpages 3 open", "v2 levelpages 3 open"),
+            ("levelpages 3 watch " + "a"*32 + " -1 0 notify", "v2 levelpages 3 watch " + "a"*32 + " -1 0 notify"),
             ("gpu 3", "v2 gpu 3"),
             ("rayscene 3", "v2 rayscene 3"),
             ("rayscene 3 inspect", "v2 rayscene 3 inspect"),

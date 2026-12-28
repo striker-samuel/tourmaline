@@ -157,13 +157,26 @@ struct Database {
     SQLite::Database conn;
     Level level;
     std::string workspace;
-    Database(std::string path, Level id, std::string owner)
-        : conn(path, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE, 5000), level(std::move(id)),
-          workspace(std::move(owner)) {
+    Database(std::string path,
+             Level id,
+             std::string owner,
+             Workspace::Access mode = Workspace::Access::CreateOrOpen)
+        : conn(path,
+               mode == Workspace::Access::Inspect  ? SQLite::OPEN_READONLY
+               : mode == Workspace::Access::Update ? SQLite::OPEN_READWRITE
+                                                   : SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE,
+               mode == Workspace::Access::Inspect ? 5 : 5000),
+          level(std::move(id)), workspace(std::move(owner)) {
         valid(level);
-        conn.exec("PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;");
-        Tx tx(conn, WriteLock);
         const auto key = json(Json::array({"LevelPages", 1, level, workspace}));
+        if (mode != Workspace::Access::Inspect)
+            conn.exec("PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;");
+        if (mode != Workspace::Access::CreateOrOpen) {
+            require(conn.execAndGet("SELECT value FROM identity").getString() == key,
+                    "Workspace changed");
+            return;
+        }
+        Tx tx(conn, WriteLock);
         if (conn.execAndGet("SELECT count(*) FROM sqlite_master WHERE type='table'").getInt() ==
             0) {
             conn.exec("CREATE TABLE identity(value TEXT PRIMARY KEY NOT NULL)");
@@ -197,6 +210,9 @@ Level InspectLedger(const std::string& path) {
     return inspect(path, true).level;
 }
 
+std::string NewAttempt() {
+    return hash(credentialSeed()).substr(0, 32);
+}
 std::string ObjectDigest(const std::string& bytes) {
     return hash(bytes);
 }
@@ -554,8 +570,10 @@ Receipt Ledger::Store::evaluate(Change change, bool submit) {
 }
 
 struct Workspace::Store : Database {
-    Store(std::string path, Level level, std::string id)
-        : Database(std::move(path), std::move(level), std::move(id)) {
+    Store(std::string path, Level level, std::string id, Access mode)
+        : Database(std::move(path), std::move(level), std::move(id), mode) {
+        if (mode != Access::CreateOrOpen)
+            return;
         Tx tx(conn, WriteLock);
         conn.exec(R"sql(
 CREATE TABLE IF NOT EXISTS access(secret TEXT NOT NULL);
@@ -563,6 +581,8 @@ CREATE TABLE IF NOT EXISTS streams(name TEXT PRIMARY KEY,interest TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS observed(name TEXT,guid TEXT,state TEXT NOT NULL,PRIMARY KEY(name,guid));
 CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY AUTOINCREMENT,policy INTEGER,event TEXT);
 CREATE TABLE IF NOT EXISTS pages(x INTEGER,z INTEGER,data TEXT NOT NULL,incoming TEXT,PRIMARY KEY(x,z));
+CREATE INDEX IF NOT EXISTS changed_pages ON pages(x,z)
+    WHERE json_extract(data,'$.working')<>json_extract(data,'$.base.nodes');
 CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY,prior TEXT NOT NULL,updated TEXT NOT NULL,undone INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS changes(attempt TEXT PRIMARY KEY,body TEXT NOT NULL,receipt TEXT,review TEXT,archived INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS frozen(x INTEGER,z INTEGER,attempt TEXT NOT NULL REFERENCES changes,PRIMARY KEY(x,z));
@@ -666,9 +686,9 @@ CREATE TABLE IF NOT EXISTS frozen(x INTEGER,z INTEGER,attempt TEXT NOT NULL REFE
     }
 };
 
-Workspace::Workspace(std::string path, Level level, std::string id) {
+Workspace::Workspace(std::string path, Level level, std::string id, Access access) {
     require(guid(id), "Invalid workspace identity");
-    db = std::make_unique<Store>(std::move(path), std::move(level), std::move(id));
+    db = std::make_unique<Store>(std::move(path), std::move(level), std::move(id), access);
 }
 Workspace::~Workspace() = default;
 int64_t Workspace::externalRevision() const {
@@ -692,6 +712,17 @@ std::vector<Scope> Workspace::pages() const {
         out.push_back({q.getColumn(0).getInt64(), q.getColumn(1).getInt64()});
     return out;
 }
+std::vector<Scope> Workspace::changedPages() const {
+    // Canonical arrays have stable ordering, number formatting and normalized
+    // zero. The partial index stores only coordinates, even on large pages.
+    Query q(db->conn,
+            "SELECT x,z FROM pages WHERE "
+            "json_extract(data,'$.working')<>json_extract(data,'$.base.nodes') ORDER BY x,z");
+    std::vector<Scope> out;
+    while (q.executeStep())
+        out.push_back({q.getColumn(0).getInt64(), q.getColumn(1).getInt64()});
+    return out;
+}
 void Workspace::sync(const Repository& source, std::vector<Scope> scopes, int64_t snapshot) {
     require(source.identity() == db->level, "Foreign Level");
     require(!scopes.empty() && scopes.size() <= MaxScopes, "Invalid fetch size");
@@ -707,6 +738,8 @@ void Workspace::sync(const Repository& source, std::vector<Scope> scopes, int64_
                 "Wrong snapshot");
         auto local = db->find(s);
         require(!local || local->snapshot <= snapshot, "Refusing to rewind workspace");
+        auto staged = incoming(s);
+        require(!staged || staged->snapshot <= snapshot, "Refusing to rewind staged snapshot");
         if (local && (db->reserved(s) || local->dirty())) {
             run(db->conn,
                 "UPDATE pages SET incoming=? WHERE x=? AND z=?",
@@ -730,6 +763,12 @@ void Workspace::edit(std::vector<Write> writes) {
     run(db->conn, "INSERT INTO actions(prior,updated) VALUES(?,?)", json(prior), json(writes));
     tx.commit();
 }
+bool Workspace::canUndo() const {
+    return db->conn.execAndGet("SELECT EXISTS(SELECT 1 FROM actions WHERE undone=0)").getInt() != 0;
+}
+bool Workspace::canRedo() const {
+    return db->conn.execAndGet("SELECT EXISTS(SELECT 1 FROM actions WHERE undone=1)").getInt() != 0;
+}
 bool Workspace::undo() {
     return db->step(false);
 }
@@ -739,7 +778,8 @@ bool Workspace::redo() {
 Change Workspace::freeze(std::string attempt,
                          std::string description,
                          std::vector<Scope> scopes,
-                         std::vector<Fence> fences) {
+                         std::vector<Fence> fences,
+                         const Local* reviewed) {
     require(guid(attempt) && !description.empty() && description.size() <= 2048 &&
                 !scopes.empty() && scopes.size() <= MaxScopes,
             "Invalid changelist");
@@ -750,6 +790,11 @@ Change Workspace::freeze(std::string attempt,
     for (auto s : scopes) {
         require(seen.insert(s).second && !db->reserved(s), "Overlapping pending change");
         auto local = db->get(s);
+        if (reviewed)
+            require(scopes.size() == 1 && reviewed->snapshot == local.snapshot &&
+                        reviewed->base.version == local.base.version &&
+                        reviewed->working == local.working,
+                    "Page changed since review. Refresh and retry.");
         bytes += json(local.working).size();
         require(bytes <= MaxChangeBytes, "Changelist exceeds limit");
         c.edits.push_back({local.base.version, local.snapshot, std::move(local.working)});

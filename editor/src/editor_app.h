@@ -1455,6 +1455,12 @@ class EditorApp : public tour::App {
     double m_nextMemorySample = 0;
     tcp::MemoryInfo ReadGpuMemory();
     void DrawGpuMemoryPanel();
+    struct LevelPanel;
+    std::shared_ptr<LevelPanel> m_levelPanel;
+    bool m_showLevelPages = false;
+    bool HasLevelPages() const;
+    void DrawLevelPagesPanel();
+    tcp::Result TcpLevelPages(const tcp::Action&);
     void DrawImportWindow();
     std::string m_projectExportRecipeName = "game.tourrecipe";
     char m_projectExportRecipeNameBuf[256] = "game.tourrecipe";

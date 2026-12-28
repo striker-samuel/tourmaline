@@ -89,6 +89,7 @@ struct Commit {
 
 // Canonical authoring interchange. Invalid input throws, including an
 // unresolved local parent, a foreign root, duplicate ID or unknown schema.
+std::string NewAttempt();
 std::string ObjectDigest(const std::string& bytes);
 Scope RootScope(const Level&, const Node&);
 std::string EncodePage(const Level&, Scope, Page);
@@ -234,7 +235,8 @@ enum class Resolution { KeepLocal, TakeIncoming, Manual };
 // contact a ledger. A missing read is a cold page, never an empty page.
 class Workspace {
   public:
-    Workspace(std::string path, Level level, std::string id);
+    enum class Access { CreateOrOpen, Inspect, Update };
+    Workspace(std::string path, Level level, std::string id, Access access = Access::CreateOrOpen);
     ~Workspace();
     // A same-connection change detector for editor views. Never a ledger revision.
     int64_t externalRevision() const;
@@ -242,14 +244,20 @@ class Workspace {
     std::optional<Local> read(Scope) const;
     std::optional<Local> incoming(Scope) const;
     std::vector<Scope> pages() const;
+    std::vector<Scope> changedPages() const;
     void sync(const Repository&, std::vector<Scope>, int64_t snapshot);
     void edit(std::vector<Write>);
+    bool canUndo() const;
+    bool canRedo() const;
     bool undo();
     bool redo();
+    // A single-page review may supply its observed value. Changes since that
+    // review are rejected under the same writer lock as the local commit.
     Change freeze(std::string attempt,
                   std::string description,
                   std::vector<Scope> scopes,
-                  std::vector<Fence> fences = {});
+                  std::vector<Fence> fences = {},
+                  const Local* reviewed = nullptr);
     std::string credential() const;
     Batch poll(const Repository&, Interest, Policy);
     std::vector<Notice> notices() const;

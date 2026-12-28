@@ -66,6 +66,15 @@ void protocol() {
     assert(!action("v2 brush 1 fit 1").action && !authorized);
     assert(!action("v2 auth invalid").action && !authorized);
     assert(action("v2 auth " + key).reply == "v2 ok authenticated\n" && authorized);
+    assert(action("v2 levelpages 1 selection").action->level.op == LevelOp::Selection);
+    assert(action("v2 levelpages 1 service").action->level.op == LevelOp::Service);
+    assert(
+        action("v2 levelpages 1 sync 00000000000000000000000000000001 -1 0 0").action->level.op ==
+        LevelOp::Sync);
+    assert(!action("v2 levelpages 1 sync 00000000000000000000000000000001 -1 0 -1").action);
+    assert(
+        action("v2 levelpages 1 commit 00000000000000000000000000000001 -1 0").action->level.op ==
+        LevelOp::Commit);
     for (auto bad : {"v2 clear 0",
                      "v2 state 1",
                      "v2 select 1 4294967295",
@@ -471,6 +480,17 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(!action("v2 markers 1 0 .4 .5 .4").action);
     assert(action("v2 pixels 1 .1 .1 .9 .9").action->verb == Verb::Pixels);
     assert(!action("v2 pixels 1 0 0 2 1").action);
+    assert(action("v2 levelpages 1").action->level.op == LevelOp::Status);
+    assert(action("v2 levelpages 1 open").action->level.op == LevelOp::Open);
+    assert(!action("v2 levelpages 1 connect ../remote").action);
+    assert(!action("v2 levelpages 1 keep-local a b").action);
+    assert(action("v2 levelpages 1 keep-local 00000000000000000000000000000001 "
+                  "00000000000000000000000000000003")
+               .action->level.op == LevelOp::KeepLocal);
+    assert(!action("v2 levelpages 1 exclusive 00000000000000000000000000000001 -1 0 3601").action);
+    assert(action("v2 levelpages 1 watch 00000000000000000000000000000001 -1 0 notify")
+               .action->level.x == -1);
+    assert(!action("v2 levelpages 1 watch 00000000000000000000000000000001 0 0 invalid").action);
     assert(action("v2 rayscene 1").action->verb == Verb::RayScene);
     assert(!action("v2 rayscene 1 on").action);
     assert(action("v2 rayscene 1 inspect").action->rayOp == Action::RayOp::Status);
@@ -1354,6 +1374,22 @@ void queries() {
     assert(
         format(r).ends_with(" scale=0.75 detail=0 overlay=1 finish=terracotta angle=-35 relief=2.25"
                             " grid_visible=1 grid_cell=0.5 grid_extent=64\n"));
+    {
+        Result status;
+        status.scene = UINT64_MAX;
+        auto& info = status.data.emplace<LevelInfo>();
+        info.workspaces = info.pages = info.pending = info.conflicts = info.notices = info.leases =
+            SIZE_MAX;
+        info.x = info.z = INT64_MIN;
+        info.snapshot = info.notice = info.fence = info.head = INT64_MAX;
+        info.outcome = "disconnected";
+        std::fill_n(info.workspace.begin(), 32, 'a');
+        std::fill_n(info.attempt.begin(), 32, 'b');
+        for (auto detail : {LevelOp::Status, LevelOp::Selection, LevelOp::Service}) {
+            info.detail = detail;
+            assert(format(status).size() <= maxReply);
+        }
+    }
     r.data = RaySceneInfo{10, 5, 6, 43, true, false, true};
     assert(format(r).ends_with(" frame=10 supported=1 omm_supported=0 ready=1 world_rev=5 "
                                "texture_rev=6 binding_rev=43\n"));

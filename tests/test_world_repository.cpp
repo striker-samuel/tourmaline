@@ -121,20 +121,29 @@ void move(const std::string& path, const std::string& local) {
     {
         Ledger db(path, level);
         ws.sync(db, {A, B}, 0);
+        auto prior = ws.read(A);
         ws.edit({{A, {n, child}}});
-        ws.freeze(id(1), "Plant a tree", {A});
+        check(ws.changedPages() == std::vector<Scope>{A}, "working page in sparse index");
+        check(ws.canUndo() && !ws.canRedo(), "workspace undo available");
+        reject([&] { ws.freeze(id(1), "Stale read", {A}, {}, &*prior); }, "stale review rejected");
+        auto reviewed = ws.read(A);
+        ws.freeze(id(1), "Plant a tree", {A}, {}, &*reviewed);
+        check(!ws.canUndo() && !ws.canRedo(), "commit checkpoint");
         check(ws.submit(db, id(1)).published(), "initial tree");
+        check(ws.changedPages().empty(), "ack clears dirty index");
     }
     check(!ws.read(D), "cold pages absent");
     reject([&] { ws.edit({{A, {}}, {D, {}}}); }, "cold offline write");
     check(ws.read(A)->working.size() == 2, "partial operation rolled back");
     n.position[0] = 0;
     ws.edit({{A, {}}, {B, {n, child}}});
-    check(ws.undo() && ws.read(A)->working.size() == 2 && ws.read(B)->working.empty(),
+    check(ws.changedPages() == std::vector<Scope>{A, B}, "both sides of move indexed");
+    check(ws.undo() && ws.changedPages().empty() && ws.read(A)->working.size() == 2 &&
+              ws.read(B)->working.empty(),
           "group undo");
     {
         Workspace offline(local, level, who);
-        check(offline.redo() && offline.read(A)->working.empty() &&
+        check(offline.canRedo() && offline.redo() && offline.read(A)->working.empty() &&
                   offline.read(B)->working.size() == 2,
               "redo after restart");
         reject([&] { offline.freeze(id(2), "Split", {B}); }, "never split a move");
@@ -190,6 +199,7 @@ void defer(const std::string& path, const std::string& alice, const std::string&
         b.edit({{B, {root(2, 1, "Successor")}}});
         check(a.submit(db, id(1)).published(), "first writer");
         b.sync(db, {B}, 1);
+        reject([&] { b.sync(db, {B}, 0); }, "cannot rewind a pending incoming snapshot");
         check(b.incoming(B)->working[0].name == "Ana" && b.read(B)->working[0].name == "Successor",
               "incoming comparison");
         auto reply = b.submit(db, id(1));
@@ -329,8 +339,13 @@ void assets(const std::string& path, const std::string& home) {
     check(client.poll(db, old, Policy::Notify).events.size() == 1 && client.notices().size() == 1,
           "notice and cursor committed");
     Workspace again(home, level, user);
-    check(again.poll(db, old, Policy::Notify).events.empty() && again.notices().size() == 1,
+    const auto atRest = client.externalRevision();
+    check(again.poll(db, old, Policy::Notify).events.empty() && again.notices().size() == 1 &&
+              client.externalRevision() == atRest,
           "no duplicate after restart");
+    Workspace inspector(home, level, user, Workspace::Access::Inspect);
+    check(inspector.notices().size() == 1, "inspect local inbox");
+    reject([&] { inspector.dismiss(again.notices()[0].id); }, "view cannot write");
     auto beforeDismiss = client.externalRevision();
     again.dismiss(again.notices()[0].id);
     check(client.externalRevision() != beforeDismiss && client.notices().empty(),

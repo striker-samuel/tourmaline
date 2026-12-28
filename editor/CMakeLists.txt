@@ -20,6 +20,16 @@ list(REMOVE_ITEM EDITOR_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 add_library(EditorCore OBJECT ${EDITOR_SOURCES})
 add_executable(Editor src/main.cpp)
 target_link_libraries(Editor PRIVATE EditorCore)
+# Only this panel accesses an opt-in authoring workspace. No game host or
+# normal project save depends on a running service or its wire bindings.
+if(TARGET world_repository)
+    target_link_libraries(EditorCore PUBLIC world_repository)
+    set_property(SOURCE src/editor_level_pages.cpp APPEND PROPERTY COMPILE_DEFINITIONS TOURMALINE_LEVEL_PAGES=1)
+    if(TARGET world_repository_ipc)
+        target_link_libraries(EditorCore PUBLIC world_repository_ipc)
+        set_property(SOURCE src/editor_level_pages.cpp APPEND PROPERTY COMPILE_DEFINITIONS TOURMALINE_WORLD_SERVICE=1)
+    endif()
+endif()
 
 # Keep shipped presets separate from edits in the user's asset directory.
 add_custom_command(TARGET Editor POST_BUILD

@@ -211,6 +211,8 @@ bool EditorApp::OpenProject(const std::string& dir) {
     m_showPrefabWindow = false;
     ++m_tcpScene;
     ++m_projectGeneration;
+    m_showLevelPages = false;
+    m_levelPanel.reset();
     m_assetUpdateGuid.clear();
     m_animationSourceChanged = false;
     m_assetChanges = {};

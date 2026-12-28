@@ -290,6 +290,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         }
         return result;
     }
+    if (a.verb == Verb::LevelPages)
+        return TcpLevelPages(a);
     // Project operations and window pacing are available without a world.
     if (a.verb == Verb::Asset || a.verb == Verb::AssetId || a.verb == Verb::Pacing ||
         a.verb == Verb::Memory)

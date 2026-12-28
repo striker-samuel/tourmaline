@@ -108,13 +108,52 @@ The native fixture interrupts owner transfer and races retries. The CLI
 fixture reopens independent workspaces in separate processes and checks
 published object digests against Python's hashlib.
 
+### Review inside the editor
+
+Use a private file such as `.tourmaline/workspaces/Ridge.leveldb` under
+the active project. Use the actual project GUID from `project.tourproj`
+when initializing it. Keep the ledger outside this folder. Never commit
+these files or their journals. This feature does not replace scene Save.
+
+Open **Workspace > Level pages** with or without a scene loaded. The panel
+accepts regular files directly under the workspace directory and verifies
+their stored identities. Choose a workspace, then a pending change or a
+cached page. The orange marks show pages whose working content differs
+from the local base. No live world nodes participate in these operations.
+
+* **Compare** shows each stable placement in the base, frozen commit,
+  incoming page and current working copy. Changed placements come first.
+  Hover a value for its full ID or precision. Missing columns mean that
+  version is unavailable. A removal means the placement was deleted.
+* **Workspace** undoes and redoes whole working edits, including moves
+  between pages. Commit locally freezes just the reviewed page and
+  includes your known exclusive fence. A newer local edit prevents a
+  stale commit. Use the CLI to commit a multi-page operation together.
+  An accepted submission advances the local base while retaining edits
+  made after the commit.
+* **Reservations** connects to a named same-user service when enabled.
+  Select a cached page to reserve, renew or release it. Switching workspaces
+  disconnects. Disconnecting leaves the reservation in effect until expiry.
+  Sync page in Workspace fetches one coordinate at the displayed revision.
+  Local changes or a pending commit cause it to stage incoming data for review.
+* **Compare > Shelve** stores the change separately. **Submit** publishes
+  the frozen group after confirmation. A blocked change needs review. Keep
+  working copy rebases the current edits for a new local commit. Take incoming
+  replaces the entire group after confirmation and refuses newer edits.
+  Use the CLI to resolve manually.
+* **Asset updates** shows the local inbox offline. When connected, watch
+  the selected snapshot for direct references. Changing selection does
+  not move this watch. Stop watching before changing the snapshot or policy.
+
+See [editor TCP](editor_tcp.md#level-pages) for the corresponding controls.
+
 ### Same-user service
 
 For IPC install Protobuf with the C++ runtime, CMake config and `protoc`.
 Configure the top-level Ninja build with `-DTOURMALINE_WORLD_SERVICE=ON`.
-Optionally pass `-DTOURMALINE_PROTOBUF_ROOT=<prefix>`. The dependency and
-generated C++ files belong exclusively to `WorldPages`. Keep the option off
-for the embedded CLI alone. The engine and the game host consume cooked
+Optionally pass `-DTOURMALINE_PROTOBUF_ROOT=<prefix>`. The optional IPC library
+keeps generated headers private. Only the authoring CLI and editor use it.
+Leave the option off for offline use. The engine and the game host consume cooked
 SMPA pages. They do not open an authoring database or an IPC connection.
 
 1. Initialize each workspace separately. With an explicit ledger path run

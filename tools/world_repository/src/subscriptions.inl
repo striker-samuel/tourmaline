@@ -217,6 +217,10 @@ Batch Workspace::poll(const Repository& source, Interest interest, Policy policy
         require(batch.baseline && !batch.reset, "Incomplete subscription baseline");
         batch.reset = true;
     }
+    // A quiet stream must not take the writer lock, sync the journal or
+    // wake another local reader via SQLite's data_version.
+    if (!batch.baseline && batch.events.empty() && batch.cursor == cursor)
+        return batch;
     // Never hold the workspace writer over a blocking remote operation.
     Tx tx(conn, WriteLock);
     require(continuation() == cursor, "Another reader advanced this subscription");

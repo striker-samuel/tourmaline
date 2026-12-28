@@ -119,6 +119,7 @@ enum class Verb {
     Machine,
     Render,
     RayScene,
+    LevelPages,
     Memory,
     Gpu,
     Preview,
@@ -185,6 +186,41 @@ enum class BrushSetting {
 enum class ExchangeOp { Query, Export, Review, Copy };
 enum class ResolutionOp { Query, Assets, Grid, Spacing, Preset, Saved, Copy };
 enum class GameOp { Status, Play, Replay, Restart, Stop };
+enum class LevelOp {
+    Status,
+    Selection,
+    Service,
+    Commit,
+    Sync,
+    Undo,
+    Redo,
+    Open,
+    Close,
+    Refresh,
+    Workspace,
+    Compare,
+    Page,
+    KeepLocal,
+    TakeIncoming,
+    Dismiss,
+    Connect,
+    Disconnect,
+    Watch,
+    Unwatch,
+    Reserve,
+    Exclusive,
+    Renew,
+    Release,
+    Shelve,
+    Submit
+};
+struct LevelCommand {
+    LevelOp op = LevelOp::Status;
+    std::array<char, 49> target{};
+    std::array<char, 33> workspace{};
+    int64_t x{}, z{}, token{};
+    int ttl{};
+};
 enum class PageOp { Status, Plan, Start, Pause, Resume, Refresh, Hour, Export };
 enum class PageArea { Pivot, Terrain, Pins };
 struct PagePlan {
@@ -376,6 +412,7 @@ struct Action {
     std::array<uint8_t, 32> recording{};
     size_t recordingBytes = 0;
     PageOp pages = PageOp::Status;
+    LevelCommand level;
     PagePlan plan{};
     Layout layout = Layout::Current;
     MapAction map = MapAction::Status;
@@ -653,6 +690,14 @@ struct ViewInfo {
     float exposureEv;
     const char* terrain = "none"; // static layer labels only
 };
+struct LevelInfo {
+    LevelOp detail = LevelOp::Status;
+    bool open{}, connected{}, working{}, watching{}, dirty{};
+    size_t workspaces{}, pages{}, pending{}, conflicts{}, notices{}, leases{};
+    int64_t head{}, snapshot{}, x{}, z{}, fence{}, notice{};
+    std::array<char, 33> workspace{}, attempt{};
+    const char* outcome = "idle";
+};
 struct MemoryInfo {
     bool editorProfile{}, streaming{};
     uint64_t geometry{}, textures{}, workingSet{};
@@ -904,6 +949,7 @@ struct Result {
                  ViewInfo,
                  RaySceneInfo,
                  RayInspectionInfo,
+                 LevelInfo,
                  MemoryInfo,
                  GpuInfo,
                  GpuPassInfo,

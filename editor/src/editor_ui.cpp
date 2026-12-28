@@ -1123,6 +1123,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     DrawImportWindow();
     if (m_uiMode || m_workspace != Workspace::World)
         DrawGpuMemoryPanel();
+    if (m_levelPanel || m_showLevelPages)
+        DrawLevelPagesPanel();
     if (m_workspace != Workspace::World) {
         DrawAssetWorkspace();
         return;
@@ -2701,6 +2703,10 @@ void EditorApp::DrawMenuBar() {
             SetWorkspace(Workspace::Graph);
         if (ImGui::MenuItem("Particle effects", nullptr, m_workspace == Workspace::Particles))
             SetWorkspace(Workspace::Particles);
+        if (HasLevelPages()) {
+            ImGui::Separator();
+            ImGui::MenuItem("Level pages", nullptr, &m_showLevelPages, !m_projectRoot.empty());
+        }
         ImGui::EndMenu();
     }
     if (m_workspace != Workspace::World) {
