@@ -148,17 +148,7 @@ function(tourmaline_host_setup TGT)
         endif()
     endforeach()
 
-    # Deferred-shadow debug visualizers (paper 5.3/5.4): resolved by the root
-    # CMakeLists (auto = Debug trees; TOURMALINE_DS_VIZ=ON forces them into
-    # optimized builds — see the x64-Release-DSViz CMakeSettings preset). The
-    # same define is passed to DXC (CompileShaders.cmake); clean release trees
-    # compile the visualizer UI, uniform fields and shader paths out entirely.
-    # Host TUs (PakApp.cpp) include the engine WorldRenderer header, so they
-    # must see the same layout as the engine TUs.
-    if(DS_VIZ_ON)
-        target_compile_definitions(${TGT} PRIVATE DS_DEBUG_VIZ=1)
-    endif()
-
+    # engine propagates DS_DEBUG_VIZ to every host using WorldRenderer.
     target_link_libraries(${TGT}
         PRIVATE
             engine

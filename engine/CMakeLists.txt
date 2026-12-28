@@ -184,7 +184,9 @@ endif()
 # DS_VIZ_ON: Debug trees unless forced); must match the DXC define or
 # the CPU/GPU layout diverges.
 if(DS_VIZ_ON)
-    target_compile_definitions(engine PRIVATE DS_DEBUG_VIZ=1)
+    # WorldRenderer has conditional members. Every client allocating a
+    # renderer must see the same layout, including tests and project hosts.
+    target_compile_definitions(engine PUBLIC DS_DEBUG_VIZ=1)
 endif()
 
 if(TOURMALINE_NSIGHT_MARKERS)

@@ -40,21 +40,8 @@ endfunction()
 
 target_compile_definitions(Editor PRIVATE ENGINE_VULKAN)
 
-# MUST match the engine's DS_DEBUG_VIZ gate (engine/CMakeLists.txt) — the
-# DS_VIZ-gated FrameUniforms/WorldRenderer members shift the engine classes'
-# LAYOUT, and the editor's TUs ALLOCATE those classes (MakeProcess<
-# WorldRenderer>). Without the define the editor's sizeof(WorldRenderer)
-# was 48 B SMALLER than the engine's member offsets: the hosted
-# WorldRenderer's member writes landed PAST its arena allocation, into the
-# next arena object (the hosted RenderGraph — topoHeap_._Myproxy stomped
-# to 1, then the sort's wild-proxy crash took the device down; caught by a
-# Dr0 hardware write watchpoint: UpdateGfxTextureDemand ->
-# m_gfxMetaEpochUploaded = epoch at graph+32). Same DS_VIZ_ON gate as
-# engine/App (root CMakeLists: Debug trees unless forced).
-if(DS_VIZ_ON)
-    target_compile_definitions(Editor PRIVATE DS_DEBUG_VIZ=1)
-endif()
-
+# The engine exports DS_DEBUG_VIZ with its public WorldRenderer layout.
+# Do not maintain a second definition here.
 target_include_directories(Editor
     PRIVATE
         ${CMAKE_SOURCE_DIR}/external/clay
