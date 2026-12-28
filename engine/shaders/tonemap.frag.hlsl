@@ -314,9 +314,10 @@ PSOut mainPS(PSIn IN)
     {
         float v = textures[NonUniformResourceIndex(tp.debugTextureIndex)]
             .Sample(samplers[NonUniformResourceIndex(tp.pointSamplerIndex)], IN.uv).r;
-        float3 tint = v >= 3.0f ? float3(0.18f, 1.0f, 0.42f) :
-                      v >= 2.0f ? float3(1.0f, 0.42f, 0.08f) : float3(0.6f, 0.7f, 0.85f);
-        float3 color = tint * frac(v);
+        // Inverse of EncodeCameraRGB. Point sampling is required before unpacking.
+        uint bits = uint(v);
+        float3 encoded = float3(bits & 255u, (bits >> 8u) & 255u, bits >> 16u) / 255.0f;
+        float3 color = encoded * encoded;
         OUT.outColor = float4(tp.gammaEncode ? SrgbEncode(color) : color, 1.0f);
         return OUT;
     }

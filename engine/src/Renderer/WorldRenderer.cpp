@@ -19347,7 +19347,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     // A terrain-only screen march publishes via the ground draw header.
     // Hardware ray visibility and the dedicated diagnostic view stay separate.
-    frameData.contactShadowIndex = ContactShadowsActive() && !TerrainScreenShadows()
+    // Camera RGB shares the visibility allocation but must never light Main.
+    frameData.contactShadowIndex = !RayCamera() && ContactShadowsActive() && !TerrainScreenShadows()
                                        ? m_viewportResources.contactShadows.OutputIndex()
                                        : UINT32_MAX;
 
@@ -24581,6 +24582,20 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (hardwareRay && RayCamera()) {
             csDesc.cameraFirstHull = m_hullFirst;
             csDesc.cameraFirstUpper = m_hullFirst + m_hullLowerCount;
+            auto& camera = csDesc.camera;
+            camera.mode = uint32_t(m_rayCameraMode);
+            camera.rayMaterials = m_context->RayTracingMaterialAddress();
+            camera.positions =
+                m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticVertexPosBuffer);
+            camera.indices =
+                m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticIndexBuffer);
+            camera.bounces = m_headlessPins.ddgiBounces;
+            camera.indirectScale = m_ddgiIndirectScale;
+            camera.sunScale = m_ddgiSunScale;
+            m_rayCameraFallback = camera.mode && (!camera.rayMaterials ||
+                (camera.mode == 2 && (!camera.positions || !camera.indices)));
+            if (m_rayCameraFallback)
+                camera.mode = 0;
         }
         m_viewportResources.contactShadows.AddPass(*m_rendergraph,
                                                    m_viewportResources.renderDepth.logicalView,

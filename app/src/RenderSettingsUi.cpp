@@ -834,7 +834,16 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         m_rayCamera = rayCamera;
                     }
                     if (rayCamera) {
-                        ImGui::TextDisabled("Grey: scene | Orange: lower | Green: upper | Black: miss");
+                        const char* modes[] = {"Hull layers + edges", "RT base color", "Probe lighting",
+                                               "Diffuse reflectance", "Metallic", "Roughness factor",
+                                               "Emissive radiance"};
+                        ImGui::Combo("RT hit view", &m_rayCameraMode, modes, 7);
+                        if (!m_rayCameraMode || m_rayCameraFallback)
+                            ImGui::TextDisabled("Grey: scene | Orange: lower | Green: upper | Black: miss");
+                        if (m_rayCameraFallback)
+                            ImGui::TextDisabled("Hit buffers unavailable. Showing layers.");
+                        else if (m_rayCameraMode)
+                            ImGui::TextDisabled("Probe material: coarse texture mips and hit factors.");
                         if (!m_passes.contactShadows || !RayTracedSunShadowsActive())
                             ImGui::TextDisabled("Requires contact pass, ray shader and a built TLAS.");
                     }

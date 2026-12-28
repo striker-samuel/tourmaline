@@ -6136,6 +6136,8 @@ class WorldRenderer : public IRenderer {
     };
     bool m_hullsEnabled = false, m_hullsFailed = false, m_rayCamera = false;
     int m_hullLod = 0, m_hullBreach = 15;
+    int m_rayCameraMode = 1; // 0 layers, 1 resolved base colour, 2 probe lighting, 3..6 channels
+    bool m_rayCameraFallback = false;
     uint32_t m_hullFirst = 0, m_hullLowerCount = 0;
     ray_hulls::Bake m_hullBake;
     smvk::StaticMeshAllocation m_hullAllocation{};

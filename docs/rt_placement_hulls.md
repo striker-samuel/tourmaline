@@ -25,9 +25,9 @@ well as the number of submitted triangles.
    Enable the contact pass. The procedural source additionally needs the
    procedural placement pass.
 2. In Lighting, enable **RT world (camera rays)** with hulls off. This is
-   the reference TLAS. The view requests ray queries independently of
-   hardware sun lighting. A black background is expected wherever the
-   ray world lacks geometry, including raster-only terrain.
+   the reference TLAS. **RT hit view** defaults to **RT base color**.
+   Choose **Hull layers + edges** for geometry checks. Black is expected
+   wherever this ray world lacks geometry, including raster-only terrain.
 3. Enable **RT placement hulls (experimental)**. Check stamps, split tile
    count, triangles and surviving cells. Choose **8 m**, then **2 m** from
    the same camera. Compare the outline, holes and underside. The overlay
@@ -46,14 +46,42 @@ well as the number of submitted triangles.
    openings in the combined result. Inspect the raw ray view first.
    Both features default off and the hull checkbox alone requests no rays.
 
-The diagnostic reuses the R32F visibility target and the two words unused
-by hardware sun queries. In camera mode those words carry first-lower
-plus two and first-upper. Tonemap mode 7 point-samples the band and shade.
-This is mutually exclusive with the sun visibility dispatch for that
-frame. The camera query runs even over background pixels and requests the
-closest committed triangle. No raster receiver, depth mask or first-hit
-early exit is involved. A missing ray shader or TLAS leaves the ordinary
-contact path in place. Check the warning before interpreting the image.
+### What the ray actually samples
+
+| RT hit view | Displayed result |
+| --- | --- |
+| RT base color (default) | RayHitMaterial from the committed instance, with the same base factor and resident texture mip as DDGI. |
+| Probe lighting | TraceProbePath from the camera, with current bounce count, indirect and sun scales, shadow rays, geometry normals, emission and sky misses. |
+| Diffuse reflectance | Resolved base times (1 − resolved metallic), before lighting. |
+| Metallic | Resolved metallic factor including the selected texture channel. |
+| Roughness factor | Stored scalar only. The diffuse estimator has no roughness texture lookup or specular lobe. |
+| Emissive radiance | Resolved base times the non-negative scalar emission. |
+| Hull layers + edges | Surface class and triangle edges, independent of material. |
+
+For a diagnostic check, put an emissive surface, a metallic object and a
+textured crown in one view. Verify a material edit changes base colour
+without moving the silhouette. Fully metallic surfaces should be black in
+diffuse reflectance. Verify missing texture slots retain material factors.
+Compare a probe-lighting sky miss with a black base-colour miss. Disable
+the camera mode and verify sun visibility returns. Repeat after streaming
+a texture and after reloading shaders.
+
+Material modes show the compact RT representation. A shared atlas can
+resolve to the same coarse colour across a whole patch. The probe lighting
+view uses one stable sample per pixel, the camera far distance and the
+probe estimator's own near-ray bias and backface rejection. It can be
+noisy, and is not the final temporally accumulated probe field. Lighting
+and emission use a per-channel x/(1+x) display curve. Other channels clamp
+to [0,1]. Black is a miss except for the lit sky.
+
+The diagnostic reuses the R32F visibility target. Hardware rays add a
+40-byte suffix to the 56-byte push prefix for material, vertex and index
+addresses and probe settings. Screen-space contact shadows retain their
+56-byte push. Missing required addresses force the layer view. The camera
+dispatch encodes square-root RGB as an exact 24-bit integer in R32F.
+Tonemap mode 7 point-samples before unpacking. Main never receives the
+packed value as sun visibility. This dispatch replaces hardware sun
+visibility during inspection. It runs over background pixels too.
 
 ## From placements to triangles
 
