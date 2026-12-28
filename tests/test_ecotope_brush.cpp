@@ -1782,7 +1782,7 @@ void interruptedSave(const fs::path& dir) {
 #ifdef _WIN32
     // Deny replacement after earlier renames. The table publishes last,
     // so its failure must roll back every PNG and terrain.meta.
-    for (std::string name : {"m_01_01.png", "ecotopes.bin"}) {
+    for (std::string name : {"terrain.meta", "m_01_01.png", "ecotopes.bin"}) {
         std::ifstream locked(dir / name, std::ios::binary);
         check(bool(locked), "lock source during publication");
         refuse("Cannot replace " + name);
@@ -1799,6 +1799,41 @@ void interruptedSave(const fs::path& dir) {
     check(d.dirtyCount() == 4 && d.sample({-1, -1}).g == 77, "undo across a retried save");
     d.redo();
     check(!d.dirtyCount(), "redo reaches the saved revision");
+#ifdef _WIN32
+    // A brief reader is common when Windows indexes newly written files.
+    d.resolution.world = tour::worldchannels::Resolution::Quarter;
+    std::ifstream reader(dir / "terrain.meta", std::ios::binary);
+    check(bool(reader), "open transient reader");
+    std::jthread release([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(18));
+        reader.close();
+    });
+    d.save();
+    release.join();
+    Document reopened;
+    reopened.load(dir);
+    check(reopened.resolution == d.resolution, "transient lock releases within the save");
+
+    // A real write during the same wait must survive the retry.
+    d.resolution.world = tour::worldchannels::Resolution::Half;
+    std::ofstream writer(dir / "terrain.meta", std::ios::app | std::ios::binary);
+    check(bool(writer), "open concurrent writer");
+    std::jthread modify([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(12));
+        writer << "# concurrent change\n";
+        writer.close();
+    });
+    bool conflict = false;
+    try {
+        d.save();
+    } catch (const std::runtime_error&) {
+        conflict = true;
+    }
+    check(conflict, "do not replace an externally modified source");
+    modify.join();
+    check(bytes(dir / "terrain.meta").ends_with("# concurrent change\n") && d.profileChanged(),
+          "save conflict preserves both external bytes and editor work");
+#endif
     for (const auto& entry : fs::directory_iterator(dir))
         check(entry.path().string().find(".painting") == std::string::npos, "no staging litter");
 }

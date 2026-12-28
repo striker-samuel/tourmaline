@@ -13,6 +13,7 @@
 #include <bit>
 #include <bitset>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -22,6 +23,7 @@
 #include <stb_image.h>
 #include <stb_image_write.h>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 
 namespace editor::ecotope {
@@ -110,12 +112,33 @@ struct SourceChange {
     }
 };
 
-void publishChanges(std::vector<SourceChange>& changes) {
+// Readers on Windows can deny deletion briefly even after staging succeeded.
+// Bound the wait across the whole save. Recheck the affected source after
+// each wait so a concurrent edit still aborts the transaction.
+template <class Unchanged>
+void publishChanges(std::vector<SourceChange>& changes, [[maybe_unused]] Unchanged unchanged) {
+#ifdef _WIN32
+    int retries = 0;
+#endif
     // Only ecotopes.bin may be brand new. Publish it last, so every earlier
     // change has an original to restore if this or any other rename fails.
     for (size_t i = 0; i < changes.size(); ++i) {
         auto& change = changes[i];
-        if (!change.staged || change.staged->Publish(change.ownsBackup))
+        if (!change.staged)
+            continue;
+        std::error_code ec;
+        bool published = change.staged->Publish(change.ownsBackup, ec);
+#ifdef _WIN32
+        while (!published && change.ownsBackup && retries < 4 &&
+               ec.category() == std::system_category() &&
+               (ec.value() == 5 || ec.value() == 32)) { // ACCESS_DENIED / SHARING_VIOLATION
+            std::this_thread::sleep_for(std::chrono::milliseconds(4 << retries++));
+            if (!unchanged(i))
+                break;
+            published = change.staged->Publish(true, ec);
+        }
+#endif
+        if (published)
             continue;
 
         const fs::path* recovery = nullptr;
@@ -123,7 +146,6 @@ void publishChanges(std::vector<SourceChange>& changes) {
             auto& prev = changes[--i];
             if (!prev.staged)
                 continue;
-            std::error_code ec;
             prev.ownsBackup = false; // keep the backup for manual recovery on failure
             fs::rename(prev.backup, prev.path, ec);
             if (ec)
@@ -812,7 +834,18 @@ void Document::save() {
         throw std::runtime_error("Modified outside the editor: terrain.meta");
     if (!matchesFile(table, savedEcotopeBytes))
         throw std::runtime_error("Modified outside the editor: ecotopes.bin");
-    publishChanges(changes);
+    publishChanges(changes, [&](size_t i) noexcept {
+        try {
+            if (i == 0)
+                return matchesFile(source, text);
+            if (i == changes.size() - 1)
+                return matchesFile(table, savedEcotopeBytes);
+            return fingerprint(readFile(changes[i].path)) == tiles[dirty[i - 1]].fingerprint;
+        } catch (...) {
+            // An inaccessible source must still roll back prior renames.
+            return false;
+        }
+    });
 
     if (saveMeta) {
         meta = std::move(nextMeta);

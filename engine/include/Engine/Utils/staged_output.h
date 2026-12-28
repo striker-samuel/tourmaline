@@ -14,7 +14,7 @@ namespace tour::io {
 // Stage beside the destination so replacement stays on one filesystem.
 // Exclusive creation prevents concurrent writers from sharing a scratch file.
 class StagedOutput {
-public:
+  public:
     explicit StagedOutput(const std::filesystem::path& target) : target_(target) {
         namespace fs = std::filesystem;
         if (target.empty() || target.filename().empty())
@@ -52,8 +52,12 @@ public:
         }
     }
 
-    std::FILE* File() const { return file_; }
-    const std::filesystem::path& Path() const { return temp_; }
+    std::FILE* File() const {
+        return file_;
+    }
+    const std::filesystem::path& Path() const {
+        return temp_;
+    }
 
     bool Write(const void* data, size_t size) {
         if (!file_ || (size && std::fwrite(data, 1, size, file_) != size)) {
@@ -74,9 +78,15 @@ public:
     }
 
     bool Publish(bool replace = true) {
-        if (!Close())
-            return false;
         std::error_code ec;
+        return Publish(replace, ec);
+    }
+
+    bool Publish(bool replace, std::error_code& ec) {
+        if (!Close()) {
+            ec = std::make_error_code(std::errc::io_error);
+            return false;
+        }
         if (replace) {
             std::filesystem::rename(temp_, target_, ec);
             if (!ec)
@@ -89,7 +99,7 @@ public:
         return !ec;
     }
 
-private:
+  private:
     std::filesystem::path target_, temp_;
     std::FILE* file_ = nullptr;
     bool owned_ = false;
