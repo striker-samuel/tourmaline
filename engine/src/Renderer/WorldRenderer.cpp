@@ -13268,10 +13268,29 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
     const auto& indices =
         world.ItemIndicesFor(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
                              tour::IteratorFlagBit_StaticVertexFmt);
+    const auto bounds = self->m_planarDrawBounds.Begin({&world,
+                                                        world.gpuSceneTopologyRevision,
+                                                        world.m_hierarchy.globalTransformRevision,
+                                                        world.meshBoundsRevision,
+                                                        self->m_gpuSceneGeometryRevision,
+                                                        world.lmChartVersion,
+                                                        world.drawItems.size()});
+    const auto outside = [&f](const glm::vec3& center, float radius) {
+        const glm::vec3 delta = center - f.eye;
+        const float limit = f.maxDistance + radius;
+        return glm::dot(delta, delta) > limit * limit ||
+               !smvk::RenderViewIntersectsSphere(f.cullView, center, radius);
+    };
     uint32_t boundMaterial = UINT32_MAX;
     for (uint32_t index : indices) {
         if (draws >= f.maxDraws)
             break;
+        // Reject before chasing the item, page, LOD or transform. The same
+        // live material order and distance/plane tests still decide the cap.
+        auto* sphere = bounds.empty() ? nullptr : &bounds[index];
+        const bool known = sphere && sphere->w >= 0.f;
+        if (known && outside(glm::vec3(*sphere), sphere->w))
+            continue;
         const auto& item = world.drawItems[index];
         if (item.mesh >= world.meshLocations.size() ||
             item.material == tour::World::kInvalidIndex ||
@@ -13296,16 +13315,17 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
         if (!mesh)
             continue;
         const auto& model = world.m_hierarchy.globalTransform[item.node];
-        const glm::vec3 center(model * glm::vec4(glm::vec3(entry.sphere), 1.f));
-        const auto scaleSq = [](glm::vec3 v) { return glm::dot(v, v); };
-        const float radius =
-            entry.sphere.w *
-            std::sqrt(std::max({scaleSq(model[0]), scaleSq(model[1]), scaleSq(model[2])}));
-        const glm::vec3 delta = center - f.eye;
-        const float limit = f.maxDistance + radius;
-        if (glm::dot(delta, delta) > limit * limit ||
-            !smvk::RenderViewIntersectsSphere(f.cullView, center, radius))
-            continue;
+        if (!known) {
+            const glm::vec3 center(model * glm::vec4(glm::vec3(entry.sphere), 1.f));
+            const auto scaleSq = [](glm::vec3 v) { return glm::dot(v, v); };
+            const float radius =
+                entry.sphere.w *
+                std::sqrt(std::max({scaleSq(model[0]), scaleSq(model[1]), scaleSq(model[2])}));
+            if (sphere && (item.flags & tour::IteratorFlagBit_Static))
+                *sphere = glm::vec4(center, radius);
+            if (outside(center, radius))
+                continue;
+        }
         if (CloseupDrawState(world, item.node, item.material, f.eye) ==
             ::tour::DitherCloseupState::Hidden)
             continue;
@@ -20454,6 +20474,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         frameData.viewProj,
         {static_cast<float>(renderExtent.width), static_cast<float>(renderExtent.height)},
         kMainViewCullGuardPx);
+    // Synchronize has finished publishing this frame's leaves. Main, debug
+    // and cascades share the immutable tickets, never their visibility tests.
+    std::optional<std::span<const tour::gpu_scene::LeafTicket>> frameTickets;
+    const auto leafTickets = [&]() {
+        if (!frameTickets)
+            frameTickets = m_gpuSceneSync.LeafTicketsFrame(m_gpuSceneDatabase);
+        return *frameTickets;
+    };
     const auto cameraFrustum =
         tour::gpu_scene::CameraRelativeFrustum(frameData.relativeViewProj,
                                                m_cameraPositioner.cameraPosition_,
@@ -21109,7 +21137,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
 
         // Dense leaf repack (resolves slot -> dense indexing), the Main + cascade
         // view frustums, and the admitted-generation mask for the fused gate.
-        const auto tickets = m_gpuSceneSync.LeafTicketsFrame(m_gpuSceneDatabase);
+        const auto tickets = leafTickets();
         tour::gpu_scene::DenseLeaves dense{};
         if (tour::gpu_scene::BuildDenseLeaves(m_gpuSceneDatabase, tickets, dense) &&
             dense.count != 0) {
@@ -21983,7 +22011,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // Coarse CPU selection touches spatial leaves, not individual
             // drawItems. Tickets, duplicate-check scratch and ranges all
             // come from FrameArena and are consumed before frame reset.
-            const auto tickets = m_gpuSceneSync.LeafTicketsFrame(m_gpuSceneDatabase);
+            const auto tickets = leafTickets();
             const auto selected = tour::gpu_scene::SelectPassedInstanceRangesFrame(
                 m_gpuSceneDatabase,
                 tickets,

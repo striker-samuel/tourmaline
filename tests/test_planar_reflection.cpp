@@ -3,6 +3,7 @@
 
 // CPU-only reflected-camera tests. No Vulkan device or shader compiler.
 #include "../engine/shaders/ocean_mirror.hlsl.h"
+#include <Engine/Renderer/planar_draw_bounds.h>
 #include <Engine/Rendergraph/planar_reflection.h>
 
 #include <cmath>
@@ -22,6 +23,35 @@ void Check(bool ok, const char* label) {
 bool Near(const glm::vec3& a, const glm::vec3& b, float epsilon = 1e-4f) {
     return glm::length(a - b) < epsilon;
 }
+void TestPlanarDrawBounds() {
+    tour::PlanarDrawBounds cache;
+    tour::PlanarDrawBounds::Key key{};
+    key.drawCount = 100;
+    Check(cache.Begin(key).empty() && cache.Begin(key).empty(), "small lists stay live");
+    key.drawCount = 8192;
+    Check(cache.Begin(key).empty(), "first capture is live");
+    auto rows = cache.Begin(key);
+    Check(rows.size() == key.drawCount, "stable scene admits the cache");
+    if (rows.empty())
+        return;
+    rows[0] = glm::vec4(3, 5, 7, 0);
+    Check(cache.Begin(key)[0] == glm::vec4(3, 5, 7, 0) && rows[1].w < 0.f,
+          "zero radius and untouched rows remain distinct");
+    for (auto rev : {&key.topology, &key.transforms, &key.bounds, &key.residency, &key.charts}) {
+        ++*rev;
+        Check(cache.Begin(key).empty(), "changed scene bypasses old bounds");
+        ++*rev;
+        Check(cache.Begin(key).empty(), "continuous edits never rebuild the table");
+        rows = cache.Begin(key);
+        Check(rows.size() == key.drawCount && rows.front().w < 0.f,
+              "even same-size edits clear old rejects");
+        if (!rows.empty())
+            rows[0] = glm::vec4(12, 3, 5, 2);
+    }
+    --key.drawCount;
+    Check(cache.Begin(key).empty(), "changed draw count invalidates the table");
+}
+
 void TestReflectionCamera() {
     const auto view = glm::lookAt(glm::vec3(2, 3, 5), glm::vec3(0, 0, 0), glm::vec3(0, 1, 0));
     const glm::mat4 projection(1.0f); // projection choice is irrelevant to reflection math
@@ -117,8 +147,7 @@ void TestWaterMirrorBudget() {
     Check(thin.height == 1, "thin mirror stays nonempty");
     Check(smvk::RoughWaterMirror(false, .8f, 0.f), "rough sea enters reduced mode");
     Check(smvk::RoughWaterMirror(false, 0.f, .9f), "heavy rain enters reduced mode");
-    Check(!smvk::RoughWaterMirror(false, .7f, 0.f) &&
-              smvk::RoughWaterMirror(true, .7f, 0.f),
+    Check(!smvk::RoughWaterMirror(false, .7f, 0.f) && smvk::RoughWaterMirror(true, .7f, 0.f),
           "weather hysteresis");
     Check(!smvk::RoughWaterMirror(true, .5f, .5f), "calm weather restores detail");
 }
@@ -164,6 +193,7 @@ void TestInvalidPlane() {
 } // namespace
 
 int main() {
+    TestPlanarDrawBounds();
     TestReflectionCamera();
     TestInvalidPlane();
     TestObliqueProjection();

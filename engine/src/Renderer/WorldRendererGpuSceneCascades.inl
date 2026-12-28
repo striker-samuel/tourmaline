@@ -170,7 +170,7 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
         // FrameArena allocations remain valid until the recording callbacks
         // have copied the entire compute push data.
         const auto ticketStart = std::chrono::steady_clock::now();
-        const auto tickets = m_gpuSceneSync.LeafTicketsFrame(m_gpuSceneDatabase);
+        const auto tickets = leafTickets();
         const double ticketMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ticketStart)
                 .count();

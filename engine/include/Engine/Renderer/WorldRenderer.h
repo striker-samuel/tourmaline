@@ -75,6 +75,7 @@
 #include <Engine/Renderer/gpu_scene_validation.h>
 #include <Engine/Renderer/gpu_scene_world.h>
 #include <Engine/Renderer/gpu_visibility_runtime.h>
+#include <Engine/Renderer/planar_draw_bounds.h>
 #include <Engine/Renderer/ray_hull_asset.h>
 #include <Engine/Renderer/ray_tracing_debug.h>
 #include <Engine/Renderer/renderview.h>
@@ -5758,6 +5759,7 @@ class WorldRenderer : public IRenderer {
     std::optional<smvk::PlanarReflectionCapture> m_planarReflectionCapture;
     std::optional<smvk::PlanarReflectionSettings> m_planarReflectionSettings;
     tour::HizResources m_mirrorHiz[smvk::limits::MaxFramesInFlight];
+    tour::PlanarDrawBounds m_planarDrawBounds;
     struct PlanarCaptureFrame {
         IRenderer::PushConstants pc{};
         uint32_t placementFlight = 0;
