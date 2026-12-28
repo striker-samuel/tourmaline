@@ -201,75 +201,19 @@ The **world** is the current authored document and its resolved references. A **
 - Enumerate the chosen hierarchy once in a stable order for that entry, parents before children. Node IDs are nonzero and unique within the view. Parent zero denotes a root. For a selected subtree, express its root relative to authored world space so placement survives copying. Other transforms are parent-local, column-major 4×4 matrices, with engine coordinates and units. Do not promise durable node IDs across loads.
 - Expose direct catalog asset IDs when available. Loose authored resources may lack a catalog identity. Signal unavailable data explicitly. Do not trigger an implicit cook or substitute a different release. Game code decides whether missing data is acceptable.
 
-### Proposed C11 contract for review
+### Candidate C11 interface
 
-This is a candidate header for an implementation PR. The generic project does not need to include it. Names follow the existing Tourmaline C API prefix. All participants must target the same platform ABI, pointer width, default packing and calling convention.
+The [candidate header](../editor/include/tour_play_v1.h) is the source of truth
+for layout and validation. All participants use the same platform ABI, pointer
+width, default packing and calling convention. This prototype remains open to
+feedback before the ABI is frozen.
 
-```c
-#ifndef TOUR_PLAY_V1_H
-#define TOUR_PLAY_V1_H
-#include <stdint.h>
-#if defined(_WIN32)
-#define TOUR_CALL __cdecl
-#else
-#define TOUR_CALL
-#endif
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#define TOUR_PLAY_ABI_V1 1u
-#define TOUR_PLAY 1u
-#define TOUR_REPLAY 2u
-#define TOUR_OK 0
-#define TOUR_UNSUPPORTED 1
-#define TOUR_BAD_REQUEST 2
-#define TOUR_GAME_ERROR 3
-#define TOUR_FINISHED 4
-
-typedef struct tour_world_view tour_world_view;
-typedef struct tour_scene_view tour_scene_view;
-
-typedef struct tour_node_v1 {
-    uint64_t id, parent_id;
-    double local[16];
-} tour_node_v1;
-
-typedef struct tour_host_v1 {
-    uint32_t version, size;
-    void *user;
-    int32_t (TOUR_CALL *node_count)(void *, const tour_scene_view *, uint64_t *);
-    int32_t (TOUR_CALL *node_at)(void *, const tour_scene_view *,
-                                uint64_t, tour_node_v1 *);
-    int32_t (TOUR_CALL *asset_at)(void *, const tour_scene_view *,
-                                 uint64_t, uint64_t, uint64_t *);
-    void (TOUR_CALL *log_utf8)(void *, const char *, uint64_t);
-} tour_host_v1;
-
-typedef struct tour_play_context_v1 {
-    uint32_t version, size, mode, reserved;
-    const tour_host_v1 *host;
-    const tour_world_view *world;
-    const tour_scene_view *scene;
-    uint64_t world_revision, instance_id;
-    const uint8_t *replay_data;
-    uint64_t replay_size;
-} tour_play_context_v1;
-
-typedef struct tour_play_session_v1 {
-    uint32_t version, size;
-    void *game_state;
-    int32_t (TOUR_CALL *tick)(void *, double);
-    void (TOUR_CALL *stop)(void *);
-} tour_play_session_v1;
-
-int32_t TOUR_CALL tourmaline_play_v1(const tour_play_context_v1 *request,
-                                    tour_play_session_v1 *out);
-#ifdef __cplusplus
-}
-#endif
-#endif
-```
+The [plain C fixture](../tests/play_v1/game.c) uses a private clock and the
+[C++ fixture](../tests/play_v1/game.cpp) copies poses. Both link against the
+[same mock host](../tests/test_play_abi.cpp) without engine headers. Use the
+existing C++ hook when the game needs unrestricted access to the authored world.
+Choose the C interface for a smaller dependency surface, bounded scene access
+or a game-defined recording. Neither approach calls the standalone main.
 
 ### Data access and lifetime rules
 
@@ -328,13 +272,16 @@ Keep implementation changes independent of the runtime refactors above. Each inc
 ### Acceptance criteria and evidence
 
 - [ ] **Build independence.** On Linux and Windows build the generic editor, an unchanged linked C++ game, an opt-in C game and a standalone app with its own main. Confirm the generic target has no game symbol dependency and ambiguous registrations fail configuration.
-- [ ] **Binary boundary.** Compile C11 and C++20 consumers separately. Compare sizes and offsets for the same target. Reject truncated records, unknown versions and missing mandatory slots. Accept larger records with sentinel bytes untouched and absent optional services.
+- [x] **Binary boundary.** Compile C11 and C++20 consumers separately. Compare sizes and offsets for the same target. Reject truncated records, unknown versions and missing mandatory slots. Accept larger records with sentinel bytes untouched and absent optional services.
 - [ ] **Scene isolation.** Place one scene twice under different parents. Edit the second without saving. Verify instance identity, local and root transforms, referenced assets and no reads from the first instance. Compare document bytes, dirty flag, undo sequence and authored transforms before and after Play. Replace the document between click and dispatch and verify zero launches.
 - [ ] **Lifecycle.** Extend [test_editor_game_session.cpp](../tests/test_editor_game_session.cpp) with entry-only, ticked and worker-owned fixtures. Record ordered events for duplicate starts, queued cancellation, failed entry, tick completion, reentrant Stop, project changes and shutdown. Assert zero callbacks after Stop, exactly one cleanup per accepted stateful session and no surviving workers.
 - [ ] **Replay.** Compare payload bytes including embedded zeros. Test empty, oversized, unsupported, corrupt and wrong-scene recordings. Observe explicit outcomes and zero live sessions after refusal. Verify restart sends no recording.
 - [ ] **Cost and diagnostics.** Compare idle editor behavior with integration disabled and enabled. Record entry duration, copied bytes, peak memory and first tick on a small scene and a representative large document. Verify no per-frame scene traversal by the adapter, no forced cook and no full-world clone. Attach failure logs and fixture results to the implementation PR.
 
-**Evidence available today.** An isolated Linux smoke test compiled the candidate declaration with a C11 game fixture and a C++20 mock host. It exercised a node-count callback, a tick returning completion, explicit cleanup, unsupported Replay and rejection of an undersized request. It did not run the editor, exercise real scene conversion or validate Windows ABI behavior. All acceptance items above remain open.
+The C11 and C++20 fixture passed in Release on Windows with MSVC and Ubuntu 24.04
+with GCC 14. All 30 sizes and offsets match within each x64 build. Host, context
+and session are 48, 72 and 32 bytes respectively. The tests cover the original
+v1 prefixes, absent optional slots, rejected versions and preserved tail bytes.
 
 ## Delivery order
 

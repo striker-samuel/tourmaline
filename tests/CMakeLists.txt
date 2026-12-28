@@ -156,6 +156,12 @@ set_target_properties(EditorGameSessionTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME editor_game_session_tests COMMAND EditorGameSessionTests)
 
+# Two independent game implementations, one C11 and one C++20. No engine link.
+add_executable(EditorPlayAbiTests test_play_abi.cpp play_v1/game.c play_v1/game.cpp)
+target_link_libraries(EditorPlayAbiTests PRIVATE tourmaline::editor_entry)
+set_target_properties(EditorPlayAbiTests PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+add_test(NAME editor_play_abi_tests COMMAND EditorPlayAbiTests)
+
 # The public C runtime header really compiles as C11 and links to
 # Tourmaline's existing C++ project session / catalog gate.
 add_executable(RuntimeCTests test_runtime_c.c)
