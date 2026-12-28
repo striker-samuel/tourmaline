@@ -405,7 +405,7 @@ def main():
             cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit", "onion",
                              "layer", "op", "ops", "flow", "hardness", "target", "rows", "inputs", "history", "filters",
                              "elevation", "slope", "test", "pick", "weights", "targets", "presets", "preset", "tip",
-                             "pressure", "profile", "alpha", "focus", "orientation", "invert",
+                             "pressure", "profile", "alpha", "focus", "orientation", "invert", "gesture",
                              "depth", "reset_tip"))
             cmd.add_argument("value", nargs="?")
             cmd.add_argument("extra", nargs="*", help="op CHANNEL [KEY], ops CHANNEL [CURSOR], rows FIRST [SECOND BLEND], pick X Z, "
@@ -709,6 +709,9 @@ def main():
             if not 1 <= len(args.value.encode("utf-8")) <= 127 or any(ord(c) < 32 or ord(c) == 127 for c in args.value):
                 parser.error("use a preset name of 1 to 127 UTF-8 bytes without control characters")
             args.value = quote(args.value, safe="")
+        elif args.mode == "gesture":
+            if args.value not in ("freehand", "dot", "drag_dot", "line", "drag_size", "drag_force"):
+                parser.error("gesture must be freehand, dot, drag_dot, line, drag_size or drag_force")
         elif args.mode == "profile":
             if args.value not in ("smooth", "bell", "plateau", "crease", "linear"):
                 parser.error("profile must be smooth, bell, plateau, crease or linear")

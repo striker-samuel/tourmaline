@@ -156,8 +156,7 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
         ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("Brush preset. Select a tip or save your own under Pen and presets.");
-    brush::DrawStrokePicker(scatter ? m_scatterStroke : m_sculptStroke,
-                            scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing);
+    brush::DrawStrokePicker(scatter ? m_scatterStroke : m_sculptStroke);
     brush::DrawTipControls(tip,
                            !scatter && m_paintOp == 4,
                            scatter ? m_scatterBrushRadius : m_paintRadius,
@@ -633,29 +632,48 @@ void EditorApp::DrawWorldMapPanel() {
     const auto ground = height(cursor);
     const auto& penSettings = scatter ? m_scatterPen : m_sculptPen;
     const auto [mapStrengthScale, mapRadiusScale] = penSettings.scales(stylus.pressure);
-    const float radius = scatter ? BrushRadius(mapRadiusScale)
-                         : field ? LandscapeRadius(m_paintRadius * mapRadiusScale)
-                                 : m_paintRadius * mapRadiusScale;
     const bool validDomain = !scatter || BrushOnLandscape();
     // Sculpt samples describe the input heightfield. Scatter dots and the
     // inspector describe the result of this frame's dab, including mouse-up.
     auto drawTip = [&] {
         if (canvas.hovered && paint && ground && validDomain) {
-            const auto at = wm::pixel(canvas.mouse);
-            const auto last =
+            const BrushContact pointer{
+                {cursor.x, *ground, cursor.y}, mapStrengthScale, mapRadiusScale, stylus.eraser};
+            const auto dab = m_mapPainting ? m_gesture.preview(pointer, m_gestureRadius) : pointer;
+            const auto xz = wm::xz(dab.hit);
+            const auto at = canvas.project(xz);
+            const float size = m_paintRadius * dab.radius;
+            const float radius = scatter ? BrushRadius(dab.radius)
+                                 : field ? LandscapeRadius(size)
+                                         : size;
+            auto last =
                 m_mapPainting ? (scatter ? m_scatterPaintLast : m_paintLast) : glm::vec2(-1e9f);
-            const auto guide = brush::CursorTip(
-                scatter ? m_scatterTip : m_terrainTip, cursor, last, m_brushDirection);
-            MapTipOutline(
-                canvas, guide, radius, !scatter && m_paintOp == 4, scatter ? wm::mint : wm::gold);
+            if (m_mapPainting && m_gesture.anchor && m_gesture.mode != brush::Stroke::Dot) {
+                const auto anchor = wm::xz(m_gesture.anchor->hit);
+                const auto start = canvas.project(anchor);
+                const auto end = wm::pixel(canvas.mouse);
+                draw->AddLine(start, end, wm::ink, 3.5f);
+                draw->AddLine(start, end, wm::gold, 1.5f);
+                draw->AddCircleFilled(start, 3.5f, wm::gold);
+                if (m_gesture.mode == brush::Stroke::Line)
+                    last = anchor;
+            }
+            const auto guide =
+                brush::CursorTip(scatter ? m_scatterTip : m_terrainTip, xz, last, m_brushDirection);
+            MapTipOutline(canvas,
+                          xz,
+                          guide,
+                          radius,
+                          !scatter && m_paintOp == 4,
+                          scatter ? wm::mint : wm::gold);
             if (field && !scatter && m_showSculptSamples) {
                 brush::DrawSamples(*draw,
                                    *field,
-                                   {{cursor.x, *ground, cursor.y},
+                                   {dab.hit,
                                     radius,
-                                    m_paintStrength * mapStrengthScale,
+                                    m_paintStrength * dab.strength,
                                     m_paintOp,
-                                    stylus.eraser,
+                                    dab.eraser,
                                     m_landscape.flatten,
                                     guide},
                                    last,

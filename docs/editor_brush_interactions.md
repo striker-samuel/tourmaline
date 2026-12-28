@@ -36,8 +36,13 @@ The viewport and World Map use the same choice for each tool. Preset files still
   A click keeps the pressure-adjusted radius.
 - **Drag force** scales strength from 1% to 100% over one brush radius.
 
-Only Freehand edits during the drag. Other modes apply on release. Leaving
-the editable surface clears the pending points. Re-entering starts a new
+Only Freehand edits during the drag. Other modes apply on release. The
+ring previews the stamp radius and location. A line connects the anchor
+to the pointer during a drag. Use Spacing in the Inspector for Freehand
+and Line. Automated sessions select the same tools with `brush S gesture`
+and can replay them in either view (see [editor TCP](editor_tcp.md)).
+
+Leaving the editable surface clears the pending points. Re-entering starts a new
 segment. Cancel to discard the gesture.
 
 For sculpt or World Channels, open **Profile** and enable **Depth mask**.

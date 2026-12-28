@@ -116,6 +116,11 @@ void protocol() {
     assert(rows && rows->setting == BrushSetting::Rows && rows->firstRow == 1 &&
            rows->secondRow == 4 && rows->points[0] == .75f);
     assert(action("v2 brush 7 tip").action->setting == BrushSetting::Tip);
+    unsigned gesture = 0;
+    for (auto name : {"freehand", "dot", "drag_dot", "line", "drag_size", "drag_force"}) {
+        const auto choice = action(std::string("v2 brush 7 gesture ") + name).action;
+        assert(choice && choice->setting == BrushSetting::Gesture && choice->tipIndex == gesture++);
+    }
     assert(action("v2 brush 7 reset_tip").action->setting == BrushSetting::ResetTip);
     assert(action("v2 brush 7 orientation 0 -180").action->points[1] == -180);
     assert(action("v2 brush 7 depth 0 0").action->setting == BrushSetting::Depth);
@@ -691,6 +696,9 @@ void protocol() {
                          "v2 bounds 1 4294967295",
                          "v2 bounds 1 -2",
                          "v2 bounds 1 all 0",
+                         "v2 brush 7 gesture",
+                         "v2 brush 7 gesture spray",
+                         "v2 brush 7 gesture dot extra",
                          "v2 reference 1 0 remove",
                          "v2 reference 1 -1",
                          "v2 reference 1 4294967295",
@@ -992,7 +1000,7 @@ void queries() {
     r.data = TipInfo{"raise", 2, 1, true, false, true, false, false, .05f, 0, 0};
     assert(format(r).ends_with(" tool=sculpt op=raise profile=plateau alpha=square "
                                "pressure_strength=1 pressure_radius=0 follow=1 invert=0 "
-                               "texture=0 focus=0.05 angle=0 depth=0 imbed=0\n") &&
+                               "texture=0 focus=0.05 angle=0 depth=0 imbed=0 gesture=freehand\n") &&
            format(r).size() <= maxReply);
     r.tool = Tool::Other;
     r.data = BrushInfo{3, 14, .125f, .5f, 10, .0625f, true, false};

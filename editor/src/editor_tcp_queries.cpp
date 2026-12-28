@@ -497,7 +497,12 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         auto& pen = scatter ? m_scatterPen : m_sculptPen;
         auto& strength = channels ? m_ecotopes.pressureStrength : pen.strength;
         auto& radius = channels ? m_ecotopes.pressureSize : pen.radius;
-        if (a.setting == BrushSetting::Pressure) {
+        auto& gesture = scatter ? m_scatterStroke : m_sculptStroke;
+        if (a.setting == BrushSetting::Gesture) {
+            if (channels)
+                return {"wrong_tool"};
+            gesture = brush::Stroke(a.tipIndex);
+        } else if (a.setting == BrushSetting::Pressure) {
             strength = p[0] != 0;
             radius = p[1] != 0;
         } else if (a.setting == BrushSetting::Profile) {
@@ -540,7 +545,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                    tip.focus,
                                    tip.angle,
                                    tip.depth,
-                                   tip.imbed};
+                                   tip.imbed,
+                                   channels ? 0u : unsigned(gesture)};
         return result;
     }
     if (a.verb == Verb::Brush && m_tool == Tool::Channels) {

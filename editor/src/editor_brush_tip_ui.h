@@ -127,7 +127,7 @@ inline void Value(const char* label,
     ImGui::PopID();
 }
 
-inline void DrawStrokePicker(Stroke& mode, float& spacing) {
+inline void DrawStrokePicker(Stroke& mode) {
     constexpr const char* names[] = {
         "Freehand", "Dot", "Drag dot", "Line", "Drag size", "Drag force"};
     constexpr const char* help[] = {"Follow the pointer with regularly spaced dabs.",
@@ -144,16 +144,17 @@ inline void DrawStrokePicker(Stroke& mode, float& spacing) {
     ImGui::SetItemTooltip("%s", help[int(mode)]);
     if (ImGui::BeginPopup("Strokes")) {
         const float u = ImGui::GetFontSize();
+        auto hover = mode;
         for (int i = 0; i < IM_ARRAYSIZE(names); ++i) {
             if (i % 3)
                 ImGui::SameLine();
             const auto p = ImGui::GetCursorScreenPos();
             const auto kind = Stroke(i);
-            if (ImGui::Selectable(names[i],
-                                  kind == mode,
-                                  ImGuiSelectableFlags_NoAutoClosePopups,
-                                  {6.f * u, 3.2f * u}))
+            if (ImGui::Selectable(
+                    names[i], kind == mode, ImGuiSelectableFlags_None, {6.f * u, 3.2f * u}))
                 mode = kind;
+            if (ImGui::IsItemHovered())
+                hover = kind;
             auto* dl = ImGui::GetWindowDrawList();
             const auto ink = ImGui::GetColorU32(ImGuiCol_Text);
             const ImVec2 center(p.x + 3 * u, p.y + 2.1f * u);
@@ -176,13 +177,8 @@ inline void DrawStrokePicker(Stroke& mode, float& spacing) {
             }
         }
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 18.f * u);
-        ImGui::TextUnformatted(help[int(mode)]);
+        ImGui::TextUnformatted(help[int(hover)]);
         ImGui::PopTextWrapPos();
-        if (mode == Stroke::Freehand || mode == Stroke::Line)
-            ImGui::SliderFloat(
-                "Spacing", &spacing, .05f, 2.f, "%.2f radii", ImGuiSliderFlags_AlwaysClamp);
-        if (ImGui::Button("Done"))
-            ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     ImGui::PopID();
@@ -194,10 +190,17 @@ inline void DrawDepthPlacement(tour::brush::Tip& tip) {
     const float size = 7.f * ImGui::GetFontSize();
     const auto p = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("Depth placement", {size, size});
+    // Anchor the conversion to the press value. Using the changing display
+    // extent as an incremental gain made the same drag frame-rate dependent.
+    const auto key = ImGui::GetItemID();
+    auto* storage = ImGui::GetStateStorage();
+    if (ImGui::IsItemActivated())
+        storage->SetFloat(key, tip.imbed);
     if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) {
-        const float scale = std::max(.01f, tip.depth + std::abs(tip.imbed));
+        const float start = storage->GetFloat(key);
+        const float scale = std::max(.01f, tip.depth + std::abs(start));
         tip.imbed = std::clamp(
-            tip.imbed + ImGui::GetIO().MouseDelta.y * scale / (.44f * size), -4096.f, 4096.f);
+            start + ImGui::GetMouseDragDelta().y * scale / (.44f * size), -4096.f, 4096.f);
     }
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
         tip.imbed = 0;

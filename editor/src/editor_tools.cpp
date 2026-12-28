@@ -377,6 +377,8 @@ void EditorApp::DrawBrushSettings() {
                  scatter ? 1.f : 64.f,
                  terrain && (m_paintOp < 2 || m_paintOp == 4) ? "%.2f m" : "%.2f",
                  !scatter);
-    brush::Value("Spacing", scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing, .05f, 2.f);
+    const auto stroke = scatter ? m_scatterStroke : m_sculptStroke;
+    if (stroke == brush::Stroke::Freehand || stroke == brush::Stroke::Line)
+        brush::Value("Spacing", scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing, .05f, 2.f);
 }
 } // namespace editor

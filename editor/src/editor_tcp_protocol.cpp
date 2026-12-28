@@ -69,12 +69,18 @@ std::string statusLine(const Sample& sample, Time now) {
 constexpr std::array<Text, 6> tools{"select", "sculpt", "scatter", "channels", "probe", "other"};
 constexpr std::array<Text, 5> profiles{"smooth", "bell", "plateau", "crease", "linear"};
 constexpr std::array<Text, 3> shapes{"off", "square", "chisel"};
-constexpr std::array<Text, 33> settings{
-    "current", "radius",      "strength", "spacing",   "fit",      "onion",   "layer",
-    "flow",    "hardness",    "target",   "rows",      "inputs",   "weights", "targets",
-    "pick",    "history",     "filters",  "elevation", "slope",    "test",    "op",
-    "ops",     "presets",     "preset",   "tip",       "pressure", "profile", "alpha",
-    "focus",   "orientation", "invert",   "depth",     "reset_tip"};
+constexpr std::array<Text, 6> gestures{"freehand",
+                                       "dot",
+                                       "drag_dot",
+                                       "line",
+                                       "drag_size",
+                                       "drag_force"};
+constexpr std::array<Text, 34> settings{
+    "current", "radius",      "strength", "spacing",   "fit",       "onion",   "layer",
+    "flow",    "hardness",    "target",   "rows",      "inputs",    "weights", "targets",
+    "pick",    "history",     "filters",  "elevation", "slope",     "test",    "op",
+    "ops",     "presets",     "preset",   "tip",       "pressure",  "profile", "alpha",
+    "focus",   "orientation", "invert",   "depth",     "reset_tip", "gesture"};
 constexpr std::array<Text, 4> layers{"ecotope", "density", "coverage", "mix"};
 constexpr std::array<Text, 8>
     strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
@@ -501,6 +507,11 @@ Request control(Text rest, Text token, bool& authorized) {
             }
             if (a.setting == BrushSetting::Preset) {
                 if (n != 4 || !decodeLabel(args[3], a.presetName))
+                    return {bad, {}};
+                return {{}, a};
+            }
+            if (a.setting == BrushSetting::Gesture) {
+                if (n != 4 || !choice(args[3], gestures, a.tipIndex))
                     return {bad, {}};
                 return {{}, a};
             }
@@ -1240,7 +1251,8 @@ std::string format(const Result& r) {
                " name=" + label + " truncated=" + std::to_string(cut) + "\n";
     }
     if (auto* t = std::get_if<TipInfo>(&r.data)) {
-        if (t->profile >= profiles.size() || t->alpha > shapes.size() || !t->operation)
+        if (t->gesture >= gestures.size() || t->profile >= profiles.size() ||
+            t->alpha > shapes.size() || !t->operation)
             return "v2 error invalid_tip\n";
         return prefix + " tool=" + std::string(tools[size_t(r.tool)]) + " op=" + t->operation +
                " profile=" + std::string(profiles[t->profile]) +
@@ -1250,7 +1262,8 @@ std::string format(const Result& r) {
                " follow=" + std::to_string(t->follow) + " invert=" + std::to_string(t->invert) +
                " texture=" + std::to_string(t->texture) + " focus=" + decimal(t->focus) +
                " angle=" + decimal(t->angle) + " depth=" + decimal(t->depth) +
-               " imbed=" + decimal(t->imbed) + "\n";
+               " imbed=" + decimal(t->imbed) + " gesture=" + std::string(gestures[t->gesture]) +
+               "\n";
     }
     if (auto* c = std::get_if<ChannelInfo>(&r.data)) {
         auto line = prefix + " tool=channels layer=" + std::string(layers[size_t(c->layer)]) +

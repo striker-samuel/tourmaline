@@ -91,6 +91,7 @@ class EditorClientTests(unittest.TestCase):
             (["brush", "3", "preset", "Clay Buildup"], "v2 brush 3 preset Clay%20Buildup"),
             (["brush", "3", "preset", "A%=\u00e9"], "v2 brush 3 preset A%25%3D%C3%A9"),
             ("brush 3 pressure 1 0", "v2 brush 3 pressure 1 0"),
+            ("brush 3 gesture drag_size", "v2 brush 3 gesture drag_size"),
             ("brush 3 profile bell", "v2 brush 3 profile bell"),
             ("brush 3 alpha off", "v2 brush 3 alpha off"),
             ("brush 3 test -415 -8801", "v2 brush 3 test -415.0 -8801.0"),

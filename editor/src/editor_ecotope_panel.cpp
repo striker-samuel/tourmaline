@@ -467,8 +467,7 @@ void Panel::channelControls(glm::vec2 p, bool onMap) {
                 glm::vec3 color;
                 if (!previewMode) {
                     const float heath = texel.r / 255.f, wet = texel.b / 255.f;
-                    color = glm::vec3(103, 173, 91) * std::max(0.f, 1.f - heath - wet) +
-                            glm::vec3(227, 166, 76) * heath + glm::vec3(87, 175, 227) * wet;
+                    color = wm::ecotopeColor(heath, wet);
                 } else {
                     const float value = (previewMode == 1 ? texel.g : texel.a) / 255.f;
                     color = glm::mix(glm::vec3(30, 34, 41), glm::vec3(106, 233, 200), value);
@@ -493,11 +492,20 @@ void Panel::channelControls(glm::vec2 p, bool onMap) {
                                 mix.weight[i] * (100.f / 255.f));
             const float values[] = {float(meadow), float(sample.r), float(sample.b)};
             const char* legend[] = {"Base", "Red", "Blue"};
-            const ImVec4 colors[] = {{.50f, .85f, .48f, 1}, {1, .74f, .38f, 1}, {.45f, .79f, 1, 1}};
             for (int i = 0; i < 3; i++) {
                 if (i)
                     ImGui::SameLine();
-                ImGui::TextColored(colors[i], "%s %.0f%%", legend[i], values[i] * (100.f / 255.f));
+                const auto tint = wm::ecotopeColor(i == 1, i == 2) / 255.f;
+                const auto p = ImGui::GetCursorScreenPos();
+                const auto u = ImGui::GetFontSize();
+                ImGui::GetWindowDrawList()->AddRectFilled(
+                    {p.x, p.y + u * .2f},
+                    {p.x + .65f * u, p.y + u * .85f},
+                    ImGui::GetColorU32(ImVec4(tint.r, tint.g, tint.b, 1.f)),
+                    2.f);
+                ImGui::Dummy({u * .6f, u});
+                ImGui::SameLine(0, 4.f);
+                ImGui::Text("%s %.0f%%", legend[i], values[i] * (100.f / 255.f));
             }
         } else
             ImGui::Text("Sample %.3f", (previewMode == 1 ? sample.g : sample.a) / 255.f);
@@ -1252,6 +1260,7 @@ bool Panel::draw(glm::vec3& target,
             }
             if (!sampling)
                 MapTipOutline(canvas,
+                              canvas.cursor,
                               applied.tip.oriented(d.strokeDirection().x, d.strokeDirection().y),
                               applied.radius,
                               false,

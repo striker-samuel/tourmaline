@@ -876,7 +876,11 @@ void EditorApp::DrawViewportChrome() {
                 dl->PushClipRect(OverlayScreenPx(rect.x, rect.y),
                                  OverlayScreenPx(rect.x + rect.w, rect.y + rect.h),
                                  true);
-                const float radius = BrushRadius(pressureRadius);
+                const BrushContact cursor{center, pressureStrength, pressureRadius, pointer.eraser};
+                const auto dab =
+                    m_brushPressed ? m_gesture.preview(cursor, m_gestureRadius) : cursor;
+                center = dab.hit;
+                const float radius = BrushRadius(dab.radius);
                 // Reuse each height sample for both incident segments. Dense
                 // outlines stay legible on slopes and over mixed light/dark ground.
                 const ImU32 color = channels  ? IM_COL32(48, 202, 247, 255)
@@ -909,8 +913,14 @@ void EditorApp::DrawViewportChrome() {
                     line(p, q, 2.f);
                     p = q;
                 }
-                const auto last = m_brushPressed ? (scatter ? m_scatterPaintLast : m_paintLast)
-                                                 : glm::vec2(-1e9f);
+                auto last = m_brushPressed ? (scatter ? m_scatterPaintLast : m_paintLast)
+                                           : glm::vec2(-1e9f);
+                if (m_brushPressed && m_gesture.anchor && m_gesture.mode != brush::Stroke::Dot) {
+                    const auto anchor = m_gesture.anchor->hit;
+                    line(anchor, cursor.hit, 1.5f);
+                    if (m_gesture.mode == brush::Stroke::Line)
+                        last = {anchor.x, anchor.z};
+                }
                 const auto guide = [&] {
                     if (channels) {
                         auto* doc = m_ecotopes.bound(m_landscape.directory);
@@ -929,14 +939,14 @@ void EditorApp::DrawViewportChrome() {
                         m_tool == Tool::Sculpt && m_paintOp == 4,
                         [&](glm::vec2 a, glm::vec2 b) { line(surface(a), surface(b), 1.5f); });
                 if (sceneField && m_tool == Tool::Sculpt && m_showSculptSamples) {
-                    const float strength = m_paintStrength * pressureStrength;
+                    const float strength = m_paintStrength * dab.strength;
                     brush::DrawSamples(*dl,
                                        m_world->terrainSource.hfield,
                                        {center,
                                         radius,
                                         strength,
                                         m_paintOp,
-                                        pointer.eraser,
+                                        dab.eraser,
                                         m_landscape.flatten,
                                         guide},
                                        last,

@@ -516,7 +516,8 @@ python tools/editor_tcp.py 49321 paint 3 --path -415 -8801 1 -401 -8791 .45 -390
 | --- | --- |
 | `brush S presets [CURSOR]` | Start at zero and follow `next` until zero. Read one display name per reply in picker order. Check `total` for an empty list and skip names with `truncated=1`. Restart after editing preset files. |
 | `brush S preset NAME` | Load an exact name from the active tool's picker. The CLI handles UTF-8 percent encoding, so `Clay Buildup` becomes `Clay%20Buildup` on the wire. Maximum 127 decoded bytes. |
-| `brush S tip` | Read the tool operation, profile, alpha, pressure switches, follow and invert switches, texture presence, focus, angle in degrees, half-depth and imbed in metres. |
+| `brush S gesture MODE` | Choose the Sculpt or Scatter gesture for both `stroke` and `paint`. Use `freehand` to follow every contact, `dot` or `drag_dot` to stamp the first or last position, `line` to connect the endpoints, or `drag_size` and `drag_force` to control a stamp from the drag distance. The setting lasts for the session, separately per tool. |
+| `brush S tip` | Read the tool operation, gesture, profile, alpha, pressure switches, follow and invert switches, texture presence, focus, angle in degrees, half-depth and imbed in metres. |
 | `brush S pressure STRENGTH RADIUS` | Set both switches independently with 0 or 1. |
 | `brush S profile NAME` | Choose `smooth`, `bell`, `plateau`, `crease` or `linear`. |
 | `brush S alpha NAME` | Choose `off`, `square` or `chisel`. This replaces any imported alpha and clears inversion. Load an image alpha through a saved preset. |

@@ -159,7 +159,8 @@ enum class BrushSetting {
     Orientation,
     Invert,
     Depth,
-    ResetTip
+    ResetTip,
+    Gesture
 };
 enum class ResolutionOp { Query, Assets, Grid, Spacing, Preset, Saved, Copy };
 enum class PageOp { Status, Plan, Start, Pause, Resume, Refresh, Hour, Export };
@@ -374,6 +375,7 @@ struct TipInfo {
     unsigned profile, alpha;
     bool strength, radius, follow, invert, texture;
     float focus, angle, depth, imbed{};
+    unsigned gesture{};
 };
 struct BrushInfo {
     float radius, effective, strength, spacing, pitch, quantum;

@@ -135,8 +135,9 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
         for (const auto& c : path) {
             const auto h = smvk::terrain::SampleHeight(field, c.x, c.y);
             const auto scales = TipPressure(c.pressure);
-            m_interaction->apply(*this, {{c.x, h, c.y}, scales.strength, scales.radius, eraser});
+            SampleBrush({{c.x, h, c.y}, scales.strength, scales.radius, eraser});
         }
+        ReleaseBrush();
         FinishMapStroke();
     } else {
         const auto& rect = m_viewports[0].rect;

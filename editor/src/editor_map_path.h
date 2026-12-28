@@ -10,6 +10,7 @@
 namespace editor {
 
 inline void MapTipOutline(const tour::worldmap::Canvas& canvas,
+                          glm::vec2 center,
                           const tour::brush::Tip& tip,
                           float radius,
                           bool rake,
@@ -17,8 +18,8 @@ inline void MapTipOutline(const tour::worldmap::Canvas& canvas,
     if (radius * canvas.state.view.scale < 6.f)
         return;
     brush::AlphaOutline(tip, rake, [&](glm::vec2 a, glm::vec2 b) {
-        const auto start = canvas.project(canvas.cursor + a * radius);
-        const auto end = canvas.project(canvas.cursor + b * radius);
+        const auto start = canvas.project(center + a * radius);
+        const auto end = canvas.project(center + b * radius);
         canvas.dl->AddLine(start, end, tour::worldmap::ink, 3.f);
         canvas.dl->AddLine(start, end, color, 1.5f);
     });
