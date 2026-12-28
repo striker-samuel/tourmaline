@@ -671,6 +671,70 @@ bool CollectCanopyTiles(const smvk::terrain::TerrainMeta& meta,
     return true;
 }
 
+static bool ValidCanopySource(const WorldTileData& data, uint32_t count) {
+    using C = worldchannels::EcotopeCollections;
+    return count && data.eco.valid() && data.heights.valid() &&
+           glm::all(glm::greaterThan(data.domain.extentMax, data.domain.extentMin)) &&
+           (data.stands.empty() || (count <= C::MaxCanopy && data.stands.size() == C::StandCount));
+}
+
+// Keep the reciprocal rounded before multiplying. Dividing instead can move a
+// sample across a density bin. GPU harvests use plane zero, gameplay uses green.
+struct CanopySampler {
+    const WorldTileData& data;
+    TileID tile;
+    uint32_t channel = data.eco.channels == 1 ? 0u : 1u;
+    glm::vec2 invSpacing = 1.f / data.eco.spacing;
+
+    glm::uvec4 ID(uint32_t index) const {
+        return placement_shared::PlacementMakeStableID(
+            CanopyConfig::Seed, 0, CanopyConfig::Node, {tile.x, tile.y, tile.z}, 0, index);
+    }
+
+    glm::vec2 Position(glm::uvec4 id, uint32_t index) const {
+        return placement_shared::CanopyXZ(
+            id, index, CanopyConfig::Side, data.domain.extentMin, data.domain.extentMax);
+    }
+
+    float Density(glm::vec2 p) const {
+        const auto texel = (p - data.eco.origin) * invSpacing;
+        return data.eco.SampleTexel(channel, texel.x, texel.y);
+    }
+
+    uint32_t Mix(uint32_t index) const {
+        return data.stands.empty() ? 0u : data.stands[placement_shared::CanopyStandIndex(index)];
+    }
+};
+
+bool InspectCanopyCell(const WorldTileData& data,
+                       TileID tile,
+                       uint32_t speciesCount,
+                       uint32_t index,
+                       CanopyDecision& out) {
+    using namespace placement_shared;
+    out = {};
+    if (index >= CanopyConfig::Side * CanopyConfig::Side ||
+        !ValidCanopySource(data, speciesCount) ||
+        speciesCount > worldchannels::EcotopeCollections::MaxCanopy)
+        return false;
+    const CanopySampler sampler{data, tile};
+    const auto id = sampler.ID(index);
+    out.id = {{id.x, id.y, id.z, id.w}};
+    out.xz = sampler.Position(id, index);
+    out.channel = sampler.channel;
+    out.density = sampler.Density(out.xz);
+    out.threshold = CanopyThreshold(out.density);
+    out.draw = PlacementRandom01(id, PLACEMENT_CH_DENSITY);
+    out.accepted = CanopyAccept(id, out.density);
+    if (out.accepted) {
+        out.standIndex = CanopyStandIndex(index);
+        out.stand = sampler.Mix(index);
+        out.species = CanopySpecies(id, speciesCount, out.stand);
+        out.scale = CanopyScale(id, CanopyConfig::MinScale, CanopyConfig::MaxScale);
+    }
+    return true;
+}
+
 // The collision query and source anchors use the same cell, density and
 // stand lookup. Neither path depends on append order or on GPU readback.
 template <typename Visitor>
@@ -682,20 +746,10 @@ static void VisitCanopy(const WorldTileData& data,
                         Visitor visit) {
     using namespace placement_shared;
     const auto a = data.domain.extentMin, b = data.domain.extentMax;
-    if (!speciesCount || !data.eco.valid() || !data.heights.valid() ||
-        glm::any(glm::lessThanEqual(b, a)) || glm::any(glm::lessThanEqual(hi, lo)) ||
+    if (!ValidCanopySource(data, speciesCount) || glm::any(glm::lessThanEqual(hi, lo)) ||
         glm::any(glm::lessThanEqual(hi, a)) || glm::any(glm::greaterThanEqual(lo, b)))
         return;
-    using C = worldchannels::EcotopeCollections;
-    if (!data.stands.empty() &&
-        (speciesCount > C::MaxCanopy || data.stands.size() != C::StandCount))
-        return;
-    // Published tiles upload only the tree density plane. The full
-    // collision harvest retains all four masks, with density in green.
-    const uint32_t channel = data.eco.channels == 1 ? 0u : 1u;
-    // Round the reciprocal before multiplying, as in the canopy shader.
-    // Dividing each offset directly can change floor(density * 255).
-    const auto invSpacing = 1.f / data.eco.spacing;
+    const CanopySampler sampler{data, tile};
     constexpr int side = CanopyConfig::Side;
     const auto cells = [&](glm::vec2 p) {
         return glm::ivec2(glm::clamp((p - a) / (b - a), 0.f, 1.f) * float(side));
@@ -705,14 +759,12 @@ static void VisitCanopy(const WorldTileData& data,
     for (int z = first.y; z < last.y; ++z)
         for (int x = first.x; x < last.x; ++x) {
             const uint32_t index = z * side + x;
-            const auto id = PlacementMakeStableID(
-                CanopyConfig::Seed, 0, CanopyConfig::Node, {tile.x, tile.y, tile.z}, 0, index);
-            const auto p = CanopyXZ(id, index, side, a, b);
-            const auto texel = (p - data.eco.origin) * invSpacing;
+            const auto id = sampler.ID(index);
+            const auto p = sampler.Position(id, index);
             if (glm::any(glm::lessThan(p, lo)) || glm::any(glm::greaterThanEqual(p, hi)) ||
-                !CanopyAccept(id, data.eco.SampleTexel(channel, texel.x, texel.y)))
+                !CanopyAccept(id, sampler.Density(p)))
                 continue;
-            const uint32_t mix = data.stands.empty() ? 0u : data.stands[CanopyStandIndex(index)];
+            const auto mix = sampler.Mix(index);
             visit(id, p, mix, CanopySpecies(id, speciesCount, mix));
         }
 }

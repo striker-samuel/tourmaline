@@ -70,6 +70,22 @@ struct TreeCylinder {
     float scale;
 };
 
+// Source placement only. Visibility and residency are independent.
+struct CanopyDecision {
+    StableID id{};
+    glm::vec2 xz{};
+    uint32_t channel{}, standIndex{}, stand{}, species{};
+    float density{}, threshold{}, draw{}, scale{};
+    bool accepted{};
+};
+
+// Returns false for unavailable data. A density rejection is a valid result.
+bool InspectCanopyCell(const WorldTileData& data,
+                       TileID tile,
+                       uint32_t speciesCount,
+                       uint32_t index,
+                       CanopyDecision& out);
+
 // Reconstruct only cells intersecting the requested XZ rectangle. The caller
 // can accumulate neighboring tiles without duplicates (half-open extents).
 void QueryCanopy(const WorldTileData& data,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // This UI is compiled only into the standalone App host, not the renderer.
 // WorldRenderer exposes renderer state through a host-supplied UI callback.
+#include "CanopyInspector.h"
 #include <Engine/App/app.h>
 #include <Engine/App/scene_page_streamer.h> // ScenePageStreamer (WorldMap tile viz + reset)
 #include <Engine/App/world.h>
@@ -1069,6 +1070,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     ImGui::Checkbox("Terrain and water (T)", &m_terrainEnabled);
                     DrawTerrainQuality(
                         m_terrain, m_terrainHfShadow, m_terrainHfSteps, m_headlessPins);
+                    if (m_world)
+                        ::app::DrawCanopyInspector(*m_world, m_gpuPlacementTerrainRevision);
                     ImGui::PopID();
                 }
                 ImGui::EndTabItem();

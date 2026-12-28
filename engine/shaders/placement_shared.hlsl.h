@@ -145,8 +145,12 @@ inline float2 CanopyXZ(uint4 id, uint index, uint side, float2 lo, float2 hi) {
     return position;
 }
 
+inline float CanopyThreshold(float density) {
+    return floor(density * 255.0f) * (1.0f / 255.0f);
+}
+
 inline bool CanopyAccept(uint4 id, float density) {
-    float q = floor(density * 255.0f) * (1.0f / 255.0f);
+    float q = CanopyThreshold(density);
     return density >= 1.0f || PlacementRandom01(id, PLACEMENT_CH_DENSITY) < q;
 }
 
