@@ -402,6 +402,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                     return {"active_required"};
                 if (m_dragVp >= 0 || m_pending.active || m_gizmoDragging || m_transposeDrag)
                     return {"busy"};
+                if (a.rayOp == RayOp::Save && !m_tcpConfig.projectWrites)
+                    return {"project_read_only"};
                 if (a.rayOp == RayOp::Set && !m_context->SupportsRayQueries())
                     return {"ray_queries_unavailable"};
                 if (a.rayOp == RayOp::Set || a.rayOp == RayOp::Close)
