@@ -4,6 +4,7 @@
 // Local JSON Lines adapter. A workspace can be opened with no ledger path.
 // Only an explicit submit ever advances published history.
 #include "codec.h"
+#include "level_snapshot.h"
 #ifdef TOURMALINE_WORLD_SERVICE
 #include "world_repository_ipc.h"
 #endif
@@ -238,6 +239,22 @@ struct Client {
         }
         if (op == "head")
             return db.head();
+        if (op == "export-map") {
+            const auto snapshot = integer(req.at("at"));
+            const auto out = ExportLevelMap(db,
+                                            snapshot,
+                                            req.at("projectRoot"),
+                                            req.at("directory"),
+                                            req.value("expectedDigest", std::string{}));
+            return Json{{"at", snapshot},
+                        {"world", db.identity().world},
+                        {"file", out.file},
+                        {"digest", out.digest},
+                        {"pages", out.pages},
+                        {"nodes", out.nodes},
+                        {"placements", out.placements},
+                        {"scenes", out.scenes}};
+        }
         if (op == "scan")
             return db.scan(scope(req.at("min")), scope(req.at("max")), integer(req.at("at")));
         if (op == "history")

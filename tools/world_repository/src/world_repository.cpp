@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "codec.h"
+#include "level_snapshot.h"
 #include <Engine/WorldPartition/LevelPageAddress.h>
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <algorithm>

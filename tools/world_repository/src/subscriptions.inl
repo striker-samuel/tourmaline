@@ -91,6 +91,26 @@ RegistryAsset registryRow(Query& q, const std::string& artifacts) {
 }
 } // namespace
 
+SceneCatalog ReadSceneCatalog(const std::string& root, const std::string& project) {
+    const auto dir = registryDirectory(root, project);
+    SQLite::Database index(dir / "assets.db", SQLite::OPEN_READONLY, 300);
+    // Materialize the single SELECT before any potentially slow IPC. Never
+    // pin a project registry read transaction while waiting for the ledger.
+    Query q(index,
+            "SELECT c.guid,c.id FROM content_ids c JOIN assets a ON c.guid=a.guid "
+            "WHERE c.active=1 AND c.kind='scene' AND a.kind='scene'");
+    SceneCatalog catalog;
+    std::set<int64_t> ids;
+    while (q.executeStep()) {
+        auto key = q.getColumn(0).getString();
+        auto id = q.getColumn(1).getInt64();
+        require(guid(key) && q.getColumn(1).isInteger() && id > 0 && ids.insert(id).second &&
+                    catalog.emplace(key, uint64_t(id)).second,
+                "Invalid project Scene catalog");
+    }
+    return catalog;
+}
+
 std::vector<RegistryAsset> ReadRegistryAssets(const std::string& root,
                                               const std::string& project,
                                               const std::vector<std::string>& ids) {

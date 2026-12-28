@@ -788,6 +788,10 @@ if(TARGET world_repository)
     add_executable(WorldRepositoryTests test_world_repository.cpp)
     target_link_libraries(WorldRepositoryTests PRIVATE world_repository SQLiteCpp nlohmann_json::nlohmann_json)
     add_test(NAME world_repository_tests COMMAND WorldRepositoryTests)
+    add_executable(LevelSnapshotTests test_level_snapshot.cpp)
+    target_link_libraries(LevelSnapshotTests PRIVATE level_snapshot SQLiteCpp engine)
+    set_target_properties(LevelSnapshotTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+    add_test(NAME level_snapshot_tests COMMAND LevelSnapshotTests)
 endif()
 
 # Scene tile provider CPU-only residency contract.

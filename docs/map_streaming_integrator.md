@@ -38,7 +38,11 @@ Map pages may also be added to a pak with local .tour Scene content.
 
 ## Project Build
 
-A recipe may contain a map-only package beside the usual entry Scene package:
+For opt-in Level workspaces, [export a published revision](world_pages_cli.md#export-published-placements-for-a-recipe)
+and use the returned content-addressed filename in place of `main.map`.
+The runtime loader is the same for authored and exported maps.
+
+A recipe may contain a map-only package beside the usual entry Scene package.
 
 ```text
 recipe 1

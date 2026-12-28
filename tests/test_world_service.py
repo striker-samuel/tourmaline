@@ -36,10 +36,10 @@ def run(exe, base):
     with registry_writer() as db:
         db.executescript("""
           CREATE TABLE assets(guid,path,kind,size,mtime);
-          CREATE TABLE content_ids(guid,path,kind,active);
+          CREATE TABLE content_ids(guid,path,kind,active,id);
         """)
-        db.execute("INSERT INTO assets VALUES(?,?,?,?,?)", (guid(7), "fir", 1, 200, 1))
-        db.execute("INSERT INTO content_ids VALUES(?,?,?,1)", (guid(7), "fir", 1))
+        db.execute("INSERT INTO assets VALUES(?,?,?,?,?)", (guid(7), "fir", "scene", 200, 1))
+        db.execute("INSERT INTO content_ids VALUES(?,?,?,1,4097)", (guid(7), "fir", "scene"))
 
     @contextlib.contextmanager
     def service():
@@ -130,6 +130,11 @@ def run(exe, base):
         prepare, receipt = call(10, op("prepare", 30), op("submit", 30))
         assert prepare["status"] == "ready" and receipt["status"] == "published"
         assert call(10, head) == [1]
+        export = dict(op="export-map", at=1, projectRoot=str(base), directory=str(base / "cooked"))
+        pin = call(10, export)[0]
+        assert pin["placements"] == len(grove) and pin["scenes"] == 1
+        assert pin == call(11, export, mode="local")[0]
+        assert (base / "cooked" / pin["file"]).is_file()
         batch = call(10, dict(op="batch", pages=[b, a], at=1))[0]
         assert [len(row["nodes"]) for row in batch] == [0, len(grove)]
         call(10, dict(op="batch", pages=[a, a], at=1), error="duplicate")
@@ -157,6 +162,11 @@ def run(exe, base):
         db.execute("UPDATE assets SET mtime=2")
     with service():
         assert call(10, op("lookup", 30), op("submit", 30)) == [receipt, receipt]
+        # An authorized client can reproduce the earlier published map after
+        # deletion and restart, independent of pending private workspace edits.
+        assert call(11, dict(export, expectedDigest=pin["digest"])) == [pin]
+        assert call(10, dict(export, at=2))[0]["placements"] == 0
+        call(10, dict(export, at=2, expectedDigest=pin["digest"]), error="digest")
         assert call(11, op("read-shelf", 31)) == [frozen]
         assert len(call(10, leases)[0]) == 2
         assert call(10, dict(op="fetch", scope=a, at=1))[0]["nodes"][0]["id"] == guid(900)
@@ -179,6 +189,7 @@ def run(exe, base):
             db.execute("DELETE FROM assets")
             db.execute("UPDATE content_ids SET active=0")
         assert poll(11)["events"][0]["state"]["availability"] == "retired"
+        call(10, export, error="No active project Scene ID")
         assert call(10, head) == [2]
         # Active access is checked again on every call, including resume.
         call(10, dict(op="deauthorize"), mode="local")

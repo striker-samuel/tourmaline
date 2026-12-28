@@ -8,7 +8,7 @@ and runtime loading are unchanged.
 
 ## Build and try it
 
-Build the `WorldPages` and `WorldRepositoryTests` targets in a top-level Ninja build.
+Build `WorldPages`, `WorldRepositoryTests` and `LevelSnapshotTests` in a top-level Ninja build.
 The executable is under `tools/world_repository` in the build tree unless the
 build overrides executable locations. The tool uses the existing SQLiteCpp
 and JSON dependencies. SHA-256 uses Windows CNG or OpenSSL Crypto. On systems
@@ -94,6 +94,52 @@ Reconnect by passing both file paths. Publication is always explicit.
   intervening write can block that new attempt. Earlier comparisons remain
   accessible by their original IDs.
 
+### Export published placements for a recipe
+
+Use `export-map` with a local ledger or a connected service. The CLI writes
+on the calling machine. It reads a specific published revision, including
+pages outside the local workspace. Local edits, unpublished commits and
+the open editor scene are excluded. The export never updates a recipe or
+an existing map.
+
+1. Build the project's scene recipe or run its `Project ids` step so
+   the local project registry has active Scene content IDs. Use those
+   scenes' GUIDs for the placement nodes' `asset` fields. A transform
+   without an asset can parent any number of placements.
+2. Select a published revision with `head` or `history`, then send an
+   export request. Both paths are local to the CLI. This example assumes
+   the project root is the current directory.
+
+```jsonl
+{"op":"export-map","at":1,"projectRoot":".","directory":"content/maps"}
+```
+
+3. Use the returned `file` as the basename in the recipe's
+   [map directive](map_streaming_integrator.md#project-build). The
+   response also reports the revision, WorldId, SHA-256 digest, live
+   authoring pages, nodes, placements and distinct scenes. Keep the
+   digest with the build. Supply it as `expectedDigest` on a repeat
+   export to reject a changed projection before publication.
+4. Build the recipe normally. The existing cooker resolves local
+   matrices into world transforms and emits the map manifest and
+   individual 256 m tiles. A descendant can stream in a different
+   tile from its parent. The game reads the cooked pages directly.
+
+The CLI scans up to 65,536 page versions including tombstones and fetches
+up to four live pages per request at the same revision. The map parser
+allows 1,048,576 nodes. The first 64 bits of a SHA-256 digest over the
+versioned project, Level and node identity give the stable placement ID.
+The exporter rejects zero, collisions, missing or retired scenes, invalid
+hierarchies and non-finite world matrices. It publishes a complete sibling
+file using a hard link, so use a local filesystem with hard-link support.
+An existing `level-<digest>.map` is reused only after a byte comparison.
+
+The digest covers the placement projection and used GUID-to-ID assignments.
+Reverting to the same placements can reuse an earlier export. Changes to
+names, commit history or the SQLite layout do not affect it. Project Build
+remains responsible for scene bytes and transitive dependencies. To reproduce
+a release, retain those inputs and the project catalog alongside the map.
+
 ### Scope and validation
 
 The current schema covers transform nodes and shallow placement references.
@@ -103,7 +149,7 @@ tombstone. The format is experimental. Keep test workspaces separate from
 production content. There is no automatic conversion from a tour, prefab
 expansion, pinned asset cooking, named global schema or Merkle optimization here.
 
-Run CTest with `-R "world_repository_tests|world_pages_cli_tests|world_service_tests|level_page_address_tests"`.
+Run CTest with `-R "world_repository_tests|world_pages_cli_tests|world_service_tests|level_page_address_tests|level_snapshot_tests"`.
 The native fixture interrupts owner transfer and races retries. The CLI
 fixture reopens independent workspaces in separate processes and checks
 published object digests against Python's hashlib.
