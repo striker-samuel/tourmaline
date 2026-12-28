@@ -410,6 +410,16 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
                 // Occupy more rejected sites on the raised shoulders.
                 // Keep the flowering stands, hollows and rock seams clear.
                 basalCover = cover*shelteredBed*hummock*(.72f-.34f*colony);
+                // The meadow pocket control also fills the shoulders of
+                // large colonies with short fans. Only use rejected sites,
+                // never move a flowering stem or open another draw. The
+                // base cover already excludes cliffs, snow and riverbeds.
+                float turf = smoothstep(.34f,.65f,meadow) * (1.f-smoothstep(.15f,.36f,paint.g))
+                           * (1.f-smoothstep(.20f,.43f,marsh)) * smoothstep(.76f,.94f,normal.y)
+                           * smoothstep(7.f,22.f,shore);
+                float shoulders = smoothstep(-.28f,.22f,.58f*variation + .76f*tuft + .32f*stand);
+                float undergrowth = turf * shoulders * (.18f+.53f*hummock);
+                basalCover = max(basalCover,cover*pockets*undergrowth);
             }
             // Short pale tussocks between exposed shelves. Broad patches
             // of dry ground separate the stands on these open hillsides.
@@ -449,7 +459,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float roadChip = 0.f;
     float roadDeposit = custom ? 2.f * frac(layer.channels.w) : 0.f;
     uint roadAtlas = pcT.grass.Get().plantGrid >> 16u;
-    [branch] if (roadAtlas != 65535u && (cover > 0.f || basalCover > 0.f || (roadDeposit + pockets) * siteCover > 0.f))
+    [branch] if (roadAtlas != 65535u && (cover > 0.f || basalCover > 0.f || (custom && (roadDeposit + pockets) * siteCover > 0.f)))
     {
         float2 roadUV = (root.xz - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
         float2 road = TerrainRoad(roadAtlas, roadUV);
@@ -724,6 +734,11 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         {
             float bloom = smoothstep(.01f,.31f,stand) * pasture;
             float panicles = lerp(.23f + .38f*crownSize + .29f*hillside, .035f + .11f*crownSize, fescue);
+            // The first eleven roots are the original stand. In dense
+            // patches favour leafy infill above that prefix so increasing
+            // the site budget does not turn every meadow into tall straw.
+            float infill = smoothstep(10.f,24.f,float(lane))*pasture*pockets;
+            panicles *= 1.f-.78f*infill;
             bool seedHead = Random01(seed + 89u) < panicles*(1.f-wornGrass);
             // Match both faces of the same plant. A tall reed crossing
             // a low flower reads as a single paper edge from the side.

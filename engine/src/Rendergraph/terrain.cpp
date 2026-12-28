@@ -2036,10 +2036,12 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             if (mesh.geometry &&
                 (!geometry.ocean || std::abs(eye.y - *waterLevel) > desc.scatterRadius + 5.f))
                 layerData.ClearShoreBoost();
-            const auto count = layerData.CandidatesPerBatch();
+            const bool folded = layerData.GroundCards();
+            const bool grassCards = !mesh.geometry && !folded && rt.grassSlot != UINT32_MAX;
+            const auto count =
+                grassCards ? mesh.PrepareGrassCards(layerData) : layerData.CandidatesPerBatch();
             if (!count)
                 continue;
-            const bool folded = layerData.GroundCards();
             if (folded && (!groundBatches || rt.groundCardSlot == UINT32_MAX ||
                            eye.y < mesh.floor - desc.scatterRadius ||
                            eye.y > layerData.shape.w + desc.scatterRadius))
@@ -2053,7 +2055,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                 const auto& v = mesh.geometry->vertices;
                 upload(v.data(), v.size() * sizeof(tour::SurfaceMesh::Vertex));
             }
-            const bool cards = !mesh.geometry && (folded || rt.grassSlot != UINT32_MAX);
+            const bool cards = folded || grassCards;
             uint32_t surfaceTexture = cards ? rt.grassSlot : UINT32_MAX;
             if (folded)
                 surfaceTexture = rt.groundCardSlot | 0xffff0000u; // RGBA includes coverage mips
@@ -2062,16 +2064,12 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                 if (layer >= 0 && size_t(layer) < rt.reliefSlots.size())
                     surfaceTexture = rt.reliefSlots[layer];
             }
-            // Each pair of crossed cards contains many stems. Reduce the
-            // actual vertex work as well as density, preserving stable sites.
             geometry.meshDraws[geometry.meshCount++] = {
                 address,
                 mesh.geometry ? uint32_t(mesh.geometry->vertices.size())
                 : cards       ? 12u
                               : 15u,
-                folded  ? (count + 1u) / 2u
-                : cards ? (count + 5u) / 6u
-                        : count,
+                folded ? (count + 1u) / 2u : count,
                 surfaceTexture,
                 mesh.siteSeed,
                 folded ? groundBatches : uint32_t(grassBatches.size())};

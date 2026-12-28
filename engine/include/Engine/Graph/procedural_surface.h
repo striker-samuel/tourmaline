@@ -76,7 +76,17 @@ struct ProceduralSurfaces {
         SurfaceLayer layer;
         std::shared_ptr<const SurfaceMesh> geometry;
         uint32_t siteSeed = 0;
-        float patchiness = 0.f, floor = 0.f;
+        float patchiness = 0.f, floor = 0.f, cardDensity = 1.f;
+        // A cell reserves 64 distinct root ordinals per batch. At 1x each
+        // pair of crossed cards represents six individual blades. At 6x all
+        // 64 roots are available. Never spill into the next batch's seed range.
+        // Adjust the acceptance threshold too, using the existing GPU layer.
+        uint32_t PrepareGrassCards(SurfaceLayer& upload) const {
+            const float density = std::clamp(cardDensity, 1.f, 6.f);
+            const uint32_t sites = upload.CandidatesPerBatch();
+            upload.weights *= density;
+            return uint32_t(std::ceil(sites * density / 6.f));
+        }
     };
     std::array<Mesh, MaxMeshes> meshes{};
     std::array<SurfaceLayer, MaxFoam> foam{};
@@ -89,6 +99,8 @@ struct ProceduralSurfaces {
             size_t n = mesh.geometry ? mesh.geometry->vertices.size() : 0;
             const float tag = mesh.layer.tint.w;
             const bool cutout = tag == 0.f || (tag >= -2.f && tag <= -1.f);
+            if (!(mesh.cardDensity >= 1.f && mesh.cardDensity <= 6.f))
+                return false;
             if (mesh.siteSeed > 0xffffffu ||
                 (mesh.geometry ? !(tag >= 1.f && tag <= 2.f) : !cutout))
                 return false;

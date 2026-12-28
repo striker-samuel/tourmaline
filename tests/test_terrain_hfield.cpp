@@ -1368,9 +1368,34 @@ int main() {
                   "scatter.stable-site-after-color-and-size-edits");
             renderer.erase("mesh");
             renderer["values"]["siteSeed"] = 0;
+            renderer["values"]["meadowPockets"] = .8f;
+            renderer["values"]["cardDensity"] = 6.f;
             const auto cards =
                 tour::ProceduralProgram::Compile(tour::ProceduralGraph::Read(recolored));
             Check(cards.Evaluate({}).outputs[0].siteSeed == 0, "scatter.zero-is-an-explicit-seed");
+            tour::ProceduralFrame turf;
+            Check(turf.Append(cards, {}, {}, {}, 2), "scatter.meadow-pockets-on-cards");
+            const auto& grass = turf.surfaces.meshes[0].layer;
+            Check(grass.channels.w == 2048.f * 12 + 2 && grass.ShoreBoost() == 0 &&
+                      grass.CandidatesPerBatch() == 1 && grass.tint.w == 0,
+                  "scatter.grass-understory-preserves-slot-and-draw-budget");
+            auto& field = turf.surfaces.meshes[0];
+            Check(field.cardDensity == 6.f && turf.surfaces.Valid(),
+                  "scatter.graph-drives-card-density");
+            auto upload = grass;
+            upload.weights = glm::vec4(3.25f, .22f, 0, 0);
+            Check(field.PrepareGrassCards(upload) == 64 && upload.weights.x == 19.5f &&
+                      upload.weights.w == 0 && upload.channels == grass.channels,
+                  "scatter.full-rate-cards-stay-inside-batch-and-preserve-masks");
+            field.cardDensity = 1;
+            upload.weights = glm::vec4(1.f);
+            Check(field.PrepareGrassCards(upload) == 11 && upload.weights.x == 1.f,
+                  "scatter.default-card-budget");
+            field.cardDensity = 4;
+            Check(field.PrepareGrassCards(upload) == 43 && upload.weights.x == 4.f,
+                  "scatter.four-times-card-budget");
+            field.cardDensity = 7;
+            Check(!turf.surfaces.Valid(), "scatter.do-not-repeat-neighbor-seeds");
         }
         {
             auto varied = detail;

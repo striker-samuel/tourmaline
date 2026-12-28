@@ -235,8 +235,21 @@ landmark retains its chosen prototype.
 Both use static mesh instances along planted road sections and in groves.
 The separate wind-driven grass layer follows the terrain at the camera.
 For the extended four-family sprite atlas the island cook adjusts
-`grassCover`, `bladeScale` and width on the stock surface graph only.
-An edited graph keeps its authored settings.
+the stock surface graph. An edited graph keeps its authored settings.
+
+| Control | Effect on upright grass cards |
+| --- | --- |
+| `TerrainScatter.density` (linked to `grassCover`) | Paint-weighted acceptance of roots within the patch, from 0 to 4. |
+| `GpuMeshInstances.cardDensity` | Number of distinct sites, from 1× (up to 11 clumps per batch) to 6× (up to 64). Each clump is a pair of crossed cards. |
+| `GpuMeshInstances.meadowPockets` | Fills suitable openings near existing colonies with short fans, from 0 to 1 in 15 steps. Requires the extended atlas and the island snow line. |
+| `bladeScale` and `width` | Size of the plant at each accepted root. |
+
+The editor and the game share the same procedural graph. Adjust
+`cardDensity` on an existing grass renderer to increase the root budget.
+The default is 1×. Extra sites reuse the 64 reserved ordinals in each
+batch. Seeded positions stay fixed as density changes. Higher values
+increase vertex work and alpha overdraw. They do not affect rigid meshes,
+folded litter, shoreline foam or blade-only fallback geometry.
 
 The island cook fits the leaf, heath, bush and grass meshes to their
 opacity maps with `tools/foliage_fit.py`. Each cut encloses the alpha

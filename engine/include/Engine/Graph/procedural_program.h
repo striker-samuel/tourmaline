@@ -52,7 +52,7 @@ class ProceduralProgram {
         } field{};
         SurfaceLayer surface{};
         float roadDeposit = 0.f, shoreBoost = 0.f, meadowPockets = 0.f;
-        float patchiness = 0.f, floor = 0.f;
+        float patchiness = 0.f, floor = 0.f, cardDensity = 1.f;
         uint32_t siteSeed = 0;
     };
 
@@ -365,7 +365,13 @@ class ProceduralProgram {
                 if (route.mesh) {
                     out.roadDeposit = r[9];
                     out.shoreBoost = r[11];
+                }
+                // The same four packed bits control sheltered sites for
+                // gravel meshes and the short undergrowth on grass cards.
+                if (route.renderer == Op::GpuMeshInstances) {
                     out.meadowPockets = r[12];
+                    if (!route.mesh)
+                        out.cardDensity = r[13];
                 }
                 if (route.producer == Op::TerrainScatter) {
                     // Negative selects a stable stream for this graph edge.

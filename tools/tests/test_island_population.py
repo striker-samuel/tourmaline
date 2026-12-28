@@ -3436,7 +3436,11 @@ class IslandPopulationTests(unittest.TestCase):
             island_materials.stage_scree(root, root)
             nodes = json.loads(layer.read_text())["nodes"]
             self.assertGreater(nodes[2]["values"]["heath"], 0)
-            self.assertGreater(nodes[0]["values"]["value"], 1.5)
+            self.assertGreaterEqual(nodes[0]["values"]["value"], 3)
+            self.assertLessEqual(nodes[0]["values"]["value"], 4)
+            self.assertGreater(nodes[3]["values"]["meadowPockets"], .7)
+            self.assertGreaterEqual(nodes[3]["values"]["cardDensity"], 3)
+            self.assertLessEqual(nodes[3]["values"]["cardDensity"], 6)
             self.assertGreater(nodes[1]["values"]["value"], 1.)
             self.assertGreater(nodes[3]["values"]["width"], 1.)
             self.assertEqual(nodes[3]["values"]["siteSeed"], 1929380)
