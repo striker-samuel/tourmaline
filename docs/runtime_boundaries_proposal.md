@@ -2,6 +2,8 @@
 
 Should the engine build independently of source import and concrete app services? I propose tightening dependencies incrementally while preserving game-facing APIs and the existing renderer and Vulkan implementation files.
 
+**The user owns the application and game.** A standalone project chooses its own main, loop, state, scene interpretation, scheduling, simulation and replay format. It can use individual Tourmaline systems without adopting an apphost, an ECS, GameBehaviour, a plugin loader or any Play entry point. The service boundaries below are internal to Tourmaline. They impose no interfaces on game objects.
+
 This proposal uses [master at 4ffe6677](https://github.com/striker-samuel/tourmaline/tree/4ffe6677142a96bc53d16ed8fef0a546bb71c841) as its baseline. Each numbered section describes a separate implementation PR. The checkboxes are acceptance criteria for those changes. They have not been run as part of this proposal.
 
 ## 1. Resolve geometry settings once
@@ -53,6 +55,67 @@ Discover RHI headers recursively, retaining the two top-level entry headers and 
 - [ ] For the capability change, test sequential initialization with different mocked feature sets and teardown after partial initialization. Confirm no stale flags.
 - [ ] On hardware, compare selected rendering paths and run rhi_upload_barriers_gpu_tests and retirement_fuzz_tests. Record device and driver.
 
+## 6. Let game code handle Play and Replay for a selected scene
+
+**Decision requested.** Should the editor offer an optional, versioned C entry point for projects that want Play or Replay? The conceptual game operation is `play(scene, context)`. The host supplies the selection and available services. Game code decides whether to clone, translate, ignore or combine the authored data, and how to run it.
+
+[TourmalineEditorEntry.h](../editor/include/TourmalineEditorEntry.h) already offers a statically linked C++ hook with a borrowed read-only world, host, project root and optional update and stop callbacks. Preserve that path unchanged. Its C++ references, string views and function wrappers tie both sides to compatible C++ builds. [RuntimeC.cpp](../app/src/RuntimeC.cpp) covers packaged content access. Neither requires imposing a game framework to add a C-compatible Play request.
+
+### Proposed call shape
+
+The game optionally exports one function. A C++ project can wrap it around any existing game function. This sketch illustrates ownership and dispatch. The final header must specify export visibility, calling convention, result codes and service signatures.
+
+```c
+#include <stdint.h>
+
+typedef struct tm_world_view tm_world_view;
+typedef struct tm_scene_view tm_scene_view;
+typedef struct tm_host_api_v1 tm_host_api_v1;
+
+typedef struct {
+    uint32_t abi_version, struct_size;
+    uint32_t mode;  /* 1 = Play, 2 = Replay */
+    const tm_world_view *world;
+    const tm_scene_view *scene;
+    const tm_host_api_v1 *host;
+    const uint8_t *replay_data;
+    uint64_t replay_size;
+} tm_play_context_v1;
+
+typedef struct {
+    uint32_t abi_version, struct_size;
+    void *game_state;
+    void (*tick)(void *game_state, double seconds);
+    void (*stop)(void *game_state);
+} tm_play_session_v1;
+
+#ifdef __cplusplus
+extern "C"
+#endif
+int32_t tourmaline_play_v1(const tm_play_context_v1 *request,
+                           tm_play_session_v1 *out_session);
+```
+
+- **Selection.** Resolve the scene explicitly within the authored world, including unsaved edits. A scene view identifies a particular loaded instance even if the same asset appears twice. Reject stale or ambiguous selection before entry. Never silently substitute the first scene.
+- **Access.** Supply opaque, read-only views. The versioned host table must expose scene identity, root enumeration, node transforms and asset identifiers through caller-owned buffers. Make project location, asset reads, input snapshots, logging and a presentation surface discoverable capabilities. A game can ignore any optional service. Keep concrete World, App, renderer and standard-library objects inside their module.
+- **Ownership.** The request, views and replay bytes are borrowed for entry only. The game copies what it retains. The host table remains valid through stop and can expose a separately retained immutable snapshot for deferred reads if needed. The game owns mutable state and destroys it in its own module. No allocation crosses the boundary for another module to free.
+- **Execution.** In editor-hosted mode, entry returns promptly. Tick and stop are optional. A game with its own scheduler can omit tick. Any retained state or background work requires a stop callback that quiesces it before returning. The standalone executable remains free to own its entire loop. A generic editor with no game linked keeps its current behavior.
+- **Replay.** Play carries no recording. Replay passes game-defined bytes with the selected scene. The game decides how to validate the recording, advance time and handle input. Unsupported replay returns a distinct result without starting normal Play. This proposal makes no deterministic simulation guarantee.
+- **Compatibility and failure.** Validate sizes, versions and required function pointers before use. The host initializes output capacity and zeroes callback slots. On entry failure the game cleans up and the host discards output. Never unwind exceptions across C. Invoke callbacks serially on the host thread, reject a second start while active, and stop exactly once before releasing services. Select one entry path explicitly when both are available.
+
+### Acceptance criteria
+
+- [ ] Build an unchanged standalone app with its own main and no game hook, an unchanged C++ editor entry, and the generic editor without a linked game. No new required link dependency or base class.
+- [ ] Compile the proposed header as C and C++. Link a plain C fixture and a C++ fixture with different state models. Verify both can inspect the selected scene and create independent state without engine headers.
+- [ ] Load two instances of one scene, edit the second without saving, then play it. Verify the game sees its edited transform, and stopping leaves both authored instances, dirty state and undo history unchanged.
+- [ ] Run entry-only, tick-driven and independently scheduled fixtures. Test repeated Play/Stop, failed entry and duplicate start. Verify no callbacks after stop and no retained borrowed views.
+- [ ] Replay a game-owned fixture and verify exact scene identity and payload bytes. Unsupported and malformed recordings must produce explicit failures with no fallback to Play.
+- [ ] Test truncated or incompatible tables, absent optional services and stale scene selections. Require diagnostics and no live session on failure. Extend [the session runner tests](../tests/test_editor_game_session.cpp) alongside the ABI fixtures.
+
+Start with static linking and a host adapter. Dynamic loading, hot replacement, a standard replay file format and game framework design are outside this proposal.
+
 ## Delivery order
 
 Settings and importer cleanup can proceed independently. Land the architecture guard with its regression fixture. Review asset and audio lifetimes independently before any backend state migration.
+
+The Play ABI can be reviewed and prototyped independently of sections 1–5. Existing applications need no migration.
