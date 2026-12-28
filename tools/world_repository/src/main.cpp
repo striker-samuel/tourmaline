@@ -245,8 +245,20 @@ struct Client {
             repository->shelve(ws->frozen(req.at("attempt")));
             return true;
         }
+        if (op == "shelves")
+            return db.shelves(info.id, req.value("after", ShelfLink{}));
+        if (op == "share-shelf" || op == "unshare-shelf") {
+            need(!req.contains("owner"), "Only the originating workspace can share a shelf");
+            repository->shareShelf(
+                info.id, req.at("attempt"), req.at("recipient"), op == "share-shelf");
+            return true;
+        }
+        if (op == "apply-shelf") {
+            ws->applyShelf(db, req.value("owner", info.id), req.at("attempt"));
+            return true;
+        }
         if (op == "read-shelf")
-            return db.shelf(info.id, req.at("attempt"));
+            return db.shelf(info.id, req.at("attempt"), req.value("owner", info.id));
         if (op == "watch")
             return db.watch(interest(info.id, req), req.value("cursor", std::string{}));
         if (op == "poll") {

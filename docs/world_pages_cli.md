@@ -343,9 +343,53 @@ Sync refuses to rewind. Comparisons after a blocked submission use
 the same pinned fetches. The 32 MiB limit on a single authored change
 still applies.
 
-`shelve` stores a frozen change in the ledger without
-publishing, even when blocked. `read-shelf` returns the immutable proposal
-to the originating workspace. Both take `attempt`.
+### Recover a private shelf
+
+In a service-enabled editor, open **Workspace > Level pages**, select your
+workspace and connect under **Reservations**. On **Shelves**, use **Shelve
+change** to store the selected pending change, even after a blocked
+submission. Use **List shelves** to browse the keys later. Review an owner
+copy to choose a recipient from the same Level, or select an existing grant
+to revoke it. The recipient can review the listed proposal and use **Apply
+to working copy**. **Undo edit** on the Workspace tab undoes the entire
+import. Scene saves and the shared head are unchanged.
+
+`shelve` stores the frozen change without publishing, even if it is blocked.
+Only the originating workspace can grant or revoke access to one immutable
+attempt. Both workspaces must be enrolled on the same ledger. For example,
+the owner from the first example can share its change with another workspace.
+
+```jsonl
+{"op":"shelve","attempt":"55555555555555555555555555555555"}
+{"op":"share-shelf","attempt":"55555555555555555555555555555555","recipient":"77777777777777777777777777777777"}
+```
+
+In the recipient workspace, list the accessible keys, review the proposal,
+then import it as a single undoable local edit.
+
+```jsonl
+{"op":"shelves"}
+{"op":"read-shelf","owner":"33333333333333333333333333333333","attempt":"55555555555555555555555555555555"}
+{"op":"apply-shelf","owner":"33333333333333333333333333333333","attempt":"55555555555555555555555555555555"}
+```
+
+- `shelves` lists only private entries owned by the caller (empty recipient)
+  and grants involving that workspace. Pass the last complete row as `after`
+  for the next 256 keys. The cursor is exclusive. A list grants no access.
+- `owner` defaults to the current workspace. Import checks access again.
+  Missing pages fetch their historical bases before the local transaction.
+  A different base, a pending change, a local edit or an incoming comparison
+  on any affected page prevents the entire import. The 32 MiB edit limit
+  also applies to the undo data. Changes carrying explicit read guards
+  require a separately guarded change and can only be inspected here.
+- Use `undo` to reverse an import, or freeze the edited pages under a fresh
+  attempt. Any reservations must be the recipient's own. Publication remains
+  explicit, with the usual version and ownership checks.
+- Use `unshare-shelf` with the same arguments as `share-shelf`. Replacing
+  or removing either registration also clears its grants. Revocation prevents
+  future retrieval. It cannot retract a copy already delivered.
+
+### Request examples
 
 ```jsonl
 {"op":"manifest","at":1,"rangeBytes":1048576,"pages":[{"x":0,"z":0},{"x":-1,"z":0}]}

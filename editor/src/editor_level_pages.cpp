@@ -51,7 +51,14 @@ struct ReviewedGroup {
     std::vector<pages::Local> pages;
     std::vector<pages::Fence> fences;
 };
+struct ShelfReview {
+    std::vector<pages::ShelfLink> entries;
+    std::shared_ptr<const pages::Change> change;
+    size_t index{};
+    bool loaded{};
+};
 struct View {
+    ShelfReview shelves;
     std::shared_ptr<ReviewedGroup> review;
     pages::Level observerLevel;
     std::string moved;
@@ -168,10 +175,15 @@ bool changeAction(Op op) {
 bool leaseAction(Op op) {
     return op == Op::Reserve || op == Op::Exclusive || op == Op::Renew || op == Op::Release;
 }
+bool shelfAction(Op op) {
+    return op == Op::Shelves || op == Op::NextShelves || op == Op::ReviewShelf ||
+           op == Op::ApplyShelf || op == Op::ShareShelf || op == Op::UnshareShelf;
+}
 bool writes(Op op) {
     return changeAction(op) || leaseAction(op) || op == Op::Dismiss || op == Op::Watch ||
            op == Op::Sync || op == Op::Commit || op == Op::Undo || op == Op::Redo ||
-           op == Op::Position || op == Op::CommitGroup;
+           op == Op::Position || op == Op::CommitGroup || op == Op::ApplyShelf ||
+           op == Op::ShareShelf || op == Op::UnshareShelf;
 }
 bool sameScope(const Command& c, pages::Scope s) {
     return c.x == s.x && c.z == s.z;
@@ -280,6 +292,55 @@ void loadLocal(View& out, const Home& home, const Command& cmd) {
     }
 }
 #ifdef TOURMALINE_WORLD_SERVICE
+void shelfAction(View& out, const Home& home, const Command& cmd, ShelfReview before) {
+    const auto& id = home.info.id;
+    LocalDb db(home.file,
+               home.info.level,
+               id,
+               cmd.op == Op::ApplyShelf ? LocalDb::Access::Update : LocalDb::Access::Inspect);
+    auto client = pages::ipc::Connect(out.focus.service, home.info, db.credential());
+    auto& list = out.shelves;
+    if (cmd.op == Op::ReviewShelf) {
+        const auto& row = before.entries.at(size_t(cmd.x));
+        auto change = client->shelf(id, row.attempt, row.owner);
+        require(change.workspace == row.owner && change.attempt == row.attempt &&
+                    !change.edits.empty(),
+                "The requested shelf is unavailable.");
+        list = std::move(before);
+        list.change = std::make_shared<const pages::Change>(std::move(change));
+        list.index = size_t(cmd.x);
+        out.outcome = "reviewed";
+        out.message = "Read-only shelf. No pages have been changed.";
+        return;
+    }
+    if (cmd.op == Op::ApplyShelf) {
+        require(bool(before.change), "Review this shelf first.");
+        const auto& change = *before.change;
+        db.applyShelf(*client, change.workspace, change.attempt, &change);
+        out.focus.page = change.edits.front().before.scope;
+        out.outcome = "applied";
+        out.message = "Shelf applied locally. Use Workspace to undo or commit the group.";
+        return;
+    }
+    pages::ShelfLink after;
+    if (cmd.op == Op::NextShelves) {
+        require(before.entries.size() == pages::ShelfListLimit, "No further shelves.");
+        after = before.entries.back();
+    }
+    if (cmd.op == Op::ShareShelf || cmd.op == Op::UnshareShelf) {
+        require(before.change && before.change->workspace == id, "Review one of your own shelves.");
+        bool grant = cmd.op == Op::ShareShelf;
+        client->shareShelf(id, before.change->attempt, cmd.target.data(), grant);
+        out.outcome = grant ? "shared" : "revoked";
+        out.message = grant ? "The selected workspace can now read this shelf."
+                            : "Access revoked. Existing local copies are unchanged.";
+    } else {
+        out.outcome = "listed";
+        out.message = "Only your own shelves and explicit sharing grants are listed.";
+    }
+    list.entries = client->shelves(id, after);
+    list.loaded = true;
+}
 void remote(View& out, const Home& home, const Command& cmd, const std::string& reason) {
     auto& f = out.focus;
     auto& id = home.info.id;
@@ -306,6 +367,8 @@ void remote(View& out, const Home& home, const Command& cmd, const std::string& 
     }
     if (cmd.op == Op::Shelve) {
         client->shelve(out.observer->frozen(f.attempt));
+        out.shelves.entries = client->shelves(id);
+        out.shelves.loaded = true;
         out.outcome = "shelved";
         out.message = "Shelf saved. Published history is unchanged.";
     }
@@ -353,6 +416,7 @@ View execute(const std::string& root,
              const std::string& reason,
              std::shared_ptr<const pages::Local> reviewed,
              std::shared_ptr<const ReviewedGroup> group,
+             ShelfReview shelves,
              const level_review::Inbox& previous) {
     View out;
     out.homes = discover(root, project, out.skipped);
@@ -390,6 +454,15 @@ View execute(const std::string& root,
     if (writes(cmd.op) || cmd.op == Op::Page || cmd.op == Op::Preview || cmd.op == Op::ReviewGroup)
         require(f.id == cmd.workspace.data(), "Workspace selection changed.");
     out.focus = f;
+    if (shelfAction(cmd.op)) {
+#ifdef TOURMALINE_WORLD_SERVICE
+        require(f.id == cmd.workspace.data() && !f.service.empty(), "Shelf connection changed.");
+        shelfAction(out, home, cmd, std::move(shelves));
+#else
+        (void)shelves;
+        throw std::runtime_error("Local service unavailable in this build.");
+#endif
+    }
     if (cmd.op == Op::Dismiss || cmd.op == Op::Merge || cmd.op == Op::KeepLocal ||
         cmd.op == Op::TakeIncoming || cmd.op == Op::Submit || cmd.op == Op::Sync ||
         cmd.op == Op::Commit || cmd.op == Op::Undo || cmd.op == Op::Redo ||
@@ -579,7 +652,7 @@ struct EditorApp::LevelPanel {
         c.x = view.focus.page.x;
         c.z = view.focus.page.z;
         c.ttl = ttl;
-        if (op == Op::Position || op == Op::CommitGroup)
+        if (op == Op::Position || op == Op::CommitGroup || shelfAction(op))
             c.token = review;
         else if (auto* lease = owned(view))
             c.token = lease->fence;
@@ -602,6 +675,29 @@ struct EditorApp::LevelPanel {
             return "no_project";
         if (cmd.workspace[0] && view.focus.id != cmd.workspace.data())
             return "stale_workspace";
+        if (shelfAction(cmd.op)) {
+            static_assert(pages::ShelfListLimit == 256);
+            if (!online())
+                return "offline";
+            const auto& list = view.shelves;
+            if (cmd.op != Op::Shelves) {
+                if (cmd.token != review)
+                    return "stale_review";
+                copy(cmd.workspace, view.focus.id);
+            }
+            if (cmd.op == Op::NextShelves && list.entries.size() != pages::ShelfListLimit)
+                return "no_more_shelves";
+            if (cmd.op == Op::ReviewShelf && size_t(cmd.x) >= list.entries.size())
+                return "missing_shelf";
+            if (cmd.op == Op::ShareShelf || cmd.op == Op::UnshareShelf) {
+                if (!list.change || list.change->workspace != view.focus.id)
+                    return "not_shelf_owner";
+                if (cmd.target.data() == view.focus.id)
+                    return "same_workspace";
+            }
+            if (cmd.op == Op::ApplyShelf && !list.change)
+                return "review_shelf_first";
+        }
         if (cmd.op == Op::SelectNode) {
             if (!placement(cmd.target.data()))
                 return "missing_placement";
@@ -672,6 +768,7 @@ struct EditorApp::LevelPanel {
             std::string(cmd.op == Op::Commit || cmd.op == Op::CommitGroup ? description : reason),
             cmd.op == Op::Commit || cmd.op == Op::Position ? view.local : nullptr,
             cmd.op == Op::CommitGroup ? view.review : nullptr,
+            shelfAction(cmd.op) ? view.shelves : ShelfReview{},
             cmd.op == Op::Workspace ? level_review::Inbox{} : view.inbox);
         return nullptr;
     }
@@ -696,6 +793,9 @@ struct EditorApp::LevelPanel {
                     selected = next.moved;
                     draft.reset();
                 }
+#ifdef TOURMALINE_WORLD_SERVICE
+                shelfRecipient.clear();
+#endif
                 view = std::move(next);
                 if (!placement(selected) && view.local && !view.local->working.empty())
                     selected = view.local->working.front().id;
@@ -777,6 +877,12 @@ struct EditorApp::LevelPanel {
         info.workspaces = view.homes.size();
         info.review = review;
         info.linked = view.review ? view.review->pages.size() : 0;
+        info.shelfCount = view.shelves.entries.size();
+        if (auto& shelf = view.shelves.change) {
+            copy(info.shelfOwner, shelf->workspace);
+            copy(info.shelfAttempt, shelf->attempt);
+            info.shelfSize = shelf->edits.size();
+        }
         if (auto* n = placement(selected)) {
             copy(info.node, n->id);
             info.position = n->position;
@@ -954,6 +1060,165 @@ struct EditorApp::LevelPanel {
                   [&](auto& n) { return number(n.rotation[i]); });
         ImGui::EndTable();
     }
+#ifdef TOURMALINE_WORLD_SERVICE
+    std::string shelfRecipient;
+    std::string workspaceLabel(const std::string& id) const {
+        for (const auto& home : view.homes)
+            if (home.info.id == id)
+                return home.label;
+        return shortId(id) + "..." + id.substr(26);
+    }
+    void drawShelves(const auto& invoke) {
+        const auto& f = view.focus;
+        const auto& list = view.shelves;
+        if (!online()) {
+            ImGui::TextWrapped("Connect on the Reservations tab to use private shelves.");
+            return;
+        }
+        if (!f.attempt.empty()) {
+            ImGui::TextUnformatted("Pending change");
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", view.description.c_str());
+            if (ImGui::Button("Shelve change"))
+                invoke(command(Op::Shelve, f.attempt));
+            ImGui::SameLine();
+        }
+        if (ImGui::Button(list.loaded ? "Refresh shelves" : "List shelves"))
+            invoke(command(Op::Shelves));
+        if (list.entries.size() == pages::ShelfListLimit) {
+            ImGui::SameLine();
+            if (ImGui::Button("Next page"))
+                invoke(command(Op::NextShelves));
+        }
+        if (!list.loaded) {
+            ImGui::Spacing();
+            ImGui::TextWrapped("Save a private copy without publishing. To share or recover a "
+                               "change, list your shelves and select one for review.");
+            return;
+        }
+        if (list.entries.empty()) {
+            ImGui::TextDisabled("No shelves on this page.");
+            return;
+        }
+        const float row = ImGui::GetTextLineHeightWithSpacing();
+        float lines = float(std::min<size_t>(list.change ? 4 : 9, list.entries.size()));
+        if (ImGui::BeginTable("shelves",
+                              3,
+                              ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+                                  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable,
+                              {0, (lines + 1) * row + 8})) {
+            ImGui::TableSetupColumn("Shelf");
+            ImGui::TableSetupColumn("Owner");
+            ImGui::TableSetupColumn("Shared with");
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableHeadersRow();
+            ImGuiListClipper clipper;
+            clipper.Begin(int(list.entries.size()));
+            while (clipper.Step())
+                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                    auto& key = list.entries[size_t(i)];
+                    auto compact = shortId(key.attempt) + "..." + key.attempt.substr(26);
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::PushID(i);
+                    if (ImGui::Selectable(compact.c_str(),
+                                          list.change && list.index == size_t(i),
+                                          ImGuiSelectableFlags_SpanAllColumns)) {
+                        auto c = command(Op::ReviewShelf);
+                        c.x = i;
+                        invoke(c);
+                    }
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Shelf  %s\nOwner  %s\nRecipient  %s",
+                                          key.attempt.c_str(),
+                                          key.owner.c_str(),
+                                          key.recipient.empty() ? "Private entry"
+                                                                : key.recipient.c_str());
+                    ImGui::PopID();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(key.owner == f.id ? "You"
+                                                             : workspaceLabel(key.owner).c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(key.recipient.empty() ? "Owner copy"
+                                           : key.recipient == f.id
+                                               ? "You"
+                                               : workspaceLabel(key.recipient).c_str());
+                }
+            ImGui::EndTable();
+        }
+        if (!list.change) {
+            ImGui::TextDisabled("Select a shelf to review its pages.");
+            return;
+        }
+        const auto& change = *list.change;
+        const auto& key = list.entries.at(list.index);
+        ImGui::Separator();
+        ImGui::TextWrapped("%s", change.description.c_str());
+        ImGui::TextDisabled("%zu page%s    %s",
+                            change.edits.size(),
+                            change.edits.size() == 1 ? "" : "s",
+                            change.attempt.c_str());
+        float height = std::min<size_t>(5, change.edits.size()) * row +
+                       2 * ImGui::GetStyle().WindowPadding.y + 4;
+        ImGui::BeginChild("shelfReview", {0, height}, ImGuiChildFlags_Borders);
+        ImGuiListClipper edits;
+        edits.Begin(int(change.edits.size()));
+        while (edits.Step())
+            for (int i = edits.DisplayStart; i < edits.DisplayEnd; ++i) {
+                auto& edit = change.edits[size_t(i)];
+                auto page = cell(edit.before.scope);
+                ImGui::Text("%s     Base %lld", page.c_str(), (long long)edit.snapshot);
+                ImGui::SameLine();
+                if (edit.desired.empty())
+                    ImGui::TextColored(ui::changeColors.conflict, "Remove page");
+                else {
+                    auto& first = edit.desired.front();
+                    ImGui::Text("%zu node%s    %s",
+                                edit.desired.size(),
+                                edit.desired.size() == 1 ? "" : "s",
+                                first.name.empty() ? first.id.c_str() : first.name.c_str());
+                }
+            }
+        ImGui::EndChild();
+        if (key.owner == f.id) {
+            if (!key.recipient.empty()) {
+                auto label = "Revoke access for " + workspaceLabel(key.recipient) + "...";
+                if (ImGui::Button(label.c_str()))
+                    confirm = command(Op::UnshareShelf, key.recipient);
+            } else {
+                if (ImGui::BeginCombo("Recipient",
+                                      shelfRecipient.empty()
+                                          ? "Choose workspace"
+                                          : workspaceLabel(shelfRecipient).c_str())) {
+                    for (auto& home : view.homes) {
+                        auto& id = home.info.id;
+                        if (id == f.id || home.info.level != view.observerLevel)
+                            continue;
+                        ImGui::PushID(id.c_str());
+                        if (ImGui::Selectable(home.label.c_str(), id == shelfRecipient))
+                            shelfRecipient = id;
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("%s", id.c_str());
+                        ImGui::PopID();
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::BeginDisabled(shelfRecipient.empty());
+                if (ImGui::Button("Share shelf..."))
+                    confirm = command(Op::ShareShelf, shelfRecipient);
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+            }
+        }
+        if (change.guards.empty()) {
+            if (ImGui::Button("Apply to working copy"))
+                invoke(command(Op::ApplyShelf));
+            ImGui::TextWrapped("One undoable local edit. All affected pages must be clean and "
+                               "match the original bases. Missing pages will be fetched.");
+        } else
+            ImGui::TextWrapped("This shelf has read guards. Review only.");
+    }
+#endif
     void draw(EditorApp& app);
 };
 
@@ -988,7 +1253,7 @@ tcp::Result EditorApp::TcpLevelPages(const tcp::Action& a) {
 #ifdef TOURMALINE_LEVEL_PAGES
     auto cmd = a.level;
     if (cmd.op != Op::Status && cmd.op != Op::Selection && cmd.op != Op::Service &&
-        cmd.op != Op::Placement) {
+        cmd.op != Op::Placement && cmd.op != Op::Shelf && cmd.op != Op::ShelfAt) {
         if (a.mode != tcp::WorkMode::Active)
             return {"active_required"};
         if (writes(cmd.op) && !m_tcpConfig.projectWrites)
@@ -1014,6 +1279,16 @@ tcp::Result EditorApp::TcpLevelPages(const tcp::Action& a) {
     info.open = m_showLevelPages;
     if (m_levelPanel)
         m_levelPanel->status(info);
+    if (cmd.op == Op::ShelfAt) {
+        if (!m_levelPanel || size_t(cmd.x) >= info.shelfCount)
+            return {"missing_shelf"};
+        const auto& row = m_levelPanel->view.shelves.entries[size_t(cmd.x)];
+        info.shelfOwner = {};
+        info.shelfAttempt = {};
+        copy(info.shelfOwner, row.owner);
+        copy(info.shelfAttempt, row.attempt);
+        copy(info.recipient, row.recipient);
+    }
     return result;
 #else
     (void)a;
@@ -1533,6 +1808,12 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                 }
                 ImGui::EndTabItem();
             }
+#ifdef TOURMALINE_WORLD_SERVICE
+            if (ImGui::BeginTabItem("Shelves")) {
+                drawShelves(invoke);
+                ImGui::EndTabItem();
+            }
+#endif
             ImGui::EndTabBar();
         }
         ImGui::EndChild();
@@ -1541,25 +1822,39 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
     if (confirm.op != Op::Status)
         ImGui::OpenPopup("Confirm change");
     if (ImGui::BeginPopupModal("Confirm change", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        const bool share = confirm.op == Op::ShareShelf;
+        const bool access = share || confirm.op == Op::UnshareShelf;
         const bool submit = confirm.op == Op::Submit;
         const bool merge = confirm.op == Op::Merge;
-        ImGui::Text("%s %zu page%s in %s?",
-                    submit  ? "Publish"
-                    : merge ? "Merge"
-                            : "Replace",
-                    view.groupSize,
-                    view.groupSize == 1 ? "" : "s",
-                    view.name.c_str());
-        ImGui::TextUnformatted(
-            submit  ? "This submits the frozen change to the shared ledger."
-            : merge ? "Combine the reviewed fields locally in one undoable edit."
-                    : "This replaces the whole local group with the incoming pages.");
+        if (access) {
+            ImGui::TextUnformatted(share ? "Share this shelf with another workspace?"
+                                         : "Revoke access to this shelf?");
+            ImGui::Text("Shelf        %s", view.shelves.change->attempt.c_str());
+            ImGui::Text("Recipient    %s", confirm.target.data());
+            ImGui::TextDisabled(share ? "The recipient can read and apply all pages."
+                                      : "Existing local copies will remain available.");
+        } else {
+            ImGui::Text("%s %zu page%s in %s?",
+                        submit  ? "Publish"
+                        : merge ? "Merge"
+                                : "Replace",
+                        view.groupSize,
+                        view.groupSize == 1 ? "" : "s",
+                        view.name.c_str());
+            ImGui::TextUnformatted(
+                submit  ? "This submits the frozen change to the shared ledger."
+                : merge ? "Combine the reviewed fields locally in one undoable edit."
+                        : "This replaces the whole local group with the incoming pages.");
+        }
         if (ImGui::Button("Cancel")) {
             confirm = {};
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button(submit ? "Submit" : merge ? "Merge locally" : "Take incoming")) {
+        if (ImGui::Button(access   ? (share ? "Share shelf" : "Revoke access")
+                          : submit ? "Submit"
+                          : merge  ? "Merge locally"
+                                   : "Take incoming")) {
             invoke(confirm);
             confirm = {};
             ImGui::CloseCurrentPopup();

@@ -19,6 +19,17 @@ message LocalAmend {
   repeated Lease tokens = 1;
   uint32 ttl_seconds = 2;
 }
+message LocalShelfLink {
+  bytes owner = 1;
+  bytes attempt = 2;
+  bytes recipient = 3;
+}
+message LocalShelves { repeated LocalShelfLink entries = 1; }
+message LocalShelfAccess {
+  bytes attempt = 1;
+  bytes recipient = 2;
+  optional bool grant = 3;
+}
 message LocalRequest {
   Level level = 1;
   fixed64 world = 2;
@@ -41,6 +52,9 @@ message LocalRequest {
     bytes shelf = 18;
     Scan batch = 19;
     Scan manifest = 20;
+    LocalShelfAccess share_shelf = 21;
+    Attempt shared_shelf = 22;
+    LocalShelfLink shelves = 23; // exclusive cursor or empty
   }
 }
 message LocalBatch {
@@ -75,5 +89,6 @@ message LocalReply {
     LocalRecords records = 11;
     LocalCoverage coverage = 12;
     LocalScan manifest = 13;
+    LocalShelves shelves = 14;
   }
 }

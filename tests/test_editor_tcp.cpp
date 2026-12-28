@@ -74,6 +74,26 @@ void protocol() {
     const std::string ws = "0123456789abcdef0123456789abcdef";
     assert(action("v2 levelpages 1 select-node " + ws + " " + ws).action->level.op ==
            LevelOp::SelectNode);
+    assert(action("v2 levelpages 1 shelves " + ws).action->level.op == LevelOp::Shelves);
+    assert(action("v2 levelpages 1 next-shelves 10").action->level.op == LevelOp::NextShelves);
+    assert(action("v2 levelpages 1 shelf").action->level.op == LevelOp::Shelf);
+    assert(action("v2 levelpages 1 shelf-at 255").action->level.op == LevelOp::ShelfAt);
+    auto shelfPick = action("v2 levelpages 1 review-shelf 987 42").action;
+    assert(shelfPick && shelfPick->level.op == LevelOp::ReviewShelf && shelfPick->level.x == 42 &&
+           shelfPick->level.token == 987);
+    assert(action("v2 levelpages 1 apply-shelf 22").action->level.op == LevelOp::ApplyShelf);
+    assert(action("v2 levelpages 1 share-shelf 22 " + ws).action->level.op == LevelOp::ShareShelf);
+    assert(action("v2 levelpages 1 unshare-shelf 22 " + ws).action->level.op ==
+           LevelOp::UnshareShelf);
+    for (auto invalid : {"shelf-at -1",
+                         "shelf-at 256",
+                         "apply-shelf 0",
+                         "review-shelf 1 256",
+                         "review-shelf 0 1",
+                         "next-shelves 0",
+                         "share-shelf 2 bad",
+                         "unshare-shelf 0 1"})
+        assert(!action(std::string("v2 levelpages 1 ") + invalid).action);
     auto positioned = action("v2 levelpages 1 position " + ws + " 99 -1.125 2 3").action;
     assert(positioned && positioned->level.op == LevelOp::Position &&
            positioned->level.token == 99 && positioned->level.position[0] == -1.125);
@@ -1432,12 +1452,19 @@ void queries() {
         info.outcome = "disconnected";
         std::fill_n(info.workspace.begin(), 32, 'a');
         std::fill_n(info.attempt.begin(), 32, 'b');
-        info.linked = SIZE_MAX;
+        info.linked = info.shelfCount = info.shelfSize = SIZE_MAX;
+        std::fill_n(info.shelfOwner.begin(), 32, 'd');
+        std::fill_n(info.shelfAttempt.begin(), 32, 'e');
+        std::fill_n(info.recipient.begin(), 32, 'f');
         info.review = INT64_MAX;
         info.position.fill(-(std::numeric_limits<double>::max)());
         std::fill_n(info.node.begin(), 32, 'd');
-        for (auto detail :
-             {LevelOp::Status, LevelOp::Selection, LevelOp::Service, LevelOp::Placement}) {
+        for (auto detail : {LevelOp::Status,
+                            LevelOp::Selection,
+                            LevelOp::Service,
+                            LevelOp::Placement,
+                            LevelOp::Shelf,
+                            LevelOp::ShelfAt}) {
             info.detail = detail;
             assert(format(status).size() <= maxReply);
         }

@@ -124,6 +124,23 @@ def run(exe, base):
         frozen = call(11, op("frozen", 31))[0]
         assert call(11, op("shelve", 31), op("read-shelf", 31)) == [True, frozen]
         call(10, op("read-shelf", 31), error="unavailable")
+        share = dict(op="share-shelf", attempt=guid(31), recipient=guid(13))
+        read_shelf = dict(op="read-shelf", owner=guid(11), attempt=guid(31))
+        apply_shelf = dict(read_shelf, op="apply-shelf")
+        call(13, read_shelf, error="unavailable")
+        call(10, dict(share, owner=guid(11)), error="originating")
+        call(10, share, error="unavailable")
+        call(11, share)
+        call(12, read_shelf, error="unavailable")
+        assert call(13, read_shelf) == [frozen]
+        granted = dict(owner=guid(11), attempt=guid(31), recipient=guid(13))
+        private = dict(granted, recipient="")
+        ls = dict(op="shelves")
+        assert call(13, ls) == [[granted]]
+        assert call(12, ls) == [[]]
+        assert call(11, ls, dict(ls, after=private), dict(ls, after=granted)) == [
+            [private, granted], [granted], []]
+        call(12, dict(ls, after=granted), error="cursor")
         # A multi-buffer payload forces partial reads and writes in the transport.
         grove = [node(i) for i in range(900, 4000)]
         call(10, edit(grove), freeze(30, fences=[fence]), mode="offline")
@@ -187,6 +204,13 @@ def run(exe, base):
         assert call(10, dict(export, at=2))[0]["placements"] == 0
         call(10, dict(export, at=2, expectedDigest=pin["digest"]), error="digest")
         assert call(11, op("read-shelf", 31)) == [frozen]
+        assert call(13, read_shelf, apply_shelf) == [frozen, True]
+        call(13, apply_shelf, error="local or incoming")
+        assert call(13, dict(op="read", scope=a), mode="offline")[0]["working"][0]["id"] == guid(801)
+        assert call(13, dict(op="undo"), mode="offline") == [True]
+        call(11, dict(share, op="unshare-shelf"))
+        call(13, read_shelf, error="unavailable")
+        assert call(13, head, ls) == [2, []]
         assert len(call(10, leases)[0]) == 2
         assert call(10, dict(op="fetch", scope=a, at=1))[0]["nodes"][0]["id"] == guid(900)
         assert call(10, dict(op="fetch", scope=a, at=2))[0]["nodes"] == []

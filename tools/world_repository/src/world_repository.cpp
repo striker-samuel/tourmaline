@@ -273,6 +273,13 @@ CREATE INDEX IF NOT EXISTS lease_expiry ON leases(expires);
 CREATE TABLE IF NOT EXISTS reservations(workspace TEXT,attempt TEXT,body TEXT,result TEXT,PRIMARY KEY(workspace,attempt));
 CREATE TABLE IF NOT EXISTS revocations(fence INTEGER PRIMARY KEY,at INTEGER,lease TEXT,reason TEXT);
 CREATE TABLE IF NOT EXISTS shelves(workspace TEXT,attempt TEXT,digest TEXT,payload TEXT,PRIMARY KEY(workspace,attempt));
+CREATE TABLE IF NOT EXISTS shelf_grants(
+ owner TEXT,attempt TEXT,recipient TEXT,
+ PRIMARY KEY(owner,attempt,recipient),
+ FOREIGN KEY(owner,attempt) REFERENCES shelves(workspace,attempt),
+ FOREIGN KEY(owner) REFERENCES clients(workspace) ON DELETE CASCADE,
+ FOREIGN KEY(recipient) REFERENCES clients(workspace) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS shared_with ON shelf_grants(recipient,owner,attempt);
 CREATE TABLE IF NOT EXISTS registry(guid TEXT PRIMARY KEY,state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS feed(epoch TEXT NOT NULL);
 INSERT INTO feed SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM feed);
@@ -921,6 +928,75 @@ Change Workspace::freeze(std::string attempt,
     tx.commit();
     return c;
 }
+void Workspace::applyShelf(const Repository& repo,
+                           const std::string& owner,
+                           const std::string& attempt,
+                           const Change* reviewed) {
+    require(repo.identity() == db->level && guid(owner) && guid(attempt), "Invalid shelf identity");
+    auto change = repo.shelf(db->workspace, attempt, owner);
+    require(change.level == db->level && change.workspace == owner && change.attempt == attempt &&
+                !change.edits.empty() && change.edits.size() <= MaxScopes,
+            "Unexpected shelf");
+    require(!reviewed || *reviewed == change, "Shelf changed since review");
+    require(change.guards.empty(), "Read guards require a separate guarded change");
+    // A cold workspace can request the owner's exact historical bases. Do
+    // all service calls before starting a local write transaction. Never
+    // silently rewind a cached page or update an existing draft.
+    std::map<int64_t, std::vector<Scope>> missing;
+    std::set<Scope> seen;
+    const auto validate = [&](const Edit& edit, const Local& local) {
+        auto s = edit.before.scope;
+        require(local.base.version == edit.before, "Shelf base differs from cached page");
+        require(!local.dirty() && !db->reserved(s) && !incoming(s),
+                "Page has local or incoming work");
+    };
+    for (auto& edit : change.edits) {
+        auto s = edit.before.scope;
+        require(seen.insert(s).second, "Duplicate shelf page");
+        if (auto local = db->find(s))
+            validate(edit, *local);
+        else
+            missing[edit.snapshot].push_back(s);
+    }
+    std::map<Scope, Local> loaded;
+    size_t beforeBytes = 0;
+    for (auto& [at, keys] : missing) {
+        StagedPages stage(repo, keys, at);
+        for (size_t i = 0; i < keys.size(); ++i) {
+            auto record = stage.take(i);
+            require(record.version.scope == keys[i] && record.version.changedAt <= at,
+                    "Unexpected shelf base");
+            beforeBytes += json(record.nodes).size();
+            require(beforeBytes <= MaxChangeBytes, "Shelf bases exceed undo budget");
+            auto& target = loaded[keys[i]];
+            target.snapshot = at;
+            target.working = record.nodes;
+            target.base = std::move(record);
+        }
+    }
+    Tx tx(db->conn, WriteLock);
+    bool different = false;
+    std::vector<Write> edits;
+    for (auto& edit : change.edits) {
+        auto s = edit.before.scope;
+        auto current = db->find(s);
+        if (!current) {
+            require(loaded.contains(s), "Refresh the shelf bases");
+            current = std::move(loaded.at(s));
+            db->replace(*current);
+        } else if (!loaded.contains(s)) {
+            beforeBytes += json(current->working).size();
+            require(beforeBytes <= MaxChangeBytes, "Shelf bases exceed undo budget");
+        }
+        validate(edit, *current);
+        different |= edit.desired != current->working;
+        edits.push_back({s, std::move(edit.desired)});
+    }
+    require(different, "Shelf has no changes");
+    db->record(std::move(edits));
+    tx.commit();
+}
+
 Change Workspace::frozen(const std::string& attempt) const {
     Query q(db->conn, "SELECT body FROM changes WHERE attempt=?");
     q.bind(1, attempt);

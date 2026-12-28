@@ -200,7 +200,9 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
         return true;
     const auto op = args[2];
     if (n == 3) {
-        if (op == "selection")
+        if (op == "shelf")
+            out.op = Op::Shelf;
+        else if (op == "selection")
             out.op = Op::Selection;
         else if (op == "service")
             out.op = Op::Service;
@@ -228,11 +230,16 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
         return true;
     };
     if (n == 4) {
-        if (op == "undo" || op == "redo") {
+        if (op == "shelf-at")
+            return number(args[3], out.x) && out.x >= 0 && out.x < 256 && set(Op::ShelfAt, {});
+        if (op == "apply-shelf" || op == "next-shelves")
+            return number(args[3], out.token) && out.token > 0 &&
+                   set(op == "apply-shelf" ? Op::ApplyShelf : Op::NextShelves, {});
+        if (op == "undo" || op == "redo" || op == "shelves") {
             if (!projectGuid(args[3]))
                 return false;
             std::copy(args[3].begin(), args[3].end(), out.workspace.begin());
-            return set(op == "undo" ? Op::Undo : Op::Redo, {});
+            return set(op == "undo" ? Op::Undo : op == "redo" ? Op::Redo : Op::Shelves, {});
         }
         if (op == "workspace" || op == "compare")
             return projectGuid(args[3]) &&
@@ -244,6 +251,14 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
                        Text::npos &&
                    set(Op::Connect, args[3]);
         return false;
+    }
+    if (n == 5 && (op == "review-shelf" || op == "share-shelf" || op == "unshare-shelf")) {
+        if (!number(args[3], out.token) || out.token <= 0)
+            return false;
+        if (op == "review-shelf")
+            return number(args[4], out.x) && out.x >= 0 && out.x < 256 && set(Op::ReviewShelf, {});
+        return projectGuid(args[4]) &&
+               set(op == "share-shelf" ? Op::ShareShelf : Op::UnshareShelf, args[4]);
     }
     if (!projectGuid(args[3]))
         return false;
@@ -2028,6 +2043,18 @@ std::string format(const Result& r) {
                " grid_extent=" + std::to_string(v->gridExtent) + "\n";
     if (auto* p = std::get_if<LevelInfo>(&r.data)) {
         const auto start = prefix + " busy=" + std::to_string(p->working);
+        if (p->detail == LevelOp::Shelf || p->detail == LevelOp::ShelfAt) {
+            auto result = start + " review=" + decimal(p->review) +
+                          " count=" + decimal(p->shelfCount) +
+                          " owner=" + (p->shelfOwner[0] ? p->shelfOwner.data() : "none") +
+                          " attempt=" + (p->shelfAttempt[0] ? p->shelfAttempt.data() : "none");
+            return result +
+                   (p->detail == LevelOp::ShelfAt
+                        ? std::string(" recipient=") +
+                              (p->recipient[0] ? p->recipient.data() : "none")
+                        : " pages=" + decimal(p->shelfSize)) +
+                   "\n";
+        }
         if (p->detail == LevelOp::Selection)
             return start + " workspace=" + (p->workspace[0] ? p->workspace.data() : "none") +
                    " attempt=" + (p->attempt[0] ? p->attempt.data() : "none") +

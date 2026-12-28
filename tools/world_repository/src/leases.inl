@@ -149,11 +149,13 @@ void Ledger::revoke(Fence token, const std::string& reason) {
 
 void Ledger::authorize(const std::string& who, const std::string& credential) {
     require(guid(who) && credential.size() == 64, "Invalid workspace registration");
-    run(db->conn,
-        "INSERT INTO clients VALUES(?,?) ON CONFLICT(workspace) DO UPDATE SET "
-        "secret=excluded.secret",
-        who,
-        hash(credential));
+    // Replacing a registration revokes its incoming and outgoing shelf
+    // grants. Re-enrolling the same credential is idempotent.
+    const auto secret = hash(credential);
+    Tx tx(db->conn, WriteLock);
+    run(db->conn, "DELETE FROM clients WHERE workspace=? AND secret<>?", who, secret);
+    run(db->conn, "INSERT OR IGNORE INTO clients VALUES(?,?)", who, secret);
+    tx.commit();
 }
 void Ledger::deauthorize(const std::string& who) {
     require(guid(who), "Invalid workspace");
@@ -182,11 +184,72 @@ void Ledger::shelve(const Change& c) {
     require(json(shelf(c.workspace, c.attempt)) == body, "Shelf ID reused");
     tx.commit();
 }
-Change Ledger::shelf(const std::string& who, const std::string& attempt) const {
-    Query q(db->conn, "SELECT digest,payload FROM shelves WHERE workspace=? AND attempt=?");
-    bindAll(q, who, attempt);
+std::vector<ShelfLink> Ledger::shelves(const std::string& viewer, const ShelfLink& after) const {
+    require(guid(viewer) &&
+                (after == ShelfLink{} || (guid(after.owner) && guid(after.attempt) &&
+                                          (after.recipient.empty() || guid(after.recipient)) &&
+                                          (after.owner == viewer || after.recipient == viewer))),
+            "Invalid shelf cursor");
+    // Read keys from covering indexes only. Never fetch the payload in a list.
+    Query q(db->conn, R"sql(
+        SELECT workspace AS owner, attempt, '' AS recipient FROM shelves
+          WHERE workspace=?1 AND (workspace,attempt,'')>(?2,?3,?4)
+        UNION ALL
+        SELECT owner,attempt,recipient FROM shelf_grants
+          WHERE owner=?1 AND (owner,attempt,recipient)>(?2,?3,?4)
+        UNION ALL
+        SELECT owner,attempt,recipient FROM shelf_grants
+          WHERE recipient=?1 AND (owner,attempt,recipient)>(?2,?3,?4)
+        ORDER BY 1,2,3 LIMIT ?5
+    )sql");
+    bindAll(q, viewer, after.owner, after.attempt, after.recipient, int(ShelfListLimit));
+    std::vector<ShelfLink> result;
+    while (q.executeStep())
+        result.push_back(
+            {q.getColumn(0).getString(), q.getColumn(1).getString(), q.getColumn(2).getString()});
+    return result;
+}
+void Ledger::shareShelf(const std::string& owner,
+                        const std::string& attempt,
+                        const std::string& recipient,
+                        bool grant) {
+    require(guid(owner) && guid(attempt) && guid(recipient) && owner != recipient,
+            "Expected a distinct recipient");
+    auto& conn = db->conn;
+    Tx tx(conn, WriteLock);
+    if (grant) {
+        Query allowed(conn,
+                      "SELECT 1 FROM shelves WHERE workspace=? AND attempt=? AND "
+                      "(SELECT count(*) FROM clients WHERE workspace IN (?,?))=2");
+        bindAll(allowed, owner, attempt, owner, recipient);
+        require(allowed.executeStep(), "Shelf or recipient unavailable");
+        allowed.reset();
+        run(conn, "INSERT OR IGNORE INTO shelf_grants VALUES(?,?,?)", owner, attempt, recipient);
+    } else {
+        run(conn,
+            "DELETE FROM shelf_grants WHERE owner=? AND attempt=? AND recipient=?",
+            owner,
+            attempt,
+            recipient);
+    }
+    tx.commit();
+}
+
+Change Ledger::shelf(const std::string& viewer,
+                     const std::string& attempt,
+                     const std::string& owner) const {
+    const auto& who = owner.empty() ? viewer : owner;
+    require(guid(viewer) && guid(who) && guid(attempt), "Invalid shelf identity");
+    Query q(db->conn,
+            "SELECT digest,payload FROM shelves WHERE workspace=?1 AND attempt=?2 AND "
+            "(?1=?3 OR EXISTS (SELECT 1 FROM shelf_grants "
+            "WHERE owner=?1 AND attempt=?2 AND recipient=?3))");
+    bindAll(q, who, attempt, viewer);
     require(q.executeStep(), "Shelf unavailable");
     auto bytes = q.getColumn(1).getString();
     require(q.getColumn(0).getString() == hash(bytes), "Corrupt shelf");
-    return Json::parse(bytes).get<Change>();
+    auto result = Json::parse(bytes).get<Change>();
+    require(result.workspace == who && result.attempt == attempt && result.level == identity(),
+            "Unexpected shelf identity");
+    return result;
 }

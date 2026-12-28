@@ -111,13 +111,22 @@ struct Edit {
     int64_t snapshot{};
     Page desired; // Empty removes the page. History retains the tombstone.
     int64_t fence{};
+    bool operator==(const Edit&) const = default;
 };
 struct Change {
     Level level;
     std::string workspace, attempt, description;
     std::vector<Edit> edits;
     std::vector<Version> guards;
+    bool operator==(const Change&) const = default;
 };
+// An empty recipient is the owner's private entry. Each explicit grant
+// contributes another row visible only to the two parties.
+struct ShelfLink {
+    std::string owner, attempt, recipient;
+    auto operator<=>(const ShelfLink&) const = default;
+};
+inline constexpr size_t ShelfListLimit = 256;
 enum class Status { Ready, Published, Unchanged, Blocked };
 struct Issue {
     Version current;
@@ -244,7 +253,17 @@ class Repository {
     virtual std::vector<Lease> leases(Scope min, Scope max) const = 0;
     virtual Batch watch(Interest interest, const std::string& cursor) const = 0;
     virtual void shelve(const Change&) = 0;
-    virtual Change shelf(const std::string& workspace, const std::string& attempt) const = 0;
+    // The viewer is always the authenticated workspace. An explicit
+    // different owner requires a grant for this exact immutable shelf.
+    virtual Change shelf(const std::string& viewer,
+                         const std::string& attempt,
+                         const std::string& owner = {}) const = 0;
+    virtual std::vector<ShelfLink> shelves(const std::string& viewer,
+                                           const ShelfLink& after = {}) const = 0;
+    virtual void shareShelf(const std::string& owner,
+                            const std::string& attempt,
+                            const std::string& recipient,
+                            bool grant) = 0;
 };
 
 class Ledger final : public Repository {
@@ -276,7 +295,15 @@ class Ledger final : public Repository {
     std::vector<Lease> leases(Scope min, Scope max) const override;
     Batch watch(Interest interest, const std::string& cursor) const override;
     void shelve(const Change&) override;
-    Change shelf(const std::string& workspace, const std::string& attempt) const override;
+    Change shelf(const std::string& viewer,
+                 const std::string& attempt,
+                 const std::string& owner = {}) const override;
+    std::vector<ShelfLink> shelves(const std::string& viewer,
+                                   const ShelfLink& after = {}) const override;
+    void shareShelf(const std::string& owner,
+                    const std::string& attempt,
+                    const std::string& recipient,
+                    bool grant) override;
 
     // Trusted local maintenance only. Clients cannot inject registry events.
     void observe(const std::vector<AssetState>& settled);
@@ -363,6 +390,12 @@ class Workspace {
     Batch poll(const Repository&, Interest, Policy);
     std::vector<Notice> notices() const;
     void dismiss(int64_t notice);
+    // Fetch any missing historical bases and replay a shelf as one ordinary
+    // working edit. Never copy the author's lease or submit on their behalf.
+    void applyShelf(const Repository&,
+                    const std::string& owner,
+                    const std::string& attempt,
+                    const Change* reviewed = nullptr);
     Change frozen(const std::string& attempt) const;
     std::vector<std::string> pending() const;
     // Replaying the same frozen change after a lost reply is safe.

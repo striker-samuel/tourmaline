@@ -1922,6 +1922,11 @@ paths, secret keys or a remote host.
 | `undo WS`, `redo WS` | Apply one complete local undo group. |
 | `commit WS X Z` | Freeze the changed page currently under review. |
 | `shelve WS ATTEMPT`, `submit WS ATTEMPT` | Shelve or submit the selected change. |
+| `shelves WS`, `next-shelves REVIEW` | Load the first or next page of visible shelf keys. |
+| `shelf`, `shelf-at N` | Get the current shelf review and list count, or the owner, attempt and recipient at zero-based index N. |
+| `review-shelf REVIEW N` | Read one immutable proposal from the current list. |
+| `share-shelf REVIEW RECIPIENT`, `unshare-shelf REVIEW RECIPIENT` | Grant or revoke access to the reviewed shelf you own, using the recipient workspace GUID. |
+| `apply-shelf REVIEW` | Recheck access and replay the reviewed shelf as one private, undoable edit. |
 | `merge WS ATTEMPT` | When `mergeable=1`, combine independent edits in one local undo group. Expect `outcome=merged`. A conflicting field or changed working copy prevents the merge. |
 | `keep-local WS ATTEMPT`, `take-incoming WS ATTEMPT` | Resolve the entire selected group. Take incoming discards the reviewed local version. |
 | `reserve WS X Z TTL`, `exclusive WS X Z TTL` | Request a lease for the selected page, for 1 to 3600 seconds. |
@@ -1936,8 +1941,19 @@ values are double-precision world metres for roots and parent-local
 metres for children. An unconfirmed position in the UI blocks competing
 commands until the user applies or resets it.
 
-The four queries are separate to fit bounded replies. Other operations
-require active work. Position edits, sync, undo, redo, both commits, shelve, submit, resolution,
+For [shelf recovery](world_pages_cli.md#recover-a-private-shelf), wait for
+`outcome=listed`, then read `shelf` and `shelf-at N`. Check that their
+`review` tokens agree before calling `review-shelf`. After `outcome=reviewed`,
+query `shelf` again and use its **new** token. Verify owner and attempt
+before applying or sharing. Grant and revoke refresh the list and clear the
+selection. A missing grant, stale review, local edit or mismatched page
+base prevents import. Keys and counters are the only shelf data returned
+over TCP.
+
+The status, selection, service, placement, shelf and shelf-at queries are
+separate to fit bounded replies. Other operations require active work.
+Position edits, sync, undo, redo, both commits, shelve, share-shelf,
+unshare-shelf, apply-shelf, submit, resolution,
 leases, starting a watch and dismissing notices also require
 `--editor-tcp-project`. The explicit TCP verb and exact identifiers replace
 mouse confirmation. Wait for `busy=0` before sending another command.

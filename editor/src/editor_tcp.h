@@ -220,6 +220,14 @@ enum class LevelOp {
     Renew,
     Release,
     Shelve,
+    Shelves,
+    NextShelves,
+    ShelfAt,
+    Shelf,
+    ReviewShelf,
+    ApplyShelf,
+    ShareShelf,
+    UnshareShelf,
     Submit
 };
 struct LevelCommand {
@@ -708,7 +716,8 @@ struct LevelInfo {
     std::array<char, 33> workspace{}, attempt{}, node{};
     std::array<double, 3> position{};
     int64_t review{};
-    size_t linked{};
+    size_t linked{}, shelfCount{}, shelfSize{};
+    std::array<char, 33> shelfOwner{}, shelfAttempt{}, recipient{};
     bool local{}, mergeable{};
     const char* outcome = "idle";
 };

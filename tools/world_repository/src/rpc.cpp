@@ -46,6 +46,20 @@ std::string hex(const std::string& binary, size_t size = 16) {
     }
     return result;
 }
+void put(wire::LocalShelfLink* p, const ShelfLink& row) {
+    if (row == ShelfLink{})
+        return;
+    p->set_owner(bytes(row.owner));
+    p->set_attempt(bytes(row.attempt));
+    if (!row.recipient.empty())
+        p->set_recipient(bytes(row.recipient));
+}
+ShelfLink get(const wire::LocalShelfLink& row) {
+    if (row.owner().empty() && row.attempt().empty() && row.recipient().empty())
+        return {};
+    return {
+        hex(row.owner()), hex(row.attempt()), row.recipient().empty() ? "" : hex(row.recipient())};
+}
 void put(wire::Page* page, Scope s) {
     page->set_x(s.x);
     page->set_z(s.z);
@@ -468,6 +482,26 @@ Reply dispatch(Ledger& db, const std::string& registry, const Request& req) {
     case Request::kShelf:
         io.change(reply.mutable_shelf(), db.shelf(io.who, hex(req.shelf())));
         break;
+    case Request::kSharedShelf: {
+        const auto& id = req.shared_shelf();
+        Codec owner{io.level, hex(id.workspace())};
+        const auto attempt = owner.attempt(id);
+        owner.change(reply.mutable_shelf(), db.shelf(io.who, attempt, owner.who));
+        break;
+    }
+    case Request::kShelves: {
+        auto* list = reply.mutable_shelves();
+        for (auto& row : db.shelves(io.who, get(req.shelves())))
+            put(list->add_entries(), row);
+        break;
+    }
+    case Request::kShareShelf: {
+        const auto& acl = req.share_shelf();
+        require(acl.has_grant());
+        db.shareShelf(io.who, hex(acl.attempt()), hex(acl.recipient()), acl.grant());
+        reply.set_ok(true);
+        break;
+    }
     default:
         throw std::runtime_error("Unsupported Level service request");
     }
@@ -675,11 +709,47 @@ struct Client final : Repository {
         io.change(q.mutable_shelve(), c);
         call(q, Reply::kOk);
     }
-    Change shelf(const std::string& who, const std::string& attempt) const override {
+    Change shelf(const std::string& who,
+                 const std::string& attempt,
+                 const std::string& origin) const override {
         own(who);
         auto q = start();
-        q.set_shelf(bytes(attempt));
-        return io.change(call(q, Reply::kShelf).shelf());
+        Codec owner{io.level, origin.empty() ? io.who : origin};
+        if (owner.who == io.who)
+            q.set_shelf(bytes(attempt));
+        else
+            owner.attempt(q.mutable_shared_shelf(), attempt);
+        auto change = owner.change(call(q, Reply::kShelf).shelf());
+        require(change.attempt == attempt, "Unexpected shelf");
+        return change;
+    }
+    std::vector<ShelfLink> shelves(const std::string& who, const ShelfLink& after) const override {
+        own(who);
+        auto q = start();
+        put(q.mutable_shelves(), after);
+        auto reply = call(q, Reply::kShelves);
+        require(reply.shelves().entries_size() <= int(ShelfListLimit));
+        std::vector<ShelfLink> result;
+        for (auto& row : reply.shelves().entries()) {
+            auto entry = get(row);
+            require((entry.owner == who || entry.recipient == who) &&
+                        (result.empty() ? after : result.back()) < entry,
+                    "Invalid shelf list");
+            result.push_back(std::move(entry));
+        }
+        return result;
+    }
+    void shareShelf(const std::string& owner,
+                    const std::string& attempt,
+                    const std::string& recipient,
+                    bool grant) override {
+        own(owner);
+        auto q = start();
+        auto* acl = q.mutable_share_shelf();
+        acl->set_attempt(bytes(attempt));
+        acl->set_recipient(bytes(recipient));
+        acl->set_grant(grant);
+        call(q, Reply::kOk);
     }
 };
 } // namespace

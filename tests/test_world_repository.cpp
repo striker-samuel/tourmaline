@@ -588,6 +588,99 @@ void retry(const std::string& path) {
     corrupt.exec("UPDATE objects SET payload='bad'");
     reject([&] { db.read(B, 1); }, "read verifies content");
 }
+void sharing(const std::string& path, const std::string& recipientPath) {
+    auto owner = id(1), viewer = id(2), stranger = id(3);
+    Ledger ledger(path, level);
+    Workspace recipient(recipientPath, level, viewer);
+    ledger.authorize(owner, std::string(64, 'a'));
+    ledger.authorize(viewer, recipient.credential());
+    ledger.authorize(stranger, std::string(64, 'b'));
+    auto oak = root(21, -60, "oak");
+    auto pine = root(22, 3, "pine");
+    auto seed =
+        ledger.submit({level, owner, id(30), "Plant", {{{A}, 0, {oak}}, {{B}, 0, {pine}}}, {}});
+    check(seed.published(), "seed two shelf bases");
+    auto other = oak;
+    other.name = "larch";
+    auto change = Change{level,
+                         owner,
+                         id(31),
+                         "group",
+                         {{seed.versions[0], 1, {other}}, {seed.versions[1], 1, {}}},
+                         {}};
+    const auto reserved = ledger.reserve({owner, id(29), "Test transfer", {A}, true, 120});
+    check(reserved.granted, "originating exclusive lease");
+    change.edits.front().fence = reserved.leases.front().fence;
+    ledger.shelve(change);
+    reject([&] { ledger.shelf(viewer, id(31), owner); }, "unshared shelf");
+    reject([&] { ledger.shareShelf(stranger, id(31), viewer, true); }, "wrong shelf owner");
+    reject([&] { ledger.shareShelf(owner, id(31), id(99), true); }, "recipient not enrolled");
+    ledger.shareShelf(owner, id(31), viewer, true);
+    ledger.shareShelf(owner, id(31), viewer, true);
+    ledger.authorize(viewer, recipient.credential());
+    check(ledger.shelf(viewer, id(31), owner).description == "group", "shared immutable proposal");
+    reject([&] { recipient.applyShelf(ledger, owner, id(32)); }, "no grant on another attempt");
+    reject([&] { ledger.shelf(stranger, id(31), owner); }, "grant limited to recipient");
+    ledger.shareShelf(owner, id(31), viewer, false);
+    reject([&] { recipient.applyShelf(ledger, owner, id(31)); }, "revocation blocks apply");
+    check(recipient.pages().empty(), "no work after revoked shelf");
+    ledger.shareShelf(owner, id(31), viewer, true);
+    ShelfLink grant{owner, id(31), viewer};
+    check(ledger.shelves(viewer) == std::vector{grant} && ledger.shelves(stranger).empty() &&
+              ledger.shelves(owner) == std::vector<ShelfLink>{{owner, id(31), {}}, grant} &&
+              ledger.shelves(owner, {owner, id(31), {}}) == std::vector{grant} &&
+              ledger.shelves(viewer, grant).empty(),
+          "only own and granted shelf keys");
+    reject([&] { ledger.shelves(stranger, grant); }, "foreign continuation");
+    auto stale = change;
+    stale.edits.front().desired.clear();
+    reject([&] { recipient.applyShelf(ledger, owner, id(31), &stale); }, "stale review");
+    check(recipient.pages().empty(), "mismatched review did not hydrate workspace");
+    recipient.applyShelf(ledger, owner, id(31), &change);
+    check(recipient.read(A)->working == Page{other} && recipient.read(B)->working.empty() &&
+              recipient.pending().empty() && ledger.head() == 1,
+          "apply cold shelf without publication");
+    reject([&] { recipient.applyShelf(ledger, owner, id(31)); }, "dirty recipient");
+    check(recipient.undo() && recipient.read(A)->working == Page{oak} &&
+              recipient.read(B)->working == Page{pine} && !recipient.canUndo(),
+          "restore both historical bases in one undo");
+    check(recipient.redo() && recipient.read(B)->working.empty(), "redo shelf");
+    auto c = recipient.freeze(id(32), "Adopt proposal", {A, B});
+    check(c.workspace == viewer && c.edits[0].fence == 0 && c.attempt != change.attempt,
+          "recipient gets independent attempt");
+    reject([&] { recipient.applyShelf(ledger, owner, id(31)); }, "pending recipient");
+    check(ledger.prepare(c).status == Status::Blocked, "recipient cannot use author's reservation");
+    ledger.release(owner, {{A, change.edits.front().fence}});
+    check(recipient.submit(ledger, id(32)).published() && ledger.head() == 2,
+          "publish independently");
+    reject([&] { recipient.applyShelf(ledger, owner, id(31)); }, "shelf must not rewind");
+    ledger.deauthorize(viewer);
+    ledger.authorize(viewer, recipient.credential());
+    reject([&] { ledger.shelf(viewer, id(31), owner); }, "access removal clears grants");
+    ledger.shareShelf(owner, id(31), viewer, true);
+    ledger.authorize(owner, std::string(64, 'c'));
+    reject([&] { ledger.shelf(viewer, id(31), owner); }, "rotated registration clears grants");
+    check(ledger.shelf(owner, id(31)).workspace == owner, "owner keeps original shelf");
+    change.guards = {{C}};
+    change.attempt = id(34);
+    ledger.shelve(change);
+    ledger.shareShelf(owner, change.attempt, viewer, true);
+    reject([&] { recipient.applyShelf(ledger, owner, id(34)); },
+           "never silently discard read guards");
+    for (int i = 0; i < 256; ++i) {
+        ledger.authorize(id(700 + i), std::string(64, 'd'));
+        ledger.shareShelf(owner, id(31), id(700 + i), true);
+    }
+    const auto first = ledger.shelves(owner);
+    const auto rest = ledger.shelves(owner, first.back());
+    check(first.size() == ShelfListLimit && rest.size() == 3 && first.back() < rest.front() &&
+              first.front() == ShelfLink{owner, id(31), {}} && rest.front().recipient == id(955) &&
+              rest.back() == ShelfLink{owner, id(34), viewer},
+          "bounded shelf listing across grants");
+    check(ledger.shelves(id(702)) == std::vector<ShelfLink>{{owner, id(31), id(702)}},
+          "no disclosure of other recipients");
+}
+
 void reservations(const std::string& path) {
     auto alice = id(51), bob = id(52);
     Ledger db(path, level);
@@ -846,26 +939,13 @@ int main() {
         mergeFields(path("merge"), path("mAlice"), path("mBob"));
         retry(path("concurrent"));
         reservations(path("locks"));
+        sharing(path("shares"), path("recipient"));
         assets(path("events"), path("notices"));
         registry(dir);
-        for (auto name : {"placement",
-                          "placementWS",
-                          "history",
-                          "summaries",
-                          "plan",
-                          "receiver",
-                          "moves",
-                          "offline",
-                          "store",
-                          "ana",
-                          "ben",
-                          "merge",
-                          "mAlice",
-                          "mBob",
-                          "concurrent",
-                          "locks",
-                          "events",
-                          "notices"})
+        for (auto name :
+             {"placement",  "placementWS", "history", "summaries", "plan",   "receiver", "moves",
+              "offline",    "store",       "ana",     "ben",       "merge",  "mAlice",   "mBob",
+              "concurrent", "locks",       "shares",  "recipient", "events", "notices"})
             std::filesystem::remove(dir / name);
         std::filesystem::remove(dir);
         std::cout << checks << " repository checks passed\n";

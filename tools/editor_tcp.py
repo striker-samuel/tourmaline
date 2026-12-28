@@ -426,6 +426,8 @@ def main():
                 "commit WS X Z | review-group WS X Z | commit-group WS REVIEW | "
                 "undo/redo WS | sync WS X Z REVISION | "
                 "merge/keep-local/take-incoming/shelve/submit WS ATTEMPT | preview/dismiss WS ID | "
+                "shelves WS | next-shelves REVIEW | shelf | shelf-at N | review-shelf REVIEW N | "
+                "share-shelf/unshare-shelf REVIEW RECIPIENT | apply-shelf REVIEW | "
                 "connect NAME | disconnect | watch WS X Z notify/refresh/ignore | unwatch | "
                 "reserve/exclusive WS X Z TTL | renew WS X Z FENCE TTL | release WS X Z FENCE"))
         elif name == "rayscene":
