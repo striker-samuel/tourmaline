@@ -67,9 +67,25 @@ CubemapBaker. Apphost dependency visibility is unchanged.
 
 Define a small engine-owned service contract for the existing operations. Keep the concrete manager in apphost, preserve handle types and provide one explicit ownership or attachment mechanism. Ensure retained pages are released while the world is still valid.
 
-- [ ] Link an engine-only test with a fake service. Exercise detached calls, attach, load, unload, replace and detach. Confirm existing error behavior.
-- [ ] With the real manager, retain two handles sharing a page. Release in both orders, then destroy the world. Check counts, stale handles and exactly-once cleanup in pak_host_tests and world_entity_tests.
-- [ ] Build a packaged game unchanged. Keep serialization and package layouts stable.
+- [x] Link an engine-only test with a fake service. Exercise detached calls, attach, load, unload, replace and detach. Confirm existing error behavior.
+- [x] With the real manager, retain two handles sharing a page. Release in both orders, then destroy the world. Check counts, stale handles and exactly-once cleanup in pak_host_tests and world_entity_tests.
+- [x] Build a packaged game unchanged. Keep serialization and package layouts stable.
+
+The engine now defines `tour::WorldAssetService` and owns the World
+and NodeRef dispatch code. A single typed unique owner releases its
+retained pages before the world's tables are destroyed. Replacing it
+clears mesh bindings while preserving game nodes. Loaded mesh and LUT
+generations advance across service replacement in a world. No file
+formats or handle layouts changed.
+
+Windows passed 308 world entity checks (engine only), 324 host checks
+and the architecture suite. The real-manager fixture parks one page
+shared by two different keys, tests both release orders and destroys a
+world while a page is still parked. The bulk release test also caught
+plan-loaded handles missing from the count and surviving teardown.
+The manager now visits the live slot table. The unmodified GameProject
+sample built in a private copy with a freshly generated catalog, two
+verified packages and a launch manifest.
 
 ## 4. Make audio host selection explicit
 

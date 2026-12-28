@@ -160,15 +160,11 @@ AssetManager::AssetManager(ProjectRuntime& runtime,
                            ::tour::World& world,
                            smvk::ResourceManager* ctx,
                            ::tour::WorldRenderer* renderer)
-    : m_impl(new Impl{runtime, world, ctx, renderer}) {
-    world.SetGameAssets(this);
-}
+    : m_impl(new Impl{runtime, world, ctx, renderer}) {}
 
 AssetManager::~AssetManager() {
     if (m_impl && m_impl->renderer && m_impl->activeLut)
         m_impl->renderer->ClearColorLut();
-    if (m_impl && m_impl->world.gameAssets_ == this)
-        m_impl->world.SetGameAssets(nullptr);
     delete m_impl;
 }
 
@@ -227,6 +223,11 @@ MeshHandle AssetManager::LoadMesh(uint64_t key, std::string& err, const MeshLoad
     std::vector<tour::PakMeshPlanMember> members;
     if (!AssetStore::FamilyMembers(*backend, record->path, members, err))
         return {};
+    const auto generation = m_impl->world.ReserveAssetGeneration();
+    if (!generation) {
+        err = "World asset generations exhausted";
+        return {};
+    }
     // ACQUIRE the family's carrier through the store: found (held),
     // adopted from a world-registered scene cluster, or loaded through
     // the cluster-source seam - with asset-side refs that keep it
@@ -249,23 +250,22 @@ MeshHandle AssetManager::LoadMesh(uint64_t key, std::string& err, const MeshLoad
         }
     }
     if (!baseMesh.valid()) {
+        m_impl->store.ReleaseFamilyCluster(cluster);
         err = "the mesh family '" + record->path +
               "' loaded but carries no base mesh (a cook anomaly)";
         return {};
     }
     // The slot.
     uint32_t index;
-    uint32_t generation;
     if (!m_impl->meshFree.empty()) {
         index = m_impl->meshFree.back();
         m_impl->meshFree.pop_back();
-        generation = m_impl->meshSlots[index].generation;
     } else {
         index = uint32_t(m_impl->meshSlots.size());
         m_impl->meshSlots.emplace_back();
-        generation = m_impl->meshSlots.back().generation;
     }
     Impl::MeshSlot& slot = m_impl->meshSlots[index];
+    slot.generation = generation;
     slot.alive = true;
     slot.keepResident = options.keepResident;
     slot.key = key;
@@ -333,16 +333,17 @@ bool AssetManager::UnloadMesh(MeshHandle handle) {
         s->cluster = nullptr;
     }
     s->mesh = {};
-    if (!s->keepResident) {
-        m_impl->meshByKey.erase(s->key);
-        m_impl->meshByPlan.erase(s->key); // the plan lane's parallel key
-    }
+    // A resident page may outlive its handle. Only remove the exact
+    // mapping for this slot. A plan address can equal a catalog key.
+    const auto eraseHandle = [&](auto& table) {
+        const auto it = table.find(s->key);
+        if (it != table.end() && it->second == handle)
+            table.erase(it);
+    };
+    eraseHandle(m_impl->meshByKey);
+    eraseHandle(m_impl->meshByPlan);
     s->alive = false;
-    if (s->generation != UINT32_MAX) {
-        ++s->generation;
-        if (s->generation != 0)
-            m_impl->meshFree.push_back(uint32_t(handle.value & 0xFFFFFFFFu));
-    }
+    m_impl->meshFree.push_back(uint32_t(handle.value));
     return true;
 }
 
@@ -351,23 +352,15 @@ void AssetManager::UnloadAllMeshes() {
         return;
     // Drop node associations before releasing their loaded resources.
     // The World retains nodes/transforms and its other value components.
-    m_impl->world.ClearGameMeshBindings();
-    // SNAPSHOT the handles before unloading: UnloadMesh ERASES the
-    // slot's meshByKey/meshByPlan entries (every non-keepResident
-    // slot), so unloading while range-iterating meshByKey is iterator
-    // invalidation - the erased node's successor links are followed by
-    // the next increment. libstdc++ segfaults there (the Linux CI
-    // pak_host_tests SIGSEGV in std::_Rb_tree_increment <- here);
-    // MSVC's erase leaves the walkable links intact, which is why
-    // Windows passed. keepResident slots stay in the map through the
-    // loop and are wiped by the clear() below - same contract as
-    // before, minus the UB.
-    std::vector<MeshHandle> handles;
-    handles.reserve(m_impl->meshByKey.size());
-    for (const auto& [key, handle] : m_impl->meshByKey)
-        handles.push_back(handle);
-    for (const MeshHandle handle : handles)
-        (void)UnloadMesh(handle);
+    if (m_impl->world.UsesAssetService(*this))
+        m_impl->world.ClearGameMeshBindings();
+    // Iterate the slot table. UnloadMesh only erases lookup entries,
+    // never slots. The plan and catalog maps are independent indexes.
+    for (size_t i = 0; i < m_impl->meshSlots.size(); ++i) {
+        const auto& slot = m_impl->meshSlots[i];
+        if (slot.alive)
+            (void)UnloadMesh({(uint64_t(slot.generation) << 32) | uint64_t(i)});
+    }
     m_impl->meshByKey.clear();
     m_impl->meshByPlan.clear();
     m_impl->batchMemory.clear();
@@ -413,6 +406,11 @@ MeshHandle AssetManager::LoadMeshByPlan(const tour::MeshPlanRef& plan,
         }
         m_impl->meshByPlan.erase(hit);
     }
+    const auto generation = m_impl->world.ReserveAssetGeneration();
+    if (!generation) {
+        err = "World asset generations exhausted";
+        return {};
+    }
     // The plan acquire (per-asset fail-closed: the pak by index, the
     // slot validated against the deployed TOC).
     tour::WorldPage* cluster =
@@ -426,6 +424,7 @@ MeshHandle AssetManager::LoadMeshByPlan(const tour::MeshPlanRef& plan,
     std::shared_ptr<smvk::PakPager> pager =
         m_impl->runtime.OpenPakPager(m_impl->runtime.ManifestPakName(plan.pakIndex), perr);
     if (!pager) {
+        m_impl->store.ReleaseFamilyCluster(cluster);
         err = perr;
         return {};
     }
@@ -435,6 +434,7 @@ MeshHandle AssetManager::LoadMeshByPlan(const tour::MeshPlanRef& plan,
         if (auto hit = cluster->FindMeshByUri(base->path))
             baseMesh = *hit;
     if (!baseMesh.valid()) {
+        m_impl->store.ReleaseFamilyCluster(cluster);
         err = "the compiled plan for family '" + std::string(plan.familyPath) +
               "' acquired its carrier but the base mesh row is"
               " missing (a cook anomaly - recook)";
@@ -442,17 +442,15 @@ MeshHandle AssetManager::LoadMeshByPlan(const tour::MeshPlanRef& plan,
     }
     // The slot (the same mint as the catalog lane).
     uint32_t index;
-    uint32_t generation;
     if (!m_impl->meshFree.empty()) {
         index = m_impl->meshFree.back();
         m_impl->meshFree.pop_back();
-        generation = m_impl->meshSlots[index].generation;
     } else {
         index = uint32_t(m_impl->meshSlots.size());
         m_impl->meshSlots.emplace_back();
-        generation = m_impl->meshSlots.back().generation;
     }
     Impl::MeshSlot& slot = m_impl->meshSlots[index];
+    slot.generation = generation;
     slot.alive = true;
     slot.keepResident = options.keepResident;
     slot.key = planKey;
@@ -503,6 +501,11 @@ LutHandle AssetManager::LoadLut(uint64_t key, std::string& err) {
         err = "LUT must be a PNG-encoded 1024x32 RGBA color strip";
         return {};
     }
+    const auto generation = m_impl->world.ReserveAssetGeneration();
+    if (!generation) {
+        err = "World asset generations exhausted";
+        return {};
+    }
     uint32_t index;
     if (!m_impl->lutFree.empty()) {
         index = m_impl->lutFree.back();
@@ -512,6 +515,7 @@ LutHandle AssetManager::LoadLut(uint64_t key, std::string& err) {
         m_impl->lutSlots.emplace_back();
     }
     auto& slot = m_impl->lutSlots[index];
+    slot.generation = generation;
     slot.alive = true;
     slot.key = key;
     slot.path = record->path;
@@ -550,11 +554,7 @@ bool AssetManager::UnloadLut(LutHandle lut) {
     slot->rgba.clear();
     slot->path.clear();
     slot->alive = false;
-    if (slot->generation != UINT32_MAX) {
-        ++slot->generation;
-        if (slot->generation != 0)
-            m_impl->lutFree.push_back(uint32_t(lut.value));
-    }
+    m_impl->lutFree.push_back(uint32_t(lut.value));
     return true;
 }
 
@@ -667,7 +667,7 @@ bool AssetManager::UnloadGI(GiHandle gi) {
 }
 
 std::size_t AssetManager::LoadedMeshCount() const {
-    return m_impl ? m_impl->meshByKey.size() : 0;
+    return m_impl ? m_impl->meshByKey.size() + m_impl->meshByPlan.size() : 0;
 }
 
 std::size_t AssetManager::LoadedGiCount() const {
@@ -675,61 +675,3 @@ std::size_t AssetManager::LoadedGiCount() const {
 }
 
 } // namespace app
-
-namespace tour {
-
-app::MeshHandle World::LoadMesh(uint64_t catalogKey, std::string& error) {
-    if (!gameAssets_) {
-        error = "World has no attached AssetManager";
-        return {};
-    }
-    return gameAssets_->LoadMesh(catalogKey, error);
-}
-
-bool World::UnloadMesh(app::MeshHandle mesh) {
-    return gameAssets_ && gameAssets_->UnloadMesh(mesh);
-}
-
-app::LutHandle World::LoadLut(uint64_t catalogKey, std::string& error) {
-    if (!gameAssets_) {
-        error = "World has no attached catalog asset service";
-        return {};
-    }
-    return gameAssets_->LoadLut(catalogKey, error);
-}
-
-bool World::SetLut(app::LutHandle lut) {
-    return gameAssets_ && gameAssets_->SetLut(lut);
-}
-
-bool World::UnloadLut(app::LutHandle lut) {
-    return gameAssets_ && gameAssets_->UnloadLut(lut);
-}
-
-bool World::NodeRef::SetMesh(app::MeshHandle mesh) const {
-    // Validate the generation and loaded resource before touching the
-    // existing binding. A missing or parked mesh leaves it untouched.
-    if (!owner_.IsGameNode(handle_) || !owner_.gameAssets_ || !owner_.gameAssets_->MeshValid(mesh))
-        return false;
-    const uint32_t worldMesh = owner_.gameAssets_->MeshWorldIndex(mesh);
-    if (worldMesh == UINT32_MAX)
-        return false;
-    if (!tour::SetMesh(owner_.m_hierarchy, ::tour::NodeHandleSlot(handle_), worldMesh))
-        return false;
-    owner_.gameMeshBindings_[handle_] = mesh.value;
-    owner_.RefreshRuntimeSceneCaches();
-    return true;
-}
-
-bool World::NodeRef::RemoveMesh() const {
-    if (!owner_.IsGameNode(handle_))
-        return false;
-    const bool removed =
-        tour::RemoveMesh(owner_.m_hierarchy, ::tour::NodeHandleSlot(handle_));
-    owner_.gameMeshBindings_.erase(handle_);
-    if (removed)
-        owner_.RefreshRuntimeSceneCaches();
-    return removed;
-}
-
-} // namespace tour

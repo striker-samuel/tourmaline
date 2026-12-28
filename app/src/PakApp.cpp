@@ -929,7 +929,7 @@ int RunPakApp(PakAppConfig cfg) {
             // its Scene + WorldPage resource pools are still alive.
             if (world && session) {
                 auto assets =
-                    std::make_shared<app::AssetManager>(*session, *world, &ctx, rendererRaw);
+                    std::make_unique<app::AssetManager>(*session, *world, &ctx, rendererRaw);
                 world->OwnGameAssets(std::move(assets));
             }
             if (world && descent)

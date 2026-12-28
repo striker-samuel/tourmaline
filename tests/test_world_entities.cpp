@@ -1899,7 +1899,89 @@ static void TestRenderPoseSnapshot() {
           "snapshot.stale-target-rejected");
 }
 
+// This target links only engine. Both detached calls and actual dispatches
+// must link without constructing any of the application's catalog services.
+void TestWorldAssetService() {
+    struct Fake final : tour::WorldAssetService {
+        tour::World& world;
+        unsigned& destructions;
+        app::MeshHandle mesh{};
+        app::LutHandle lut{};
+        Fake(tour::World& w, unsigned& count) : world(w), destructions(count) {}
+        ~Fake() override {
+            ++destructions;
+            Check(world.retainedPages.empty(), "service.cleanup-world-still-live");
+        }
+        app::MeshHandle LoadMesh(uint64_t key, std::string& err) override {
+            err.clear();
+            if (key == 3)
+                mesh = {world.ReserveAssetGeneration()};
+            return mesh;
+        }
+        bool MeshValid(app::MeshHandle h) const override {
+            return mesh && h == mesh;
+        }
+        uint32_t MeshWorldIndex(app::MeshHandle) const override {
+            return UINT32_MAX;
+        }
+        bool UnloadMesh(app::MeshHandle h) override {
+            if (!MeshValid(h))
+                return false;
+            mesh = {};
+            return true;
+        }
+        app::LutHandle LoadLut(uint64_t key, std::string& err) override {
+            err.clear();
+            if (key == 5)
+                lut = {world.ReserveAssetGeneration()};
+            return lut;
+        }
+        bool SetLut(app::LutHandle h) override {
+            return lut && h == lut;
+        }
+        bool UnloadLut(app::LutHandle h) override {
+            if (!SetLut(h))
+                return false;
+            lut = {};
+            return true;
+        }
+    };
+    unsigned released = 0;
+    {
+        auto world = std::make_unique<tour::World>();
+        auto& w = *world;
+        std::string err;
+        const auto node = w.AddNode();
+        Check(!w.HasAssetService() && !w.LoadMesh(3, err) &&
+                  err == "World has no attached AssetManager" && !w.UnloadMesh({1}) &&
+                  !w[node].SetMesh({1}),
+              "service.detached-mesh");
+        Check(!w.LoadLut(5, err) && err == "World has no attached catalog asset service" &&
+                  !w.SetLut({1}) && !w.UnloadLut({1}),
+              "service.detached-lut");
+        w.OwnGameAssets(std::make_unique<Fake>(w, released));
+        const auto old = w.LoadMesh(3, err);
+        const auto oldLut = w.LoadLut(5);
+        Check(w.HasAssetService() && old && oldLut && err.empty() && w.SetLut(oldLut) &&
+                  !w[node].SetMesh(old),
+              "service.attach-and-reject-parked-mesh");
+        w.OwnGameAssets(std::make_unique<Fake>(w, released));
+        const auto mesh = w.LoadMesh(3);
+        const auto lut = w.LoadLut(5, err);
+        Check(released == 1 && mesh && lut && !w.UnloadMesh(old) && !w.SetLut(oldLut) &&
+                  w.UnloadMesh(mesh) && !w.UnloadMesh(mesh) && w.UnloadLut(lut) &&
+                  !w.UnloadLut(lut),
+              "service.replacement-stale-handles");
+        w.OwnGameAssets(nullptr);
+        w.OwnGameAssets(nullptr);
+        Check(released == 2 && !w.HasAssetService() && w.IsGameNode(node), "service.detach-once");
+        w.OwnGameAssets(std::make_unique<Fake>(w, released));
+    }
+    Check(released == 3, "service.world-teardown-once");
+}
+
 int main() {
+    TestWorldAssetService();
     {
         using Span = tour::SkinOutputSpan;
         Span span;

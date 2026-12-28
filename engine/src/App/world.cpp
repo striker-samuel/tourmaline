@@ -41,6 +41,67 @@ namespace tour {
 // types unqualified; qualify as call sites migrate, then drop this.
 using namespace ::smvk;
 
+void World::OwnGameAssets(std::unique_ptr<WorldAssetService> service) {
+    if (gameAssets_) {
+        ClearGameMeshBindings();
+        gameAssets_.reset();
+    }
+    gameAssets_ = std::move(service);
+}
+
+app::MeshHandle World::LoadMesh(uint64_t catalogKey, std::string& error) {
+    if (!gameAssets_) {
+        error = "World has no attached AssetManager";
+        return {};
+    }
+    return gameAssets_->LoadMesh(catalogKey, error);
+}
+
+bool World::UnloadMesh(app::MeshHandle mesh) {
+    return gameAssets_ && gameAssets_->UnloadMesh(mesh);
+}
+
+app::LutHandle World::LoadLut(uint64_t catalogKey, std::string& error) {
+    if (!gameAssets_) {
+        error = "World has no attached catalog asset service";
+        return {};
+    }
+    return gameAssets_->LoadLut(catalogKey, error);
+}
+
+bool World::SetLut(app::LutHandle lut) {
+    return gameAssets_ && gameAssets_->SetLut(lut);
+}
+
+bool World::UnloadLut(app::LutHandle lut) {
+    return gameAssets_ && gameAssets_->UnloadLut(lut);
+}
+
+bool World::NodeRef::SetMesh(app::MeshHandle mesh) const {
+    // Validate the generation and loaded resource before touching the
+    // existing binding. A missing or parked mesh leaves it untouched.
+    if (!owner_.IsGameNode(handle_) || !owner_.gameAssets_ || !owner_.gameAssets_->MeshValid(mesh))
+        return false;
+    const uint32_t worldMesh = owner_.gameAssets_->MeshWorldIndex(mesh);
+    if (worldMesh == UINT32_MAX)
+        return false;
+    if (!tour::SetMesh(owner_.m_hierarchy, ::tour::NodeHandleSlot(handle_), worldMesh))
+        return false;
+    owner_.gameMeshBindings_[handle_] = mesh.value;
+    owner_.RefreshRuntimeSceneCaches();
+    return true;
+}
+
+bool World::NodeRef::RemoveMesh() const {
+    if (!owner_.IsGameNode(handle_))
+        return false;
+    const bool removed = tour::RemoveMesh(owner_.m_hierarchy, ::tour::NodeHandleSlot(handle_));
+    owner_.gameMeshBindings_.erase(handle_);
+    if (removed)
+        owner_.RefreshRuntimeSceneCaches();
+    return removed;
+}
+
 // WorldPage ctor lives here so the App module owns the WorldPage lifecycle
 // (its Scene + resource pools). The mesh upload/destroy methods and the
 // destructor stay in mesh.cpp; this constructor just wires the resource

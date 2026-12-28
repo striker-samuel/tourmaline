@@ -38,6 +38,7 @@
 // This header is the public surface; the implementation lives in
 // AssetManager.cpp (the AudioRuntime facade discipline).
 
+#include <Engine/App/world_asset_service.h>
 #include <Engine/Asset/appmanifest.h>
 #include <Engine/Asset/asset_plan.h>
 #include <Engine/Asset/lut_handle.h>
@@ -114,8 +115,10 @@ struct MeshBatch {
     }
 };
 
-class AssetManager {
+class AssetManager : public tour::WorldAssetService {
   public:
+    // A standalone manager does not change the world's facade. Pass its
+    // unique owner to World::OwnGameAssets to route calls through it.
     // The facade's seams: the runtime (ids -> paks), the world (the
     // cluster loader), the context (GPU uploads), the renderer (the
     // GI publish). Nullptr ctx = the GPU-less test seam (the store's
@@ -126,7 +129,7 @@ class AssetManager {
                  ::tour::World& world,
                  smvk::ResourceManager* ctx,
                  ::tour::WorldRenderer* renderer = nullptr);
-    ~AssetManager();
+    ~AssetManager() override;
 
     AssetManager(const AssetManager&) = delete;
     AssetManager& operator=(const AssetManager&) = delete;
@@ -145,7 +148,10 @@ class AssetManager {
     // calls with the same key return the SAME handle (the carrier is
     // acquired once; the store's refs keep it alive across scene
     // removals). Empty handle + err on a bad key/missing pak.
-    MeshHandle LoadMesh(std::uint64_t key, std::string& err, const MeshLoadOptions& options = {});
+    MeshHandle LoadMesh(std::uint64_t key, std::string& err) override {
+        return LoadMesh(key, err, MeshLoadOptions{});
+    }
+    MeshHandle LoadMesh(std::uint64_t key, std::string& err, const MeshLoadOptions& options);
     // The batch form (raw pointer + count; nullptr valid only when
     // count == 0 - the borrowed-input convention: the manager never
     // retains the input past the call). Duplicate keys dedup; the
@@ -161,14 +167,14 @@ class AssetManager {
     // cally world-indexed - a shared mesh can be carried by several
     // scene instances, and a PARKED carrier has no row at all).
     // UINT32_MAX when the carrier has no current world mapping.
-    std::uint32_t MeshWorldIndex(MeshHandle handle) const;
-    bool MeshValid(MeshHandle handle) const;
+    std::uint32_t MeshWorldIndex(MeshHandle handle) const override;
+    bool MeshValid(MeshHandle handle) const override;
     // Releases ONE handle's reference; the carrier drops when the
     // last reference releases (a parked carrier is destroyed on the
     // last ref - deferred retirement; keepResident holds the session
     // ref until UnloadAllMeshes/teardown, and a carrier still owned
     // by a live scene stays with that scene).
-    bool UnloadMesh(MeshHandle handle);
+    bool UnloadMesh(MeshHandle handle) override;
     // Releases EVERY mesh reference + the session (keepResident) refs
     // (the session teardown form).
     void UnloadAllMeshes();
@@ -206,9 +212,9 @@ class AssetManager {
     // A LutKey in project::luts is a typed catalog view over texture
     // assets in luts/. Loading caches decoded RGBA bytes; SetLut
     // uploads them through the renderer, never scans local directories.
-    LutHandle LoadLut(std::uint64_t key, std::string& err);
-    bool SetLut(LutHandle handle);
-    bool UnloadLut(LutHandle handle);
+    LutHandle LoadLut(std::uint64_t key, std::string& err) override;
+    bool SetLut(LutHandle handle) override;
+    bool UnloadLut(LutHandle handle) override;
 
     // ---- GI BAKE SETS --------------------------------------------------
     // Loads a GI set BY KEY: the record's .givolumemanifest bytes

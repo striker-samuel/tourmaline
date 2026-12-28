@@ -2008,7 +2008,7 @@ void TestAssetManager() {
     // PakApp's World-source setup and verify the World facade works.
     {
         auto gameWorld = std::make_unique<tour::World>();
-        auto service = std::make_shared<app::AssetManager>(*rtOpt, *gameWorld, nullptr, nullptr);
+        auto service = std::make_unique<app::AssetManager>(*rtOpt, *gameWorld, nullptr, nullptr);
         gameWorld->OwnGameAssets(std::move(service));
         Check(gameWorld->HasAssetService(), "am.world-internal-assets-installed");
         std::string unknownError;
@@ -2018,8 +2018,66 @@ void TestAssetManager() {
         // The service is destroyed first, while the World is alive.
         gameWorld.reset();
     }
+    // Two distinct resources can share one carrier. Park the page and
+    // release in both orders. The last reference alone may destroy it.
+    for (int order = 0; order < 3; ++order) {
+        auto host = std::make_unique<tour::World>();
+        auto carrier = MeshFamilyCluster(treeFamily + "#mesh.0/prim.0");
+        tour::StaticMesh extra{};
+        extra.geometry.vertexCount = 3;
+        extra.geometry.indexCount = 3;
+        extra.geometry.surfaces.push_back(tour::Surface{0, 3, 0});
+        const auto rockRow = carrier->staticMeshes.create(std::move(extra));
+        carrier->RegisterMeshUri(rockFamily + "#mesh.0/prim.0", rockRow);
+        auto* page = carrier.get();
+        host->RegisterPage(std::move(carrier));
+        host->ResolveAndFixup_pages();
+        auto manager = std::make_unique<app::AssetManager>(*rtOpt, *host, nullptr, nullptr);
+        auto& current = *manager;
+        host->OwnGameAssets(std::move(manager));
+        app::MeshLoadOptions transient;
+        transient.keepResident = false;
+        const auto a = current.LoadMesh(0x3000, err, transient);
+        const auto b = current.LoadMesh(0x3001, err, transient);
+        const bool shared =
+            a && b && a != b && page->assetRefs == 2 && current.Store().HeldClusterCount() == 1;
+        Check(shared, "am.shared-carrier-two-handles");
+        if (!shared)
+            continue;
+        if (order == 2) {
+            const auto node = host->AddNode();
+            Check((*host)[node].SetMesh(a), "am.replace-bound");
+            const auto oldLut = host->LoadLut(0x2002, err);
+            host->OwnGameAssets(
+                std::make_unique<app::AssetManager>(*rtOpt, *host, nullptr, nullptr));
+            Check(page->assetRefs == 0 && host->IsGameNode(node) &&
+                      !FindMesh(host->m_hierarchy, tour::NodeHandleSlot(node)),
+                  "am.replace-unbind-release");
+            const auto fresh = host->LoadMesh(0x3000, err);
+            const auto freshLut = host->LoadLut(0x2002, err);
+            Check(fresh && oldLut && freshLut && fresh != a && freshLut != oldLut &&
+                      !host->UnloadMesh(a) && !host->UnloadLut(oldLut),
+                  "am.replace-stale");
+            host->UnloadCluster(*page);
+            Check(host->retainedPages.size() == 1, "am.destroy-with-parked-page");
+            host.reset();
+            continue;
+        }
+        host->UnloadCluster(*page);
+        const auto first = order ? a : b;
+        const auto last = order ? b : a;
+        Check(host->retainedPages.size() == 1 && host->UnloadMesh(first) &&
+                  host->retainedPages.size() == 1 && page->assetRefs == 1 &&
+                  current.MeshValid(last) && !host->UnloadMesh(first),
+              "am.shared-first-release-preserves-page");
+        Check(host->UnloadMesh(last) && host->retainedPages.empty() && !host->UnloadMesh(last) &&
+                  current.Store().HeldClusterCount() == 0 && current.LoadedMeshCount() == 0,
+              "am.shared-final-release-drops-page");
+    }
     tour::World world;
-    app::AssetManager assets(*rtOpt, world, nullptr, nullptr);
+    auto service = std::make_unique<app::AssetManager>(*rtOpt, world, nullptr, nullptr);
+    auto& assets = *service;
+    world.OwnGameAssets(std::move(service));
     // ---- the GI lane ----
     {
         app::GiHandle day = assets.LoadGI(0x6000, err);
@@ -2393,6 +2451,11 @@ void TestAssetManager() {
             Check(!assets.LoadMeshByPlan(badPak, berr) &&
                       berr.find("version skew") != std::string::npos,
                   "planlane.bad-pak-index-refused");
+            Check(assets.LoadedMeshCount() == 1, "planlane.handle-counted");
+            assets.UnloadAllMeshes();
+            Check(!assets.MeshValid(byPlan) && !world.UnloadMesh(byPlan) &&
+                      assets.LoadedMeshCount() == 0 && assets.Store().HeldClusterCount() == 0,
+                  "planlane.bulk-unload-invalidates-slot");
         }
     }
     fs::remove_all(tmp, ec);

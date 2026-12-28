@@ -14,10 +14,9 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <Engine/App/animator.h>
+#include <Engine/App/world_asset_service.h>
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/cluster_serializer.h> // smvk::ExternalTextureResolver
-#include <Engine/Asset/lut_handle.h>
-#include <Engine/Asset/mesh_handle.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Placement/baked_placement_runtime.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
@@ -29,10 +28,6 @@
 #include <Engine/Utils/bvh.h>
 #include <Engine/WorldPartition/EcotopeTable.h>
 #include <Engine/WorldPartition/WorldChannels.h>
-
-namespace app {
-class AssetManager;
-}
 
 namespace tour {
 // (namespace/RHI boundary audit) this block's RHI dependencies are
@@ -240,23 +235,23 @@ struct World {
     [[nodiscard]] bool IsGameNode(::tour::NodeHandle node) const {
         return gameNodes_.contains(node) && ::tour::NodeHandleValid(m_hierarchy, node);
     }
-    // Called by AssetManager for the duration of its attachment.
-    // AssetManager must outlive its loaded mesh handles.
-    // The runtime installs its asset service here. Ownership follows the
-    // World lifetime, so no app::AssetManager setup is needed in game
-    // code. The concrete type lives in the apphost; this erased owner
-    // avoids a dependency from engine back onto apphost.
-    void OwnGameAssets(std::shared_ptr<void> owner) {
-        gameAssetOwner_ = std::move(owner);
-    }
+    // A single owner. Passing nullptr detaches the service. Replacement
+    // releases old bindings before the outgoing service drops its pages.
+    void OwnGameAssets(std::unique_ptr<WorldAssetService> service);
     [[nodiscard]] bool HasAssetService() const {
-        return gameAssets_ != nullptr;
+        return bool(gameAssets_);
     }
-    void SetGameAssets(app::AssetManager* assets) {
-        if (gameAssets_ && gameAssets_ != assets)
-            ClearGameMeshBindings();
-        gameAssets_ = assets;
+
+    [[nodiscard]] bool UsesAssetService(const WorldAssetService& service) const {
+        return gameAssets_.get() == &service;
     }
+    // Slots in a replacement service may start at zero again. Keep the
+    // generations on this world so a stale mesh or LUT never aliases a new
+    // resource. Zero signals exhaustion. Asset operations are main-thread only.
+    uint32_t ReserveAssetGeneration() {
+        return lastAssetGeneration_ == UINT32_MAX ? 0u : ++lastAssetGeneration_;
+    }
+
     // Called before releasing all assets or the bound manager.
     // Attached nodes become meshless; their transforms and value
     // components remain intact.
@@ -336,7 +331,7 @@ struct World {
     // scene reset cannot re-mint a stale game handle on reused slots.
     std::unordered_map<::tour::NodeId, uint32_t> gameSlotGeneration_;
     std::unordered_map<::tour::NodeHandle, uint64_t> gameMeshBindings_;
-    app::AssetManager* gameAssets_ = nullptr;
+    uint32_t lastAssetGeneration_ = 0;
     std::string lastGameAssetError_;
 
     // Merged runtime scene graph. Imported WorldPage scenes are folded into
@@ -1500,10 +1495,10 @@ struct World {
         }
     }
 
-    // Keep this LAST: C++ destroys fields in reverse order. The
-    // AssetManager releases its held assets while World::scene,
-    // cluster pools, and location tables are still alive.
-    std::shared_ptr<void> gameAssetOwner_;
+  private:
+    // Keep last. Its destructor may release pages and needs all world
+    // tables live until it returns.
+    std::unique_ptr<WorldAssetService> gameAssets_;
 };
 
 } // namespace tour

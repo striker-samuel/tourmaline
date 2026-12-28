@@ -102,6 +102,17 @@ skew over it.
 
 ## 3. The AssetManager facade
 
+The packaged host installs a single asset service for `world.LoadMesh`
+and `world.LoadLut`. A standalone manager only serves its own callers.
+Custom hosts can attach it explicitly. Replacement or detachment ends
+the old handles' lifetime and removes mesh bindings from game nodes.
+
+```cpp
+world.OwnGameAssets(std::make_unique<app::AssetManager>(runtime, world, resources, &renderer));
+// ... use world.LoadMesh and world.LoadLut ...
+world.OwnGameAssets(nullptr);
+```
+
 The examples use a live runtime, world and renderer. `resources` is a
 `smvk::ResourceManager*`. Substitute keys from your project's catalog
 for the illustrative mesh and GI names below.
