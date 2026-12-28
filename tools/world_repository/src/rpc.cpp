@@ -350,10 +350,24 @@ Reply dispatch(Ledger& db, const std::string& registry, const Request& req) {
     }
     case Request::kScan: {
         auto& q = req.scan();
-        require(q.regions_size() == 1 && !q.exact_size() && !q.include_globals() &&
-                !q.allow_summaries());
+        require(q.regions_size() == 1 && !q.exact_size() && !q.include_globals());
         auto& bounds = q.regions(0);
         check(bounds);
+        if (q.allow_summaries()) {
+            auto result =
+                db.coverage({get(bounds.minimum()), get(bounds.maximum())}, io.snapshot(q.at()));
+            auto* out = reply.mutable_coverage();
+            io.snapshot(out->mutable_at(), result.at);
+            for (auto& s : result.covered) {
+                auto* item = out->add_covered();
+                put(item->mutable_bounds(), s.bounds.min, s.bounds.max);
+                item->set_format(s.format);
+                item->set_content_digest(bytes(s.digest, 32));
+            }
+            for (auto& r : result.unindexed)
+                put(out->add_unindexed(), r.min, r.max);
+            break;
+        }
         auto* scan = reply.mutable_scan();
         for (auto& row : db.scan(get(bounds.minimum()), get(bounds.maximum()), io.snapshot(q.at())))
             io.version(scan->add_versions(), row);
@@ -509,6 +523,31 @@ struct Client final : Repository {
             result.nodes = DecodePage(io.level, s, r.body());
         } else
             require(r.body().empty(), "Unexpected page bytes");
+        return result;
+    }
+    Coverage coverage(Region region, int64_t at) const override {
+        auto q = start();
+        auto* scan = q.mutable_scan();
+        io.snapshot(scan->mutable_at(), at);
+        put(scan->add_regions(), region.min, region.max);
+        scan->set_allow_summaries(true);
+        const auto response = call(q, Reply::kCoverage);
+        const auto& data = response.coverage();
+        require(io.snapshot(data.at()) == at && data.covered_size() <= 1024 &&
+                data.unindexed_size() <= 4096);
+        Coverage result{at, {}, {}};
+        for (auto& row : data.covered()) {
+            const auto& r = row.bounds();
+            check(r);
+            result.covered.push_back({{get(r.minimum()), get(r.maximum())},
+                                      hex(row.content_digest(), 32),
+                                      row.format()});
+        }
+        for (auto& r : data.unindexed()) {
+            check(r);
+            result.unindexed.push_back({get(r.minimum()), get(r.maximum())});
+        }
+        ValidateCoverage(region, result);
         return result;
     }
     std::vector<Version> scan(Scope low, Scope high, int64_t at) const override {

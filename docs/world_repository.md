@@ -12,9 +12,11 @@ assets in that same region without acquiring any rights over it.
 implements a native ledger, exact snapshot reads, disconnected workspaces
 and deferred page conflict resolution for transform and placement records.
 The optional same-user service supports local Protobuf requests, reservations,
-shelves, batched reads and subscriptions to committed registry changes. See
-the tool manual for the exact supported scope and tests. Remote networking,
-cutover and accelerated Merkle coverage remain proposals.
+shelves, batched reads and subscriptions to committed registry changes.
+The editor previews independent field merges for entire blocked groups.
+The [optional sparse index](world_pages_cli.md#compare-page-content-across-snapshots)
+accelerates content comparisons. Exact generations still govern all writes.
+Remote networking and automatic cutover remain proposals.
 
 ## 1. Decisions and scope
 

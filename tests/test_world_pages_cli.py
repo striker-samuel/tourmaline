@@ -64,6 +64,19 @@ def run(exe, base):
         raw = db.execute("SELECT payload FROM objects").fetchone()[0]
         assert hashlib.sha256(raw.encode("ascii")).hexdigest() == result[2]["versions"][0]["digest"]
     db.close()
+    # Independently pin the square format, signed coordinates and child order.
+    query = dict(min=dict(x=-2, z=0), max=dict(x=-1, z=1), at=1)
+    summary, = send(10, dict(op="index-region", **query))
+    prefix = f"tourmaline/pages/1/{identity(1)}/{identity(2)}/{2**63 + 8}/"
+
+    def digest(body):
+        return hashlib.sha256((prefix + body).encode("ascii")).hexdigest()
+
+    page = result[2]["versions"][0]["digest"]
+    children = [digest("-2/0/0/empty"), digest("-1/0/0/page/" + page),
+                digest("-2/1/0/empty"), digest("-1/1/0/empty")]
+    assert summary["digest"] == digest("-2/0/1/quad/" + "/".join(children))
+    assert send(11, dict(op="coverage", **query)) == [dict(at=1, covered=[summary], unindexed=[])]
     assert send(11, submit(5))[0]["status"] == "blocked"
     review = send(11, dict(op="conflicts", attempt=identity(5)), offline=True)[0][0]
     assert review["incoming"]["nodes"][0]["name"] == name

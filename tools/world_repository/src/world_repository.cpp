@@ -287,6 +287,9 @@ CREATE TABLE IF NOT EXISTS versions(
  x INTEGER,z INTEGER,generation INTEGER NOT NULL,revision INTEGER NOT NULL REFERENCES commits,
  digest TEXT REFERENCES objects, PRIMARY KEY(x,z,generation), UNIQUE(x,z,revision));
 CREATE INDEX IF NOT EXISTS changed ON versions(revision,x,z);
+CREATE TABLE IF NOT EXISTS summaries(
+ revision INTEGER NOT NULL,x INTEGER NOT NULL,z INTEGER NOT NULL,side INTEGER NOT NULL,
+ digest TEXT NOT NULL,checksum TEXT NOT NULL,PRIMARY KEY(revision,x,z,side));
 CREATE TABLE IF NOT EXISTS owners(id TEXT PRIMARY KEY,x INTEGER NOT NULL,z INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS page_owners ON owners(x,z);
 CREATE TABLE IF NOT EXISTS receipts(
@@ -396,6 +399,8 @@ std::vector<Version> Ledger::scan(Scope min, Scope max, int64_t snapshot) const 
     }
     return rows;
 }
+#include "coverage.inl"
+
 std::vector<Commit> Ledger::history(int64_t after, int64_t through) const {
     db->check(through);
     require(after >= 0 && after <= through, "Invalid history range");

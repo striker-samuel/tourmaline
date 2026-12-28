@@ -52,6 +52,30 @@ struct Version {
     std::string digest;
     bool operator==(const Version&) const = default;
 };
+// Inclusive, signed page bounds. Coverage is a read optimization only.
+// Unindexed regions require exact scans. A digest says nothing about
+// generations, tombstones, lease fences or asset versions.
+struct Region {
+    Scope min, max;
+    bool operator==(const Region&) const = default;
+};
+struct Summary {
+    Region bounds;
+    std::string digest;
+    uint32_t format{1};
+    bool operator==(const Summary&) const = default;
+};
+struct Coverage {
+    int64_t at{};
+    std::vector<Summary> covered;
+    std::vector<Region> unindexed;
+    bool operator==(const Coverage&) const = default;
+};
+// Calculate the same content digest from a COMPLETE exact scan of an
+// aligned square. The caller must know the entire region at one snapshot.
+Summary Summarize(const Level&, Region, std::span<const Version>);
+void ValidateCoverage(Region requested, const Coverage&);
+
 struct Record {
     Version version;
     Page nodes;
@@ -161,6 +185,10 @@ struct Notice {
     Event event;
 };
 
+struct ContentDelta {
+    std::vector<Version> changed;
+    uint64_t matched{}, scanned{};
+};
 class Repository {
   public:
     virtual ~Repository() = default;
@@ -169,6 +197,10 @@ class Repository {
     virtual Record read(Scope, int64_t snapshot) const = 0;
     virtual std::vector<Record> readBatch(const std::vector<Scope>& pages,
                                           int64_t snapshot) const = 0;
+    // Versions at 'to' whose CONTENT differs from 'from', including
+    // removals. Never use this to advance base versions for publication.
+    ContentDelta compareContent(Region, int64_t from, int64_t to) const;
+    virtual Coverage coverage(Region, int64_t snapshot) const = 0;
     virtual std::vector<Version> scan(Scope min, Scope max, int64_t snapshot) const = 0;
     virtual std::vector<Commit> history(int64_t after, int64_t through) const = 0;
     virtual Receipt prepare(const Change&) const = 0;
@@ -195,6 +227,10 @@ class Ledger final : public Repository {
     int64_t head() const override;
     Record read(Scope, int64_t snapshot) const override;
     std::vector<Record> readBatch(const std::vector<Scope>& pages, int64_t snapshot) const override;
+    // Explicit, local maintenance off the client request path. Publishing a
+    // summary for an older revision cannot affect any other snapshot.
+    Summary indexRegion(Region, int64_t snapshot);
+    Coverage coverage(Region, int64_t snapshot) const override;
     std::vector<Version> scan(Scope min, Scope max, int64_t snapshot) const override;
     std::vector<Commit> history(int64_t after, int64_t through) const override;
     Receipt prepare(const Change&) const override;

@@ -49,6 +49,11 @@ message LocalBatch {
   repeated AssetUpdate events = 4;
 }
 message LocalScan { repeated Version versions = 1; }
+message LocalCoverage {
+  Snapshot at = 1;
+  repeated Summary covered = 2;
+  repeated Region unindexed = 3;
+}
 message LocalHistory { repeated Commit commits = 1; }
 message LocalGrant {
   bool granted = 1;
@@ -67,5 +72,6 @@ message LocalReply {
     LocalChange shelf = 9;
     bool ok = 10;
     LocalRecords records = 11;
+    LocalCoverage coverage = 12;
   }
 }

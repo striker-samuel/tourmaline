@@ -277,6 +277,17 @@ struct Client {
                         {"placements", out.placements},
                         {"scenes", out.scenes}};
         }
+        if (op == "index-region") {
+            need(!remote, "Indexing requires local ledger access");
+            return static_cast<Ledger&>(*repository)
+                .indexRegion({scope(req.at("min")), scope(req.at("max"))}, integer(req.at("at")));
+        }
+        if (op == "compare-content")
+            return db.compareContent({scope(req.at("min")), scope(req.at("max"))},
+                                     integer(req.at("from")),
+                                     integer(req.at("at")));
+        if (op == "coverage")
+            return db.coverage({scope(req.at("min")), scope(req.at("max"))}, integer(req.at("at")));
         if (op == "scan")
             return db.scan(scope(req.at("min")), scope(req.at("max")), integer(req.at("at")));
         if (op == "history")

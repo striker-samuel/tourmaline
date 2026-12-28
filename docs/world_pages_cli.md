@@ -117,6 +117,51 @@ local edits and providing a manual merge also preserve linked pages.
 An identical result leaves no edits. Submit a new commit to validate the
 result against current ownership, including pages outside the comparison.
 
+### Compare page content across snapshots
+
+Use `compare-content` to discover which pages need new placement bytes.
+An optional sparse quadtree can skip unchanged areas. `scan` still reports
+exact generations, including tombstones. Publication and workspace sync
+always use exact versions. Asset subscriptions run independently.
+
+For the example above, a ledger owner can build one 2 × 2 square at
+revision 1. This maintenance operation accepts a direct ledger path only.
+It reads an immutable snapshot, folds live page digests in quadrant order,
+and writes the result at that revision. Run it outside interactive work.
+It never advances the ledger head. Indexing the same square at another
+revision is a separate operation.
+
+```jsonl
+{"op":"index-region","at":1,"min":{"x":-2,"z":0},"max":{"x":-1,"z":1}}
+{"op":"coverage","at":1,"min":{"x":-2,"z":0},"max":{"x":1,"z":1}}
+{"op":"compare-content","from":0,"at":1,"min":{"x":-2,"z":0},"max":{"x":1,"z":1}}
+```
+
+* Bounds are inclusive signed page coordinates. For indexing, each side
+  must be the same power of two and each minimum must be divisible by
+  the side length. Index only complete regions with at most 65,536
+  occupied or deleted keys per exact scan.
+* `coverage` accepts arbitrary rectangles, locally or through the service.
+  It returns disjoint `covered` squares and explicit `unindexed` rectangles
+  at one snapshot. With no index the entire request is unindexed. Damaged
+  summary rows fail their checksum and fall back to smaller squares or
+  unindexed regions. Unindexed means unknown. Never infer deletion from it.
+* `compare-content` requires `from <= at`. It returns `changed` versions at
+  the later revision, `matched` squares skipped and `scanned` exact rows
+  across both snapshots. The client matches only equal digests at identical
+  bounds and format, with up to 32 remaining exact rectangles. Unmatched
+  squares and uncovered areas use the ledger. Narrow the request if it
+  exceeds the exact scan limits. Never advance guards from this result.
+  Removal and recreation with the same bytes will compare equal.
+
+The format 1 hash input is ASCII. The prefix is
+`tourmaline/pages/1/PROJECT/LEVEL/WORLD/X/Z/DEPTH/` with lowercase GUIDs,
+decimal integers and depth zero for a single page. Append `empty` for no
+live content, `page/DIGEST` for a live leaf, or `quad/D0/D1/D2/D3` for
+a branch. Use SHA-256 with lowercase hex digests. Children run low X then
+high X within low Z, followed by the same pair within high Z. A separate
+row checksum binds the summary to its exact bounds and revision.
+
 ### Export published placements for a recipe
 
 Use `export-map` with a local ledger or a connected service. The CLI writes
@@ -170,7 +215,7 @@ The library validates ownership, canonical bytes, finite transforms, duplicate
 IDs, cycles and missing parents. The ledger keeps every published object and
 tombstone. The format is experimental. Keep test workspaces separate from
 production content. There is no automatic conversion from a tour, prefab
-expansion, pinned asset cooking, named global schema or Merkle optimization here.
+expansion, pinned asset cooking or named global schema here.
 
 Run CTest with `-R "world_repository_tests|world_pages_cli_tests|world_service_tests|level_page_address_tests|level_snapshot_tests"`.
 The native fixture interrupts owner transfer and races retries. The CLI

@@ -138,6 +138,13 @@ def run(exe, base):
         batch = call(10, dict(op="batch", pages=[b, a], at=1))[0]
         assert [len(row["nodes"]) for row in batch] == [0, len(grove)]
         call(10, dict(op="batch", pages=[a, a], at=1), error="duplicate")
+        query = dict(op="coverage", min=a, max=b, at=1)
+        assert call(11, query) == [dict(at=1, covered=[], unindexed=[dict(min=a, max=b)])]
+        build = dict(op="index-region", min=a, max=a, at=1)
+        call(11, build, error="local ledger")
+        summary, = call(10, build, mode="local")
+        cover = dict(at=1, covered=[summary], unindexed=[dict(min=b, max=b)])
+        assert call(11, query) == [cover] == call(10, query, mode="local")
         assert call(11, op("lookup", 30)) == [{"status": "unknown_attempt"}]
         call(10, dict(op="release", fences=[fence]))
         policies = {11: "notify", 12: "refresh", 13: "ignore"}
@@ -172,6 +179,12 @@ def run(exe, base):
         assert call(10, dict(op="fetch", scope=a, at=1))[0]["nodes"][0]["id"] == guid(900)
         assert call(10, dict(op="fetch", scope=a, at=2))[0]["nodes"] == []
         assert call(10, dict(op="scan", min=a, max=b, at=2))[0][0]["generation"] == 2
+        assert call(11, query) == [cover]
+        compare = dict(query, op="compare-content", max=a, **{"from": 1})
+        assert call(11, compare) == [dict(matched=1, scanned=0, changed=[])]
+        diff, = call(11, dict(compare, at=2))
+        assert diff["matched"] == 0 and diff["scanned"] == 2 and diff["changed"][0]["generation"] == 2
+        assert call(11, dict(query, at=2)) == [dict(at=2, covered=[], unindexed=[dict(min=a, max=b)])]
         assert len(call(10, dict(op="history", after=0, at=2))[0]) == 2
         event = call(10, dict(watch, cursor=cursor))[0]["events"][0]
         assert event["affected"] == hints and event["previous"] != event["state"]["version"]

@@ -8,8 +8,12 @@
 namespace tour::authoring {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Level, project, level, world)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Scope, x, z)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Region, min, max)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Summary, bounds, digest, format)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Coverage, at, covered, unindexed)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Node, id, parent, asset, name, position, rotation, scale)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Version, scope, generation, changedAt, digest)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ContentDelta, changed, matched, scanned)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Record, version, nodes)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Edit, before, snapshot, desired, fence)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Change, level, workspace, attempt, description, edits, guards)

@@ -3,6 +3,7 @@
 
 #include "../editor/src/editor_level_preview.h"
 #include <SQLiteCpp/SQLiteCpp.h>
+#include <algorithm>
 #include <barrier>
 #include <chrono>
 #include <filesystem>
@@ -40,6 +41,140 @@ constexpr Scope A{-1, 0}, B{0, 0}, C{1, 0}, D{2, 0};
 Node root(int key, double x, std::string name) {
     return {id(key), {}, id(7), std::move(name), {x, 0, 0}};
 }
+void summaries(const std::string& path) {
+    Ledger db(path, level);
+    const Region area{{-5, -2}, {6, 5}}, west{{-4, 0}, {-1, 3}}, east{{0, 0}, {3, 3}};
+    const Region empty{{-2, -2}, {-1, -1}}, single{A, A};
+    check(db.coverage(area, 0) == Coverage{0, {}, {area}}, "no implicit coverage");
+    auto emptyWest = db.indexRegion(west, 0);
+    auto pageA = root(21, -.5, "Beach");
+    auto pageB = root(22, 1, "Dunes");
+    auto pageC = root(23, 8192, "Ridge");
+    auto publish = [&](int64_t at, Scope s, Page nodes) {
+        auto v = db.read(s, at).version;
+        Change c{level, id(100), id(int(200 + at)), "move", {{v, at, nodes}}, {}};
+        check(db.submit(c).revision == at + 1, "summary fixture publish");
+    };
+    publish(0, A, {pageA});
+    publish(1, B, {pageB});
+    auto sub = db.indexRegion(single, 2);
+    auto parent = db.indexRegion(west, 2);
+    check(parent.digest != sub.digest && parent.digest != emptyWest.digest,
+          "different content and bounds");
+    auto partial = db.coverage(area, 2);
+    ValidateCoverage(area, partial);
+    check(partial.covered == std::vector{parent} && !partial.unindexed.empty(),
+          "prefer the largest complete square");
+    check(db.coverage(single, 2).covered == std::vector{sub}, "subregion still queryable");
+    auto verify = [&](Region wanted, int64_t snapshot) {
+        const auto all = db.scan(wanted.min, wanted.max, snapshot);
+        const auto report = db.coverage(wanted, snapshot);
+        ValidateCoverage(wanted, report);
+        std::vector<Version> assembled;
+        auto load = [&](Region region) {
+            auto rows = db.scan(region.min, region.max, snapshot);
+            assembled.insert(assembled.end(), rows.begin(), rows.end());
+            return rows;
+        };
+        for (auto& row : report.covered)
+            check(Summarize(level, row.bounds, load(row.bounds)) == row,
+                  "summary matches exhaustive scan");
+        for (auto& region : report.unindexed)
+            load(region);
+        std::sort(
+            assembled.begin(), assembled.end(), [](auto& a, auto& b) { return a.scope < b.scope; });
+        check(assembled == all, "entire partition agrees with exact ledger");
+        // Independent, cell-by-cell verification on the small test rectangle.
+        for (int64_t x = wanted.min.x; x <= wanted.max.x; ++x)
+            for (int64_t z = wanted.min.z; z <= wanted.max.z; ++z) {
+                auto has = [&](Region r) {
+                    return x >= r.min.x && z >= r.min.z && x <= r.max.x && z <= r.max.z;
+                };
+                int count = 0;
+                for (auto& s : report.covered)
+                    count += has(s.bounds);
+                for (auto& r : report.unindexed)
+                    count += has(r);
+                if (count != 1)
+                    throw std::runtime_error("uncovered or duplicated cell");
+            }
+    };
+    verify(area, 0);
+    verify(area, 1);
+    verify(area, 2);
+    publish(2, C, {pageC}); // Uncovered at revision 2.
+    Ledger delayed(path, level);
+    auto oldEast = delayed.indexRegion(east, 2);
+    check(db.coverage(area, 3) == Coverage{3, {}, {area}},
+          "late index must not cover a later revision");
+    auto newEast = db.indexRegion(east, 3);
+    check(newEast != oldEast && parent == db.indexRegion(west, 3), "rebuild only compares content");
+    check(db.indexRegion(empty, 3) != emptyWest, "empty content includes bounds");
+    db.indexRegion({{4, 2}, {5, 3}}, 3);
+    db.indexRegion({{1, 4}, {1, 4}}, 3);
+    auto delta = db.compareContent(area, 2, 3);
+    check(delta.matched == 1 && delta.scanned == 3 &&
+              delta.changed == std::vector{db.read(C, 3).version},
+          "exact delta outside a matched quadrant");
+    auto same = db.compareContent(west, 2, 3);
+    check(same.scanned == 0 && same.matched == 1 && same.changed.empty(),
+          "skip all unchanged rows");
+    auto none = db.compareContent(area, 1, 2);
+    check(none.matched == 0 && none.scanned == 3 &&
+              none.changed == std::vector{db.read(B, 2).version},
+          "unindexed comparison uses exact ledger");
+    reject([&] { db.compareContent(area, 3, 2); }, "reversed snapshots");
+    verify(area, 2);
+    verify(area, 3);
+    verify({{-3, 0}, {4, 4}}, 3);
+    publish(3, A, {});
+    check(db.indexRegion(west, 4) == emptyWest && db.scan(A, A, 4).front().generation == 2,
+          "matching empty digest does not erase tombstone generation");
+    publish(4, A, {pageA});
+    check(db.indexRegion(west, 5) == parent && db.scan(A, A, 5).front().generation == 3,
+          "restored bytes cannot authorize a stale generation");
+    check(db.compareContent(area, 3, 4).changed == std::vector{db.read(A, 4).version},
+          "content delta contains a deletion");
+    check(db.compareContent(area, 0, 4).changed.size() == 2 &&
+              db.compareContent(area, 3, 5).changed.empty(),
+          "absent and deleted pages are empty for content comparisons");
+    auto rows = db.scan(west.min, west.max, 5);
+    Level other = level;
+    ++other.world;
+    check(Summarize(other, west, rows) != parent, "summary is Level-specific");
+    rows.push_back(rows[0]);
+    reject([&] { Summarize(level, west, rows); }, "duplicate version in region");
+    reject([&] { db.indexRegion({{-1, 0}, {0, 1}}, 3); }, "misaligned negative corner");
+    reject([&] { db.indexRegion({{-4, 0}, {-2, 2}}, 3); }, "not a power of two");
+    reject([&] { db.indexRegion({{0, 0}, {1, 2}}, 3); }, "not square");
+    reject([&] { db.indexRegion(west, 6); }, "unknown snapshot");
+    reject([&] { db.coverage({{INT64_MIN, 0}, {INT64_MAX, 0}}, 0); }, "overflow coordinates");
+    constexpr int64_t side = int64_t(1) << 58;
+    const Region outer{{-side, -side}, {-1, -1}};
+    check(db.indexRegion(outer, 5).digest.size() == 64, "sparse empty quadrant at negative limit");
+    ValidateCoverage({{-side, -side}, {side - 1, side - 1}},
+                     db.coverage({{-side, -side}, {side - 1, side - 1}}, 5));
+    auto bad = partial;
+    bad.unindexed.pop_back();
+    reject([&] { ValidateCoverage(area, bad); }, "missing unindexed remainder");
+    bad = partial;
+    bad.covered.push_back(sub);
+    reject([&] { ValidateCoverage(area, bad); }, "overlap at different depths");
+    bad = partial;
+    bad.covered[0].format++;
+    reject([&] { ValidateCoverage(area, bad); }, "unknown format");
+    {
+        SQLite::Database dbFile(path, SQLite::OPEN_READWRITE);
+        dbFile.exec(
+            "UPDATE summaries SET digest=lower(hex(zeroblob(32))) WHERE revision=2 AND x=-4");
+    }
+    check(db.coverage(west, 2).covered == std::vector{sub},
+          "corrupt ancestor falls back to child plus exact regions");
+    verify(area, 2);
+    check(db.indexRegion(west, 2) == parent && db.head() == 5,
+          "index repair never publishes a page");
+}
+
 void format() {
     Node child = root(4, 7257, "child");
     child.parent = id(3);
@@ -623,6 +758,7 @@ int main() {
         format();
         positionEdits(path("placement"), path("placementWS"));
         history(path("history"));
+        summaries(path("summaries"));
         move(path("moves"), path("offline"));
         defer(path("store"), path("ana"), path("ben"));
         mergeFields(path("merge"), path("mAlice"), path("mBob"));
@@ -633,6 +769,7 @@ int main() {
         for (auto name : {"placement",
                           "placementWS",
                           "history",
+                          "summaries",
                           "moves",
                           "offline",
                           "store",
