@@ -436,6 +436,7 @@ bool EditorApp::LoadPrefabWorld(const std::string& path) {
         m_prefab.error =
             std::to_string(issues.size()) + " load warning(s). See Console for details.";
     m_prefab.distance = 7.0f;
+    m_prefab.orthographic = false;
     m_prefab.focus = glm::vec3(0.0f);
     // Fit the independent prefab camera to the source definition,
     // not to the parent world's overall bounds.
@@ -865,6 +866,8 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
                            std::cos(m_prefab.pitch) * std::cos(m_prefab.yaw));
     glm::vec3 focus = m_prefab.focus;
     m_prefabRenderer->SetSceneFovY(45.0f);
+    m_prefabRenderer->SetOrthoHalfHeight(
+        m_prefab.orthographic ? m_prefab.distance * std::tan(glm::radians(22.5f)) : 0.f);
     m_prefabRenderer->SetSelectedNode(m_prefab.selected);
     if (m_prefabAnimationPreview && m_prefabAnimationClusterIndex < m_prefab.world->pages.size()) {
         if (!m_graphPose)
@@ -1115,7 +1118,8 @@ void EditorApp::DrawPrefabWindow() {
         DrawPrefabImage(origin, size);
         ImGui::InvisibleButton("##prefabOrbit",
                                ImVec2(std::max(1.0f, size.x), std::max(1.0f, size.y)));
-        if (ImGui::IsItemHovered()) {
+        const bool compass = DrawCameraCompass(orientation::Target::Prefab, 0, origin, size);
+        if (!compass && ImGui::IsItemHovered()) {
             if (ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
                 m_prefab.yaw -= ImGui::GetIO().MouseDelta.x * .008f;
                 m_prefab.pitch =
@@ -1124,7 +1128,7 @@ void EditorApp::DrawPrefabWindow() {
             m_prefab.distance = std::clamp(
                 m_prefab.distance * std::pow(0.88f, ImGui::GetIO().MouseWheel), .25f, 500.0f);
         }
-        if (!animationView)
+        if (!animationView && !compass)
             DrawLayerCursor(origin, size);
         ImGui::EndChild();
         if (animationView) {

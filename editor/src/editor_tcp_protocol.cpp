@@ -902,6 +902,15 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::RayScene;
     } else if (cmd == "render" && n == 2) {
         a.verb = Verb::Render;
+    } else if (cmd == "orient" && (n == 3 || n == 4)) {
+        using namespace orientation;
+        auto target = std::find(targets.begin(), targets.end(), args[2]);
+        auto action = std::find(names.begin(), names.end(), n == 4 ? args[3] : Text("status"));
+        if (target == targets.end() || action == names.end())
+            return {bad, {}};
+        a.verb = Verb::Orient;
+        a.cameraTarget = Target(target - targets.begin());
+        a.cameraCommand = Command(action - names.begin());
     } else if (cmd == "view" && (n == 2 || n == 3)) {
         a.verb = Verb::View;
         if (n == 3 && (!choice(args[2], views, a.view) || a.view > View::Baked))
@@ -1610,6 +1619,11 @@ std::string format(const Result& r) {
                                                    : std::to_string(b->node);
         return prefix + " scope=" + scope + " min=" + vec(b->min) + " max=" + vec(b->max) + "\n";
     }
+    if (auto* c = std::get_if<orientation::Lens>(&r.data))
+        return prefix + " projection=" + (c->ortho ? "ortho" : "perspective") +
+               " yaw=" + decimal(c->yaw) + " elevation=" + decimal(c->elevation) +
+               " distance=" + decimal(c->distance) + " half_height=" + decimal(c->halfHeight) +
+               "\n";
     if (auto* f = std::get_if<FrameInfo>(&r.data))
         return prefix + " target=" + vec(f->target) + " distance=" + decimal(f->distance) +
                " far=" + decimal(f->farClip) + " projection=" +

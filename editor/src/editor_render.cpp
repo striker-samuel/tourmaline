@@ -3258,10 +3258,7 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // privileged host: the live view never follows the selection —
     // the same view the editor preview renders at vp0 (locked
     // look-through or the orbit camera), fed to the renderer's
-    // positioner. Ortho cameras PARK the layer this frame (glm ortho
-    // carries proj[3][3] = 1; the renderer's lens is perspective-only)
-    // — the window keeps its last content rather than showing a
-    // mis-framed stretch.
+    // positioner. Both projections use this same pose and live target.
     glm::mat4 view, proj;
     glm::vec3 eye;
     float nearClip, farClip;
@@ -3272,8 +3269,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
         proj = EditorCamProj(cam, 1.0f);
         eye = EditorCamEye(cam);
     }
-    if (proj[3][3] > 0.5f)
-        return; // ortho: park this frame
+    const bool orthographic = proj[3][3] > .5f;
+    m_wysiwyg->SetOrthoHalfHeight(orthographic ? 1.f / std::abs(proj[1][1]) : 0.f);
     const glm::vec3 fwd(-view[0][2], -view[1][2], -view[2][2]);
     const glm::vec3 up(view[0][1], view[1][1], view[2][1]);
     if (!m_previewUnlit)
@@ -3283,7 +3280,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // for both bound look-through and orbit cameras — proj[1][1] is
     // cot(fovY/2); no parallel fov bookkeeping to drift).
     // The editor projection already includes Vulkan's Y flip.
-    m_wysiwyg->SetSceneFovY(glm::degrees(2.0f * glm::atan(1.0f / std::abs(proj[1][1]))));
+    if (!orthographic)
+        m_wysiwyg->SetSceneFovY(glm::degrees(2.0f * glm::atan(1.0f / std::abs(proj[1][1]))));
     const auto* shot = bound ? FindNodeCamera(uint32_t(m_viewports[liveVp].boundNode)) : nullptr;
     m_wysiwyg->SetPhysicalCamera(shot && shot->physical() ? shot->lens : tour::PhysicalCamera{});
     // F8 must use the engine's actual baked SG-GI sources (regular
@@ -3524,7 +3522,7 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
     if (!m_wysiwygLiveRectFresh)
         return;
     m_wysiwygLiveRectFresh = false;
-    // The boundary half's park decision (no world / ortho / the
+    // The boundary half's park decision (no world or the
     // extent settle failed this frame).
     if (!m_wysiwyg || !m_wysiwygValid || !m_wysiwygLayerRenderable)
         return;

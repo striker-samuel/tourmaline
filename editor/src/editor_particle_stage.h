@@ -23,6 +23,7 @@ struct Stage {
     ImTextureID texture{};
     uint64_t revision{}, frame{}, shown{};
     std::array<float, 3> camera{};
+    bool orthographic = false;
     std::vector<smvk::ParticleEmitterGpu> lastRows;
     uint32_t generation{}, rowCount{};
     bool project{};

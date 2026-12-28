@@ -5,6 +5,7 @@
 #include "editor_asset_updates.h"
 #include "editor_console.h"
 #include "editor_ground.h"
+#include "editor_orientation.h"
 #include "editor_particle_actions.h"
 #include "editor_workspace.h"
 #include <array>
@@ -118,6 +119,7 @@ enum class Verb {
     Gpu,
     Preview,
     Pacing,
+    Orient,
     View,
     Group,
     Parent,
@@ -317,6 +319,8 @@ struct Action {
     bool filterOff{};
     Channel channel = Channel::Ecotope;
     int firstRow = -1, secondRow = -1;
+    orientation::Target cameraTarget = orientation::Target::Scene;
+    orientation::Command cameraCommand = orientation::Command::Inspect;
     View view = View::Current;
     std::optional<unsigned> present;
     unsigned maxFps{};
@@ -828,6 +832,7 @@ struct Result {
                  GizmoInfo,
                  GroundInfo,
                  FrameInfo,
+                 orientation::Lens,
                  BoundsInfo,
                  RayInfo,
                  ProjectionInfo,

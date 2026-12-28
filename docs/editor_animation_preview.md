@@ -118,6 +118,11 @@ the skeleton. Switching takes within a clip file keeps the prefab attached
 and moves the playhead to the start of the selected take. Neither path
 requires a parent level.
 
+Click an axis tip in the upper right to view the pose from that side.
+Click the cube or the projection label to switch between perspective
+and orthographic views. Right-click the compass for an isometric view.
+These controls also work in free scene cameras and the particle stage.
+
 **Follow motion** tracks the horizontal displacement of the joint center
 from its starting pose. This keeps moving characters in view without
 changing joint transforms or cancelling vertical motion. Switch it off to

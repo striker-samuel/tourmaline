@@ -211,12 +211,14 @@ void EditorApp::DrawParticleStage(ImVec2 anchor, ImVec2 area) {
             ImGui::SetCursorScreenPos(corner);
             ImGui::InvisibleButton(
                 "##orbitStage", {width, width / 1.6f}, ImGuiButtonFlags_MouseButtonRight);
+            const bool compass =
+                DrawCameraCompass(orientation::Target::Particles, 0, corner, {width, width / 1.6f});
             auto cam = p.camera;
-            if (ImGui::IsItemActive()) {
+            if (!compass && ImGui::IsItemActive()) {
                 cam[0] = std::remainder(cam[0] - io.MouseDelta.x * .35f, 360.f);
                 cam[1] = std::clamp(cam[1] + io.MouseDelta.y * .35f, -89.f, 89.f);
             }
-            if (ImGui::IsItemHovered() && io.MouseWheel)
+            if (!compass && ImGui::IsItemHovered() && io.MouseWheel)
                 cam[2] = std::clamp(cam[2] * std::pow(1.15f, -io.MouseWheel), .25f, 100000.f);
             if (cam != p.camera)
                 control(Transport::Camera, 0, cam);

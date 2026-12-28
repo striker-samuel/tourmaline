@@ -214,6 +214,20 @@ primary live camera frustum. `layout S helpers-main` selects this mode.
 occlusion or change the full live renderer. UV and meshlet views are
 unaffected. Use independent views for positioning outside the shot.
 
+### Camera orientation
+
+Use `orient S scene|prefab|particles [command]` in an active session. Omit
+the command or use `status` to read the camera. The scene target uses
+the active viewport. Animation and state graph previews use `prefab`.
+
+- `right`, `left`, `top`, `bottom`, `front`, `back` and `iso` orbit the pivot.
+- `perspective`, `ortho` and `toggle` preserve scale at that pivot.
+
+Replies include `projection`, `yaw` and `elevation` in radians, `distance`
+and `half_height` in world units. The half height controls orthographic
+scale. The target must be open. A bound scene camera or through-light
+view returns `locked_camera`. The commands only change the editor view.
+
 ### Live panels
 
 Use `panel S memory show` for the live GPU Memory window. Its meters refresh twice per second.

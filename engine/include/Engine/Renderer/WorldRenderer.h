@@ -2069,6 +2069,11 @@ class WorldRenderer : public IRenderer {
     void SetPhysicalCamera(const PhysicalCamera& lens) {
         m_physicalCamera = lens.enabled && lens.valid() ? lens : PhysicalCamera{};
     }
+    // Inline scene and asset views can use the same orthographic lens as
+    // the editor's picking rays. Zero returns to the normal camera lens.
+    void SetOrthoHalfHeight(float metres) {
+        m_orthoHalfHeight = metres > 0.f ? metres : 0.f;
+    }
     void SetSceneFovY(float degrees) {
         m_sceneFovYDeg = degrees > 1.0f ? degrees : kCameraFovYDegrees;
     }
@@ -3533,6 +3538,13 @@ class WorldRenderer : public IRenderer {
         // The scene's default-camera lens (m_sceneFovYDeg/
         // m_sceneNearClip/m_sceneFarClip, set by the default-camera
         // framing at load), overridden by the TOURMALINE_FOV pin when set.
+        if (m_orthoHalfHeight > 0.f) {
+            m_camera.setOrtho3D(m_orthoHalfHeight,
+                                float(extent.width) / float(extent.height),
+                                m_sceneNearClip,
+                                kMainViewFarPlane);
+            return;
+        }
         m_camera.setPerspective(glm::radians(ActiveFovYDeg()),
                                 float(extent.width) / float(extent.height),
                                 m_sceneNearClip,
@@ -4042,6 +4054,7 @@ class WorldRenderer : public IRenderer {
     // UpdateCameraAspect (generic framing leaves these untouched).
     PhysicalCamera m_physicalCamera;
     float m_sceneFovYDeg = kCameraFovYDegrees;
+    float m_orthoHalfHeight = 0.f;
     float m_sceneNearClip = default_near_clip;
     // TOURMALINE_FOV override (degrees): applied over the authored lens
     // after scene framing (Configure stores it; the framing block applies

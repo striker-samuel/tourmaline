@@ -220,6 +220,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     }
     if (a.verb == Verb::Changes)
         return TcpProject(a);
+    if (a.verb == Verb::Orient)
+        return OrientCamera(a.cameraTarget, m_activeVp, a.cameraCommand);
     if (a.verb == Verb::LayerPaint)
         return TcpLayerPaint(a);
     if (a.verb == Verb::Console) {

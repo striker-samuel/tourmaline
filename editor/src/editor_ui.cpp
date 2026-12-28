@@ -1437,6 +1437,14 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                             ImGui::TextDisabled("Live render unavailable");
                         }
                     }
+                    for (int i = 0; i < ViewportCount(); ++i) {
+                        auto r = StageViewportRect(m_dockViewportRect, i, m_vpLayout);
+                        if (DrawCameraCompass(
+                                orientation::Target::Scene, i, {r.x, r.y}, {r.w, r.h})) {
+                            m_dockViewportHovered = false;
+                            m_dockViewportDragCaptured = false;
+                        }
+                    }
                 }
             }
             ImGui::End();

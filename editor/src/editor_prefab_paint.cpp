@@ -132,11 +132,14 @@ const char* EditorApp::PaintPrefab(std::span<const tcp::PenContact> path,
     // A remote stroke either stays on one surface or changes nothing.
     for (size_t i = 0; i < path.size(); ++i) {
         const auto& s = path[i];
-        const auto ray = glm::normalize(
-            glm::mat3(inv) * glm::vec3((2 * s.x - 1) * tangent * size.width / size.height,
-                                       (1 - 2 * s.y) * tangent,
-                                       -1));
-        hits[i] = closestSurface(world, eye, ray);
+        const glm::vec3 screen(
+            (2 * s.x - 1) * tangent * size.width / size.height, (1 - 2 * s.y) * tangent, 0.f);
+        const auto basis = glm::mat3(inv);
+        const auto origin = m_prefab.orthographic ? eye + basis * screen * m_prefab.distance : eye;
+        const auto ray = m_prefab.orthographic
+                             ? -basis[2]
+                             : glm::normalize(basis * (screen - glm::vec3(0, 0, 1)));
+        hits[i] = closestSurface(world, origin, ray);
         if (hits[i].node == UINT32_MAX)
             return "miss";
         if (hits[i].node != hits[0].node || hits[i].back != hits[0].back)
@@ -164,7 +167,8 @@ const char* EditorApp::PaintPrefab(std::span<const tcp::PenContact> path,
                       scene.tables.meshes.end(),
                       [&](const auto& other) { return other.mesh == row->mesh; }) != 1)
         return "shared_mesh";
-    const float z = -glm::dot(hits[0].point - eye, glm::vec3(inv[2]));
+    const float z = m_prefab.orthographic ? m_prefab.distance
+                                          : -glm::dot(hits[0].point - eye, glm::vec3(inv[2]));
     pixels =
         brush.radius * (m_prefabRectMax.y - m_prefabRectMin.y) / (2 * tangent * std::max(.01f, z));
     if (!write)

@@ -58,6 +58,7 @@ struct Playback {
     float seconds{};
     // Azimuth, elevation (degrees) and distance (metres).
     std::array<float, 3> camera{0.f, 12.f, 5.f};
+    bool orthographic = false;
     uint32_t tick{};
 };
 enum class Motion {

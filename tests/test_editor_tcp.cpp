@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <set>
@@ -642,6 +643,22 @@ void protocol() {
     assert(action("v2 clip 1 discard").action->animation == AnimationOp::DiscardTags);
     assert(!action("v2 clip 1 set 2 body dust").action);
     assert(!action("v2 clip 1 remove -1").action);
+    assert(action("v2 orient 1 prefab top").action->cameraCommand ==
+           editor::orientation::Command::Top);
+    assert(action("v2 orient 1 particles").action->cameraTarget ==
+           editor::orientation::Target::Particles);
+    assert(!action("v2 orient 1 scene unknown").action);
+    assert(!action("v2 orient 1 other right").action);
+    editor::orientation::Lens lens{};
+    using Angle = editor::orientation::Command;
+    lens.distance = 10;
+    lens.apply(Angle::Top);
+    lens.apply(Angle::Ortho);
+    assert(lens.ortho && std::abs(lens.halfHeight - 4.1421356f) < 1e-4f && lens.elevation > 1.57f);
+    lens.halfHeight *= 2;
+    lens.apply(Angle::Ortho);
+    lens.apply(Angle::Toggle);
+    assert(!lens.ortho && std::abs(lens.distance - 20) < 1e-4f);
     assert(action("v2 clip 1 fit").action->animation == AnimationOp::Fit);
     assert(action("v2 clip 1 prevkey").action->animation == AnimationOp::PreviousKey);
     assert(action("v2 clip 1 nextkey").action->animation == AnimationOp::NextKey);

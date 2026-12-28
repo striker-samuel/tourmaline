@@ -4,6 +4,7 @@
 #include "editor_particle_stage.h"
 #include "editor_app.h"
 #include "editor_tcp_pixels.h"
+#include <Engine/Camera/camera.h>
 #include <Engine/Renderer/vertex_layouts.h>
 #include <Engine/Rendergraph/renderer.h>
 #include <cstdlib>
@@ -183,7 +184,7 @@ void EditorApp::RecordParticleStage(uint32_t flight) {
     // Keep a frozen image sampleable without uploading uniforms or
     // drawing the entire pool on every editor frame.
     if (!reset && !state.playing && !state.step && gpu.camera == state.camera &&
-        rows.size() == gpu.lastRows.size() &&
+        gpu.orthographic == state.orthographic && rows.size() == gpu.lastRows.size() &&
         (rows.empty() ||
          !std::memcmp(rows.data(), gpu.lastRows.data(), rows.size() * sizeof(rows[0])))) {
         for (auto& [id, burst] : gpu.bursts)
@@ -191,6 +192,7 @@ void EditorApp::RecordParticleStage(uint32_t flight) {
         return;
     }
     gpu.camera = state.camera;
+    gpu.orthographic = state.orthographic;
     gpu.lastRows = rows;
     const auto count = pool.UpdateEmitters(ctx, flight, rows.data(), gpu.rowCount);
     const bool animated = !lab.graph.programs.empty() && project && lab.motionSink();
@@ -229,9 +231,12 @@ void EditorApp::RecordParticleStage(uint32_t flight) {
     const glm::vec3 eye =
         radius * glm::vec3(std::cos(b) * std::sin(a), std::sin(b), std::cos(a) * std::cos(b));
     tour::FrameUniforms frame{};
-    frame.view = glm::lookAtRH(eye, glm::vec3(0), glm::vec3(0, 1, 0));
-    frame.proj = tour::MakeReversedZProjRH(
-        glm::radians(44.f), float(Stage::extent.width) / Stage::extent.height, .02f, 200000.f);
+    frame.view = tour::SafeLookAt(eye, glm::vec3(0));
+    const float aspect = float(Stage::extent.width) / Stage::extent.height;
+    const float h = radius * std::tan(glm::radians(22.f));
+    frame.proj = state.orthographic
+                     ? glm::orthoRH_ZO(-h * aspect, h * aspect, -h, h, 200000.f, .02f)
+                     : tour::MakeReversedZProjRH(glm::radians(44.f), aspect, .02f, 200000.f);
     frame.proj[1][1] *= -1.f;
     frame.viewProj = frame.proj * frame.view;
     frame.invView = glm::inverse(frame.view);

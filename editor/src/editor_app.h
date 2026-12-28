@@ -2650,6 +2650,7 @@ class EditorApp : public tour::App {
         char filter[128]{};
         glm::vec3 focus{0.0f};
         float yaw = 0.6f, pitch = -0.3f, distance = 7.0f;
+        bool orthographic = false;
         bool dirty = false;
         std::string error;
     };
@@ -2715,6 +2716,10 @@ class EditorApp : public tour::App {
     void UpdatePrefabBoundary(float dt);
     void RenderPrefabLayer(smvk::Framebuffer& fb, smvk::Extent2D extent);
     void DrawPrefabWindow();
+    tcp::Result OrientCamera(orientation::Target target,
+                             int viewport,
+                             orientation::Command command);
+    bool DrawCameraCompass(orientation::Target target, int viewport, ImVec2 origin, ImVec2 size);
     void DrawPrefabImage(ImVec2 origin, ImVec2 size);
     void DropPrefabTexture(ImTextureID& texture);
     void SyncPrefabPreview();
