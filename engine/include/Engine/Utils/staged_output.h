@@ -53,6 +53,12 @@ class StagedOutput {
         Discard();
     }
 
+    // A failed rollback needs the closed backup to survive this object's lifetime.
+    void KeepForRecovery() {
+        if (!file_ && !failed_)
+            owned_ = false;
+    }
+
     std::error_code Discard() {
         std::error_code ec;
         Close();

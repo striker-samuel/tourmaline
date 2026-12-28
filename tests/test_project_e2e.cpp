@@ -83,10 +83,14 @@ void Check(bool cond, const char* name) {
     }
 }
 
-// Repo root: walk up from the test exe (it lives at the build root,
-// <root>/out/build/<cfg>) until the sample marker is visible. Never
-// CWD — ctest launches from anywhere.
+// Prefer the source checkout. When __FILE__ is relative, walk up
+// from the test executable. CTest can launch from any directory.
 fs::path FindRepoRoot() {
+    // A Ninja build can live outside the checkout, even on another drive.
+    const auto checkout = fs::path(__FILE__).parent_path().parent_path();
+    if (checkout.is_absolute() &&
+        fs::is_regular_file(checkout / "samples/04_project_game/project/project.tourproj"))
+        return checkout;
     fs::path dir = fs::path(g_argv0).parent_path();
     for (int i = 0; i < 10; ++i) {
         const fs::path probe = dir / "samples/04_project_game/project/project.tourproj";

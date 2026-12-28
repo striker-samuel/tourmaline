@@ -27,14 +27,23 @@ Check close before replacement. Use a sibling temporary file and an atomic repla
 
 ## 2. Make model reimport recoverable
 
+**Implemented.** In-process imports serialize by family. Each attempt
+uses a private staging directory. A short lock protects registry updates
+across families. The previous registry-failure fixture failed three
+checks, including recovery of the original animation. The updated
+Windows pipeline suite passed 539 checks and the end-to-end project
+suite passed 69. The rollback test restores the file using the exact
+backup path in the diagnostic and then repeats the import. These tests
+cover reported I/O errors within one process.
+
 [import_pipeline.cpp L580-640](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/tools/project_pipeline/src/import_pipeline.cpp#L580-L640) removes live derived files before moving replacements and updating the registry. A failed move or registry write can leave a mixed family. The cue test at [test_project_pipeline.cpp L390-411](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/tests/test_project_pipeline.cpp#L390-L411) checks an earlier validation failure. It does not exercise a failure halfway through installation.
 
 Use unique staging directories and serialize publication per family. Build an explicit inventory of owned files, preserve authored files and back up changed or deleted entries before installation. Include the registry row in recovery. Consider the reverse-order rollback in [project_catalog.cpp L2158-2201](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/tools/project_pipeline/src/project_catalog.cpp#L2158-L2201). Keep backups and report their path if rollback itself fails.
 
-- [ ] Import a model with two clips, authored cues, a nested texture dependency and an unrelated authored file. Record relative paths, file bytes, GUIDs and registry values.
-- [ ] Fail the first move, a middle move plus its copy fallback, and the registry update in separate runs. Require failure and equality with the recorded state after each run.
-- [ ] Fail a rollback operation. Require an actionable diagnostic and recoverable backups. A subsequent retry must complete after recovery.
-- [ ] Successful reimport removes obsolete owned outputs, preserves unrelated files and cue identity, and passes project_pipeline_tests and project_e2e_tests.
+- [x] Import a model with two clips, authored cues, a nested texture dependency and an unrelated authored file. Record relative paths, file bytes, GUIDs and registry values.
+- [x] Fail the first move, a middle move plus its copy fallback, and the registry update in separate runs. Require failure and equality with the recorded state after each run.
+- [x] Fail a rollback operation. Require an actionable diagnostic and recoverable backups. A subsequent retry must complete after recovery.
+- [x] Successful reimport removes obsolete owned outputs, preserves unrelated files and cue identity, and passes project_pipeline_tests and project_e2e_tests.
 
 This scope covers reported I/O errors. Crash recovery after process termination would require a durable journal or generation pointer and separate tests.
 

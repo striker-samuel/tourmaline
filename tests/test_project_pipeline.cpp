@@ -27,6 +27,7 @@
 #include <Engine/Asset/content_registry.h>
 #include <Engine/Particles/effect_document.h>
 #include <Engine/Particles/effect_plan.h>
+#include <Engine/Utils/file_update.h>
 #include <project_pipeline/build_pipeline.h>
 #include <project_pipeline/build_plan.h>
 #include <project_pipeline/import_pipeline.h>
@@ -338,7 +339,7 @@ void TestAnimationCueReimport() {
         smvk::project::Project::Init((root / "project").generic_string(), "Cues", created, err);
     smvk::project::ImportResult result;
     auto reimport = [&](bool reversed, float duration) {
-        const auto src = WriteGridGltf(external, "actor", 12);
+        const auto src = WriteGridGltf(external, "actor", 12, 0, true);
         req.source = src.gltf;
         std::ifstream input(src.gltf, std::ios::binary);
         std::string json((std::istreambuf_iterator<char>(input)), {});
@@ -406,6 +407,88 @@ void TestAnimationCueReimport() {
     Check(!lookup("run", run).empty() && tour::LoadTourAnim(run.string(), doc, err) &&
               doc.clips.size() == 1 && doc.clips.front().cues.empty(),
           "cue.reimport.unrelated-clean");
+    std::ofstream(family / "handmade.material") << "authored material";
+    const auto contents = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const auto snapshot = [&] {
+        std::map<fs::path, std::string> bytes;
+        for (const auto& f : fs::recursive_directory_iterator(family))
+            if (f.is_regular_file())
+                bytes[f.path().lexically_relative(family)] = contents(f.path());
+        bytes["#registry"] = contents(req.project.RegistryPath());
+        return bytes;
+    };
+    const auto original = snapshot();
+    Check(original.contains("shared/stone.png") && !original.at("#registry").empty(),
+          "cue.reimport.has-nested-dependency-and-registry");
+
+    using File = tour::io::StagedOutput;
+    const auto failRegistry = +[](File::Step op, const fs::path& path) {
+        return op == File::Step::Install && path.filename() == "project-imports.txt"
+                   ? std::make_error_code(std::errc::permission_denied)
+                   : std::error_code{};
+    };
+    File::testFault = failRegistry;
+    const bool registered = reimport(false, 2.f);
+    File::testFault = nullptr;
+    Check(!registered && err.find("registry") != std::string::npos && snapshot() == original,
+          "cue.reimport.failed-registry-restores-entire-family");
+    using Update = tour::io::FileUpdate;
+    const auto unavailable = [](Update::Step op, const fs::path& path) {
+        return op != Update::Step::Restore && path.filename() == "actor.gltf"
+                   ? std::make_error_code(std::errc::permission_denied)
+                   : std::error_code{};
+    };
+    Update::testFault = [](Update::Step op, const fs::path&) {
+        return op != Update::Step::Restore ? std::make_error_code(std::errc::permission_denied)
+                                           : std::error_code{};
+    };
+    const bool first = reimport(false, 2.f);
+    Update::testFault = unavailable;
+    const bool firstRetained =
+        !first && err.find("Cannot install") != std::string::npos && snapshot() == original;
+    const bool middle = reimport(false, 2.f);
+    Update::testFault = nullptr;
+    Check(firstRetained, "cue.reimport.first-install-failure");
+    Check(!middle && err.find("actor.gltf") != std::string::npos && snapshot() == original,
+          "cue.reimport.move-and-copy-fail-midway");
+
+    File::testFault = failRegistry;
+    Update::testFault = [](Update::Step op, const fs::path& path) {
+        return op == Update::Step::Restore && path.filename() == "actor.gltf"
+                   ? std::make_error_code(std::errc::permission_denied)
+                   : std::error_code{};
+    };
+    const bool incomplete = reimport(false, 2.f);
+    Update::testFault = nullptr;
+    File::testFault = nullptr;
+    bool recovered = false;
+    for (const auto& file : fs::directory_iterator(family)) {
+        if (file.path().filename().string().starts_with("actor.gltf.tmp-") &&
+            err.find(file.path().generic_string()) != std::string::npos &&
+            contents(file.path()) == original.at("actor.gltf")) {
+            fs::rename(file.path(), family / "actor.gltf", ec);
+            recovered = !ec;
+            break;
+        }
+    }
+    Check(!incomplete && err.find("Rollback failed") != std::string::npos && recovered &&
+              snapshot() == original,
+          "cue.reimport.restore-failure-retains-and-reports-backup");
+
+    const auto oldWalk = walk;
+    Update::testFault = [](Update::Step op, const fs::path&) {
+        return op == Update::Step::Move ? std::make_error_code(std::errc::cross_device_link)
+                                        : std::error_code{};
+    };
+    const bool retried = reimport(false, 1.f);
+    Update::testFault = nullptr;
+    Check(retried && lookup("walk", walk) == id && walk != oldWalk && !fs::exists(oldWalk) &&
+              intact() && contents(family / "handmade.material") == "authored material" &&
+              contents(family / "shared/stone.png") == original.at("shared/stone.png"),
+          "cue.reimport.retry-retires-only-owned-files");
     Check(!reimport(true, .5f) && err.find("step.left") != std::string::npos,
           "cue.reimport.rejects-shorter");
     Check(intact() && doc.clips[0].duration == 1, "cue.reimport.failed-publish-keeps-prior");

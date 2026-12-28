@@ -6,17 +6,17 @@
 //   .tourmaline/ -> derive (ImportMeshSource — the single glTF-aware
 //   importer, with the request's settings) -> VALIDATE the staged family
 //   (round-trip + the requested preprocessing actually happened) ->
-//   PUBLISH into content/models/<stem>/ (remove the previous derived
-//   family, move the staged one in; user-authored .texture files are
-//   NEVER touched) -> update the registry. A failure at any point leaves
-//   the previous live generation untouched.
+//   Install the inventoried family with rollback, then update the registry.
 
 #include <project_pipeline/import_pipeline.h>
 
+#include <Engine/Utils/file_update.h>
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdio>
-#include <cstring>
 #include <fstream>
+#include <mutex>
 #include <set>
 #include <system_error>
 
@@ -37,19 +37,57 @@ bool IsModelSource(const std::filesystem::path& p) {
     return smvk::assets::IsMeshSourceFile(p);
 }
 
-// The derived-family file patterns (the publish step replaces exactly
-// these; everything else in the destination — user-authored .texture
-// settings, hand-placed files — survives a reimport).
-bool IsDerivedFamilyFile(const std::string& name) {
-    auto endsWith = [&](const char* suffix) {
-        const size_t n = std::strlen(suffix);
-        return name.size() >= n && name.compare(name.size() - n, n, suffix) == 0;
-    };
-    // The identity ledger sidecar of ANY mesh source format
-    // (<stem>.gltf.meta / .glb.meta / .obj.meta — see
-    // IsMeshSourceMetaSidecar), not just the glTF spelling.
-    return endsWith(".geometry") || smvk::assets::IsMeshSourceMetaSidecar(name) ||
-           endsWith(".material") || endsWith(".packed.png") || endsWith(".packed.texture");
+// A stage is private to one attempt. A failed import must never sweep
+// another running import's files, or leave debris in the next inventory.
+struct ImportStage {
+    std::filesystem::path root;
+    bool Create(const std::filesystem::path& parent, std::string& err) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        fs::create_directories(parent, ec);
+        const auto id = std::chrono::steady_clock::now().time_since_epoch().count();
+        for (int i = 0; !ec && i < 16; ++i) {
+            const auto dir = parent / (std::to_string(id) + "-" + std::to_string(i));
+            if (fs::create_directory(dir, ec)) {
+                root = dir;
+                return true;
+            }
+        }
+        err = "Cannot create import stage under " + parent.generic_string() + ": " + ec.message();
+        return false;
+    }
+    ~ImportStage() {
+        std::error_code ec;
+        if (!root.empty())
+            std::filesystem::remove_all(root, ec);
+    }
+};
+
+bool RelativeFile(const std::filesystem::path& file) {
+    return !file.empty() && !file.has_root_path() && file.has_filename() &&
+           std::none_of(
+               file.begin(), file.end(), [](const auto& c) { return c == ".." || c == "."; });
+}
+
+// Ownership is a positive list. An arbitrary .material or .anim beside the
+// model belongs to the artist unless its exact name is in the old ledger.
+std::set<std::filesystem::path> DerivedFiles(const smvk::assets::AssetManifest& ledger) {
+    std::set<std::filesystem::path> files;
+    for (const auto& entry : ledger.entries) {
+        const std::filesystem::path file(entry.file);
+        if (!RelativeFile(file) || file.has_parent_path())
+            continue;
+        files.insert(file);
+        if (entry.kind != smvk::assets::AssetKind::Material || entry.guid.size() != 32 ||
+            entry.guid.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+            continue;
+        for (const char* group : {"baseColor", "normal", "emissive", "scalar"}) {
+            const auto base = entry.guid + "." + group + ".packed.";
+            files.insert(base + "png");
+            files.insert(base + "texture");
+        }
+    }
+    return files;
 }
 
 bool CopyFileTo(const std::filesystem::path& from,
@@ -302,8 +340,24 @@ bool ImportProjectAsset(const ImportRequest& request, ImportResult& out, std::st
         }
     }
     const std::string stem = src.stem().string();
+    if (!RelativeFile(stem)) {
+        err = "Invalid model family name: " + stem;
+        return false;
+    }
     const fs::path destDir = fs::path(request.project.ImportsDir()) / stem;
     const fs::path projectSource = destDir / src.filename();
+
+    // Writers for one family must carry the same identity and cue history.
+    // The registry has its own short read/modify/write critical section.
+    static std::array<std::mutex, 64> familyLocks;
+    auto familyKey = destDir.lexically_normal().generic_string();
+#ifdef _WIN32
+    for (auto& ch : familyKey)
+        if (ch >= 'A' && ch <= 'Z')
+            ch = char(ch - 'A' + 'a');
+#endif
+    const auto slot = std::hash<std::string>{}(familyKey) % familyLocks.size();
+    std::lock_guard familyGuard(familyLocks[slot]);
 
     // ---- idempotence: unchanged content + unchanged settings = a no-op --
     // (The project copy is the import source of record; when it exists
@@ -349,25 +403,29 @@ bool ImportProjectAsset(const ImportRequest& request, ImportResult& out, std::st
         }
     }
 
-    // ---- stage: a full working copy under .tourmaline/stage/<stem>/ ----
-    // (Deterministic derivation, so the staged family is byte-identical
-    // to what a direct derivation beside the source would produce.)
-    const fs::path stageRoot = fs::path(request.project.DerivedDataDir()) / "stage" / stem;
-    std::filesystem::remove_all(stageRoot, ec);
-    fs::create_directories(stageRoot, ec);
+    ImportStage stage;
+    if (!stage.Create(fs::path(request.project.DerivedDataDir()) / "stage", err))
+        return false;
+    const auto& stageRoot = stage.root;
+    std::set<fs::path> inputs{src.filename()};
     const fs::path stageSource = stageRoot / src.filename();
     if (!CopyFileTo(src, stageSource, err))
         return false;
     // The dependency closure (the single glTF-aware enumeration — this
     // module parses through the importer's own tinygltf path).
     for (const std::string& dep : smvk::assets::GltfExternalDependencies(src)) {
-        const fs::path depFrom =
-            fs::path(dep).is_absolute() ? fs::path(dep) : src.parent_path() / fs::path(dep);
+        const auto relative = fs::path(dep).lexically_normal();
+        if (!RelativeFile(relative)) {
+            err = "Source dependency outside the model folder: " + dep;
+            return false;
+        }
+        inputs.insert(relative);
+        const auto depFrom = src.parent_path() / relative;
         if (!fs::is_regular_file(depFrom, ec)) {
             err = "source dependency missing: '" + dep + "' (beside " + src.generic_string() + ")";
             return false;
         }
-        if (!CopyFileTo(depFrom, stageRoot / fs::path(dep), err))
+        if (!CopyFileTo(depFrom, stageRoot / relative, err))
             return false;
     }
 
@@ -398,7 +456,7 @@ bool ImportProjectAsset(const ImportRequest& request, ImportResult& out, std::st
                                         &stats,
                                         &err)) {
         err = "import failed: " + err;
-        return false; // stage stays for diagnostics? no — cleaned below
+        return false;
     }
 
     // Each derived .anim contains one clip. Carry authored cues by stable
@@ -561,83 +619,105 @@ bool ImportProjectAsset(const ImportRequest& request, ImportResult& out, std::st
         }
     }
 
-    // A standalone .anim is authored content. Only the previous manifest
-    // establishes ownership. Check for collisions before removing any files.
-    std::set<std::string> ownedAnimations;
-    if (haveLedger)
-        for (const auto& entry : prevLedger.entries)
-            if (entry.kind == smvk::assets::AssetKind::Anim && entry.file.ends_with(".anim"))
-                ownedAnimations.insert(entry.file);
-    for (const auto& entry : manifest.entries) {
-        if (entry.kind != smvk::assets::AssetKind::Anim || ownedAnimations.contains(entry.file))
+    // Reserve the entire family before touching the namespace. Include
+    // nested source dependencies, but retire only derived outputs.
+    std::set<fs::path> owned = DerivedFiles(prevLedger);
+    const auto meta = fs::path(src.filename().string() + ".meta");
+    std::set<fs::path> sources;
+    if (haveLedger) {
+        sources.insert(src.filename());
+        sources.insert(meta);
+        for (const auto& path : smvk::assets::GltfExternalDependencies(projectSource))
+            sources.insert(fs::path(path).lexically_normal());
+    }
+    std::set<fs::path> staged;
+    fs::recursive_directory_iterator it(stageRoot, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        const auto status = it->symlink_status(ec);
+        if (ec)
+            break;
+        if (fs::is_directory(status))
             continue;
-        if (fs::exists(destDir / entry.file, ec) || ec) {
-            err = "Cannot publish over an unowned animation clip: " + entry.file;
+        const auto rel = it->path().lexically_relative(stageRoot);
+        if (!fs::is_regular_file(status) || !RelativeFile(rel)) {
+            err = "Unexpected file in import stage: " + it->path().generic_string();
+            return false;
+        }
+        staged.insert(rel);
+    }
+    if (ec) {
+        err = "Cannot enumerate import stage: " + ec.message();
+        return false;
+    }
+
+    // Reject links in the destination chain. A producer can supply paths
+    // with subdirectories but cannot publish outside the model folder.
+    const auto ensureFolder = [&](const fs::path& dir) {
+        fs::create_directory(dir, ec);
+        if (!ec && fs::is_directory(fs::symlink_status(dir, ec)) && !ec)
+            return true;
+        err = "Invalid import destination: " + dir.generic_string();
+        return false;
+    };
+    fs::create_directories(destDir.parent_path(), ec);
+    if (ec || !ensureFolder(destDir)) {
+        if (ec)
+            err = "Cannot create import destination: " + ec.message();
+        return false;
+    }
+    for (const auto& rel : staged) {
+        fs::path dir = destDir;
+        for (const auto& part : rel.parent_path()) {
+            dir /= part;
+            if (!ensureFolder(dir))
+                return false;
+        }
+        if (owned.erase(rel) || sources.contains(rel) ||
+            (inputs.contains(rel) && fs::equivalent(src.parent_path() / rel, destDir / rel, ec)))
+            continue;
+        if (fs::exists(destDir / rel, ec) || ec) {
+            err = "Cannot publish over an unowned file: " + rel.generic_string();
             return false;
         }
     }
 
-    // ---- publish ------------------------------------------------------------
-    // The derived family is REPLACED (a changed source may drop or rename
-    // .material/.anim files — stale ones must not linger for cooks to
-    // pick up); the source + dependency copies overwrite in place;
-    // user-authored .texture files and anything unrecognized survive.
-    fs::create_directories(destDir, ec);
-    for (const fs::directory_entry& e : fs::directory_iterator(destDir, ec)) {
-        if (ec || !e.is_regular_file(ec))
-            continue;
-        const std::string name = e.path().filename().generic_string();
-        if (IsDerivedFamilyFile(name) || ownedAnimations.contains(name))
-            fs::remove(e.path(), ec);
-    }
-    // RECURSIVE: dependency copies keep their relative subpaths
-    // (a glTF referencing "shared/stone.png" stages it under
-    // stage/<stem>/shared/ — the old flat iterator silently dropped
-    // every subdirectory dep, leaving the published family with a
-    // missing source dependency: permanently "stale" freshness + a
-    // reimport that refuses on the absent file).
-    for (const fs::directory_entry& e : fs::recursive_directory_iterator(stageRoot, ec)) {
-        if (ec || !e.is_regular_file(ec))
-            continue;
-        const fs::path rel = fs::relative(e.path(), stageRoot, ec);
-        if (ec || rel.empty())
-            continue;
-        const fs::path dest = destDir / rel;
-        fs::create_directories(dest.parent_path(), ec);
-        std::error_code moveEc;
-        fs::rename(e.path(), dest, moveEc);
-        if (moveEc) {
-            // Cross-device or locked: fall back to copy+remove (per-file;
-            // the stage retains a complete copy until the loop ends).
-            if (!CopyFileTo(e.path(), dest, err))
-                return false;
-            fs::remove(e.path(), moveEc);
-        }
-    }
-    std::filesystem::remove_all(stageRoot, ec);
-
-    // ---- the registry (only after a successful publication) ---------------
-    out.projectSource = projectSource;
-    out.geometry = fs::path(projectSource).replace_extension(".geometry");
-    out.guid = manifest.guid;
-    out.geometryBlobs = stats.geometryBlobs;
-    out.lodLevels = lodLevels;
-    out.meshletSets = blobsWithMeshlets;
-    out.derived = true;
-    const std::string rel = request.project.RelativeTo(projectSource.generic_string());
+    ImportResult next;
+    next.projectSource = projectSource;
+    next.geometry = fs::path(projectSource).replace_extension(".geometry");
+    next.guid = manifest.guid;
+    next.geometryBlobs = stats.geometryBlobs;
+    next.lodLevels = lodLevels;
+    next.meshletSets = blobsWithMeshlets;
+    next.derived = true;
+    const auto rel = request.project.RelativeTo(projectSource.generic_string());
     if (rel.empty()) {
-        err = "internal: the published source is not project-relative: " +
-              projectSource.generic_string();
+        err = "The staged source is not project-relative: " + projectSource.generic_string();
         return false;
     }
+
+    // The registry uses a closed sibling and atomic replacement. It is
+    // the final fallible operation. Keep every earlier backup until then.
+    tour::io::FileUpdate update(err);
+    for (const auto& name : staged)
+        if (!update.Install(stageRoot / name, destDir / name))
+            return false;
+    for (const auto& name : owned) {
+        // Most generated material channel combinations were never written.
+        if (!fs::exists(destDir / name, ec) && !ec)
+            continue;
+        if (!update.Remove(destDir / name))
+            return false;
+    }
     if (!registry::UpdateRow(request.project,
-                             out,
+                             next,
                              rel,
                              src.generic_string(),
                              smvk::assets::ImportFingerprintFor(request.settings))) {
-        err = "import published but the registry write failed: " + request.project.RegistryPath();
+        err = "Import registry update failed: " + request.project.RegistryPath();
         return false;
     }
+    update.Commit();
+    out = std::move(next);
     return true;
 }
 
