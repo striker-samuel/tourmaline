@@ -32,10 +32,30 @@ Both it and `retirement_fuzz_tests` passed.
 
 Classify each verb as persisted, transient or represented by another document operation. Keep existing special cases for created children and grouped terrain strokes. For a required conversion failure, preserve the previous document, report the offending command and retain unsaved state. Share the classification with new frontends such as #233.
 
-- [ ] A new unclassified verb fails a coverage test. Every persisted verb has a round-trip fixture or a documented fixture group.
-- [ ] Exercise rename, reparent, duplicate camera, terrain strokes, undo/redo and unresolved UUIDs. Save, reload and compare semantic scene state and ordered operations. Verify cooked replay for supported verbs.
-- [ ] Force a required conversion failure. Check the original file bytes, dirty flag and recovery behavior. Intentional transient commands should still save cleanly.
-- [ ] Run tour_tests and add an editor-level conversion test that executes the actual save/load path.
+- [x] A new unclassified verb fails a coverage test. Every persisted verb has a round-trip fixture or a documented fixture group.
+- [x] Exercise rename, reparent, duplicate camera, terrain strokes, undo/redo and unresolved UUIDs. Save, reload and compare semantic scene state and ordered operations. Verify cooked replay for supported verbs.
+- [x] Force a required conversion failure. Check the original file bytes, dirty flag and recovery behavior. Intentional transient commands should still save cleanly.
+- [x] Run tour_tests and add an editor-level conversion test that executes the actual save/load path.
+
+`DescribeEdit` in `editor/src/editor_commands.h` supplies the label and policy.
+The table must cover each enum ordinal exactly once. No current verb is
+unconditionally transient. A gesture expands into component edits. A local
+creation owns its live parent, a reference owns its visibility and the scene
+terrain owns the accumulated height edits. Deleting a local creation removes
+its row and dependent edits. An unmapped imported target is a save error.
+Commands that arrived unresolved stay in the document for a later replay.
+The editor and cooker now use the same logical target resolver.
+
+| Fixture group | Edits covered |
+| --- | --- |
+| `editor_persistence_tests` | Repeated rename, parenting, transform gestures, creation and deletion, duplicated camera lens, grouped terrain dabs, missing UUIDs, autosave failure and recovery |
+| `tour_tests` hierarchy and materials | Transform precision, source references, identity, parenting, material assignment and properties, vertex colors, visibility, bake, dither and static flags |
+| `tour_tests` scene objects | Light, GI volume, cubemap, camera, audio source and room creation and properties, sound slots and terrain |
+| `tour_tests` component and settings records | Physics bodies, trigger volumes, GI and room attachments, component edits and export settings |
+
+`EditorPersistenceTests` links the same `EditorCore` objects as `Editor`.
+The fixture uses CPU world pages and its own temporary recovery directory.
+Run `ctest -R "^(tour|editor_persistence)_tests$" --output-on-failure`.
 
 ## 3. Share manifest inspection between Cook and Pak
 

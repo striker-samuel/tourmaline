@@ -635,6 +635,14 @@ set_target_properties(TourTests PROPERTIES
 
 add_test(NAME tour_tests COMMAND TourTests)
 
+if(TARGET EditorCore)
+    add_executable(EditorPersistenceTests test_editor_persistence.cpp)
+    target_link_libraries(EditorPersistenceTests PRIVATE EditorCore)
+    set_target_properties(EditorPersistenceTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    tourmaline_stage_sdl3(EditorPersistenceTests)
+    add_test(NAME editor_persistence_tests COMMAND EditorPersistenceTests)
+endif()
+
 add_executable(CookieResolveTests test_cookie_resolve.cpp)
 target_link_libraries(CookieResolveTests PRIVATE engine)
 add_test(NAME cookie_resolve_tests COMMAND CookieResolveTests)

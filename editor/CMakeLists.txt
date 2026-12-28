@@ -14,7 +14,12 @@ file(GLOB_RECURSE EDITOR_SOURCES CONFIGURE_DEPENDS
     src/*.h
 )
 
-add_executable(Editor ${EDITOR_SOURCES})
+# The CPU persistence fixture exercises the same command, replay and save
+# code as the real editor, without compiling the editor twice.
+list(REMOVE_ITEM EDITOR_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
+add_library(EditorCore OBJECT ${EDITOR_SOURCES})
+add_executable(Editor src/main.cpp)
+target_link_libraries(Editor PRIVATE EditorCore)
 
 # Keep shipped presets separate from edits in the user's asset directory.
 add_custom_command(TARGET Editor POST_BUILD
@@ -28,22 +33,22 @@ add_library(tourmaline_editor_entry INTERFACE)
 add_library(tourmaline::editor_entry ALIAS tourmaline_editor_entry)
 target_include_directories(tourmaline_editor_entry INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(Editor PRIVATE tourmaline_editor_entry)
+target_link_libraries(EditorCore PUBLIC tourmaline_editor_entry)
 
 function(tourmaline_editor_link_game GAME_TARGET)
     if(NOT TARGET Editor OR NOT TARGET "${GAME_TARGET}")
         message(FATAL_ERROR "tourmaline_editor_link_game requires Editor and ${GAME_TARGET}")
     endif()
-    target_link_libraries(Editor PRIVATE ${GAME_TARGET})
-    target_compile_definitions(Editor PRIVATE TOURMALINE_EDITOR_GAME_LINKED=1)
+    target_link_libraries(EditorCore PUBLIC ${GAME_TARGET})
+    target_compile_definitions(EditorCore PUBLIC TOURMALINE_EDITOR_GAME_LINKED=1)
 endfunction()
 
-target_compile_definitions(Editor PRIVATE ENGINE_VULKAN)
+target_compile_definitions(EditorCore PUBLIC ENGINE_VULKAN)
 
 # The engine exports DS_DEBUG_VIZ with its public WorldRenderer layout.
 # Do not maintain a second definition here.
-target_include_directories(Editor
-    PRIVATE
+target_include_directories(EditorCore
+    PUBLIC
         ${CMAKE_SOURCE_DIR}/external/clay
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         # Reuses the engine's ABI-checked FrameUniforms + PushConstants
@@ -71,12 +76,12 @@ option(TOURMALINE_EDITOR_CGAL_INTERSECTIONS
     "Enable CGAL GPL/commercial mesh intersection tools in Editor" OFF)
 if(TOURMALINE_EDITOR_CGAL_INTERSECTIONS)
     find_package(CGAL 6.2 REQUIRED)
-    target_link_libraries(Editor PRIVATE CGAL::CGAL)
-    target_compile_definitions(Editor PRIVATE TOURMALINE_EDITOR_WITH_CGAL=1)
+    target_link_libraries(EditorCore PUBLIC CGAL::CGAL)
+    target_compile_definitions(EditorCore PUBLIC TOURMALINE_EDITOR_WITH_CGAL=1)
 endif()
 
-target_link_libraries(Editor
-    PRIVATE
+target_link_libraries(EditorCore
+    PUBLIC
         engine
         source_import
         project_pipeline
@@ -102,9 +107,9 @@ target_link_libraries(Editor
 # on this link line - every other target (App, the tests, the tools) already
 # links it that way.
 if(TARGET Vulkan::Headers) # CMake 3.24+, header-only interface target
-    target_link_libraries(Editor PRIVATE Vulkan::Headers)
+    target_link_libraries(EditorCore PUBLIC Vulkan::Headers)
 elseif(Vulkan_INCLUDE_DIRS)
-    target_include_directories(Editor PRIVATE ${Vulkan_INCLUDE_DIRS})
+    target_include_directories(EditorCore PUBLIC ${Vulkan_INCLUDE_DIRS})
 endif()
 # The gate at the exact site that broke (cmake/VulkanLinkGuard.cmake): fails
 # the CONFIGURE if anything - here, transitively through the engine's volk -
@@ -115,7 +120,8 @@ tourmaline_assert_no_vulkan_import(Editor)
 if(WIN32)
     # main.cpp crash stack writer (SymFromAddr/SymGetLineFromAddr64);
     # the Linux counterpart uses glibc's execinfo backtrace (in libc).
-    target_link_libraries(Editor PRIVATE Dbghelp ole32 uuid ws2_32)
+    target_link_libraries(Editor PRIVATE Dbghelp)
+    target_link_libraries(EditorCore PUBLIC ole32 uuid ws2_32)
 endif()
 
 set_target_properties(Editor PROPERTIES

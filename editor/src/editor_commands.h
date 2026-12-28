@@ -15,6 +15,7 @@
 // save/load boundary only.
 
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -198,7 +199,86 @@ enum class EditVerb : uint8_t {
                           // rides number (scalars) / afterFlag (bools) /
                           // afterText (strings).
     SetVertexColors,      // beforeText and afterText hold topology-keyed RGBA8 streams.
+    Count
 };
+
+// Shared by every authoring frontend. Expanded edits require other document
+// operations. Only explicit Transient entries may disappear unconditionally.
+enum class EditPersistence : uint8_t { Required, Expanded, Transient, Invalid };
+
+struct EditDescription {
+    EditVerb verb;
+    const char* label;
+    EditPersistence persistence = EditPersistence::Invalid;
+    bool createsNode = false;
+};
+
+inline constexpr EditDescription editDescriptions[] = {
+    {EditVerb::Rename, "rename", EditPersistence::Required},
+    {EditVerb::TransformGesture, "transform selection", EditPersistence::Expanded},
+    {EditVerb::Translate, "move", EditPersistence::Required},
+    {EditVerb::Rotate, "rotate", EditPersistence::Required},
+    {EditVerb::Scale, "scale", EditPersistence::Required},
+    {EditVerb::AssignMaterial, "assign material", EditPersistence::Required},
+    {EditVerb::SetMatAttr, "material edit", EditPersistence::Required},
+    {EditVerb::SetNoLightmap, "lightmap exclusion", EditPersistence::Required},
+    {EditVerb::SetLightmap, "lightmap baking", EditPersistence::Required},
+    {EditVerb::SetDitherCloseup, "dither flag", EditPersistence::Required},
+    {EditVerb::SetVisibility, "visibility", EditPersistence::Required},
+    {EditVerb::SetCastsVolumetricShadow, "volumetric caster mark", EditPersistence::Required},
+    {EditVerb::SetIgnoreSdfBake, "SDF baking", EditPersistence::Required},
+    {EditVerb::SetStatic, "static mark", EditPersistence::Required},
+    {EditVerb::Parent, "reparent", EditPersistence::Required},
+    {EditVerb::CreateLight, "create light", EditPersistence::Required, true},
+    {EditVerb::CreateTerrain, "create terrain", EditPersistence::Required, true},
+    {EditVerb::TerrainPaint, "terrain paint", EditPersistence::Required},
+    {EditVerb::SetLightAttr, "light edit", EditPersistence::Required},
+    {EditVerb::Delete, "delete", EditPersistence::Required},
+    {EditVerb::CreateTransform, "create transform", EditPersistence::Required, true},
+    {EditVerb::CreateGiVolume, "create GI volume", EditPersistence::Required, true},
+    {EditVerb::AttachTriggerVolume, "enable trigger volume", EditPersistence::Required},
+    {EditVerb::RemoveTriggerVolumeVerb, "disable trigger volume", EditPersistence::Required},
+    {EditVerb::SetTriggerVolumeAttr, "trigger volume edit", EditPersistence::Required},
+    {EditVerb::AttachPhysicsBody, "enable physics body", EditPersistence::Required},
+    {EditVerb::RemovePhysicsBodyVerb, "disable physics body", EditPersistence::Required},
+    {EditVerb::SetPhysicsBodyAttr, "physics body edit", EditPersistence::Required},
+    {EditVerb::AttachGiVolume, "enable GI volume", EditPersistence::Required},
+    {EditVerb::RemoveGiVolumeVerb, "disable GI volume", EditPersistence::Required},
+    {EditVerb::SetGiVolumeAttr, "GI volume edit", EditPersistence::Required},
+    {EditVerb::CreateCubemap, "create cubemap", EditPersistence::Required, true},
+    {EditVerb::SetCubemapAttr, "cubemap edit", EditPersistence::Required},
+    {EditVerb::CreateCamera, "create camera", EditPersistence::Required, true},
+    {EditVerb::SetCamAttr, "camera edit", EditPersistence::Required},
+    {EditVerb::CreateAudioSource, "create audio source", EditPersistence::Required, true},
+    {EditVerb::SetAudioAttr, "audio edit", EditPersistence::Required},
+    {EditVerb::AddAudioSound, "add sound", EditPersistence::Required},
+    {EditVerb::RemoveAudioSound, "remove sound", EditPersistence::Required},
+    {EditVerb::CreateAudioRoom, "create audio room", EditPersistence::Required, true},
+    {EditVerb::AttachAudioRoom, "enable audio room", EditPersistence::Required},
+    {EditVerb::RemoveAudioRoomVerb, "disable audio room", EditPersistence::Required},
+    {EditVerb::SetAudioRoomAttr, "audio room edit", EditPersistence::Required},
+    {EditVerb::CreateExportSettings, "create exportSettings", EditPersistence::Required, true},
+    {EditVerb::SetExportAttr, "export setting", EditPersistence::Required},
+    {EditVerb::SetVertexColors, "paint vertex colours", EditPersistence::Required},
+};
+static_assert(
+    [] {
+        if (std::size(editDescriptions) != static_cast<size_t>(EditVerb::Count))
+            return false;
+        for (size_t i = 0; i < std::size(editDescriptions); ++i) {
+            const auto& d = editDescriptions[i];
+            if (static_cast<size_t>(d.verb) != i || !d.label[0] ||
+                d.persistence == EditPersistence::Invalid)
+                return false;
+        }
+        return true;
+    }(),
+    "Give every edit verb a label and an explicit persistence policy, in enum order");
+
+constexpr EditDescription DescribeEdit(EditVerb verb) {
+    return verb < EditVerb::Count ? editDescriptions[static_cast<size_t>(verb)]
+                                  : EditDescription{verb, "unknown edit", EditPersistence::Invalid};
+}
 
 struct TransformChange {
     uint32_t node;

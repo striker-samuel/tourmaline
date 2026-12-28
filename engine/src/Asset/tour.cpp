@@ -535,7 +535,7 @@ static void WriteCommandLine(std::ostream& f,
         // createCamera, else -n cluster id). Scalars ride -v; name
         // rides -v as a string; projection rides -v as 0/1.
         f << "setCamAttr ";
-        if ((c.node & kCreateCameraRefBase) != 0 && c.node != UINT32_MAX)
+        if ((c.node & kCreateRefFamilyMask) == kCreateCameraRefBase)
             f << "-ref " << (c.node & ~kCreateCameraRefBase);
         else if (c.node != UINT32_MAX)
             f << "-n " << c.node;
@@ -572,7 +572,7 @@ static void WriteCommandLine(std::ostream& f,
         // ride -type "bool" -v on|off; name rides -v as a string;
         // position rides -t as a triple; scalars ride -v.
         f << "setAudioAttr ";
-        if ((c.node & kCreateAudioSourceRefBase) != 0 && c.node != UINT32_MAX)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase)
             f << "-ref " << (c.node & ~kCreateAudioSourceRefBase);
         else if (c.node != UINT32_MAX)
             f << "-n " << c.node;
@@ -594,7 +594,7 @@ static void WriteCommandLine(std::ostream& f,
         // slot's loop default (always emitted — the explicit, exact
         // round-trip form).
         f << "addAudioSound ";
-        if ((c.node & kCreateAudioSourceRefBase) != 0 && c.node != UINT32_MAX)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase)
             f << "-ref " << (c.node & ~kCreateAudioSourceRefBase);
         else if (c.node != UINT32_MAX)
             f << "-n " << c.node;
@@ -605,7 +605,7 @@ static void WriteCommandLine(std::ostream& f,
     }
     case Verb::RemoveAudioSound: {
         f << "removeAudioSound ";
-        if ((c.node & kCreateAudioSourceRefBase) != 0 && c.node != UINT32_MAX)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase)
             f << "-ref " << (c.node & ~kCreateAudioSourceRefBase);
         else if (c.node != UINT32_MAX)
             f << "-n " << c.node;
@@ -713,7 +713,7 @@ static void WriteCommandLine(std::ostream& f,
     }
     case Verb::SetLightAttr: {
         f << "setLightAttr ";
-        if ((c.node & kCreateLightRefBase) != 0 && c.node != UINT32_MAX)
+        if ((c.node & kCreateRefFamilyMask) == kCreateLightRefBase)
             f << "-ref " << (c.node & ~kCreateLightRefBase);
         else if (c.node != UINT32_MAX)
             f << "-n " << c.node;
@@ -763,10 +763,11 @@ static void WriteCommandLine(std::ostream& f,
         // createCubemap, else -n cluster id). Position rides -t;
         // name rides -v as a string; radius rides -v.
         f << "setCubemapAttr ";
-        if ((c.node & kCreateCubemapRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateCubemapRefBase)
             f << "-ref " << (c.node & ~kCreateCubemapRefBase);
-        else
+        else if (c.node != UINT32_MAX)
             f << "-n " << c.node;
+        WriteTargetKeys(f, c, false);
         f << " -at " << c.text;
         if (c.text == "position")
             f << " -type \"double3\" -t " << c.vec4.x << " " << c.vec4.y << " " << c.vec4.z;
@@ -783,7 +784,7 @@ static void WriteCommandLine(std::ostream& f,
         // "string" -v quoted; scalars ride -v (the field set is
         // ::tour::SceneExportSettings — the WorldSettings-style export config).
         f << "setExportAttr ";
-        if ((c.node & kCreateExportRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateExportRefBase)
             f << "-ref " << (c.node & ~kCreateExportRefBase);
         else
             f << "-n " << c.node;
@@ -953,7 +954,8 @@ bool ExportSettingsFromDoc(const Doc& doc, ::tour::SceneExportSettings& out, std
             }
             ++createCount;
         } else if (c.verb == Verb::SetExportAttr) {
-            if ((c.node & kCreateExportRefBase) != 0 && (c.node & ~kCreateExportRefBase) == 0) {
+            if ((c.node & kCreateRefFamilyMask) == kCreateExportRefBase &&
+                (c.node & ~kCreateExportRefBase) == 0) {
                 std::string w;
                 if (!ApplyExportAttr(out, c, &w) && warnOut) {
                     if (!warnOut->empty())
@@ -4447,9 +4449,10 @@ bool ApplyTourToCluster(WorldPage& cluster,
     // commands keep the numeric path bit-identical, verify-warn
     // included. In-out: the resolved id replaces the numeric target.
     auto checkNode = [&](uint32_t& n, const Command& c) {
-        if (IsLogicalNodeVerb(c.verb) && (!c.uuid.empty() || !c.name.empty())) {
+        if (IsLogicalNodeVerb(c.verb) &&
+            (!c.uuid.empty() || (IsGenericNodeVerb(c.verb) && !c.name.empty()))) {
             uint32_t resolved = 0;
-            if (!ResolveDeleteTarget(scene, c.uuid, c.name, n, resolved)) {
+            if (!ResolveCommandTarget(scene, c, n, resolved)) {
                 if (err)
                     *err = "tour: logical target unresolved (uuid '" + c.uuid + "', name '" +
                            c.name + "')";
@@ -5053,7 +5056,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // line — ::tour::SceneAudioSource). Addressing: -ref k of the k-th
             // createAudioSource, or -n cluster id.
             uint32_t target = 0;
-            if ((c.node & kCreateAudioSourceRefBase) != 0) {
+            if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase) {
                 const uint32_t k = c.node & ~kCreateAudioSourceRefBase;
                 if (k >= createdAudioSources.size()) {
                     if (err)
@@ -5118,7 +5121,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // reordering). The slot is an ASSET REFERENCE, never a playing
             // voice.
             uint32_t target = 0;
-            if ((c.node & kCreateAudioSourceRefBase) != 0) {
+            if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase) {
                 const uint32_t k = c.node & ~kCreateAudioSourceRefBase;
                 if (k >= createdAudioSources.size()) {
                     if (err)
@@ -5159,7 +5162,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         case Verb::RemoveAudioSound: {
             uint32_t target = 0;
-            if ((c.node & kCreateAudioSourceRefBase) != 0) {
+            if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase) {
                 const uint32_t k = c.node & ~kCreateAudioSourceRefBase;
                 if (k >= createdAudioSources.size()) {
                     if (err)
@@ -5626,7 +5629,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         case Verb::SetLightAttr: {
             uint32_t target = c.node;
-            if ((target & kCreateLightRefBase) != 0) {
+            if ((target & kCreateRefFamilyMask) == kCreateLightRefBase) {
                 const uint32_t k = target & ~kCreateLightRefBase;
                 if (k >= createdLights.size()) {
                     if (err)
@@ -5725,7 +5728,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         case Verb::SetGiVolumeAttr: {
             uint32_t target = c.node;
-            if ((target & kCreateGiVolumeRefBase) != 0) {
+            if ((target & kCreateRefFamilyMask) == kCreateGiVolumeRefBase) {
                 const uint32_t k = target & ~kCreateGiVolumeRefBase;
                 if (k >= createdGiVolumes.size()) {
                     if (err)
@@ -5812,7 +5815,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         case Verb::SetCubemapAttr: {
             uint32_t target = c.node;
-            if ((target & kCreateCubemapRefBase) != 0) {
+            if ((target & kCreateRefFamilyMask) == kCreateCubemapRefBase) {
                 const uint32_t k = target & ~kCreateCubemapRefBase;
                 if (k >= createdCubemaps.size()) {
                     if (err)
@@ -5863,7 +5866,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         case Verb::SetCamAttr: {
             uint32_t target = 0;
-            if ((c.node & kCreateCameraRefBase) != 0) {
+            if ((c.node & kCreateRefFamilyMask) == kCreateCameraRefBase) {
                 const uint32_t k = c.node & ~kCreateCameraRefBase;
                 if (k >= createdCameras.size()) {
                     if (err)
@@ -5943,7 +5946,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // semantic is authoring-side (the first create wins consumers),
             // so attrs apply to whichever node they address.
             uint32_t target = c.node;
-            if ((target & kCreateExportRefBase) != 0) {
+            if ((target & kCreateRefFamilyMask) == kCreateExportRefBase) {
                 const uint32_t k = target & ~kCreateExportRefBase;
                 if (k >= createdExports.size()) {
                     if (err)
@@ -6700,7 +6703,7 @@ std::string Describe(const Command& c) {
         break;
     case Verb::SetCamAttr: {
         char tgt[32];
-        if ((c.node & kCreateCameraRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateCameraRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateCameraRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6712,7 +6715,7 @@ std::string Describe(const Command& c) {
         break;
     case Verb::SetAudioAttr: {
         char tgt[32];
-        if ((c.node & kCreateAudioSourceRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateAudioSourceRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6721,7 +6724,7 @@ std::string Describe(const Command& c) {
     }
     case Verb::AddAudioSound: {
         char tgt[32];
-        if ((c.node & kCreateAudioSourceRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateAudioSourceRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6730,7 +6733,7 @@ std::string Describe(const Command& c) {
     }
     case Verb::RemoveAudioSound: {
         char tgt[32];
-        if ((c.node & kCreateAudioSourceRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateAudioSourceRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6742,7 +6745,7 @@ std::string Describe(const Command& c) {
         break;
     case Verb::SetAudioRoomAttr: {
         char tgt[32];
-        if ((c.node & kCreateAudioRoomRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioRoomRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateAudioRoomRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6767,7 +6770,7 @@ std::string Describe(const Command& c) {
     }
     case Verb::SetCubemapAttr: {
         char tgt[32];
-        if ((c.node & kCreateCubemapRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateCubemapRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateCubemapRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6776,7 +6779,7 @@ std::string Describe(const Command& c) {
     }
     case Verb::SetExportAttr: {
         char tgt[32];
-        if ((c.node & kCreateExportRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateExportRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateExportRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6785,7 +6788,7 @@ std::string Describe(const Command& c) {
     }
     case Verb::SetGiVolumeAttr: {
         char tgt[32];
-        if ((c.node & kCreateGiVolumeRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateGiVolumeRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateGiVolumeRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6802,7 +6805,7 @@ std::string Describe(const Command& c) {
         break;
     case Verb::SetLightAttr: {
         char tgt[32];
-        if ((c.node & kCreateLightRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateLightRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateLightRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -7021,6 +7024,26 @@ bool ResolveParentTarget(const ::tour::TransformHierarchy& scene,
     // Name, then DAG path (both directions share the delete resolver's
     // layers; UINT32_MAX id means "no numeric fallback").
     return ResolveDeleteTarget(scene, {}, ref, UINT32_MAX, out);
+}
+
+bool ResolveCommandTarget(const ::tour::TransformHierarchy& scene,
+                          const Command& c,
+                          uint32_t idFallback,
+                          uint32_t& out) {
+    if (IsLogicalNodeVerb(c.verb) || c.verb == Verb::Delete) {
+        if (!c.uuid.empty() && idFallback < scene.metadata.size() &&
+            idFallback < scene.hierarchy.size() && scene.metadata[idFallback].uuid == c.uuid) {
+            out = idFallback;
+            return true;
+        }
+        if (IsAttrNodeVerb(c.verb))
+            return ResolveDeleteTarget(scene, c.uuid, {}, idFallback, out);
+        return ResolveDeleteTarget(scene, c.uuid, c.name, idFallback, out);
+    }
+    if (idFallback >= scene.hierarchy.size())
+        return false;
+    out = idFallback;
+    return true;
 }
 
 bool ResolveDeleteTarget(const ::tour::TransformHierarchy& scene,

@@ -848,6 +848,15 @@ bool ResolveDeleteTarget(const ::tour::TransformHierarchy& scene,
                          uint32_t idFallback,
                          uint32_t& out);
 
+// Shared logical target rules for imported nodes. The editor maps the
+// document slot into its live hierarchy before supplying idFallback.
+// Typed attribute names are payload, never an identity. Handle created
+// family references and symbolic parents separately.
+bool ResolveCommandTarget(const ::tour::TransformHierarchy& scene,
+                          const Command& command,
+                          uint32_t idFallback,
+                          uint32_t& out);
+
 // Override helpers: attr name mapping + ECMAScript regex match over node
 // names (false on empty/bad patterns, never throws).
 bool OverrideAttrFromString(const std::string& s, OverrideAttr& out);

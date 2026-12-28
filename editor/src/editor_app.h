@@ -404,6 +404,7 @@ class EditorApp : public tour::App {
     // boundary, before the host's acquire), onResize (the pump's
     // recreate boundary), onRender (the between-rounds record position).
     friend class WorldLayer;
+    friend struct CommandPersistenceFixture;
 
   public:
     EditorApp();
@@ -1210,13 +1211,6 @@ class EditorApp : public tour::App {
     // parenting and Parent verbs on created children are redundant).
     // -1 (detached) reads as the world root (0).
     static uint32_t CreateEmitParent(const EditorApp& app, const EditCmd& h);
-    // True when this world node is the child of a history create (any of
-    // the six create verbs): its Parent verbs never persist as Parent
-    // lines (the child owns no cluster id to address one by) — when the
-    // create emits, the create line carries the live parent (see
-    // CreateEmitParent); when it doesn't, the child isn't in the file
-    // at all. Save skips such Parent lines silently either way.
-    static bool IsCreatedChild(const EditorApp& app, uint32_t childNode);
     // Tour-stable default parent for new lights: the primary cluster's
     // root (WorldToCluster maps it to cluster id 0), else world root.
     uint32_t DefaultCreateParent() const;
