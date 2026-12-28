@@ -202,6 +202,9 @@ bool CookTerrainBlobs(const std::string& terrainDir,
         }
         collections.tiles.resize(size_t(nS) * nS);
     }
+    std::vector<std::vector<uint8_t>> green;
+    if (rules.find("canopyEdgeMix") != std::string::npos)
+        green.resize(paint.size());
     // Full-size source RGBA8 masks, independently filtered at cook time.
     for (uint32_t tz = 0; tz < nS; ++tz) {
         for (uint32_t tx = 0; tx < nS; ++tx) {
@@ -229,6 +232,8 @@ bool CookTerrainBlobs(const std::string& terrainDir,
             if (!collections.tiles.empty())
                 collections.tiles[tile].rows = ContributingRows({px, bytes}, paint[tile], ecotopes);
             ecotopes.Apply({px, bytes}, paint[tile]);
+            if (!green.empty() && !paint[tile].empty())
+                green[tile] = CanopyMixtures::Green({px, bytes});
             auto payload = CookMasks({px, bytes}, unsigned(w), meta.resolution);
             if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                                 smvk::terrain::STileBlobPath(tx, tz),
@@ -240,7 +245,8 @@ bool CookTerrainBlobs(const std::string& terrainDir,
     }
     if (!collections.tiles.empty()) {
         try {
-            BuildEcotopeCollections(collections, rules, meta, ecotopes.rows.size(), scenes, paint);
+            BuildEcotopeCollections(
+                collections, rules, meta, ecotopes.rows.size(), scenes, paint, {}, nullptr, green);
             if (!writer.AddBlob(
                     tour::PakAssetKind::Terrain, EcotopeCollections::Blob, collections.Encode()))
                 throw std::runtime_error("cannot write collections");

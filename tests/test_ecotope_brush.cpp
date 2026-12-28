@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "../tools/pak_cooker/ecotope_collections.h"
 #include "editor_brush_path.h"
 #include "editor_brush_tip_ui.h"
 #include "editor_ecotope_panel.h"
@@ -42,6 +43,50 @@ using Pixel = Document::Pixel;
 void check(bool pass, const char* label) {
     if (!pass)
         throw std::runtime_error(label);
+}
+
+void canopyEdgeMix() {
+    using namespace terraincook;
+    constexpr uint32_t allowed[] = {1, 1};
+    CanopyMixtures mixes;
+    std::istringstream interior("0 90 1 7");
+    mixes.Parse(interior, 1, allowed);
+    EcotopeTable::Tile paint(256 * 256);
+    for (auto& pixel : paint)
+        pixel.weight[0] = 255;
+    EcotopeCollections::Tile tile;
+    tile.rows = 1;
+    mixes.Bake(tile, paint);
+    const auto original = tile.stands;
+    const auto invalid = [&](const char* text) {
+        auto copy = mixes;
+        std::istringstream in(text);
+        try {
+            copy.ParseEdge(in, allowed);
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    check(invalid("1 64 192 7 1") && invalid("0 192 64 7 1") && invalid("0 0 256 7 1") &&
+              invalid("0 64 192 0 0") && invalid("0 64 192 8 1") && invalid("0 64 192 7") &&
+              invalid("0 64 192 7 1 1"),
+          "edge mix rejects missing interior, invalid bounds and invalid tickets");
+    std::istringstream edge("0 64 192 7 1");
+    mixes.ParseEdge(edge, allowed);
+    check(invalid("0 64 192 1 7"), "duplicate edge recipe");
+    std::vector<uint8_t> density(paint.size(), 192);
+    mixes.Bake(tile, paint, density);
+    check(tile.stands == original, "dense forest retains the interior recipe");
+    for (unsigned z = 0; z < 8; ++z)
+        for (unsigned x = 0; x < 16; ++x)
+            density[z * 256 + x] = x < 8 ? 64 : 128;
+    mixes.Bake(tile, paint, density);
+    constexpr uint32_t tint = 90u << 24;
+    check(tile.stands[0] == (tint | 7u | (1u << 3)) &&
+              tile.stands[1] == (tint | 7u | (7u << 3)) &&
+              std::equal(tile.stands.begin() + 2, tile.stands.end(), original.begin() + 2),
+          "green changes only touched stands, preserving tint");
 }
 
 void brushContacts() {
@@ -2101,6 +2146,7 @@ int main(int argc, char** argv) {
         return 1;
     int result = 0;
     try {
+        canopyEdgeMix();
         brushContacts();
         penReports();
         penWindowRouting();
