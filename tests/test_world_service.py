@@ -138,6 +138,18 @@ def run(exe, base):
         batch = call(10, dict(op="batch", pages=[b, a], at=1))[0]
         assert [len(row["nodes"]) for row in batch] == [0, len(grove)]
         call(10, dict(op="batch", pages=[a, a], at=1), error="duplicate")
+        manifest = dict(op="manifest", pages=[b, a], at=1)
+        plan, = call(10, manifest)
+        assert [plan] == call(10, manifest, mode="local")
+        assert [r["version"] for r in plan["entries"]] == [r["version"] for r in batch]
+        size = plan["entries"][1]["bytes"]
+        assert size > 200000 and not plan["entries"][0]["bytes"]
+        assert plan["ranges"] == [dict(first=0, count=2, bytes=size)]
+        assert call(10, dict(manifest, rangeBytes=size)) == [plan]
+        call(10, dict(manifest, rangeBytes=size-1), error="budget")
+        call(10, dict(manifest, op="sync", rangeBytes=0), error="budget")
+        call(10, dict(manifest, pages=[b, b]), error="duplicate")
+        call(10, dict(manifest, at=2), error="snapshot")
         query = dict(op="coverage", min=a, max=b, at=1)
         assert call(11, query) == [dict(at=1, covered=[], unindexed=[dict(min=a, max=b)])]
         build = dict(op="index-region", min=a, max=a, at=1)

@@ -193,8 +193,10 @@ an existing map.
    individual 256 m tiles. A descendant can stream in a different
    tile from its parent. The game reads the cooked pages directly.
 
-The CLI scans up to 65,536 page versions including tombstones and fetches
-up to four live pages per request at the same revision. The map parser
+The CLI scans up to 65,536 page versions including tombstones. It uses
+the published manifest to pack up to 1,024 small pages or 32 MiB per
+request at the same revision. Four or fewer pages always fit and skip
+the extra manifest request. The map parser
 allows 1,048,576 nodes. The first 64 bits of a SHA-256 digest over the
 versioned project, Level and node identity give the stable placement ID.
 The exporter rejects zero, collisions, missing or retired scenes, invalid
@@ -322,15 +324,31 @@ bodies in place of separate stream and staging services.
 
 ### Batches and reservations
 
-`batch` reads up to 1,024 distinct scopes in order, at one exact snapshot.
-It includes empty records for missing or deleted pages. `sync` uses that same
-operation, validates the whole reply before writing and refuses to rewind.
-Limit batches to 32 MiB of canonical pages. Narrow larger regions or history
-windows before retrying. `shelve` stores a frozen change in the ledger without
+`manifest` returns the Level, revision, ordered entries with exact versions
+and canonical byte lengths, and contiguous ranges of `first`, `count` and
+`bytes`. Each range names a zero-based slice of the request. Missing and
+deleted pages occupy zero bytes but keep their slot and generation.
+Use `batch` for one slice of at most 1,024 distinct pages and 32 MiB.
+The native `Repository::readRange` checks versions, order and lengths
+against the plan. The service sends verified stored bytes. Only the
+destination decodes node records.
+
+`sync` accepts up to 1,024 keys and automatically splits a large fetch
+at the same snapshot. Set `rangeBytes` on `manifest` or `sync` for a
+smaller transfer budget. Each page must fit individually. The default
+and upper bound are 33,554,432 bytes. Multi-range reads stage in a
+temporary SQLite database before acquiring the local write lock.
+A missing or corrupt range leaves all workspace pages unchanged.
+Sync refuses to rewind. Comparisons after a blocked submission use
+the same pinned fetches. The 32 MiB limit on a single authored change
+still applies.
+
+`shelve` stores a frozen change in the ledger without
 publishing, even when blocked. `read-shelf` returns the immutable proposal
 to the originating workspace. Both take `attempt`.
 
 ```jsonl
+{"op":"manifest","at":1,"rangeBytes":1048576,"pages":[{"x":0,"z":0},{"x":-1,"z":0}]}
 {"op":"batch","at":1,"pages":[{"x":0,"z":0},{"x":-1,"z":0}]}
 {"op":"reserve","attempt":"66666666666666666666666666666666","exclusive":true,"ttl":120,"reason":"Move grove","pages":[{"x":-1,"z":0}]}
 {"op":"leases","min":{"x":-2,"z":-2},"max":{"x":2,"z":2}}

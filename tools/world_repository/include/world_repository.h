@@ -76,6 +76,32 @@ struct Coverage {
 Summary Summarize(const Level&, Region, std::span<const Version>);
 void ValidateCoverage(Region requested, const Coverage&);
 
+// Exact object sizes let readers pack adjacent requests without loading
+// page bodies or assuming that all pages are at the 8 MiB maximum.
+struct PageEntry {
+    Version version;
+    uint32_t bytes{};
+};
+struct PageRange {
+    uint32_t first{}, count{}, bytes{};
+    bool operator==(const PageRange&) const = default;
+};
+struct PageManifest {
+    Level level;
+    int64_t at{};
+    std::vector<PageEntry> entries;
+    std::vector<PageRange> ranges;
+};
+struct PageBytes {
+    Version version;
+    std::string body;
+};
+PageManifest PlanPageReads(const Level&,
+                           std::span<const Scope> requested,
+                           int64_t snapshot,
+                           std::vector<PageEntry> entries,
+                           uint32_t budget = 32u << 20);
+
 struct Record {
     Version version;
     Page nodes;
@@ -195,8 +221,11 @@ class Repository {
     virtual const Level& identity() const = 0;
     virtual int64_t head() const = 0;
     virtual Record read(Scope, int64_t snapshot) const = 0;
-    virtual std::vector<Record> readBatch(const std::vector<Scope>& pages,
-                                          int64_t snapshot) const = 0;
+    virtual PageManifest manifest(const std::vector<Scope>& pages, int64_t snapshot) const = 0;
+    virtual std::vector<PageBytes> readBytes(const std::vector<Scope>& pages,
+                                             int64_t snapshot) const = 0;
+    std::vector<Record> readBatch(const std::vector<Scope>& pages, int64_t snapshot) const;
+    std::vector<Record> readRange(const PageManifest&, size_t rangeIndex) const;
     // Versions at 'to' whose CONTENT differs from 'from', including
     // removals. Never use this to advance base versions for publication.
     ContentDelta compareContent(Region, int64_t from, int64_t to) const;
@@ -226,7 +255,9 @@ class Ledger final : public Repository {
     const Level& identity() const override;
     int64_t head() const override;
     Record read(Scope, int64_t snapshot) const override;
-    std::vector<Record> readBatch(const std::vector<Scope>& pages, int64_t snapshot) const override;
+    PageManifest manifest(const std::vector<Scope>& pages, int64_t snapshot) const override;
+    std::vector<PageBytes> readBytes(const std::vector<Scope>& pages,
+                                     int64_t snapshot) const override;
     // Explicit, local maintenance off the client request path. Publishing a
     // summary for an older revision cannot affect any other snapshot.
     Summary indexRegion(Region, int64_t snapshot);
@@ -304,7 +335,10 @@ class Workspace {
     std::optional<Local> incoming(Scope) const;
     std::vector<Scope> pages() const;
     std::vector<Scope> changedPages() const;
-    void sync(const Repository&, std::vector<Scope>, int64_t snapshot);
+    void sync(const Repository&,
+              std::vector<Scope>,
+              int64_t snapshot,
+              uint32_t rangeBytes = 32u << 20);
     void edit(std::vector<Write>);
     // Roots use world metres. Moving one across a page boundary transfers
     // its complete subtree. Children retain parent-local coordinates.

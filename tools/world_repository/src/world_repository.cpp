@@ -283,6 +283,7 @@ CREATE TABLE IF NOT EXISTS commits(
  revision INTEGER PRIMARY KEY, workspace TEXT NOT NULL, attempt TEXT NOT NULL,
  description TEXT NOT NULL, created INTEGER NOT NULL, UNIQUE(workspace,attempt));
 CREATE TABLE IF NOT EXISTS objects(digest TEXT PRIMARY KEY, payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS object_sizes(digest TEXT PRIMARY KEY REFERENCES objects, bytes INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS versions(
  x INTEGER,z INTEGER,generation INTEGER NOT NULL,revision INTEGER NOT NULL REFERENCES commits,
  digest TEXT REFERENCES objects, PRIMARY KEY(x,z,generation), UNIQUE(x,z,revision));
@@ -344,7 +345,9 @@ Record Ledger::read(Scope s, int64_t snapshot) const {
     auto rows = readBatch({s}, snapshot);
     return std::move(rows.front());
 }
-std::vector<Record> Ledger::readBatch(const std::vector<Scope>& pages, int64_t snapshot) const {
+#include "page_batch.inl"
+
+std::vector<PageBytes> Ledger::readBytes(const std::vector<Scope>& pages, int64_t snapshot) const {
     require(!pages.empty() && pages.size() <= MaxScopes, "Invalid fetch size");
     Tx tx(db->conn);
     db->check(snapshot);
@@ -354,7 +357,7 @@ std::vector<Record> Ledger::readBatch(const std::vector<Scope>& pages, int64_t s
             "revision DESC LIMIT 1");
     size_t bytes = 0;
     std::set<Scope> seen;
-    std::vector<Record> rows;
+    std::vector<PageBytes> rows;
     rows.reserve(pages.size());
     for (auto s : pages) {
         valid(s);
@@ -373,7 +376,7 @@ std::vector<Record> Ledger::readBatch(const std::vector<Scope>& pages, int64_t s
                 bytes += data.size();
                 require(bytes <= MaxChangeBytes, "Reduce the fetch batch to 32 MiB");
                 require(hash(data) == digest, "Corrupt published object");
-                row.nodes = DecodePage(db->level, s, data);
+                row.body = std::move(data);
             }
         }
         q.reset();
@@ -535,6 +538,10 @@ Receipt Ledger::Store::evaluate(Change change, bool submit) {
             v.digest = content[i].empty() ? std::string{} : hash(content[i]);
             if (!v.digest.empty()) {
                 run(conn, "INSERT OR IGNORE INTO objects VALUES(?,?)", v.digest, content[i]);
+                run(conn,
+                    "INSERT OR REPLACE INTO object_sizes VALUES(?,?)",
+                    v.digest,
+                    int64_t(content[i].size()));
                 Query verify(conn, "SELECT payload FROM objects WHERE digest=?");
                 verify.bind(1, v.digest);
                 require(verify.executeStep() && verify.getColumn(0).getString() == content[i],
@@ -741,17 +748,19 @@ std::vector<Scope> Workspace::changedPages() const {
         out.push_back({q.getColumn(0).getInt64(), q.getColumn(1).getInt64()});
     return out;
 }
-void Workspace::sync(const Repository& source, std::vector<Scope> scopes, int64_t snapshot) {
+void Workspace::sync(const Repository& source,
+                     std::vector<Scope> scopes,
+                     int64_t snapshot,
+                     uint32_t rangeBytes) {
     require(source.identity() == db->level, "Foreign Level");
     require(!scopes.empty() && scopes.size() <= MaxScopes, "Invalid fetch size");
     // Resolve the complete immutable snapshot before taking a workspace lock.
-    auto rows = source.readBatch(scopes, snapshot);
-    require(rows.size() == scopes.size(), "Incomplete snapshot");
+    StagedPages rows(source, scopes, snapshot, rangeBytes);
     Tx tx(db->conn, WriteLock);
     std::set<Scope> changed;
     for (size_t i = 0; i < scopes.size(); i++) {
         const auto s = scopes[i];
-        const auto& remote = rows[i];
+        auto remote = rows.take(i);
         require(remote.version.scope == s && remote.version.changedAt <= snapshot,
                 "Wrong snapshot");
         auto local = db->find(s);
@@ -944,13 +953,12 @@ Receipt Workspace::submit(Repository& dest, const std::string& attempt) {
     auto reply = dest.submit(change);
     require(reply.status != Status::Ready && reply.versions.size() == change.edits.size(),
             "Invalid receipt");
-    std::vector<Record> incomingPages;
+    std::optional<StagedPages> incomingPages;
     if (!reply.published()) {
         std::vector<Scope> pages;
         for (auto& edit : change.edits)
             pages.push_back(edit.before.scope);
-        incomingPages = dest.readBatch(pages, reply.revision);
-        require(incomingPages.size() == pages.size(), "Incomplete comparison");
+        incomingPages.emplace(dest, pages, reply.revision);
     }
     Tx tx(db->conn, WriteLock);
     Query q(db->conn, "SELECT receipt FROM changes WHERE attempt=?");
@@ -984,9 +992,12 @@ Receipt Workspace::submit(Repository& dest, const std::string& attempt) {
             else
                 db->replace(local);
         } else {
-            require(incomingPages[i].version == version, "Comparison differs from receipt");
-            review.push_back(
-                {local.base, std::move(edit.desired), std::move(incomingPages[i]), local.working});
+            auto page = incomingPages->take(i);
+            require(page.version == version, "Comparison differs from receipt");
+            review.push_back({std::move(local.base),
+                              std::move(edit.desired),
+                              std::move(page),
+                              std::move(local.working)});
         }
     }
     run(db->conn,

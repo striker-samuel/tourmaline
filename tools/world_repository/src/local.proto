@@ -40,6 +40,7 @@ message LocalRequest {
     LocalChange shelve = 17;
     bytes shelf = 18;
     Scan batch = 19;
+    Scan manifest = 20;
   }
 }
 message LocalBatch {
@@ -73,5 +74,6 @@ message LocalReply {
     bool ok = 10;
     LocalRecords records = 11;
     LocalCoverage coverage = 12;
+    LocalScan manifest = 13;
   }
 }

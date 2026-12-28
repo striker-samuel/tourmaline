@@ -41,6 +41,87 @@ constexpr Scope A{-1, 0}, B{0, 0}, C{1, 0}, D{2, 0};
 Node root(int key, double x, std::string name) {
     return {id(key), {}, id(7), std::move(name), {x, 0, 0}};
 }
+void plannedReads(const std::string& path, const std::string& local) {
+    Ledger db(path, level);
+    auto a = root(40, -5.5, "Stone"), b = root(41, 1.25, "Sand");
+    auto first =
+        db.submit(Change{level, id(81), id(1), "place", {{{A}, 0, {a}}, {{B}, 0, {b}}}, {}});
+    check(first.published(), "manifest fixture");
+    auto missing = std::vector{A, D, C, B};
+    auto plan = db.manifest(missing, 1);
+    auto x = uint32_t(EncodePage(level, A, {a}).size()),
+         y = uint32_t(EncodePage(level, B, {b}).size());
+    check(plan.level == level && plan.at == 1 && plan.entries.size() == 4 &&
+              plan.entries[0].bytes == x && plan.entries[1].bytes == 0 &&
+              plan.entries[2].bytes == 0 && plan.entries[3].bytes == y &&
+              plan.ranges == std::vector<PageRange>{{0, 4, x + y}},
+          "ordered manifest contains canonical byte lengths and empty keys");
+    auto split = PlanPageReads(level, missing, 1, plan.entries, std::max(x, y));
+    check(split.ranges == std::vector<PageRange>{{0, 3, x}, {3, 1, y}},
+          "budget splits contiguous ranges");
+    Workspace receiver(local, level, id(86));
+    receiver.sync(db, missing, 0);
+    {
+        SQLite::Database store(path, SQLite::OPEN_READWRITE);
+        SQLite::Statement badSize(store, "UPDATE object_sizes SET bytes=bytes-1 WHERE digest=?");
+        badSize.bind(1, plan.entries[3].version.digest);
+        badSize.exec();
+        reject([&] { receiver.sync(db, missing, 1, std::max(x, y)); }, "damaged last range");
+        check(receiver.read(A)->snapshot == 0 && receiver.read(B)->snapshot == 0,
+              "no partial sync");
+        store.exec("DELETE FROM object_sizes");
+    }
+    receiver.sync(db, missing, 1, std::max(x, y));
+    check(receiver.read(A)->working == Page{a} && receiver.read(B)->working == Page{b} &&
+              receiver.read(C)->snapshot == 1,
+          "retry the complete snapshot with a small range budget");
+    auto prior = db.readRange(split, 0);
+    check(prior.size() == 3 && prior[0].nodes == Page{a} && prior[1].nodes.empty() &&
+              prior[2].nodes.empty(),
+          "mixed range including absent pages");
+    check(db.submit(Change{level, id(81), id(2), "remove", {{first.versions[1], 1, {}}}, {}})
+              .published(),
+          "remove between range reads");
+    check(db.readRange(split, 1).front().nodes == Page{b} && db.read(B, 2).nodes.empty(),
+          "range request stays at original snapshot");
+    auto empty = db.manifest({B, C}, 2);
+    check(empty.ranges == std::vector<PageRange>{{0, 2, 0}} &&
+              empty.entries[0].version.generation == 2 && !empty.entries[1].version.generation,
+          "generation distinguishes tombstone from never created");
+    auto raw = db.readBytes({A, C}, 1);
+    check(raw.size() == 2 && raw.front().body == EncodePage(level, A, {a}) &&
+              raw.back().body.empty(),
+          "byte read returns original canonical body");
+    reject([&] { db.manifest({A, A}, 1); }, "duplicate manifest key");
+    reject([&] { db.manifest({A}, 3); }, "future manifest revision");
+    reject([&] { PlanPageReads(level, missing, 1, plan.entries, 1); },
+           "object larger than byte budget");
+    reject([&] { PlanPageReads(level, missing, 0, plan.entries); },
+           "manifest contains future entry");
+    reject([&] { db.readRange(plan, 1); }, "nonexistent range");
+    auto damaged = plan;
+    ++damaged.ranges[0].bytes;
+    reject([&] { db.readRange(damaged, 0); }, "wrong total");
+    damaged.ranges[0].first = UINT32_MAX;
+    reject([&] { db.readRange(damaged, 0); }, "wrapped range");
+    damaged = plan;
+    ++damaged.level.world;
+    reject([&] { db.readRange(damaged, 0); }, "foreign Level");
+    damaged = plan;
+    damaged.entries[0].version.digest[0] ^= 1;
+    reject([&] { db.readRange(damaged, 0); }, "wrong content");
+    {
+        SQLite::Database store(path, SQLite::OPEN_READWRITE);
+        store.exec("DELETE FROM object_sizes");
+        check(db.manifest(missing, 1).ranges == plan.ranges,
+              "uncached size falls back to actual length");
+        store.exec("INSERT INTO object_sizes SELECT digest,1 FROM objects");
+        reject([&] { db.readRange(db.manifest(missing, 1), 0); }, "wrong indexed size");
+        store.exec("UPDATE objects SET payload='incorrect'");
+    }
+    reject([&] { db.readBytes({B}, 1); }, "corrupt body rejected before transfer");
+}
+
 void summaries(const std::string& path) {
     Ledger db(path, level);
     const Region area{{-5, -2}, {6, 5}}, west{{-4, 0}, {-1, 3}}, east{{0, 0}, {3, 3}};
@@ -759,6 +840,7 @@ int main() {
         positionEdits(path("placement"), path("placementWS"));
         history(path("history"));
         summaries(path("summaries"));
+        plannedReads(path("plan"), path("receiver"));
         move(path("moves"), path("offline"));
         defer(path("store"), path("ana"), path("ben"));
         mergeFields(path("merge"), path("mAlice"), path("mBob"));
@@ -770,6 +852,8 @@ int main() {
                           "placementWS",
                           "history",
                           "summaries",
+                          "plan",
+                          "receiver",
                           "moves",
                           "offline",
                           "store",

@@ -292,14 +292,25 @@ struct Client {
             return db.scan(scope(req.at("min")), scope(req.at("max")), integer(req.at("at")));
         if (op == "history")
             return db.history(integer(req.at("after")), integer(req.at("at")));
+        if (op == "manifest" || op == "sync") {
+            auto keys = selection(req);
+            auto at = integer(req.at("at"));
+            auto budget = req.contains("rangeBytes") ? integer(req.at("rangeBytes")) : 32 << 20;
+            need(budget > 0 && budget <= 32 << 20, "Invalid range budget");
+            if (op == "sync") {
+                ws->sync(db, std::move(keys), at, uint32_t(budget));
+                return true;
+            }
+            auto plan = db.manifest(keys, at);
+            if (req.contains("rangeBytes"))
+                return PlanPageReads(
+                    db.identity(), keys, at, std::move(plan.entries), uint32_t(budget));
+            return plan;
+        }
         if (op == "batch")
             return db.readBatch(selection(req), integer(req.at("at")));
         if (op == "fetch")
             return db.read(scope(req.at("scope")), integer(req.at("at")));
-        if (op == "sync") {
-            ws->sync(db, selection(req), integer(req.at("at")));
-            return true;
-        }
         if (op == "prepare")
             return report(db.prepare(ws->frozen(req.at("attempt"))));
         if (op == "submit")

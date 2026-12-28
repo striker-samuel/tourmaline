@@ -171,22 +171,33 @@ MapExport ExportLevelMap(const Repository& source,
     auto rows = source.scan({low, low}, {high, high}, snapshot);
     std::erase_if(rows, [](auto& v) { return v.digest.empty(); });
     std::sort(rows.begin(), rows.end(), [](auto& a, auto& b) { return a.scope < b.scope; });
-    // Four maximum-size (8 MiB) pages fit one 32 MiB repository fetch.
     for (size_t i = 0; i < rows.size();) {
         std::vector<Scope> pages;
-        for (size_t j = i; j < rows.size() && pages.size() < 4; ++j) {
+        for (size_t j = i; j < rows.size() && pages.size() < 1024; ++j) {
             if (j && rows[j].scope == rows[j - 1].scope)
                 throw std::runtime_error("Duplicate scope in snapshot");
             pages.push_back(rows[j].scope);
         }
-        const auto records = source.readBatch(pages, snapshot);
-        if (records.size() != pages.size())
-            throw std::runtime_error("Incomplete snapshot read");
-        for (auto& rec : records) {
-            if (rec.version != rows[i++] || rec.version.changedAt > snapshot)
-                throw std::runtime_error("Page revision differs from snapshot scan");
-            map.append(rec.nodes);
+        auto append = [&](const std::vector<Record>& records) {
+            for (auto& rec : records) {
+                if (i >= rows.size() || rec.version != rows[i++] ||
+                    rec.version.changedAt > snapshot)
+                    throw std::runtime_error("Page revision differs from snapshot scan");
+                map.append(rec.nodes);
+            }
+        };
+        // At most four 8 MiB pages always fit. Ask for the manifest only
+        // when it can reduce the number of fetches.
+        const auto expected = i + pages.size();
+        if (pages.size() <= 4)
+            append(source.readBatch(pages, snapshot));
+        else {
+            auto plan = source.manifest(pages, snapshot);
+            for (size_t n = 0; n < plan.ranges.size(); ++n)
+                append(source.readRange(plan, n));
         }
+        if (i != expected)
+            throw std::runtime_error("Incomplete snapshot read");
     }
     map.finish();
     if (!expectedDigest.empty() && expectedDigest != map.result.digest)

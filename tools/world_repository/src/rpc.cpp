@@ -327,24 +327,36 @@ Reply dispatch(Ledger& db, const std::string& registry, const Request& req) {
         break;
     case Request::kRead: {
         auto h = io.hint(req.read());
-        auto r = db.read(h.scope, h.snapshot);
-        io.version(reply.mutable_record()->mutable_version(), r.version);
-        if (!r.version.digest.empty())
-            reply.mutable_record()->set_body(EncodePage(io.level, h.scope, r.nodes));
+        auto rows = db.readBytes({h.scope}, h.snapshot);
+        io.version(reply.mutable_record()->mutable_version(), rows.front().version);
+        reply.mutable_record()->set_body(std::move(rows.front().body));
         break;
     }
+    case Request::kManifest:
     case Request::kBatch: {
-        const auto& q = req.batch();
+        const auto& q = req.has_manifest() ? req.manifest() : req.batch();
         require(!q.regions_size() && q.exact_size() <= 1024 && !q.include_globals() &&
                 !q.allow_summaries());
         std::vector<Scope> pages;
         for (auto& key : q.exact())
             pages.push_back(get(key));
-        for (auto& r : db.readBatch(pages, io.snapshot(q.at()))) {
+        const auto at = io.snapshot(q.at());
+        if (req.has_manifest()) {
+            auto* index = reply.mutable_manifest();
+            for (auto& row : db.manifest(pages, at).entries) {
+                auto* v = index->add_versions();
+                io.version(v, row.version);
+                if (row.bytes)
+                    v->mutable_content()->set_size(row.bytes);
+            }
+            break;
+        }
+        // The ledger already validated each canonical object digest. The
+        // client decodes once at the destination, never on this service thread.
+        for (auto& r : db.readBytes(pages, at)) {
             auto* record = reply.mutable_records()->add_pages();
             io.version(record->mutable_version(), r.version);
-            if (!r.version.digest.empty())
-                record->set_body(EncodePage(io.level, r.version.scope, r.nodes));
+            record->set_body(std::move(r.body));
         }
         break;
     }
@@ -500,27 +512,53 @@ struct Client final : Repository {
         auto q = start();
         io.hint(q.mutable_read(), {s, at});
         auto response = call(q, Reply::kRecord);
-        return decode(response.record(), s, at);
+        auto item = decode(*response.mutable_record(), s, at);
+        Record result{std::move(item.version), {}};
+        if (!item.body.empty())
+            result.nodes = DecodePage(io.level, s, item.body);
+        return result;
     }
-    std::vector<Record> readBatch(const std::vector<Scope>& scopes, int64_t at) const override {
+    PageManifest manifest(const std::vector<Scope>& pages, int64_t at) const override {
+        require(!pages.empty() && pages.size() <= 1024, "Invalid manifest size");
+        auto q = start();
+        auto* query = q.mutable_manifest();
+        io.snapshot(query->mutable_at(), at);
+        for (auto s : pages)
+            put(query->add_exact(), s);
+        auto response = call(q, Reply::kManifest);
+        std::vector<PageEntry> entries;
+        require(response.manifest().versions_size() == int(pages.size()), "Incomplete manifest");
+        entries.reserve(pages.size());
+        for (auto& v : response.manifest().versions()) {
+            const auto size = v.has_content() ? v.content().size() : 0;
+            require(size <= UINT32_MAX, "Oversized object");
+            entries.push_back({io.version(v), uint32_t(size)});
+        }
+        return PlanPageReads(io.level, pages, at, std::move(entries));
+    }
+    std::vector<PageBytes> readBytes(const std::vector<Scope>& scopes, int64_t at) const override {
+        require(!scopes.empty() && scopes.size() <= 1024, "Invalid fetch size");
         auto q = start();
         auto* query = q.mutable_batch();
         io.snapshot(query->mutable_at(), at);
         for (auto s : scopes)
             put(query->add_exact(), s);
         auto response = call(q, Reply::kRecords);
-        std::vector<Record> rows;
+        std::vector<PageBytes> rows;
         require(response.records().pages_size() == int(scopes.size()), "Incomplete page batch");
-        for (auto& row : response.records().pages())
+        rows.reserve(scopes.size());
+        for (auto& row : *response.mutable_records()->mutable_pages())
             rows.push_back(decode(row, scopes[rows.size()], at));
         return rows;
     }
-    Record decode(const wire::LocalRecord& r, Scope s, int64_t at) const {
-        Record result{io.version(r.version())};
+    PageBytes decode(wire::LocalRecord& r, Scope s, int64_t at) const {
+        PageBytes result{io.version(r.version()), {}};
         require(result.version.scope == s && result.version.changedAt <= at, "Wrong snapshot");
         if (!result.version.digest.empty()) {
-            require(result.version.digest == ObjectDigest(r.body()), "Corrupt page reply");
-            result.nodes = DecodePage(io.level, s, r.body());
+            require(!r.body().empty() && r.body().size() <= (8u << 20) &&
+                        result.version.digest == ObjectDigest(r.body()),
+                    "Corrupt page reply");
+            result.body = std::move(*r.mutable_body());
         } else
             require(r.body().empty(), "Unexpected page bytes");
         return result;
