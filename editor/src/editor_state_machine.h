@@ -132,7 +132,6 @@ class StateMachineGraphEditor {
     std::array<PreviewSource, 2> m_previewSources;
     std::optional<tour::Clip> m_motionClip;
     ClipTimeline m_timeline;
-    int m_track = 0;
     std::string m_motionError, m_refreshStatus;
     // Keep only the menu rows between frames. Binding rechecks the source.
     std::vector<Take> m_takes;

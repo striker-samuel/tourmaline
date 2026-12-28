@@ -11,10 +11,19 @@ These settings apply to the editor window across workspaces.
 
 Choose a clip in the library and then the take in its file. Imported and
 standalone `.anim` and `.tourAnim` files share this inspector. Play, pause,
-step a frame at the authored frame rate, set the playback rate or drag the
-time slider. Choose a joint or morph track to see the sampled components.
-A rotation shows quaternion components in XYZW order. The curves are
-read-only and their playhead uses the same sampler as the runtime.
+step a frame at the authored rate, set playback speed or enter an exact
+time in seconds and press Enter. The ruler works even on takes with no tags.
+
+- Drag to scrub by frame. Hold Shift for subframe timing.
+- Scroll over the timeline to zoom around the pointer. Drag with the middle
+  button to pan. **Fit** restores the whole take. Playback follows the playhead.
+- Choose a joint or morph track to see its key diamonds and sampled curves.
+  Click a diamond or use **-Key** and **+Key** to jump to an exact source key.
+  The curves follow the same visible range as the ruler. Rotations show
+  quaternion components in XYZW order.
+
+The inspector, motion graph and attached prefab use the same timeline
+controls. Scrubbing never fires gameplay events or modifies imported keys.
 
 After an external export, choose **Reload animation**. The inspector
 pauses at the same time, clamped to the new duration, and updates the
@@ -27,8 +36,7 @@ Reloading does not rewrite graph bindings or save uncommitted tag text.
 Use **New Animation Clip** to create a timed event track without any motion.
 [Sound and effect tags](animation_cues.md) are the editable part of a clip.
 Click the blue sound markers or orange effect markers to pause at a cue.
-Drag on the strip to scrub by frame. Hold Shift to scrub freely. The graph
-preview uses the same controls for silent inspection. Only the clip inspector
+Click again to cycle through simultaneous tags in the same lane. Only the clip inspector
 can save tag edits. These file changes have no scene undo history.
 
 ## Author and test a state graph

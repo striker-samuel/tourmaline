@@ -28,7 +28,7 @@ bool EditorApp::LoadInspectedAnimation() {
             StopPrefabAnimation();
         m_animationInspectDoc.reset();
         m_animationSourceText.clear();
-        m_animationInspectClip = m_animationInspectTrack = 0;
+        m_animationInspectClip = 0;
         m_cueDraft = {};
         return false;
     }
@@ -48,9 +48,10 @@ bool EditorApp::LoadInspectedAnimation() {
         const ClipTimeline clock =
             attached ? m_prefabTimeline : static_cast<ClipTimeline>(m_cueDraft);
         m_cueDraft = {};
-        m_animationInspectTrack = 0;
         if (matched) {
             static_cast<ClipTimeline&>(m_cueDraft) = clock;
+            m_cueDraft.track = 0;
+            m_cueDraft.fit();
             m_cueDraft.seek(next.clips[size_t(index)], clock.time);
         }
     }
@@ -81,7 +82,6 @@ void EditorApp::InspectClip(int index) {
         return;
     m_animationInspectClip = index;
     m_cueDraft = {};
-    m_animationInspectTrack = 0;
     if (attached && m_animationInspectDoc && size_t(index) < m_animationInspectDoc->clips.size()) {
         // Keep the preview attached when switching takes in this file.
         // Preserve the transport controls and start the next take at zero.
@@ -93,6 +93,8 @@ void EditorApp::InspectClip(int index) {
         m_prefabAnimationClip = clip;
         m_previewClipIndex = index;
         m_prefabTimeline.time = 0;
+        m_prefabTimeline.track = 0;
+        m_prefabTimeline.fit();
         static_cast<ClipTimeline&>(m_cueDraft) = m_prefabTimeline;
     }
 }
@@ -308,6 +310,24 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
     case Op::Previous:
         clock.step(*clip, a.animation == Op::Next);
         break;
+    case Op::PreviousKey:
+    case Op::NextKey:
+        if (!clock.key(*clip, a.animation == Op::NextKey))
+            return {"no_key"};
+        break;
+    case Op::Track:
+        if (a.cursor >= clip->tracks.size() + clip->blendShapes.size())
+            return {"invalid_track"};
+        clock.track = int(a.cursor);
+        break;
+    case Op::Range:
+        if (a.rangeEnd > clip->duration)
+            return {"invalid_range"};
+        clock.setWindow(*clip, a.animationValue, a.rangeEnd - a.animationValue);
+        break;
+    case Op::Fit:
+        clock.fit();
+        break;
     case Op::Seek:
         clock.seek(*clip, a.animationValue);
         break;
@@ -346,7 +366,13 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
         SyncClipTransport();
     info.follow = m_followPreviewMotion;
     info.pose = preview ? m_graphPose : PrefabPlayingClip();
+    const auto range = clock.window(*clip);
+    info.begin = range.begin;
+    info.end = range.end;
     info.tracks = clip->tracks.size();
+    info.morphs = clip->blendShapes.size();
+    if (size_t(clock.track) < info.tracks + info.morphs)
+        info.track = clock.track;
     info.cues = clip->cues.size();
     info.playing = clock.playing;
     info.loop = clock.loop;

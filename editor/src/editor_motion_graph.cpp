@@ -253,7 +253,6 @@ bool StateMachineGraphEditor::Preview(smvk::cache::AssetDatabase& registry, bool
         m_motionClip.reset();
         m_motionError.clear();
         m_timeline = {};
-        m_track = 0;
         if (const auto* motion = m_player->CurrentMotion()) {
             const auto take = m_takeNames.find(m_player->CurrentName());
             const std::string_view name =
@@ -434,7 +433,7 @@ void StateMachineGraphEditor::DrawPreview(smvk::cache::AssetDatabase& registry,
         ImGui::TextWrapped("%s  /  %zu cues", clip.name.c_str(), clip.cues.size());
         m_timeline.advance(clip, ImGui::GetIO().DeltaTime);
         m_timeline.draw(clip);
-        m_timeline.samples(clip, m_track);
+        m_timeline.samples(clip);
     }
     ImGui::PopID();
 }

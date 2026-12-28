@@ -83,6 +83,52 @@ void graphCanvas() {
     require(pick(89, 142, 4), "self transition below node");
 }
 
+void timelineView() {
+    tour::Clip clip;
+    clip.duration = 2.01;
+    clip.fps = 30;
+    auto& track = clip.tracks.emplace_back();
+    track.keys.resize(4);
+    track.keys[1].t = .501;
+    track.keys[2].t = 1.143;
+    track.keys[3].t = clip.duration;
+    auto& morph = clip.blendShapes.emplace_back();
+    morph.keys.resize(2);
+    morph.keys[1].t = 1.99;
+
+    editor::ClipTimeline clock;
+    clock.seek(clip, .501);
+    clock.zoom(clip, .25, 4);
+    auto range = clock.window(clip);
+    require(std::abs(range.span() - clip.duration / 4) < 1.e-9 &&
+                std::abs(range.begin + range.span() / 4 - clip.duration / 4) < 1.e-9,
+            "pointer anchored zoom");
+    clock.pan(clip, 3.);
+    require(clock.time == .501 && clock.window(clip).end == clip.duration,
+            "pan clamps independently of playhead");
+    require(clock.key(clip, true) && clock.time == 1.143 &&
+                clock.window(clip).begin <= clock.time && clock.time <= clock.window(clip).end,
+            "reveal next subframe key");
+    clock.play(clip);
+    require(clock.key(clip, false) && !clock.playing && clock.time == .501, "previous key pauses");
+    clock.track = 1;
+    require(clock.key(clip, true) && clock.time == 1.99 && !clock.key(clip, true),
+            "morph key and right bound");
+    clock.track = 8;
+    require(!clock.key(clip, false) && clock.time == 1.99, "no track leaves time alone");
+    clock.zoom(clip, .5, 1.e9);
+    require(clock.window(clip).span() > .033, "at least one frame stays visible");
+    clock.play(clip);
+    clock.advance(clip, .1);
+    require(clock.time < .1 && clock.window(clip).begin <= clock.time, "follow loop");
+    clock.fit();
+    require(clock.window(clip).begin == 0 && clock.window(clip).end == clip.duration,
+            "fit includes fractional end");
+    clip.duration = 0;
+    clock.zoom(clip, .25, 3);
+    require(clock.window(clip).span() == 0, "empty take");
+}
+
 void cueTrack() {
     tour::Clip clip;
     clip.duration = 2.01;
@@ -107,9 +153,11 @@ void cueTrack() {
         ImGui::Begin("timeline", nullptr, ImGuiWindowFlags_NoDecoration);
         const auto input = clock.cueTrack(clip, selected);
         origin = ImGui::GetItemRectMin();
-        lane = ImGui::GetItemRectSize().y / 2;
-        origin.x += lane * .4f;
-        span = ImGui::GetItemRectSize().x - .8f * lane;
+        lane = ImGui::GetItemRectSize().y / 4;
+        const float labels = ImGui::CalcTextSize("Sound").x + 14;
+        origin.y += lane * 2;
+        origin.x += labels + lane * .4f;
+        span = ImGui::GetItemRectSize().x - labels - .8f * lane;
         if (input.pickedCue >= 0)
             selected = input.pickedCue;
         ImGui::End();
@@ -126,6 +174,9 @@ void cueTrack() {
         frame(xAt(time), y, false);
         return input.changed && !clock.playing && clock.time == time;
     };
+    auto& track = clip.tracks.emplace_back();
+    track.keys.emplace_back().t = .8624;
+    require(click(.8624, top - lane) && selected == -1, "key click keeps exact time");
     require(click(0, top) && selected == 0, "first marker");
     require(click(.501, top) && selected == 1, "preserve subframe timing on click");
     require(click(.501, top) && selected == 2, "cycle tied sounds");
@@ -148,6 +199,22 @@ void cueTrack() {
     frame(-50, top, true);
     frame(-50, top, false);
     require(clock.time == 0 && clip.cues[1].time == .501, "scrub only changes the draft");
+    clip.cues.clear();
+    frame(xAt(.5), top - 2 * lane, false);
+    frame(xAt(.5), top - 2 * lane, true);
+    frame(xAt(.5), top - 2 * lane, false);
+    require(clock.time == .5, "uncued clips still have a ruler");
+    ImGui::GetIO().AddMouseWheelEvent(0, 2);
+    frame(xAt(.5), top - 2 * lane, false);
+    require(clock.window(clip).span() < clip.duration && clock.time == .5,
+            "wheel zoom without seek");
+    const auto left = clock.window(clip).begin;
+    ImGui::GetIO().AddMouseButtonEvent(2, true);
+    frame(xAt(.5), top, false);
+    frame(xAt(.4), top, false);
+    ImGui::GetIO().AddMouseButtonEvent(2, false);
+    frame(xAt(.4), top, false);
+    require(clock.window(clip).begin > left && clock.time == .5, "middle pan without seek");
 }
 
 void previewReload() {
@@ -354,6 +421,7 @@ int main() {
     try {
         previewReload();
         graphCanvas();
+        timelineView();
         cueTrack();
         namedTakes();
         graphDocument();

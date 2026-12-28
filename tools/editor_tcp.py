@@ -326,7 +326,7 @@ def main():
                 "transition INDEX | priority INDEX DESTINATION | "
                 "reset | tick | stop | set NAME VALUE | refresh | take GUID INDEX | bind STATE GUID CLIP loop|once RATE | unbind STATE | undo | redo"
                 if name == "machine" else
-                "select INDEX | reload | play | pause | prev | next | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | prefab 0|1 | follow 0|1 | joint INDEX"))
+                "select INDEX | reload | play | pause | prev | next | prevkey | nextkey | track INDEX | range START END | fit | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | prefab 0|1 | follow 0|1 | joint INDEX"))
         elif name == "pages":
             cmd.add_argument("operation", nargs="*", help=(
                 "plan|start pivot|terrain|pins CASCADE RADIUS solar|fixed ITERATIONS MIB | "

@@ -441,6 +441,8 @@ workspace. `asset` and `resolve` remain available in all workspaces.
 | `clip S`, `clip S select INDEX` | Inspect the clock, track and cue counts or select a zero-based take. Graph preview owns its take. |
 | `clip S reload` | Reread the selected animation from disk, including the attached pose. Use the returned scene generation for subsequent actions. A failed reload detaches the pose and returns `reload_failed`. This command takes no path and cannot reload graph bindings. |
 | `clip S play`, `pause`, `next`, `prev`, `seek SECONDS` | Play or pause the active clip. Stepping and seeking pause. |
+| `clip S track INDEX`, `prevkey`, `nextkey` | Select a channel, or pause on its previous or next source key. Joint channels come first, followed by morphs. The clock reports `tracks`, `morphs` and zero-based `track` (-1 for none). `no_key` leaves the clock unchanged. |
+| `clip S range START END`, `clip S fit` | Zoom the ruler and curves to an interval in seconds, or fit the complete take. Read back `begin` and `end`. The minimum span is one frame or the entire take if shorter. Pause first to keep a range away from the playhead. |
 | `clip S loop 0/1`, `clip S rate FACTOR` | Set preview loop and speed (0.05 to 4). |
 | `clip S cue INDEX` | Pause at the exact marker and return kind, time and percent-encoded tag. Check `truncated` before using a long tag. A local cue save invalidates S because it may reorder markers. |
 | `clip S follow 0/1` | Toggle horizontal camera tracking for the prefab. The clip and graph share this preview preference. |

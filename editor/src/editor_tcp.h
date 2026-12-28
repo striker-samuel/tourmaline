@@ -254,6 +254,11 @@ enum class AnimationOp {
     Pause,
     Previous,
     Next,
+    PreviousKey,
+    NextKey,
+    Track,
+    Range,
+    Fit,
     Seek,
     Attach,
     Detach,
@@ -335,7 +340,7 @@ struct Action {
     std::array<char, 33> motionGuid{};
     std::array<char, 65> destination{}, parameter{};
     std::array<char, 3> comparison{};
-    double animationValue = 0;
+    double animationValue = 0, rangeEnd = 0;
     bool loop = true;
     std::array<char, 65> term{};
     unsigned tipIndex{};
@@ -644,7 +649,9 @@ struct AnimationInfo {
     uint32_t clip = UINT32_MAX;
     size_t cues{}, tracks{}, states{}, parameters{}, transitions{};
     bool playing{}, loop{}, dirty{}, pose{}, follow{};
-    double seconds{}, rate{};
+    double seconds{}, rate{}, begin{}, end{};
+    int track = -1;
+    size_t morphs{};
 };
 struct TransitionInfo {
     size_t index{};

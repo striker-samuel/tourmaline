@@ -100,7 +100,6 @@ void EditorApp::DrawAssetGenericPage() {
         m_animationSourceChanged = false;
         m_animationSourceText.clear();
         m_cueDraft = {};
-        m_animationInspectTrack = 0;
     }
     // Animation assets have their own multi-clip inspector, not just a
     // truncated source preview. Parse once per asset selection.
@@ -179,7 +178,7 @@ void EditorApp::DrawAssetGenericPage() {
                                "The clip joint IDs must match the prefab source skeleton.");
             ImGui::EndPopup();
         }
-        ImGui::SeparatorText("Sound and effect tags");
+        ImGui::SeparatorText("Timeline");
         if (clip.duration > 0 && std::isfinite(clip.duration)) {
             auto& draft = m_cueDraft;
             const bool previewing = PrefabPlayingClip();
@@ -192,9 +191,10 @@ void EditorApp::DrawAssetGenericPage() {
             const auto input = draft.draw(clip, draft.selected);
             if (input.pickedCue >= 0 && input.pickedCue != draft.selected)
                 InspectCue(clip, input.pickedCue);
-            draft.samples(clip, m_animationInspectTrack);
-            bool seek = false;
-            if (ImGui::BeginListBox("##cues",
+            bool seek = draft.samples(clip);
+            ImGui::SeparatorText("Sound and effect tags");
+            if (!clip.cues.empty() &&
+                ImGui::BeginListBox("##cues",
                                     ImVec2(-1, ImGui::GetTextLineHeightWithSpacing() * 5))) {
                 for (int i = 0; i < int(clip.cues.size()); ++i) {
                     const auto& cue = clip.cues[size_t(i)];
@@ -293,7 +293,7 @@ void EditorApp::DrawAssetGenericPage() {
             LoadInspectedAnimation();
             return;
         }
-        ImGui::TextDisabled("Read-only tracks; select a clip to preview.");
+        ImGui::TextDisabled("Select a source track to inspect its keys.");
         if (ImGui::BeginTable("##animationTracks",
                               4,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
@@ -304,22 +304,51 @@ void EditorApp::DrawAssetGenericPage() {
             ImGui::TableSetupColumn("Keys");
             ImGui::TableSetupColumn("Interpolation");
             ImGui::TableHeadersRow();
-            for (size_t i = 0; i < clip.tracks.size(); ++i) {
-                const auto& track = clip.tracks[i];
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::Text("%u %s", track.joint, track.name.c_str());
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(track.channel == tour::Channel::Rotate  ? "Rotate"
-                                       : track.channel == tour::Channel::Scale ? "Scale"
-                                                                               : "Translate");
-                ImGui::TableNextColumn();
-                ImGui::Text("%zu", track.keys.size());
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(track.spline == tour::Spline::Step     ? "Step"
-                                       : track.spline == tour::Spline::Linear ? "Linear"
-                                                                              : "Catmull-Rom");
-            }
+            ImGuiListClipper rows;
+            rows.Begin(int(clip.tracks.size() + clip.blendShapes.size()));
+            while (rows.Step())
+                for (int i = rows.DisplayStart; i < rows.DisplayEnd; ++i) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    const auto x = ImGui::GetCursorPosX();
+                    ImGui::PushID(i);
+                    if (ImGui::Selectable("##inspectTrack",
+                                          m_cueDraft.track == i,
+                                          ImGuiSelectableFlags_SpanAllColumns)) {
+                        m_cueDraft.track = i;
+                        SyncClipTransport();
+                    }
+                    ImGui::PopID();
+                    ImGui::SameLine(0, 0);
+                    ImGui::SetCursorPosX(x);
+                    if (size_t(i) >= clip.tracks.size()) {
+                        const auto& t = clip.blendShapes[size_t(i) - clip.tracks.size()];
+                        ImGui::Text("%u.%u %s", t.node, t.target, t.name.c_str());
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted("Morph");
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%zu", t.keys.size());
+                        ImGui::TableNextColumn();
+                        using S = tour::BlendShapeSpline;
+                        ImGui::TextUnformatted(t.spline == S::Step          ? "Step"
+                                               : t.spline == S::Linear      ? "Linear"
+                                               : t.spline == S::CubicSpline ? "Cubic"
+                                                                            : "Catmull-Rom");
+                        continue;
+                    }
+                    const auto& track = clip.tracks[i];
+                    ImGui::Text("%u %s", track.joint, track.name.c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(track.channel == tour::Channel::Rotate  ? "Rotate"
+                                           : track.channel == tour::Channel::Scale ? "Scale"
+                                                                                   : "Translate");
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%zu", track.keys.size());
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(track.spline == tour::Spline::Step     ? "Step"
+                                           : track.spline == tour::Spline::Linear ? "Linear"
+                                                                                  : "Catmull-Rom");
+                }
             ImGui::EndTable();
         }
         if (m_prefabAnimationPreview && m_prefabAnimationSource == path.string()) {

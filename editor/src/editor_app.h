@@ -2962,7 +2962,6 @@ class EditorApp : public tour::App {
     bool m_animationSourceChanged{};
     std::vector<std::string> m_animationInspectWarnings;
     int m_animationInspectClip = 0;
-    int m_animationInspectTrack = 0;
     std::string m_animationSourceText;
     struct CueDraft : ClipTimeline {
         int kind = 0;

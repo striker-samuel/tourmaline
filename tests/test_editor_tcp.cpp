@@ -592,6 +592,13 @@ void protocol() {
     assert(action("v2 clip 1 joint 8").action->cursor == 8);
     assert(!action("v2 clip 1 joint -1").action);
     assert(action("v2 clip 1 seek 1.25").action->animationValue == 1.25);
+    assert(action("v2 clip 1 fit").action->animation == AnimationOp::Fit);
+    assert(action("v2 clip 1 prevkey").action->animation == AnimationOp::PreviousKey);
+    assert(action("v2 clip 1 nextkey").action->animation == AnimationOp::NextKey);
+    assert(action("v2 clip 1 track 42").action->cursor == 42);
+    auto interval = action("v2 clip 1 range 0.125 1.25").action;
+    assert(interval && interval->animation == AnimationOp::Range &&
+           interval->animationValue == .125 && interval->rangeEnd == 1.25);
     assert(action("v2 clip 1 cue 2").action->cursor == 2);
     assert(action("v2 machine 1 state airborne").action->animation == AnimationOp::AddState);
     assert(action("v2 machine 1 param jump trigger").action->animation == AnimationOp::AddParam);
@@ -620,6 +627,12 @@ void protocol() {
     assert(motion && motion->motionGuid.data() == guid && motion->cursor == 2 && !motion->loop &&
            motion->animationValue == 1.25);
     for (auto invalid : {"clip 1 cue -1",
+                         "clip 1 track -1",
+                         "clip 1 range -1 3",
+                         "clip 1 range 1 1",
+                         "clip 1 range 3 2",
+                         "clip 1 range 0 nan",
+                         "clip 1 range 1 inf",
                          "clip 1 seek nan",
                          "clip 1 next 1",
                          "clip 1 seek inf",

@@ -193,6 +193,12 @@ bool animationAction(const auto& args, size_t n, Action& a) {
                 return op(Op::Play);
             if (sub == "pause")
                 return op(Op::Pause);
+            if (sub == "prevkey")
+                return op(Op::PreviousKey);
+            if (sub == "nextkey")
+                return op(Op::NextKey);
+            if (sub == "fit")
+                return op(Op::Fit);
             if (sub == "prev")
                 return op(Op::Previous);
             if (sub == "next")
@@ -202,6 +208,8 @@ bool animationAction(const auto& args, size_t n, Action& a) {
                 return op(args[3] == "1" ? Op::Attach : Op::Detach);
             if (sub == "follow" && (args[3] == "0" || args[3] == "1"))
                 return row(args[3]) && op(Op::Follow);
+            if (sub == "track")
+                return row(args[3]) && op(Op::Track);
             if (sub == "joint")
                 return row(args[3]) && op(Op::Joint);
             if (sub == "cue")
@@ -217,6 +225,9 @@ bool animationAction(const auto& args, size_t n, Action& a) {
                 a.loop = args[3] == "1";
                 return op(Op::Loop);
             }
+        } else if (n == 5 && sub == "range") {
+            return value(args[3]) && a.animationValue >= 0 && number(args[4], a.rangeEnd) &&
+                   std::isfinite(a.rangeEnd) && a.rangeEnd > a.animationValue && op(Op::Range);
         }
     } else if (n == 3) {
         if (sub == "reset")
@@ -1723,7 +1734,9 @@ std::string format(const Result& r) {
                " tracks=" + std::to_string(anim->tracks) + " cues=" + std::to_string(anim->cues) +
                " time=" + decimal(anim->seconds) + " playing=" + std::to_string(anim->playing) +
                " loop=" + std::to_string(anim->loop) + " pose=" + std::to_string(anim->pose) +
-               " follow=" + std::to_string(anim->follow) + " rate=" + decimal(anim->rate) + "\n";
+               " follow=" + std::to_string(anim->follow) + " rate=" + decimal(anim->rate) +
+               " morphs=" + std::to_string(anim->morphs) + " track=" + std::to_string(anim->track) +
+               " begin=" + decimal(anim->begin) + " end=" + decimal(anim->end) + "\n";
     }
     if (auto* v = std::get_if<ResolutionInfo>(&r.data)) {
         auto line = prefix + " source=" + decimal(v->source) +
