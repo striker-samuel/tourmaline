@@ -1,0 +1,46 @@
+# Preserve the last good import, shader and DDGI bake on write failure
+
+Should Tourmaline require every persistent output to remain usable after a failed update? I propose three independent fixes, starting with shader reload. Keep each format and consumer API compatible where possible.
+
+This proposal uses [master at 4ffe6677](https://github.com/striker-samuel/tourmaline/tree/4ffe6677142a96bc53d16ed8fef0a546bb71c841) as its baseline. Each numbered section describes a separate implementation PR. The checkboxes are acceptance criteria for those changes. They have not been run as part of this proposal.
+
+## 1. Preserve shader installation errors
+
+[shader_hot_reload.cpp L145-170](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/engine/src/Utils/shader_hot_reload.cpp#L145-L170) reuses the copy error variable for temporary-file cleanup. A successful removal can erase the failure. In an isolated C++20 run of WriteAtomic with a directory occupying the destination, the helper returned true with an empty diagnostic and no installed shader.
+
+Check close before replacement. Use a sibling temporary file and an atomic replacement operation supported on the target platform. On failure, preserve the original error and the prior shader. Never overwrite the live file through a partial copy. Report cleanup errors separately.
+
+- [ ] Reproduce the directory case in shader_hot_reload_tests. Require false, a diagnostic naming the destination and an unchanged directory.
+- [ ] Inject a replacement failure over an existing valid shader. Successful cleanup must leave the original bytes intact and report failure to the watcher.
+- [ ] Exercise close failure and successful replacement. Verify identical recompilation skips installation.
+- [ ] Run on Linux and Windows. Record how a locked destination is handled on Windows.
+
+**Separate decision.** [shader_hot_reload.cpp L270-296](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/engine/src/Utils/shader_hot_reload.cpp#L270-L296) explicitly allows earlier variants to land before a later failure. Keep that behavior in the first fix. For a subsequent all-or-nothing variant change, fail the last variant and verify all prior files and the active program still reference the old generation.
+
+## 2. Make model reimport recoverable
+
+[import_pipeline.cpp L580-640](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/tools/project_pipeline/src/import_pipeline.cpp#L580-L640) removes live derived files before moving replacements and updating the registry. A failed move or registry write can leave a mixed family. The cue test at [test_project_pipeline.cpp L390-411](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/tests/test_project_pipeline.cpp#L390-L411) checks an earlier validation failure. It does not exercise a failure halfway through installation.
+
+Use unique staging directories and serialize publication per family. Build an explicit inventory of owned files, preserve authored files and back up changed or deleted entries before installation. Include the registry row in recovery. Consider the reverse-order rollback in [project_catalog.cpp L2158-2201](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/tools/project_pipeline/src/project_catalog.cpp#L2158-L2201). Keep backups and report their path if rollback itself fails.
+
+- [ ] Import a model with two clips, authored cues, a nested texture dependency and an unrelated authored file. Record relative paths, file bytes, GUIDs and registry values.
+- [ ] Fail the first move, a middle move plus its copy fallback, and the registry update in separate runs. Require failure and equality with the recorded state after each run.
+- [ ] Fail a rollback operation. Require an actionable diagnostic and recoverable backups. A subsequent retry must complete after recovery.
+- [ ] Successful reimport removes obsolete owned outputs, preserves unrelated files and cue identity, and passes project_pipeline_tests and project_e2e_tests.
+
+This scope covers reported I/O errors. Crash recovery after process termination would require a durable journal or generation pointer and separate tests.
+
+## 3. Distinguish a visible GI page from a saved bake
+
+[WorldRenderer.cpp L5696-5738](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/engine/src/Renderer/WorldRenderer.cpp#L5696-L5738) checks several disk failures only for solar pages. The queue records success before persistence at [WorldRenderer.cpp L5840-5858](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/engine/src/Renderer/WorldRenderer.cpp#L5840-L5858). A user can see lighting in memory while the next cook reads missing or stale data.
+
+Keep runtime-only baking valid. When an output directory is requested, track disk completion separately. Stage page bytes and publish the manifest last. Preserve the old page as well as the old manifest when replacing the same page name. Propagate a failed save to editor feedback and automated bake callers. Keep the existing renderer ownership model.
+
+- [ ] For both solar and ordinary bakes, inject directory creation, page close and manifest replacement failures. No failed save may be reported as durable success.
+- [ ] Start with a valid bake, overwrite an existing page and fail the manifest commit. Reopen from disk and verify the prior generation byte for byte.
+- [ ] Retry successfully and load every page named by the manifest. Verify the no-output-directory path performs no disk writes.
+- [ ] Extend ddgi_bake_page_tests and editor_bake_feedback_tests. Include a real bake and reload on a Vulkan-capable machine. Coordinate with #508 only where the same renderer code changes.
+
+## Review evidence
+
+For each implementation, attach the failing test before the fix, passing results after it, and the observed on-disk state. Prefer a deterministic filesystem failure hook in tests over assumptions about host permissions.
