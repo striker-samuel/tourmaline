@@ -17,6 +17,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}
 )
 target_link_libraries(PakLib
 PRIVATE
+tourmaline_manifest
 engine
 source_import
 artifact_cache
@@ -33,6 +34,7 @@ target_include_directories(Pak PRIVATE ${TOURMALINE_SOURCE_DIR}/external/stb ${T
 
 target_link_libraries(Pak
     PRIVATE
+        tourmaline_manifest
         engine
         source_import
         artifact_cache

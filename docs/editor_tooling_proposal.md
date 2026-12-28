@@ -63,9 +63,25 @@ The audit found a 557-line matching run after trimming whitespace in [main.cpp L
 
 Start with the common manifest formatter and reader traversal. Keep CLI flags, exit codes and application-specific reporting in the respective executables. Avoid combining all cooking services in one change. Preserve room for the separate metadata query proposal in #507.
 
-- [ ] Capture each CLI's current stdout, stderr and exit status for a small valid package, a multi-scene package, node details and malformed input.
-- [ ] Compare each CLI against its own baseline after extraction. Document any intentionally variable fields. Ensure package inputs remain unchanged.
-- [ ] Build Cook, Pak, CookLib, PakLib and Editor. Check there is one shared manifest formatter and no new dependency from engine to tooling.
+- [x] Capture each CLI's current stdout, stderr and exit status for a small valid package, a multi-scene package, node details and malformed input.
+- [x] Compare each CLI against its own baseline after extraction. Document any intentionally variable fields. Ensure package inputs remain unchanged.
+- [x] Build Cook, Pak, CookLib, PakLib and Editor. Check there is one shared manifest formatter and no new dependency from engine to tooling.
+
+`Cook`, `CookLib`, `Pak` and `PakLib` privately link the same
+`tourmaline_manifest` static library. It consumes the engine reader and
+writes to the calling tool's output stream. Pak requests matrix columns
+for pinpoint queries. Each CLI retains its own summary, flags and exit
+handling. Physical camera and digested texture decoding are now shared.
+
+Windows Ninja Release built all four targets and Editor. Each executable
+matched its own pre-extraction stdout, stderr and status byte for byte
+with a single Knight scene, Knight plus Guard, the latter with
+`--dump-node 1 --dump-node 8` and a 45-byte truncated package.
+The first three exited 0 and the truncated package exited 1. Input
+hashes were unchanged. No fields were masked in the comparison.
+These fixtures did not exercise the previously divergent physical
+camera or digested texture paths. The old mesh cursor also reported
+valid meshes as truncated in both baselines.
 
 ## 4. Share asset metadata interpretation
 

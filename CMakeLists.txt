@@ -530,6 +530,7 @@ if(TOURMALINE_IS_TOP_LEVEL OR TOURMALINE_ENABLE_GAME_HOST)
   # The full stage-tool spawn set Project.exe build uses (Cook/GiBaker/Pak):
   # an embedded game project without Cook.exe or GiBaker.exe fails its own
   # recipe build at the first Cook stage (bake gi on needs GiBaker).
+  add_subdirectory(tools/common)
   add_subdirectory(tools/cook)
   add_subdirectory(tools/gi_baker)
   # pak_cooker BEFORE the hosts: it owns the ENGINE SHADER PACKAGE target
