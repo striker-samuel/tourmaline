@@ -1356,41 +1356,74 @@ std::span<const uint8_t> PakReader::Payload(const PakTocEntry& entry) const {
     return image_.subspan(static_cast<size_t>(entry.offset), static_cast<size_t>(entry.size));
 }
 
-std::vector<uint8_t> PakReader::PayloadCopyUncached(const PakTocEntry& entry) const {
-    // Same ownership guard as Payload(): a foreign TOC entry is never a
-    // safe offset or cache index for this reader.
-    const auto base = reinterpret_cast<std::uintptr_t>(entries_.data());
-    const auto addr = reinterpret_cast<std::uintptr_t>(&entry);
-    if (addr < base || (addr - base) % sizeof(PakTocEntry) != 0 ||
-        (addr - base) / sizeof(PakTocEntry) >= entries_.size())
+std::span<const uint8_t> PakReader::UncachedBatch::Payload(
+    const PakTocEntry& entry,
+    std::span<const PakTocEntry* const> following) {
+    // Following pointers may come from another manifest. Check ownership
+    // before dereferencing even a speculative candidate.
+    const auto base = reinterpret_cast<std::uintptr_t>(reader_.entries_.data());
+    auto owned = [&](const PakTocEntry* e) {
+        const auto addr = reinterpret_cast<std::uintptr_t>(e);
+        return addr >= base && (addr - base) % sizeof(PakTocEntry) == 0 &&
+               (addr - base) / sizeof(PakTocEntry) < reader_.entries_.size();
+    };
+    if (!owned(&entry))
         throw std::invalid_argument("pak uncached page entry is not owned by this reader");
-    // Only the shared file cursor needs serialization. Immutable image
-    // spans and private file reads can verify and decode concurrently.
-    std::vector<uint8_t> fileBytes;
     std::span<const uint8_t> stored;
-    if (file_) {
-        fileBytes.resize(static_cast<size_t>(entry.size));
-        std::lock_guard<std::mutex> lock(*lazyMutex_);
-        file_->f.clear();
-        file_->f.seekg(std::streamoff(entry.offset), std::ios::beg);
-        file_->f.read(reinterpret_cast<char*>(fileBytes.data()), std::streamsize(fileBytes.size()));
-        if (file_->f.gcount() != std::streamsize(fileBytes.size()))
-            throw std::runtime_error("pak uncached page read failed: " + entry.path);
-        stored = fileBytes;
+    if (reader_.file_) {
+        // Keep only one run. A sparse request never reads an intervening
+        // payload and a large entry is read alone. Reader validates all TOC
+        // offset+size pairs against the file on open.
+        constexpr uint64_t maxRun = 256 * 1024;
+        if (entry.offset < start_ || entry.offset - start_ > fileBytes_.size() ||
+            entry.size > fileBytes_.size() - (entry.offset - start_)) {
+            uint64_t end = entry.offset + entry.size;
+            for (const auto* next : following) {
+                if (!owned(next) || next->offset < end || next->offset - end >= kAlign ||
+                    next->offset + next->size - entry.offset > maxRun)
+                    break;
+                end = next->offset + next->size;
+            }
+            fileBytes_.resize(static_cast<size_t>(end - entry.offset));
+            start_ = entry.offset;
+            {
+                std::lock_guard<std::mutex> lock(*reader_.lazyMutex_);
+                auto& file = reader_.file_->f;
+                file.clear();
+                file.seekg(std::streamoff(start_), std::ios::beg);
+                file.read(reinterpret_cast<char*>(fileBytes_.data()),
+                          std::streamsize(fileBytes_.size()));
+                ++reads_;
+                // A short speculative tail cannot poison a complete prefix.
+                fileBytes_.resize(static_cast<size_t>(file.gcount()));
+            }
+            if (fileBytes_.size() < entry.size)
+                throw std::runtime_error("pak uncached page read failed: " + entry.path);
+        }
+        stored = std::span(fileBytes_)
+                     .subspan(static_cast<size_t>(entry.offset - start_),
+                              static_cast<size_t>(entry.size));
     } else {
-        stored = image_.subspan(static_cast<size_t>(entry.offset), static_cast<size_t>(entry.size));
+        stored = reader_.image_.subspan(static_cast<size_t>(entry.offset),
+                                        static_cast<size_t>(entry.size));
     }
     if (PakCrc32(stored.data(), stored.size()) != entry.contentCrc)
         throw std::runtime_error("pak uncached page CRC mismatch: " + entry.path);
-    if ((entry.flags & PakEntryFlag_Lz4) == 0) {
-        if (file_)
-            return fileBytes;
-        return {stored.begin(), stored.end()};
-    }
-    std::vector<uint8_t> decompressed;
-    if (!DecompressPakBlob(stored, true, decompressed))
+    if ((entry.flags & PakEntryFlag_Lz4) == 0)
+        return stored;
+    if (!DecompressPakBlob(stored, true, decoded_))
         throw std::runtime_error("pak uncached page LZ4 decode failed: " + entry.path);
-    return decompressed;
+    return decoded_;
+}
+
+std::vector<uint8_t> PakReader::PayloadCopyUncached(const PakTocEntry& entry) const {
+    UncachedBatch batch(*this);
+    auto bytes = batch.Payload(entry);
+    if ((entry.flags & PakEntryFlag_Lz4) != 0)
+        return std::move(batch.decoded_);
+    if (file_)
+        return std::move(batch.fileBytes_);
+    return {bytes.begin(), bytes.end()};
 }
 
 bool PakReader::VerifyAll(std::string& outError) const {

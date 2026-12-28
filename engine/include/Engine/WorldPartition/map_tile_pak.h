@@ -8,6 +8,7 @@
 #include <Engine/WorldPartition/SceneTileProvider.h>
 #include <Engine/WorldPartition/map_tile_codec.h>
 
+#include <array>
 #include <charconv>
 #include <map>
 #include <string_view>
@@ -208,38 +209,57 @@ inline size_t ReadMapTileBatch(const PakReader& reader,
                                std::span<MapTileUploadRange> ranges) {
     storage.clear();
     const auto count = std::min(request.tiles.size(), ranges.size());
-    for (size_t i = 0; i < count; ++i) {
-        auto& range = ranges[i];
-        range = {storage.size(), 0, false};
+    const auto lookup = [&](size_t i) -> const PakTocEntry* {
         const auto& d = request.tiles[i];
         if (!d.tile.world || !d.contentId || d.contentId - 1 > UINT32_MAX)
-            continue;
+            return nullptr;
         const auto* entry = reader.FindBySlot(uint32_t(d.contentId - 1));
         if (!entry || entry->kind != PakAssetKind::MapTile ||
             std::string_view(entry->path).ends_with("/persistent.mtile"))
-            continue;
-        try {
-            // No permanent reader-side residency for an evictable file tile.
-            // Resident images can yield an immutable, verified borrowed span.
-            std::vector<uint8_t> fileBytes;
-            std::span<const uint8_t> page;
-            if (reader.ImageData())
-                page = reader.Payload(*entry);
-            else {
-                fileBytes = reader.PayloadCopyUncached(*entry);
-                page = fileBytes;
+            return nullptr;
+        return entry;
+    };
+    // Compile separate file and resident loops. The hot resident path
+    // needs just a slot lookup and the verified borrowed span.
+    const auto read = [&](auto payload) {
+        for (size_t i = 0; i < count; ++i) {
+            auto& range = ranges[i];
+            range = {storage.size(), 0, false};
+            try {
+                auto page = payload(i);
+                if (page.empty())
+                    continue;
+                const auto result = tile_detail::AppendTile(
+                    page, request.tiles[i].tile, storage, request.maxPlacements);
+                if (result == tile_detail::AppendResult::Full)
+                    return i;
+                range.valid = result == tile_detail::AppendResult::Ready;
+                range.count = storage.size() - range.first;
+            } catch (const std::exception&) {
+                storage.resize(range.first);
             }
-            const auto result =
-                tile_detail::AppendTile(page, d.tile, storage, request.maxPlacements);
-            if (result == tile_detail::AppendResult::Full)
-                return i;
-            range.valid = result == tile_detail::AppendResult::Ready;
-            range.count = storage.size() - range.first;
-        } catch (const std::exception&) {
-            storage.resize(range.first);
         }
-    }
-    return count;
+        return count;
+    };
+    if (reader.HasImage())
+        return read([&](size_t i) {
+            auto* entry = lookup(i);
+            return entry ? reader.Payload(*entry) : std::span<const uint8_t>{};
+        });
+    // Preserve priority order. Adjacent entries may share one file read.
+    PakReader::UncachedBatch file(reader);
+    constexpr size_t width = 8;
+    std::array<const PakTocEntry*, width> entries;
+    return read([&](size_t i) {
+        size_t row = i % width;
+        if (!row)
+            for (size_t j = 0; j < std::min(width, count - i); j++)
+                entries[j] = lookup(i + j);
+        auto* entry = entries[row];
+        auto following =
+            std::span(entries).subspan(row + 1, std::min(width - row - 1, count - i - 1));
+        return entry ? file.Payload(*entry, following) : std::span<const uint8_t>{};
+    });
 }
 
 inline bool ReadManifestTile(const PakReader& reader,

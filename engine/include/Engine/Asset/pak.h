@@ -803,6 +803,28 @@ class PakReader {
     // Serializes positional file access with normal Payload(), validates
     // content CRC and decodes LZ4, but NEVER fills the lazy page cache.
     std::vector<uint8_t> PayloadCopyUncached(const PakTocEntry& entry) const;
+    // One short-lived sequence of verified reads. Payloads borrow the reader
+    // image or this sequence's scratch until the next call. Optional lookahead
+    // can join adjacent file entries without verifying or decoding them early.
+    // Use one batch per worker. No state is installed on the reader.
+    class UncachedBatch {
+      public:
+        explicit UncachedBatch(const PakReader& reader) : reader_(reader) {}
+        UncachedBatch(const UncachedBatch&) = delete;
+        UncachedBatch& operator=(const UncachedBatch&) = delete;
+        std::span<const uint8_t> Payload(const PakTocEntry& entry,
+                                         std::span<const PakTocEntry* const> following = {});
+        size_t FileReads() const {
+            return reads_;
+        }
+
+      private:
+        friend class PakReader;
+        const PakReader& reader_;
+        std::vector<uint8_t> fileBytes_, decoded_;
+        uint64_t start_{};
+        size_t reads_{};
+    };
     // The explicit full-verification policy: hashes every entry's
     // stored bytes against its contentCrc (image-backed: in-memory;
     // file-backed: positional reads). False + the first failing path

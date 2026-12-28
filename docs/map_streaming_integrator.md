@@ -107,8 +107,20 @@ On a matching little-endian host MTL2 records copy directly into aligned
 storage after validating the page length. IDs, ordering and finite transforms
 are still checked before exposure. File-backed reads use uncached verified
 payloads. Image-backed reads borrow the verified page. The worker takes up to
-eight available requests in priority order without waiting for more.
+eight available requests in priority order without waiting for more. A
+`PakReader::UncachedBatch` joins adjacent file pages in one read up to
+256 KiB including alignment padding. Larger pages are read individually.
+Gaps, reversed order and foreign entries end the run. Each requested page
+still gets its own CRC and optional LZ4 decode. Only the complete prefix
+of a short file read is usable. Read spans expire on the next batch
+access, so the adapter copies validated placements into caller storage
+before advancing. Unused lookahead never enters the persistent page cache.
+
 `WorldMapTests --bench` compares resident single lookups with manifest batches.
+`WorldMapTests --bench-file` compares individual slot reads with groups of
+up to eight on the same generated archives, both raw and LZ4. Timings
+are microseconds per full scan with the OS cache warm. They include
+verification and placement decoding. They exclude scene resolution and GPU work.
 No workspace data, authoring ledger, Protobuf, or registry subscription is
 needed to load a tile.
 

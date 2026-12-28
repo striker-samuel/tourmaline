@@ -5,6 +5,9 @@
 // Each SMPA tile is independently seekable. Geometry and local BVHs stay separate.
 
 #include <Engine/WorldPartition/WorldMap.h>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -77,6 +80,30 @@ inline bool EncodeTile(const tour::worldpartition::WorldTileKey& tile,
     return true;
 }
 namespace tile_detail {
+inline bool FiniteTransform(const CookedMapPlacement& placement) {
+#if defined(__SSE2__) || defined(_M_X64)
+    // MTL2 uses IEEE binary64. A non-finite value has every exponent bit
+    // set. Test two doubles at a time without evaluating signalling NaNs.
+    static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8);
+    const auto mask = _mm_set_epi32(0x7ff00000, 0, 0x7ff00000, 0);
+    const auto exponent = _mm_set1_epi32(0x7ff00000);
+    auto invalid = _mm_setzero_si128();
+    for (int col = 0; col < 4; ++col)
+        for (int row = 0; row < 4; row += 2) {
+            __m128i pair;
+            std::memcpy(&pair, &placement.worldTransform[col][row], sizeof pair);
+            const auto bits = _mm_and_si128(pair, mask);
+            invalid = _mm_or_si128(invalid, _mm_cmpeq_epi32(bits, exponent));
+        }
+    return !_mm_movemask_epi8(invalid);
+#else
+    for (int col = 0; col < 4; ++col)
+        for (int row = 0; row < 4; ++row)
+            if (!std::isfinite(placement.worldTransform[col][row]))
+                return false;
+    return true;
+#endif
+}
 enum class AppendResult { Ready, Invalid, Full };
 inline AppendResult AppendTile(std::span<const uint8_t> bytes,
                                worldpartition::WorldTileKey expected,
@@ -131,15 +158,12 @@ inline AppendResult AppendTile(std::span<const uint8_t> bytes,
     uint64_t previousId = 0;
     for (size_t i = first; i < out.size(); ++i) {
         const auto& record = out[i];
-        bool valid = record.mapNodeId > previousId && record.sceneAssetId != 0;
-        previousId = record.mapNodeId;
-        for (int col = 0; col < 4; ++col)
-            for (int row = 0; row < 4; ++row)
-                valid &= std::isfinite(record.worldTransform[col][row]);
-        if (!valid) {
+        if (record.mapNodeId <= previousId || record.sceneAssetId == 0 ||
+            !FiniteTransform(record)) {
             out.resize(first);
             return AppendResult::Invalid;
         }
+        previousId = record.mapNodeId;
     }
     return AppendResult::Ready;
 }
