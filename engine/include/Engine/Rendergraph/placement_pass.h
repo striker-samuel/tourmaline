@@ -33,6 +33,7 @@
 #include <Engine/Placement/placement_tile.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/Renderer.h>
+#include <Engine/Renderer/gpu_scene_hierarchy.h>
 #include <Engine/Renderer/renderview.h>
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Rendergraph/rendergraph.h>
@@ -2537,6 +2538,8 @@ struct PlacementWorldRuntime {
     // Eight species with three LOD bins each. See placement_batch.hlsli
     // and placement_pack.cs.hlsl for the corresponding shader limits.
     static constexpr uint32_t BatchBins = 24, BatchRows = 512;
+    using ReceiverHull = tour::gpu_scene::HierarchyReceiverHull;
+    static_assert(sizeof(ReceiverHull) == 208 && offsetof(ReceiverHull, count) == 192);
     static_assert(kPlacementIndirectStride == 20 && kPlacementMaxTileInstances <= 65536);
     std::vector<ShadowBatch> cameraBatches;
     smvk::Holder<smvk::ShaderModuleHandle> packModule;
@@ -2551,7 +2554,9 @@ struct PlacementWorldRuntime {
             b.tiles.reserve(slotBudget);
             b.table = ctx.CreateBuffer(
                 sizeof(ShadowTile) * slotBudget +
-                    (batchCanopy ? (BatchRows + slotBudget * slices) * sizeof(uint32_t) : 0),
+                    (batchCanopy ? (BatchRows + slotBudget * slices + 3u) * sizeof(uint32_t) +
+                                       slices * sizeof(ReceiverHull)
+                                 : 0),
                 smvk::BufferType_Uniform,
                 "placement tile table");
             if (b.table.empty())
@@ -2618,7 +2623,9 @@ struct PlacementWorldRuntime {
         uint32_t rows;
         glm::vec2 mirrorXZ;
         float mirrorY;
+        uint32_t receiverOffset;
     };
+    static_assert(offsetof(ShadowPush, receiverOffset) == 180);
     static_assert(offsetof(ShadowPush, mirrorXZ) == 168);
     static_assert(offsetof(ShadowPush, rows) == 164);
     static_assert(offsetof(ShadowPush, prototypeY) == 96 &&
@@ -3217,7 +3224,8 @@ struct PlacementWorldRuntime {
                               smvk::LogicalBufferHandle mirrorHz = {},
                               uint64_t hzAddress = 0,
                               uint32_t hzInfo = 0,
-                              glm::vec3 mirrorEye = {}) {
+                              glm::vec3 mirrorEye = {},
+                              std::span<const ReceiverHull> receivers = {}) {
         const bool mirror = mirrorView != UINT32_MAX;
         if (!created || shadowBatches.empty() || flight >= viewBudget || !protoTableCount ||
             !viewsAddress || views.empty() || (!cascades && !mirror) ||
@@ -3239,7 +3247,8 @@ struct PlacementWorldRuntime {
                          mirrorHz,
                          hzAddress,
                          mirror && batchCanopy ? hzInfo : 0u,
-                         mirrorEye);
+                         mirrorEye,
+                         receivers);
     }
 
     bool CullTiles(smvk::ResourceManager& ctx,
@@ -3257,7 +3266,8 @@ struct PlacementWorldRuntime {
                    smvk::LogicalBufferHandle hizLogical = {},
                    uint64_t hizAddress = 0,
                    uint32_t hizInfo = 0,
-                   glm::vec3 mirrorEye = {}) {
+                   glm::vec3 mirrorEye = {},
+                   std::span<const ReceiverHull> receivers = {}) {
         const bool mirror = mirrorView != UINT32_MAX;
         const bool useHiz = hizInfo && hizAddress && !hizLogical.empty();
         smvk::BufferSyncRequest read{}, write{};
@@ -3359,7 +3369,19 @@ struct PlacementWorldRuntime {
                                smvk::AccessFlags::ShaderRead,
                                0,
                                0);
-        if (batchCanopy)
+        // Keep the command mask and task count unchanged. Append the same
+        // camera-relative swept planes used by GPU Scene to this flight's
+        // existing table upload. The optional tail starts at a 16-byte boundary.
+        const uint32_t taskEnd = uint32_t(batch.work.size());
+        uint32_t receiverOffset = 0;
+        if (batchCanopy && !camera && cascades && receivers.size() == cascades &&
+            std::ranges::any_of(receivers, [](const auto& hull) { return hull.count != 0; })) {
+            const uint32_t start = (taskEnd + 3u) & ~3u;
+            receiverOffset = start * sizeof(uint32_t);
+            batch.work.resize(start + receivers.size_bytes() / sizeof(uint32_t));
+            std::memcpy(batch.work.data() + start, receivers.data(), receivers.size_bytes());
+        }
+        if (batchCanopy) {
             ctx.UploadDataToBuffer(batch.table,
                                    batch.work.data(),
                                    batch.work.size() * sizeof(uint32_t),
@@ -3367,6 +3389,8 @@ struct PlacementWorldRuntime {
                                    smvk::AccessFlags::ShaderRead,
                                    0,
                                    batch.tiles.size() * sizeof(ShadowTile));
+            batch.work.resize(taskEnd);
+        }
         auto& frame = rg.PassFrameData<ShadowFrame>(*passNode);
         frame.program = &shadowProgram;
         frame.tileCount = uint32_t(batch.tiles.size());
@@ -3394,6 +3418,7 @@ struct PlacementWorldRuntime {
         frame.push.rows = frame.tileCount;
         frame.push.mirrorXZ = {mirrorEye.x, mirrorEye.z};
         frame.push.mirrorY = mirrorEye.y;
+        frame.push.receiverOffset = receiverOffset;
         passNode->SetRecordFn(&RecordShadowCull);
         if (batchCanopy) {
             const PackPush push{frame.push.tiles,

@@ -4729,6 +4729,41 @@ int main(int argc, char** argv) {
             Check(checkBatch(0, eye + glm::vec3(1000, 0, 0), true), "gpu.canopy-batch-far");
             Check(checkBatch(1, eye, false), "gpu.canopy-batch-empty-rewrites-count");
 
+            // Auxiliary culling reuses the swept receiver planes only for the
+            // specified cascade. Close slice 0, keep a populated mirror and
+            // then reuse the same flight without planes to detect stale rejects.
+            std::array<tour::gpu_scene::HierarchyReceiverHull, 4> receivers{};
+            receivers[0].planes[0] = {1.f, 0.f, 0.f, -1.e6f};
+            receivers[0].count = 1;
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                Check(rt->RecordAuxiliaryCulls(rm,
+                                               g,
+                                               0,
+                                               drawSlabL,
+                                               rm.GetBufferDeviceAddress(drawSlab),
+                                               2,
+                                               4,
+                                               eye,
+                                               0,
+                                               0,
+                                               {},
+                                               0,
+                                               0,
+                                               {},
+                                               receivers),
+                      "gpu.canopy-receiver-record");
+            });
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            const auto& clipped = rt->shadowBatches.at(0);
+            uint32_t rejected[2]{}, mirror[2]{};
+            Check(rm.DownloadDataFromBuffer(clipped.packed, rejected, sizeof(rejected)) &&
+                      rm.DownloadDataFromBuffer(
+                          clipped.packed, mirror, sizeof(mirror), 4 * clipped.viewStride) &&
+                      !rejected[0] && !rejected[1] && mirror[0] && !mirror[1],
+                  "gpu.canopy-receiver-keeps-reflection");
+            Check(checkBatch(0, eye, false), "gpu.canopy-receiver-reset");
+
             // The previous auxiliary table has a populated mirror. This
             // time the CPU rejects only that slice. Its stale raw commands
             // must not be packed again, even though the row is still live.

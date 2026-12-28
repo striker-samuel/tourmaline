@@ -23837,7 +23837,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     mirrorHz.logical,
                                     mirrorAddress,
                                     mirrorInfo,
-                                    planarEye)) {
+                                    planarEye,
+                                    std::span(receivers).subspan(1, cascades))) {
             binding.casts = cascades > 0;
             binding.mirrorSlice = mirror ? cascades : UINT32_MAX;
             placementCasters |= binding.casts;

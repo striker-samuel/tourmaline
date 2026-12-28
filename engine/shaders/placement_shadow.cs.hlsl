@@ -40,6 +40,7 @@ struct ShadowPush {
     uint rows;
     float2 mirrorXZ;
     float mirrorY;
+    uint receiverOffset; // byte offset from the tile-table tail, zero when inactive
 #endif
 };
 GPU_PUSH(ShadowPush, pc);
@@ -72,6 +73,28 @@ bool ShadowColumnVisible(uint view, float4 canopyBounds)
 groupshared uint tileVerdict;
 groupshared uint tileInside;
 groupshared uint tileFar;
+groupshared uint receiverCount;
+groupshared float4 receiverPlanes[12];
+
+// PCF receivers swept toward the sun. Never cull against the unswept
+// camera frustum: a tree behind the camera can still shadow a visible bank.
+// Use the resolved root and the full pivot bound across species and LODs,
+// including the second mesh during a crossfade.
+bool CanReachReceiver(float3 root, float scale)
+{
+    if (!receiverCount || !(pc.padding > 0.f))
+        return true;
+    const float3 relative = root - pc.camPos;
+    const float radius = pc.padding + .25f * scale; // VegetationWind excursion
+    for (uint j = 0; j < receiverCount; ++j) {
+        float4 p = receiverPlanes[j];
+        float d = dot(p.xyz, relative) + p.w;
+        float slack = .02f + 2.e-6f * (abs(d) + radius + 1.f);
+        if (d < -(radius + slack))
+            return false;
+    }
+    return true;
+}
 groupshared uint tiny;
 struct TileVerdict { uint code, live, tinyCount, pad; };
 struct RootRange { uint low, high; };
@@ -206,7 +229,16 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     const uint view = slice < pc.cascadeCount ? pc.viewBase + slice : pc.mirrorView;
     // A rejected slice must still clear all its indirect commands.
 #ifdef PLACEMENT_BATCH
+    // HierarchyReceiverHull: 12 float4 planes, count and three padding words.
+    // The existing group barrier publishes all planes before the instance loop.
+    const bool receiver = slice < pc.cascadeCount && pc.receiverOffset != 0u;
+    const uint64_t hull = tail + pc.receiverOffset + slice * 208u;
+    if (receiver && lane < 12u)
+        receiverPlanes[lane] = vk::RawBufferLoad<float4>(hull + lane * 16u);
     if (lane == 0) {
+        receiverCount = 0u;
+        if (receiver)
+            receiverCount = min(12u, vk::RawBufferLoad<uint>(hull + 192u));
         tileInside = 0;
         // PlacementDrawBins caps scale at 512/256 and the last transition
         // ends by (1536 + 255 + 288) * 2 eighth-metres. A separating
@@ -253,6 +285,8 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (PlacementInstanceVisible(pc.renderViews, view, flags,
                                      row, pc.camPos, inst)) {
 #ifdef PLACEMENT_BATCH
+            if (!CanReachReceiver(inst.position, inst.scale.x))
+                continue;
             if (BelowHeightThreshold(view, inst)) {
                 if (pc.verdicts)
                     InterlockedAdd(tiny, 1u);
