@@ -22,8 +22,10 @@ struct alignas(16) Step {
     glm::vec4 controls{}, surface{}, color{}, rotation{};
     glm::mat4 model{1};
     glm::uvec4 delta{};
+    uint64_t positions{}, reserved{};
 };
-static_assert(sizeof(Step) == 192 && offsetof(Step, model) == 112 && offsetof(Step, delta) == 176);
+static_assert(sizeof(Step) == 208 && offsetof(Step, positions) == 192 &&
+              offsetof(Step, model) == 112 && offsetof(Step, delta) == 176);
 static_assert(sizeof(Counters) == 16);
 struct alignas(16) Push {
     uint64_t particle{}, aux{}, resource{}, data{};
@@ -120,7 +122,9 @@ void recordDraw(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) 
 } // namespace
 struct Burst::State {
     smvk::MeshParticles pool;
-    Buffer ids, resource, parameters, views, vertices, indices;
+    Buffer ids, resource, parameters, views, vertices, indices, positions;
+    uint32_t surfaceVertices{};
+    bool hadProvider{};
     // Each flight owns a distinct allocation, including its non-coherent
     // atom. Only spawn and expiry write the counters.
     struct Readback {
@@ -161,7 +165,8 @@ bool Burst::create(smvk::ResourceManager& ctx,
                    uint32_t flights,
                    const Binding& binding,
                    Budget& budget,
-                   bool strict) {
+                   bool strict,
+                   uint32_t surfaceVertices) {
     if (gpu)
         return false;
     report = {};
@@ -180,6 +185,24 @@ bool Burst::create(smvk::ResourceManager& ctx,
         report.warning = "Insufficient world mesh-particle budget";
         return false;
     }
+    if (plan.kernel == Kernel::Surface && plan.target == skinnedPanel && !surfaceVertices)
+        surfaceVertices = panelVertices;
+    if (surfaceVertices) {
+        if (plan.kernel != Kernel::Surface || surfaceVertices > maxSlots) {
+            report.warning = "Invalid simulation mesh size";
+            return false;
+        }
+        for (const auto& t : binding.source.triangles)
+            if (std::max({t.indices.x, t.indices.y, t.indices.z}) >= surfaceVertices) {
+                report.warning = "Simulation vertex outside pose stream";
+                return false;
+            }
+        const size_t bytes = sizeof(glm::vec4) * maxSteps * flights * surfaceVertices;
+        if (bytes > budget.poseLimitBytes - std::min(budget.poseBytes, budget.poseLimitBytes)) {
+            report.warning = "Insufficient surface pose budget";
+            return false;
+        }
+    }
     gpu = std::make_unique<State>();
     State& g = *gpu;
     auto fail = [&]() {
@@ -188,6 +211,8 @@ bool Burst::create(smvk::ResourceManager& ctx,
         return false;
     };
     g.flights = flights;
+    g.surfaceVertices = surfaceVertices;
+    const size_t poseBytes = sizeof(glm::vec4) * maxSteps * flights * surfaceVertices;
     g.plan = plan;
     g.topology = binding.source.topology;
     g.color = binding.color;
@@ -213,6 +238,7 @@ bool Burst::create(smvk::ResourceManager& ctx,
             !g.ids.create(ctx, rg, sizeof(Identity) * capacity, "motion owners") ||
             !g.resource.create(ctx, rg, resourceBytes, "motion targets", data) ||
             !g.parameters.create(ctx, rg, paramsBytes, "motion parameters") ||
+            (poseBytes && !g.positions.create(ctx, rg, poseBytes, "motion positions")) ||
             !g.views.create(ctx, rg, sizeof(PieceView) * flights, "motion views") ||
             !g.vertices.create(ctx, rg, vertexBytes, "piece vertices", binding.vertices.data()) ||
             !g.indices.create(
@@ -250,6 +276,9 @@ bool Burst::create(smvk::ResourceManager& ctx,
     } catch (...) {
         return fail();
     }
+    report.poseBytes = poseBytes;
+    report.bytes += poseBytes;
+    budget.poseBytes += poseBytes;
     g.slots = capacity;
     budget.reserved += capacity;
     report.key = plan.key;
@@ -264,10 +293,13 @@ void Burst::destroy(smvk::RenderGraph& rg, Budget& budget) {
     g.pool.Destroy(rg);
     for (auto& slot : g.counters)
         slot.buffer.free(rg);
-    for (auto* b : {&g.ids, &g.resource, &g.parameters, &g.views, &g.vertices, &g.indices})
+    for (auto* b :
+         {&g.ids, &g.resource, &g.parameters, &g.views, &g.vertices, &g.indices, &g.positions})
         b->free(rg);
     assert(budget.reserved >= g.slots);
     budget.reserved -= g.slots;
+    assert(budget.poseBytes >= report.poseBytes);
+    budget.poseBytes -= report.poseBytes;
     gpu.reset();
     report = {};
 }
@@ -291,6 +323,11 @@ bool Burst::trigger(const Event& e) {
     g.pending = true;
     g.started = g.ready = false;
     g.age = 0;
+    g.hadProvider = false;
+    report.counts.granted = g.slots;
+    report.counts.dropped = report.counts.requested - g.slots;
+    if (!report.counts.dropped)
+        report.warning.clear();
     g.event = e;
     report.expired = report.released = false;
     report.counts.expired = 0;
@@ -358,15 +395,60 @@ bool Burst::prepare(smvk::ResourceManager& ctx,
         const bool spawn = g.pending;
         const uint32_t age = spawn ? 0 : surface && !report.released ? g.age + 1 : end;
         Sample sample{glm::mat4(1), g.topology, false};
-        if (surface && !report.released && source)
-            sample = source(age);
-        const bool valid = sample.topology == g.topology;
-        if (!valid) {
-            report.warning = "Surface missing or topology changed. Attachments suspended.";
+        const bool sampling = surface && (spawn || (!report.released && age < releaseTick));
+        glm::vec4 panel[panelVertices];
+        bool valid = true;
+        if (sampling) {
             if (spawn)
+                g.hadProvider = bool(source);
+            if (source)
+                sample = source(age);
+            else if (g.hadProvider)
+                valid = false;
+            else if (g.plan.target == skinnedPanel) {
+                sample.topology = 2;
+                if (skinPanel(age, panel))
+                    sample.positions = panel;
+            }
+            valid = valid && sample.topology == g.topology &&
+                    sample.positions.size() == g.surfaceVertices;
+            if (valid && !sample.release) {
+                for (const auto& v : sample.positions)
+                    if (!std::isfinite(glm::dot(v, v))) {
+                        valid = false;
+                        break;
+                    }
+                for (int col = 0; col < 4; ++col)
+                    valid &= std::isfinite(glm::dot(sample.model[col], sample.model[col]));
+            }
+            if (!valid && !sample.release)
+                report.warning =
+                    "Surface missing, invalid pose or changed topology. Attachments suspended.";
+            if (spawn && (!valid || sample.release)) {
+                // No GPU event was published. Never wait for nonexistent
+                // expiry counters, or attach a late sample at tick zero.
+                report.counts = {p.count, 0, 0, p.count};
+                report.expired = report.released = true;
+                g.pending = false;
                 return false;
+            }
         }
-        auto& step = steps[n++];
+        auto& step = steps[n];
+        if (sampling && valid && !sample.release && g.surfaceVertices) {
+            // Snapshot before the next provider call, including intermediate
+            // poses in the same submission. Never reuse an outstanding flight.
+            const size_t bytes = sample.positions.size_bytes();
+            const size_t offset = (flight * maxSteps + n) * bytes;
+            ctx.UploadDataToBuffer(g.positions.handle,
+                                   sample.positions.data(),
+                                   bytes,
+                                   PipelineStageBit_Compute,
+                                   AccessFlags::ShaderRead,
+                                   0,
+                                   offset);
+            step.positions = ctx.GetBufferDeviceAddress(g.positions.handle) + offset;
+        }
+        ++n;
         step.freeList = pool.FreeListAddress(ctx);
         step.counters = ctx.GetBufferDeviceAddress(g.counters[flight].buffer.handle);
         step.event = {
@@ -378,7 +460,8 @@ bool Burst::prepare(smvk::ResourceManager& ctx,
         step.rotation = {rotation.x, rotation.y, rotation.z, rotation.w};
         step.surface = {
             p.offset, p.speedLimit, float(releaseTick), valid && !sample.release ? 1.f : 0.f};
-        step.delta = {spawn ? 1u : 0u, age - g.age, g.slots, 0};
+        step.delta = {
+            spawn ? 1u : 0u, age - g.age, g.slots, step.positions ? g.surfaceVertices : 0};
         if (surface && !spawn && (sample.release || !valid || age >= releaseTick))
             report.released = true;
         g.started = true;
@@ -400,6 +483,8 @@ bool Burst::prepare(smvk::ResourceManager& ctx,
             hint(pass, logical, PipelineStageBit_Compute, rw);
         for (auto logical : {g.parameters.logical, g.resource.logical})
             hint(pass, logical, PipelineStageBit_Compute, AccessFlags::ShaderRead);
+        if (steps[i].positions)
+            hint(pass, g.positions.logical, PipelineStageBit_Compute, AccessFlags::ShaderRead);
         Push push{pool.ParticlesAddress(ctx),
                   ctx.GetBufferDeviceAddress(g.ids.handle),
                   ctx.GetBufferDeviceAddress(g.resource.handle),

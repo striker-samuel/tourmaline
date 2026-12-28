@@ -671,6 +671,7 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(!action("v2 layout 1 helpers").action);
     assert(!action("v2 layout 1 toggle").action && !action("v2 layout 1 quad focus").action);
     assert(!action("v2 particle 1 motion 2").action->particle.writes());
+    assert(action("v2 particle 1 motion 2 skinned").action->particle.writes());
     assert(action("v2 particle 1 motion 2 wall").action->particle.writes());
     assert(action("v2 particle 1 motion 2 settle 0.6").action->particle.value[0] == 0.6f);
     assert(!action("v2 particle 1 motion 2 settle").action);

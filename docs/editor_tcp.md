@@ -415,7 +415,8 @@ particle {scene}
 
 In Particles, `particle S motion ID` reads an emitter's behavior, kernel
 key and settings. Within an active block append `continuous`, `wall`,
-`surface` or `fracture` to change the program. To edit one parameter
+`surface`, `skinned` or `fracture` to change the program. The skinned
+panel shares the surface controls and bends about a second joint. To edit one parameter
 append a field and a number, for example `particle S motion 2 settle 0.7`.
 All programs accept `count`, `seed` and `life` (seconds). Wall adds
 `radius` (m), `delay` and `settle` (s). Surface adds `offset` (m),

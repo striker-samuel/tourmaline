@@ -1,11 +1,15 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include <Engine/Particles/motion_asset.h>
+#include <Engine/Renderer/mesh.h>
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace tour::motion {
 namespace {
+constexpr glm::vec3 panelBind[panelVertices] =
+    {{-2, -1, 0}, {0, -1, 0}, {2, -1, 0}, {-2, 1, 0}, {0, 1, 0}, {2, 1, 0}};
+constexpr uint32_t panelIndices[] = {0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4};
 bool finite(glm::vec4 v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w);
 }
@@ -108,6 +112,46 @@ std::string Binding::validate() const {
         return "unsupported kernel";
     return {};
 }
+bool skinSurface(std::span<const glm::vec3> bind,
+                 std::span<const PackedSkinInfluences> influences,
+                 std::span<const glm::mat4> palette,
+                 std::span<glm::vec4> positions) {
+    if (bind.empty() || bind.size() != influences.size() || positions.size() != bind.size() ||
+        palette.empty() || palette.size() > 256)
+        return false;
+    for (size_t i = 0; i < bind.size(); ++i) {
+        const auto [joints, weights] = influences[i];
+        const glm::vec4 p(bind[i], 1);
+        // Same four packed bytes and zero-weight fallback as gfxskinning.
+        // A missing active joint signals a lost source instead of snapping
+        // live particles to the last available joint of another skeleton.
+        glm::vec4 sum(0);
+        uint32_t total = 0;
+        for (unsigned shift = 0; shift < 32; shift += 8) {
+            const auto weight = (weights >> shift) & 255u;
+            if (!weight)
+                continue;
+            const auto joint = (joints >> shift) & 255u;
+            if (joint >= palette.size())
+                return false;
+            sum += (palette[joint] * p) * float(weight);
+            total += weight;
+        }
+        positions[i] = total ? sum / float(total) : palette[0] * p;
+        if (!finite(positions[i]))
+            return false;
+    }
+    return true;
+}
+
+bool skinPanel(uint32_t tick, std::span<glm::vec4> positions) {
+    constexpr PackedSkinInfluences weights[] = {
+        {0, 255}, {256, 0x807f}, {1, 255}, {0, 255}, {256, 0x807f}, {1, 255}};
+    const float bend = 1.1f * std::sin(5.f * float(tick) / hz);
+    const glm::mat4 palette[] = {glm::mat4(1), glm::rotate(glm::mat4(1), bend, glm::vec3(0, 1, 0))};
+    return skinSurface(panelBind, weights, palette, positions);
+}
+
 Binding builtInBinding(const Plan& plan) {
     Binding b;
     b.plan = plan;
@@ -120,6 +164,10 @@ Binding builtInBinding(const Plan& plan) {
         const glm::vec3 corners[] = {{-2, -1, 0}, {2, -1, 0}, {2, 1, 0}, {-2, 1, 0}};
         const uint32_t indices[] = {0, 1, 2, 0, 2, 3};
         b.source = surface(corners, indices, 1);
+        b.color = {0.1f, 0.62f, 0.97f, 0.17f};
+    }
+    if (plan.kernel == Kernel::Surface && plan.target == skinnedPanel) {
+        b.source = surface(panelBind, panelIndices, 2);
         b.color = {0.1f, 0.62f, 0.97f, 0.17f};
     }
     if (plan.kernel == Kernel::Fracture && plan.target == "fracture.screen")

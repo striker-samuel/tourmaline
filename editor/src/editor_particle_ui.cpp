@@ -418,7 +418,8 @@ void EditorApp::DrawParticleGraphBody() {
                     int preset = int(info.kind) - 1;
                     if (ImGui::Combo("Behavior",
                                      &preset,
-                                     "Continuous\0Assemble wall\0Follow surface\0Screen break\0"))
+                                     "Continuous\0Assemble wall\0Follow surface\0Screen "
+                                     "break\0Skinned panel\0"))
                         info = motion(Motion(preset + 1));
                 }
                 bool authored = info.kind != Motion::Continuous;
@@ -458,7 +459,7 @@ void EditorApp::DrawParticleGraphBody() {
                         scalar(Motion::Delay, "Row delay (s)", info.delay, 0, 600);
                         ImGui::SeparatorText("Critical spring");
                         scalar(Motion::Settle, "Settle (s)", info.settle, .001f, 600);
-                    } else if (info.kind == Motion::Surface) {
+                    } else if (info.kind == Motion::Surface || info.kind == Motion::Skinned) {
                         ImGui::SeparatorText("Surface attachment");
                         scalar(Motion::Offset, "Offset (m)", info.offset, -100, 100);
                         scalar(Motion::Release, "Release (s)", info.release, 0, 600);

@@ -14,6 +14,9 @@ struct Launch {
     uint32_t seed{};
     bool strict{};
     PoseProvider pose; // stable simulation mesh, independent of visual LOD
+    // Nonzero requires pose to supply this many deformed positions at
+    // every attached tick. Zero retains rigid motion for custom targets.
+    uint32_t surfaceVertices{};
 };
 struct Playback {
     uint64_t revision{}, started{};
