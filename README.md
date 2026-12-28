@@ -338,6 +338,19 @@ The example scenario requires `content/paks/bistro.pak` in that build directory;
 
 **Build the editor and tools (optional):** from the repository root, run `cmake --build <build-dir> --target Editor EditorLauncher Project`, then start `EditorLauncher` from the build directory (or `Editor --project <project-dir>`). The editor **requires** `--project` when launched directly; the launcher handles project selection. Editor rendering/authoring is experimental. [Optional statically linked game callbacks](docs/editor_game_entry.md) do not automatically create a full game simulation viewport.
 
+**GPU memory profiles**
+
+| Profile | Static geometry | Streamed textures | Estimated total |
+| --- | ---: | ---: | ---: |
+| App (runtime) | 1.5 GiB | 1 GiB | 6.5 GiB |
+| Editor | 3 GiB | 3 GiB | 10 GiB |
+
+Both estimates include 4 GiB for other rendering and driver allocations. Actual usage varies by scene.
+The editor defaults to the larger profile without detecting GPU capacity. On an 8 GiB card, set
+`TOURMALINE_EDITOR_GPU_PROFILE=runtime` before starting EditorLauncher or Editor to use the smaller heaps.
+Unset it or select `editor` to restore the larger defaults. The App ignores this variable.
+`TOURMALINE_MEM_GEOMETRY_MB` and `TOURMALINE_MEM_TEXTURE_MB` override the selected defaults in MiB at startup.
+
 **Inspect published content without launching Vulkan:** the current headless inspection CLI is `tools/tourinfo.py`, which supports SMPA `.pak` archives and appmanifest v2 `.tapp` files. Metadata queries and deep stored-CRC validation do not require Vulkan or Qt; decoding compressed LZ4 payloads additionally requires Python `lz4`:
 
 ```bash
@@ -384,6 +397,8 @@ The primary game-facing interface remains C++20. A prototype **C11 asset-access 
 A separate native C++ game repository can embed Tourmaline using `add_subdirectory` and opt into the application host and content tools via `TOURMALINE_ENABLE_GAME_HOST`. The editor and repository samples remain top-level-only; see [`templates/native_game`](templates/native_game).
 
 ## Content and authoring formats
+
+Use the [terrain bridge](docs/terrain_bridge.md) to edit heightfields and masks in Gaea, Houdini or a bitmap editor and reimport the changed tiles.
 
 | Format | Purpose |
 |---|---|

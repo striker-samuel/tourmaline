@@ -6,6 +6,7 @@
 #include <optional>
 #include <string_view>
 
+#include <Engine/Memory/alloc_config.h>
 #include <Engine/Memory/memory.h>
 #include <Engine/Rendergraph/dlss.h>        // DlssSetStartupEnabled (Streamline never loads here)
 #include <Engine/Utils/shader_hot_reload.h> // the dev watched recompile (TOURMALINE_SHADER_RELOAD)
@@ -398,11 +399,25 @@ void PrintUsage(const char* prog) {
         << "  same as TOURMALINE_STRICT=1 — see AGENTS.md).\n";
 }
 
+tour::config::GpuMemoryProfile EditorGpuProfile() {
+    using tour::config::GpuMemoryProfile;
+    const char* value = std::getenv("TOURMALINE_EDITOR_GPU_PROFILE");
+    if (!value || !*value || std::strcmp(value, "editor") == 0)
+        return GpuMemoryProfile::Editor;
+    if (std::strcmp(value, "runtime") != 0)
+        std::fprintf(stderr,
+                     "[Editor] Unknown TOURMALINE_EDITOR_GPU_PROFILE='%s', using runtime\n",
+                     value);
+    return GpuMemoryProfile::Runtime;
+}
+
 } // namespace
 
 int main(int argc, const char* argv[]) {
-    // Reserve linear-allocator virtual address space FIRST (see
-    // Engine/Memory/memory.h) — before any subsystem init.
+    // InitMemory freezes the profile and per-heap overrides on first use.
+    tour::config::MemCliOverrides memory{};
+    memory.gpuProfile = EditorGpuProfile();
+    tour::config::ApplyMemCliOverrides(memory);
     tour::InitMemory();
     // Mute the periodic engine dashboards ([GfxProbe]/[GfxFilter]
     // view + dispatch, [exposure] record/download — SMVK_TRACE_LOG):

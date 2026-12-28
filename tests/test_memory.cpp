@@ -90,10 +90,15 @@ void TestConfig() {
     Check(::tour::config::kDefaultAlign >= alignof(void*), "memory.config.align-sane");
     {
         using namespace tour::config;
-        RuntimeConfig sizes{};
+        RuntimeConfig sizes = ProfileDefaults(MemCliOverrides{}.gpuProfile);
         Check(sizes.GeometryBytes() == 1536 * kMiB && sizes.textureHeap == 1024 * kMiB &&
                   sizes.TextureWorkingSet() == 896 * kMiB,
               "memory.config.8gib-graphics");
+        constexpr auto editor = ProfileDefaults(GpuMemoryProfile::Editor);
+        Check(editor.staticVertexHeap == kGiB && editor.staticIndexHeap == kGiB &&
+                  editor.GeometryBytes() == 3 * kGiB && editor.textureHeap == 3 * kGiB &&
+                  editor.TextureWorkingSet() == 2688 * kMiB,
+              "memory.config.editor-12gib-graphics");
         for (size_t mb : {3u, 1537u, 3072u, 6144u}) {
             sizes.SetGeometryMb(mb);
             Check(sizes.GeometryBytes() == mb * kMiB && sizes.staticVertexHeap % 16 == 0 &&
