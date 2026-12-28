@@ -9,6 +9,8 @@ A project opens in **Project assets** by default. Choose **Empty scene** for a
 scratch document, or supply `--scene` to open a level directly. [Animation
 clips and state graphs](editor_animation_preview.md) work without a level.
 The Workspace menu switches between these tools and an open scene.
+The Outliner supports [prefab overrides and variants](editor_prefab_overrides.md)
+on loaded scene references.
 
 The file version is `kTourVersion = 1`. The loader warns and skips
 unknown verbs. Attribute validation depends on the verb. For example,

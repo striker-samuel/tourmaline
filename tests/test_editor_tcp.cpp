@@ -20,6 +20,11 @@ using namespace std::chrono_literals;
 namespace {
 const std::string key(64, 'a'); // test fixture only
 const Time start{};
+// Keep the decoded requests of each command family in a separate stack
+// frame. MSVC can reserve distinct slots for hundreds of Action temporaries.
+void nodeProtocol(const auto& action);
+void renderProtocol(const auto& action, const std::string& guid);
+void workspaceProtocol(const auto& action, const std::string& guid);
 void protocol() {
     Config config;
     for (auto invalid : {"", "-1", "+2", "65536", "1 ", " 3", "0x20", "3.5", "123456789123456789"})
@@ -86,6 +91,26 @@ void protocol() {
     assert(action("v2 toggle 1 233").action->verb == Verb::Toggle);
     assert(action("v2 undo 1").action->verb == Verb::Undo);
     assert(action("v2 redo 1").action->verb == Verb::Redo);
+    assert(action("v2 prefab 2 0").action->prefab.op == PrefabOp::Inspect);
+    assert(action("v2 prefab 2 1 row 4").action->prefab.row == 4);
+    assert(action("v2 prefab 2 1 layer 3").action->prefab.layer == 3);
+    assert(action("v2 prefab 2 1 apply 2 all").action->prefab.op == PrefabOp::Apply);
+    assert(action("v2 prefab 2 1 revert 1").action->prefab.op == PrefabOp::Revert);
+    auto variant = action("v2 prefab 2 1 variant Sentinel-1 empty").action;
+    assert(variant && variant->prefab.op == PrefabOp::Variant &&
+           variant->prefab.row == UINT32_MAX &&
+           std::string(variant->prefab.name.data()) == "Sentinel-1");
+    for (auto invalid : {"v2 prefab 2 -1",
+                         "v2 prefab 2 0 row all",
+                         "v2 prefab 2 0 revert",
+                         "v2 prefab 2 1 apply 0 all",
+                         "v2 prefab 2 1 layer 0",
+                         "v2 prefab 2 1 apply 1 0",
+                         "v2 prefab 2 1 revert 4294967295",
+                         "v2 prefab 2 1 variant ../out all",
+                         "v2 prefab 2 1 variant scene.tour empty",
+                         "v2 prefab 2 1 apply 1 empty"})
+        assert(!action(invalid).action);
     assert(action("v2 game 7").action->game == GameOp::Status);
     assert(action("v2 game 7 play 1").action->gameInstance == 1);
     assert(action("v2 game 7 restart").action->game == GameOp::Restart);
@@ -204,6 +229,15 @@ void protocol() {
     assert(action("v2 paint 1 erase -1 -2 5 6").action->stroke == Stroke::Erase);
     assert(action("v2 undo 1 scatter").action->history == History::Scatter);
     assert(action("v2 redo 1 channels").action->history == History::Channels);
+    const std::string guid = "0123456789abcdef0123456789abcdef";
+    nodeProtocol(action);
+    renderProtocol(action, guid);
+    workspaceProtocol(action, guid);
+    assert(!action("v2 auth " + std::string(64, 'f')).action && !authorized);
+    assert(!action("v2 translate 1 4 1 2 3").action && !action("v2 view 1").action);
+}
+
+void nodeProtocol(const auto& action) {
     assert(!action("v2 node 1").action && !action("v2 node 1 4 extra").action);
     assert(!action("v2 node 1 4294967295").action);
     assert(!action("v2 textures 1").action && !action("v2 textures 1 2 extra").action);
@@ -412,6 +446,9 @@ void protocol() {
     assert(!action("v2 selection 1 2 3").action);
     assert(!action("v2 selection 1 -1").action);
     assert(!action("v2 selection 1 4294967296").action);
+}
+
+void renderProtocol(const auto& action, const std::string& guid) {
     assert(action("v2 box 1 12 0 0 1 1").action->cursor == 12);
     assert(action("v2 box 1 0 0 0 1 1").action->verb == Verb::Box);
     assert(action("v2 marquee 1 replace 0 0 1 1").action->verb == Verb::Marquee);
@@ -448,7 +485,6 @@ void protocol() {
     assert(!action("v2 render 1 lit").action);
     assert(action("v2 view 1").action->view == View::Current);
     assert(action("v2 view 1 matcap").action->view == View::MatCap);
-    const std::string guid = "0123456789abcdef0123456789abcdef";
     assert(action("v2 exchange 1").action->exchange == ExchangeOp::Query);
     assert(action("v2 exchange 1 review").action->exchange == ExchangeOp::Review);
     assert(action("v2 exchange 1 copy").action->exchange == ExchangeOp::Copy);
@@ -626,6 +662,9 @@ void protocol() {
     assert(action("v2 particle 1 add terrain 2").action->particle.to == 2);
     assert(!action("v2 particle 1 link 1").action->particle.writes());
     assert(!action("v2 particle 1 param 2 lifetime").action->particle.writes());
+}
+
+void workspaceProtocol(const auto& action, const std::string& guid) {
     const auto panel = action("v2 panel 1 channels hide").action;
     assert(panel && panel->verb == Verb::Panel && panel->panelOpen == false &&
            std::string_view(panel->term.data()) == "channels");
@@ -923,8 +962,6 @@ void protocol() {
                          "v2 scale 1 4 1 2 3 4",
                          "v2 rotate 1 1e4 0 0 2"})
         assert(!action(invalid).action);
-    assert(!action("v2 auth " + std::string(64, 'f')).action && !authorized);
-    assert(!action("v2 translate 1 4 1 2 3").action && !action("v2 view 1").action);
 }
 
 void projections() {

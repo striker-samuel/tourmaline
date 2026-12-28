@@ -1723,7 +1723,7 @@ add_test(NAME world2d_tests COMMAND World2DTests)
 
 # GPU-free prefab live preview propagation/override/undo semantics.
 add_executable(PrefabLiveSyncTests test_prefab_live_sync.cpp)
-target_link_libraries(PrefabLiveSyncTests PRIVATE engine)
+target_link_libraries(PrefabLiveSyncTests PRIVATE engine source_import)
 set_target_properties(PrefabLiveSyncTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME prefab_live_sync_tests COMMAND PrefabLiveSyncTests)

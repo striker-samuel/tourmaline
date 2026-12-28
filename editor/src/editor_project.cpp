@@ -1132,7 +1132,17 @@ void EditorApp::ConsumeWatchedProjectChanges() {
             }
             break;
         }
-        case editor::WatchRoute::TourDoc:
+        case editor::WatchRoute::TourDoc: {
+            // The local editor already rebound this revision after applying
+            // overrides. A later external revision still needs a notification.
+            std::string guid;
+            if (m_assetDb.IsOpen() && m_assetDb.GuidForPath(c.path, guid)) {
+                const auto before = m_assetChanges.cursor();
+                NotifyAssetChanged(
+                    c.path, AssetUpdates::Kind::Asset, AssetUpdates::Source::Watcher, c.version);
+                if (before == m_assetChanges.cursor())
+                    break;
+            }
             // Authored scenes: NEVER auto-replay (an external edit must
             // not silently overwrite unsaved editor work).
             Log("Watcher: '" + name +
@@ -1140,6 +1150,7 @@ void EditorApp::ConsumeWatchedProjectChanges() {
                 "to apply (external edits never overwrite unsaved "
                 "editor work).");
             break;
+        }
         case editor::WatchRoute::TextureSource:
             LiveRefreshTextureAsset(c.path);
             break;

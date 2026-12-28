@@ -124,6 +124,10 @@ void TestLive(const fs::path& root) {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     Write(source, "{}");
     Check(Await(server, source, Route::GltfSource), "new source delivered as typed change");
+    const auto prefab = root / "content" / "actor.tour";
+    Write(prefab, "prefab");
+    Check(Await(server, prefab, Route::TourDoc, editor::AssetUpdates::revision("prefab")),
+          "prefab update carries its revision for self-save suppression");
     const auto clip = root / "content" / "hero.anim";
     const auto derived = root / "content" / "hero.anim.0.anim";
     Check(Server::RouteChanges({{derived.generic_string(), Event::Modified}}).empty(),

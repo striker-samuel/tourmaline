@@ -1600,6 +1600,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     DrawCookWindow();      // floating cook/bake tools (View menu)
     DrawSelectionRadial(); // Q radial: Mesh/Face/Vertex highlight modes
     DrawReferencesPanel(); // Maya-style reference list (View menu)
+    DrawPrefabOverrides();
     DrawPrefabWindow();    // separate .tour World + source editor
     DrawMaterialPreview(); // live primitive material preview
     DrawPathsPanel();      // consolidated file/path view (File menu)

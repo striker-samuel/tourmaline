@@ -322,6 +322,8 @@ void EditorApp::DrawOutlinerNode(uint32_t node, bool filtering) {
         if (index < m_references.size() && ImGui::BeginMenu("Reference")) {
             const bool unloaded = m_referenceLayout.unloaded.contains(index);
             ImGui::TextDisabled("%s", m_references[index].name.c_str());
+            if (m_referenceLayout.prefab(index) && ImGui::MenuItem("Prefab overrides..."))
+                ShowPrefabOverrides(index);
             if (ImGui::MenuItem(unloaded ? "Load" : "Unload"))
                 QueueReference(index, unloaded ? RefAction::Load : RefAction::Unload);
             if (!unloaded && ImGui::MenuItem("Reload"))

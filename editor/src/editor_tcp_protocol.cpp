@@ -416,6 +416,45 @@ Request control(Text rest, Text token, bool& authorized) {
         if (!all && n == 3 && !node())
             return {bad, {}};
         a.verb = all ? Verb::SceneBounds : Verb::Bounds;
+    } else if (cmd == "prefab" && n >= 3 && n <= 6) {
+        a.verb = Verb::Prefab;
+        auto& p = a.prefab;
+        if (!number(args[2], p.index) || p.index == UINT32_MAX)
+            return {bad, {}};
+        if (n == 3)
+            p.op = PrefabOp::Inspect;
+        else if (n == 5 && args[3] == "row") {
+            if (!number(args[4], p.row) || !p.row || p.row == UINT32_MAX)
+                return {bad, {}};
+            p.op = PrefabOp::Row;
+        } else if (n == 5 && args[3] == "layer") {
+            if (!number(args[4], p.layer) || !p.layer)
+                return {bad, {}};
+            p.op = PrefabOp::Layer;
+        } else {
+            if (n == 5 && args[3] == "revert")
+                p.op = PrefabOp::Revert;
+            else if (n == 6 && args[3] == "apply") {
+                if (!number(args[4], p.layer) || !p.layer)
+                    return {bad, {}};
+                p.op = PrefabOp::Apply;
+            } else if (n == 6 && args[3] == "variant") {
+                const auto name = args[4];
+                if (name.empty() || name.size() >= p.name.size() ||
+                    name.find_first_not_of(
+                        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") !=
+                        Text::npos)
+                    return {bad, {}};
+                std::copy(name.begin(), name.end(), p.name.begin());
+                p.op = PrefabOp::Variant;
+            } else
+                return {bad, {}};
+            const auto arg = args[n - 1];
+            if (p.op == PrefabOp::Variant && arg == "empty")
+                p.row = UINT32_MAX;
+            else if (arg != "all" && (!number(arg, p.row) || !p.row || p.row == UINT32_MAX))
+                return {bad, {}};
+        }
     } else if (cmd == "reference" && n >= 2 && n <= 4) {
         a.verb = Verb::Reference;
         a.cursor = -1;
@@ -1616,6 +1655,21 @@ std::string format(const Result& r) {
                " gap=" + decimal(g->point[1] - g->height) + " span=" + decimal(g->span) +
                " normal=" + vec(g->normal) + " surface=" + (g->options.rawField ? "field" : "bed") +
                "\n";
+    if (auto* p = std::get_if<PrefabInfo>(&r.data)) {
+        auto cut = p->truncated;
+        auto line =
+            prefix + " index=" + std::to_string(p->index) + " layers=" + std::to_string(p->layers) +
+            " rows=" + std::to_string(p->rows) + " edits=" + std::to_string(p->edits) +
+            " pending=" + std::to_string(p->pending) + " layer=" + std::to_string(p->layer) +
+            " source=" + field(p->source.data(), 192, cut);
+        if (p->row) {
+            line += " row=" + std::to_string(p->row) + " local=" + std::to_string(p->local) +
+                    " node=" + std::to_string(p->node) +
+                    " property=" + field(p->property.data(), 128, cut);
+            line += " value=" + field(p->value.data(), 192, cut);
+        }
+        return line + " truncated=" + std::to_string(cut) + "\n";
+    }
     if (auto* ref = std::get_if<ReferenceInfo>(&r.data)) {
         auto line = prefix + " count=" + std::to_string(ref->count) +
                     " pending=" + std::to_string(ref->pending);

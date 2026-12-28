@@ -68,6 +68,7 @@ enum class Verb {
     Transform,
     Matrix,
     Reference,
+    Prefab,
     Gizmo,
     Frame,
     FrameAll,
@@ -126,6 +127,17 @@ enum class Verb {
     Parent,
     Unparent,
     Children
+};
+enum class PrefabOp { Inspect, Row, Layer, Revert, Apply, Variant };
+struct PrefabRequest {
+    PrefabOp op{};
+    uint32_t index{}, row{}, layer{};
+    std::array<char, 65> name{};
+};
+struct PrefabInfo {
+    uint32_t index{}, rows{}, edits{}, layers{}, row{}, node{}, layer{};
+    bool local{}, pending{}, truncated{};
+    std::array<char, 101> source{}, property{}, value{};
 };
 enum class ReferenceOp { Inspect, Load, Unload, Reload };
 enum class GizmoSetting { Current, Node, Bounds, Local, World, Move, Rotate, Scale, Cycle };
@@ -327,6 +339,7 @@ struct Action {
     std::optional<unsigned> present;
     unsigned maxFps{};
     GroundOptions ground;
+    PrefabRequest prefab;
     ReferenceOp reference = ReferenceOp::Inspect;
     GizmoSetting gizmo = GizmoSetting::Current;
     PreviewSetting preview = PreviewSetting::Current;
@@ -841,6 +854,7 @@ struct Result {
                  TransformInfo,
                  MatrixInfo,
                  ReferenceInfo,
+                 PrefabInfo,
                  GizmoInfo,
                  GroundInfo,
                  FrameInfo,

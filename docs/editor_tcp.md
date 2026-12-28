@@ -493,6 +493,31 @@ live editor slots and can change on structural edits.
 | `paint S X0 Z0 X1 Z1` | Apply two map contacts in world metres. Identical endpoints give a single dab. |
 | `undo S`, `redo S` | Follow editor focus and the active tool. Scatter and channel histories are separate from tour history. |
 
+### Prefab overrides
+
+Use an authenticated **active** work block. The one-shot `prefab` CLI
+opens this block for you. Use the same connection in a block for a
+sequence that depends on a row number. `I` is the zero-based reference
+index from `reference S`. Rows and source layers start at **1**. Layer 1
+is the directly referenced file. Larger layer numbers walk towards its
+base. An inherited-from layer of 0 identifies an imported value.
+
+| Operation | Result |
+|---|---|
+| `prefab S I` | Inspect an occurrence. Local rows come first. Returns counts for layers, property rows and local edits. |
+| `prefab S I row N` | Read a property, source-local node, value, inheritance layer and local flag. |
+| `prefab S I layer L` | Identify a source layer by file name. |
+| `prefab S I revert N` | Remove the local property from this instance. Use `all` in place of N for every local property. |
+| `prefab S I apply L N` | Write one local property or `all` to an existing layer. Requires `--editor-tcp-project`. |
+| `prefab S I variant NAME N` | Create a new layer containing row N, `all` or `empty` and relink only this instance. Requires `--editor-tcp-project`. |
+
+Writes return the pre-change description with `pending=1`. Poll `state`
+until the scene token changes, then read the occurrence again. Never reuse
+row numbers across edits or reloads. A successful rebind resets undo history
+and leaves the parent unsaved. Source writes take effect immediately.
+See [the editor workflow](editor_prefab_overrides.md) for supported fields,
+name restrictions and save semantics.
+
 ### Project workspaces and animation
 
 Omit `--scene` for asset editing. The same v2 opt-in and authentication apply.

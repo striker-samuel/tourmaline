@@ -3,6 +3,8 @@
 
 // GPU-free regression for live prefab source -> parent instance previews.
 // This is the *same policy* used by the editor's second WorldSession.
+#include "../editor/src/editor_prefab_files.h"
+#include "../editor/src/editor_prefab_layers.h"
 #include "../editor/src/editor_prefab_sync.h"
 #include "../editor/src/editor_secondary_view.h"
 #include "../editor/src/editor_world_session.h"
@@ -80,7 +82,143 @@ static void CheckSecondaryQuality() {
     }
 }
 
+static void TestSourcePublication() {
+    namespace fs = std::filesystem;
+    using namespace editor::prefab;
+    using Output = tour::io::StagedOutput;
+    const auto dir = fs::temp_directory_path() / ("tour_prefab_" + tour::GenerateUuid());
+    if (!fs::create_directory(dir)) {
+        CHECK(false);
+        return;
+    }
+    const auto source = dir / "source.tour", variant = dir / "variant.tour";
+    tour::Doc base;
+    auto& root = base.references.emplace_back();
+    root.root = true;
+    root.name = "Actor";
+    root.source = "content/actor.geometry";
+    std::string err;
+    CHECK(Publish(source, base, {}, false, err));
+    std::vector<tour::PrefabBinding::Layer> chain = {{source.string(), 0}};
+    CHECK(FingerprintFile(source, chain.front().fingerprint));
+    auto layer = base;
+    layer.references[0].source = "content/source.tour";
+    CHECK(Publish(variant, layer, chain, false, err));
+    std::string header;
+    std::getline(std::ifstream(variant), header);
+    CHECK(header == "//Name: variant.tour");
+    chain.push_back({variant.string(), 0});
+    CHECK(FingerprintFile(variant, chain.back().fingerprint));
+    CHECK(!Publish(variant, base, chain, false, err)); // concurrent create
+    CHECK(CheckSources(chain, err));
+    base.commands.emplace_back().verb = tour::Verb::SetStatic;
+    Output::testFault = [](Output::Step step, const fs::path&) {
+        return step == Output::Step::Install ? std::make_error_code(std::errc::io_error)
+                                             : std::error_code{};
+    };
+    CHECK(!Publish(source, base, chain, true, err));
+    Output::testFault = nullptr;
+    CHECK(CheckSources(chain, err));
+    {
+        std::ofstream changed(variant, std::ios::app);
+        changed << "# newer\n";
+    }
+    CHECK(!Publish(source, base, chain, true, err)); // changed nearer layer
+    uint64_t after{};
+    CHECK(FingerprintFile(source, after) && after == chain.front().fingerprint);
+    CHECK(FingerprintFile(variant, chain.back().fingerprint));
+    CHECK(Publish(source, base, chain, true, err));
+    CHECK(FingerprintFile(source, after) && after != chain.front().fingerprint);
+    fs::remove(variant);
+    fs::remove(source);
+    CHECK(fs::is_empty(dir));
+    fs::remove(dir);
+}
+
+static void TestLayerTransfer() {
+    using namespace editor::prefab;
+    using tour::Verb;
+    tour::ReferenceLayout layout;
+    tour::PrefabBinding binding;
+    binding.firstNode = 100;
+    binding.nodeEnd = 120;
+    binding.firstLocalNode = 1;
+    tour::ReferenceCmd ref;
+    ref.nameSpace = "boss:east";
+    Layers model;
+    model.files.resize(2);
+    auto cmd = [](Verb v, unsigned n, std::string name = "", std::string uuid = "") {
+        Command c;
+        c.node = n;
+        c.verb = v;
+        c.name = name;
+        c.uuid = uuid;
+        c.vec.x = float(n);
+        return c;
+    };
+    model.files[1].commands = {
+        cmd(Verb::SetUuid, 2, "", "base"), cmd(Verb::SetScale, 2), cmd(Verb::SetTranslate, 2)};
+    model.files[0].commands = {cmd(Verb::SetUuid, 2, "", "variant"), cmd(Verb::SetTranslate, 2)};
+    Doc scene;
+    scene.commands = {cmd(Verb::SetTranslate, 1),
+                      cmd(Verb::SetTranslate, 99),
+                      cmd(Verb::SetTranslate, 101, "boss:east:rig:arm", "instance"),
+                      cmd(Verb::SetTranslate, 101, "boss:east:rig:arm", "instance"),
+                      cmd(Verb::SetScale, 101, "boss:east:rig:arm", "instance"),
+                      cmd(Verb::AssignMaterial, 101),
+                      cmd(Verb::SetTranslate, 120),
+                      cmd(Verb::SetTranslate, tour::kCreateTransformRefBase)};
+    model.collect(scene, layout, binding, ref);
+    CHECK(model.edits == 2 && model.rows.size() == 2);
+    const Property position{2, Verb::SetTranslate, {}};
+    const Property scale{2, Verb::SetScale, {}};
+    std::string error;
+    auto base = model.files[1];
+    CHECK(!model.transfer(scene, {position, scale}, &base, 2, error));
+    CHECK(!error.empty() && base.commands.size() == 3 && scene.commands.size() == 8);
+    CHECK(model.transfer(scene, {scale}, &base, 2, error));
+    CHECK(scene.commands.size() == 7 && base.commands.size() == 3);
+    CHECK(base.commands.back().node == 2 && base.commands.back().uuid == "base" &&
+          base.commands.back().name == "rig:arm" && base.commands.back().vec.x == 101.f);
+    auto variant = model.files[0];
+    CHECK(model.transfer(scene, {position}, &variant, 1, error));
+    CHECK(variant.commands.size() == 2 && variant.commands.back().uuid == "variant");
+    CHECK(scene.commands.size() == 5 && scene.commands[1].node == 99 &&
+          scene.commands[2].verb == Verb::AssignMaterial);
+    model.collect(scene, layout, binding, ref);
+    CHECK(!model.edits && model.rows.size() == 2 && !model.rows.front().local);
+    CHECK(!model.transfer(scene, {position}, nullptr, 0, error));
+
+    // A compacted page retains full document addresses. Source -p starts
+    // at local row zero. The first occurrence is currently unloaded.
+    layout.begin();
+    layout.record({0}, "a", {1, 0}, {6, 0});
+    layout.record({1}, "b", {6, 0}, {11, 0});
+    layout.finish({11, 0});
+    layout.unloaded.insert(0);
+    layout.begin();
+    layout.record({0}, "", {1, 0}, {2, 0});
+    layout.record({1}, "b", {2, 0}, {7, 0});
+    layout.finish({7, 0});
+    binding.firstNode = 3;
+    binding.nodeEnd = 7;
+    binding.firstLocalNode = 0;
+    scene.commands = {cmd(Verb::SetTranslate, 3), cmd(Verb::SetTranslate, 7), cmd(Verb::Rename, 7)};
+    model.files.clear();
+    model.collect(scene, layout, binding, ref);
+    Doc created;
+    CHECK(model.edits == 1 && model.rows.front().key.node == 0);
+    Selection only{model.rows.front().key};
+    CHECK(!model.transfer(scene, only, &created, 0, error));
+    CHECK(created.commands.empty() && scene.commands.size() == 3);
+    CHECK(model.transfer(scene, only, nullptr, 0, error));
+    CHECK(scene.commands.size() == 2 && scene.commands.front().node == 3 &&
+          scene.commands.back().verb == Verb::Rename);
+}
+
 int main() {
+    TestSourcePublication();
+    TestLayerTransfer();
     CheckSecondaryQuality();
     CHECK(editor::AssetStageHeight(420) == 0);
     CHECK(editor::AssetStageHeight(680) >= 300 && editor::AssetStageHeight(680) <= 380);

@@ -129,7 +129,8 @@ class EditorContentServer {
         // The native watcher continues collecting events while this batch is
         // fingerprinted. No database or editor access on the worker.
         auto needsRevision = [](const Change& change) {
-            return change.route == WatchRoute::AnimationSource ||
+            return change.route == WatchRoute::TourDoc ||
+                   change.route == WatchRoute::AnimationSource ||
                    change.route == WatchRoute::GraphSource;
         };
         if (std::none_of(batch.changes.begin(), batch.changes.end(), needsRevision))

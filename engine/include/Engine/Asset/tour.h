@@ -721,7 +721,9 @@ enum class HeightEncoding { Individual, Runs };
 bool SaveTour(const std::string& path,
               const Doc& doc,
               std::string& err,
-              HeightEncoding encoding = HeightEncoding::Individual);
+              HeightEncoding encoding = HeightEncoding::Individual,
+              // Keep the intended scene name in a staged file's header.
+              const std::string& publishedName = {});
 bool LoadTour(const std::string& path,
               Doc& doc,
               std::string& err,

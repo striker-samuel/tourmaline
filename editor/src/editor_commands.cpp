@@ -10,6 +10,7 @@
 #include "editor_app.h"
 #include "editor_brush_trace.h"
 #include "editor_hierarchy.h"
+#include "editor_prefab_files.h"
 #include "editor_recovery.h"
 #include "editor_transform_trs.h"
 #include <Engine/Asset/vertex_colors.h>
@@ -5542,8 +5543,21 @@ bool EditorApp::SaveTourTo(const std::string& tp,
     m_tourPath = tp;
     // Explicit project-file writes (anything but the autosave slot)
     // clear the dirty star; the autosave path never does.
-    if (tp != AutosavePath())
+    if (tp != AutosavePath()) {
         m_tourDirty = false;
+        // A manually opened .tour can predate its sidecar. Include explicit
+        // saves in the same revision stream as prefab Apply and Create.
+        if (m_assetDb.IsOpen() && !allowExternal &&
+            ProjectRelativePath(tp).starts_with("content/") &&
+            std::filesystem::path(tp).extension() == ".tour") {
+            AdoptProjectAsset(tp, "scene");
+            uint64_t stamp{};
+            std::error_code ec;
+            if (std::filesystem::file_size(tp, ec) <= 16u * 1024u * 1024u && !ec)
+                prefab::FingerprintFile(tp, stamp);
+            NotifyAssetChanged(tp, AssetUpdates::Kind::Asset, AssetUpdates::Source::Editor, stamp);
+        }
+    }
     return true;
 }
 

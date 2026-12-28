@@ -1140,6 +1140,71 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         result.data = tcp::MatrixInfo{a.node, column(0), column(1), column(2), column(3)};
         return result;
     }
+    if (a.verb == Verb::Prefab) {
+        if (a.mode != tcp::WorkMode::Active)
+            return {"active_required"};
+        using Op = tcp::PrefabOp;
+        const auto& p = a.prefab;
+        if ((p.op == Op::Apply || p.op == Op::Variant) && !m_tcpConfig.projectWrites)
+            return {"project_read_only"};
+        prefab::Layers model;
+        std::string err;
+        if (!InspectPrefab(p.index, model, err)) {
+            Log("Prefab. " + err, console::Level::Warning);
+            return {"prefab_unavailable"};
+        }
+        const auto& sources = m_referenceLayout.prefab(p.index)->layers;
+        if (p.layer > sources.size())
+            return {"invalid_layer"};
+        auto& info = result.data.emplace<tcp::PrefabInfo>();
+        info.index = p.index;
+        info.edits = uint32_t(model.edits);
+        info.rows = uint32_t(model.rows.size());
+        info.layers = uint32_t(sources.size());
+        info.layer = p.layer ? p.layer : 1;
+        if (p.row && p.row != UINT32_MAX) {
+            if (p.row > info.rows)
+                return {"invalid_row"};
+            const auto& row = model.rows[p.row - 1];
+            info.row = p.row;
+            info.node = row.key.node;
+            info.local = row.local;
+            if (p.op == Op::Row)
+                info.layer = uint32_t(row.inheritedFrom);
+            std::string field = prefab::field(row.key.verb);
+            if (!row.key.attribute.empty())
+                field += "/" + row.key.attribute;
+            info.truncated = copyLabel(info.property, field);
+            info.truncated |= copyLabel(info.value, prefab::DisplayValue(row.value));
+        }
+        info.truncated |= copyLabel(
+            info.source,
+            info.layer ? std::filesystem::path(sources[info.layer - 1].path).filename().string()
+                       : "imported");
+        if (p.op == Op::Inspect || p.op == Op::Layer || p.op == Op::Row)
+            return result;
+        prefab::Selection selected;
+        if (!p.row) {
+            for (const auto& row : model.rows)
+                if (row.local)
+                    selected.insert(row.key);
+        } else if (p.row != UINT32_MAX) {
+            if (!info.local)
+                return {"inherited_row"};
+            selected.insert(model.rows[p.row - 1].key);
+        }
+        if (selected.empty() && p.op != Op::Variant)
+            return {"no_overrides"};
+        const auto action = p.op == Op::Apply     ? prefab::Action::Apply
+                            : p.op == Op::Variant ? prefab::Action::Variant
+                                                  : prefab::Action::Revert;
+        if (!ChangePrefab(p.index, action, selected, p.layer, p.name.data(), err)) {
+            Log("Prefab. " + err, console::Level::Warning);
+            return {"prefab_conflict"};
+        }
+        info.pending = true;
+        return result;
+    }
     if (a.verb == Verb::Reference) {
         using Op = tcp::ReferenceOp;
         auto& info = result.data.emplace<tcp::ReferenceInfo>();

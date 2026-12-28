@@ -6,27 +6,20 @@
 // The host's ResourceManager and GPU device remain shared.
 #include "editor_app.h"
 #include "editor_change_ui.h"
+#include "editor_prefab_files.h"
 #include "editor_prefab_sync.h"
 #include "editor_secondary_view.h"
 #include "editor_world_session.h"
 #include <Engine/Asset/tour.h>
 #include <Engine/Scene/scene.h>
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <filesystem>
-#include <fstream>
 #include <glm/gtx/matrix_decompose.hpp>
 #include <source_import/gltf.h>
 #include <string>
 #include <system_error>
 #include <utility>
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <Windows.h>
-#endif
 
 namespace editor {
 namespace {
@@ -71,25 +64,7 @@ bool SameSource(const std::string& a, const std::string& b) {
     const fs::path y = fs::weakly_canonical(fs::path(b), ec);
     return !ec && x == y;
 }
-bool FingerprintFile(const fs::path& path, uint64_t& fingerprint) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input)
-        return false;
-    uint64_t hash = 14695981039346656037ull;
-    char bytes[65536];
-    while (input) {
-        input.read(bytes, sizeof(bytes));
-        const std::streamsize count = input.gcount();
-        for (std::streamsize i = 0; i < count; ++i) {
-            hash ^= static_cast<uint8_t>(bytes[i]);
-            hash *= 1099511628211ull;
-        }
-    }
-    if (!input.eof())
-        return false;
-    fingerprint = hash;
-    return true;
-}
+using prefab::FingerprintFile;
 uint32_t PrefabSourceNode(const tour::World& world, uint32_t mergedNode) {
     if (world.pages.empty() || world.pageMergedNodes.empty())
         return UINT32_MAX;
@@ -732,39 +707,10 @@ bool EditorApp::SavePrefab() {
             minted.push_back({local, merged, id});
         }
     }
-    // Never truncate an authored .tour on an interrupted save.
-    // The same-directory staging file makes replacement atomic.
     const fs::path destination(m_prefab.path);
-    fs::path staging = destination;
-    staging += std::string(".prefab-save-") +
-               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-    if (!tour::SaveTour(staging.string(), candidate, err)) {
-        std::error_code cleanup;
-        fs::remove(staging, cleanup);
-        m_prefab.error = "Saving prefab: " + err;
-        return false;
-    }
-    uint64_t beforeReplaceFingerprint = 0;
-    if (!FingerprintFile(destination, beforeReplaceFingerprint) ||
-        beforeReplaceFingerprint != m_prefab.sourceFingerprint) {
-        std::error_code cleanup;
-        fs::remove(staging, cleanup);
-        m_prefab.error = "Prefab source changed while saving. Reopen it before retrying.";
-        return false;
-    }
-    std::error_code replaceError;
-#ifdef _WIN32
-    if (!::MoveFileExW(staging.c_str(),
-                       destination.c_str(),
-                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        replaceError = std::make_error_code(std::errc::io_error);
-#else
-    fs::rename(staging, destination, replaceError);
-#endif
-    if (replaceError) {
-        std::error_code cleanup;
-        fs::remove(staging, cleanup);
-        m_prefab.error = "Replacing prefab source failed: " + replaceError.message();
+    if (!prefab::Publish(
+            destination, candidate, {{m_prefab.path, m_prefab.sourceFingerprint}}, true, err)) {
+        m_prefab.error = "Saving prefab. " + err;
         return false;
     }
     // The file replace succeeded: only now publish the newly authored
@@ -782,6 +728,10 @@ bool EditorApp::SavePrefab() {
     m_prefab.savedLocals = m_prefab.world->m_hierarchy.localTransform;
     if (!FingerprintFile(destination, m_prefab.sourceFingerprint))
         m_prefab.sourceFingerprint = 0;
+    NotifyAssetChanged(m_prefab.path,
+                       AssetUpdates::Kind::Asset,
+                       AssetUpdates::Source::Editor,
+                       m_prefab.sourceFingerprint);
     // A successful source save means that preview poses are now the
     // durable source state. Future Revert must restore THIS version.
     prefab_sync::Commit(m_prefab.parentOriginal, m_prefab.parentApplied);

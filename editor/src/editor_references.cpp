@@ -626,7 +626,8 @@ bool EditorApp::QueueReference(size_t index, RefAction action) {
         (m_gltfPath.empty() && TourTarget().empty()))
         return false;
     if (action != RefAction::Rebind) {
-        if (index >= m_references.size() || m_references[index].root)
+        if (index >= m_references.size() ||
+            (m_references[index].root && action != RefAction::Layer))
             return false;
         const bool unloaded = m_referenceLayout.unloaded.contains(index);
         if (unloaded != (action == RefAction::Load))
@@ -644,20 +645,23 @@ bool EditorApp::QueueReference(size_t index, RefAction action) {
 void EditorApp::ProcessReferenceRequest() {
     if (!m_pendingReference)
         return;
-    const auto request = *m_pendingReference;
+    auto request = std::move(*m_pendingReference);
     m_pendingReference.reset();
     if (request.scene != m_tcpScene || !m_world || m_cookRunning)
         return;
     // Serialize the same working definition as Save without a disk round trip.
     // Keep source-relative resolution, unsaved edits and the real save target.
     tour::Doc doc;
-    if (!BuildTourDoc(doc)) {
+    const bool layering = bool(request.working);
+    if (layering)
+        doc = std::move(*request.working);
+    else if (!BuildTourDoc(doc)) {
         Log("Cannot snapshot the working scene for reference reload.", console::Level::Error);
         return;
     }
     const auto cams = m_editorCams;
     const auto target = m_tourPath;
-    const bool dirty = m_tourDirty;
+    const bool dirty = layering || m_tourDirty;
     const auto selected = WorldToCluster(m_selected);
     const auto owner = ReferenceForNode(m_selected);
     std::vector<uint32_t> expanded;
@@ -701,6 +705,8 @@ void EditorApp::ProcessReferenceRequest() {
             SetSelection(RefPlaceholderNode(owner));
         m_revealNode = m_selected == UINT32_MAX ? RefPlaceholderNode(request.index) : m_selected;
     }
+    if (layering && m_prefabInspector.index == request.index)
+        ShowPrefabOverrides(request.index);
     Log("Rebound scene references (" + std::to_string(m_referenceLayout.unloaded.size()) +
         " unloaded in this session).");
 }
@@ -804,6 +810,11 @@ void EditorApp::DrawReferencesPanel() {
             ImGui::Text("%d", (bound && m_world) ? RefSubtreeSize(m_world->m_hierarchy, ph) : 0);
             ImGui::TableSetColumnIndex(5);
             if (!isRoot) {
+                if (m_referenceLayout.prefab(i)) {
+                    if (ImGui::SmallButton("Overrides..."))
+                        ShowPrefabOverrides(i);
+                    ImGui::SameLine();
+                }
                 if (isTour && fileOk && ImGui::SmallButton("Edit prefab")) {
                     RequestOpenPrefab(PrefabSource(i));
                 }

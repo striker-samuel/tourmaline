@@ -318,7 +318,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "reference", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "reference", "prefab", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -332,6 +332,12 @@ def main():
                 "reset | tick | stop | set NAME VALUE | refresh | take GUID INDEX | bind STATE GUID CLIP loop|once RATE | unbind STATE | undo | redo"
                 if name == "machine" else
                 "select INDEX | reload | play | pause | prev | next | prevkey | nextkey | track INDEX | range START END | fit | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | add sound/effect NAME | set INDEX sound/effect NAME | remove INDEX | save | discard | prefab 0|1 | follow 0|1 | joint INDEX"))
+        elif name == "prefab":
+            cmd.add_argument("index", type=int, help="reference index, starting at zero")
+            cmd.add_argument("operation", nargs="*", help=(
+                "row N | layer L | apply L N|all | revert N|all | variant NAME N|all|empty. "
+                "Rows and layers start at 1. Uses an active work block. "
+                "Apply and variant require --editor-tcp-project."))
         elif name == "game":
             cmd.add_argument("operation", nargs="*", help=(
                 "status | play INSTANCE | replay INSTANCE HEX (1 to 32 bytes) | restart | stop"))
@@ -520,6 +526,22 @@ def main():
                    "pivot": ("node", "bounds")}[args.mode]
         if args.value not in allowed:
             parser.error(f"gizmo {args.mode} requires one of {', '.join(allowed)}")
+    if args.command == "prefab":
+        # Wire rows and source layers start at one. Require an explicit
+        # selection for every write, including empty variants.
+        op = args.operation
+        def ordinal(token):
+            return bool(re.fullmatch(r"[1-9][0-9]{0,9}", token)) and int(token) < 2**32-1
+        def rows(token):
+            return token == "all" or ordinal(token)
+        if not (0 <= args.index < 2**32-1 and (
+                not op or
+                len(op) == 2 and op[0] in ("row", "layer") and ordinal(op[1]) or
+                len(op) == 2 and op[0] == "revert" and rows(op[1]) or
+                len(op) == 3 and op[0] == "apply" and ordinal(op[1]) and rows(op[2]) or
+                len(op) == 3 and op[0] == "variant" and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", op[1])
+                and (rows(op[2]) or op[2] == "empty"))):
+            parser.error("prefab expects INDEX [row N | layer L | revert N|all | apply L N|all | variant NAME N|all|empty]")
     if args.command == "game":
         parts = args.operation
         if parts not in ([], ["status"], ["restart"], ["stop"]):
@@ -762,6 +784,12 @@ def main():
                 reply = client.request("v1 ping" if args.command == "ping" else "v1 editor.status")
             else:
                 client.authenticate(os.getenv("TOURMALINE_EDITOR_TCP_TOKEN"))
+                if args.command == "prefab":
+                    with client.work(args.scene):
+                        reply = client.request(" ".join(["v2", "prefab", str(args.scene),
+                                                         str(args.index), *args.operation]))
+                    print(reply)
+                    return int(" error " in reply)
                 if args.command == "block":
                     return block(client, args.scene, args.mode, sys.stdin)
                 if args.command == "screen" and (args.region or args.pixels):

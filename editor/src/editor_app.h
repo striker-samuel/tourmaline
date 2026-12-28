@@ -7,6 +7,7 @@
 #include "editor_isolate_visibility.h"
 #include "editor_outliner.h"
 #include "editor_pick_bounds.h"
+#include "editor_prefab_layers.h"
 #include "editor_stroke.h"
 #include "editor_tcp.h"
 #include "editor_texture_demand.h"
@@ -2417,11 +2418,12 @@ class EditorApp : public tour::App {
     bool SetSceneReferenceEnabled(size_t idx, bool enabled);
     // Session load state is independent of the authored visibility bit.
     // Rebuild at the world boundary, never inside a UI or TCP traversal.
-    enum class RefAction { Rebind, Load, Unload, Reload };
+    enum class RefAction { Rebind, Load, Unload, Reload, Layer };
     struct RefRequest {
         uint64_t scene;
         size_t index;
         RefAction action;
+        std::unique_ptr<tour::Doc> working;
     };
     tour::ReferenceLayout m_referenceLayout;
     std::optional<RefRequest> m_pendingReference;
@@ -2429,6 +2431,20 @@ class EditorApp : public tour::App {
     std::string PrefabSource(size_t index) const;
     bool QueueReference(size_t index = SIZE_MAX, RefAction action = RefAction::Rebind);
     void ProcessReferenceRequest();
+    prefab::Inspector m_prefabInspector;
+    bool InspectPrefab(size_t index,
+                       prefab::Layers& layers,
+                       std::string& error,
+                       tour::Doc* snapshot = nullptr);
+    bool ChangePrefab(size_t index,
+                      prefab::Action action,
+                      const prefab::Selection& selected,
+                      size_t layer,
+                      std::string_view name,
+                      std::string& error);
+    void ShowPrefabOverrides(size_t index);
+    void DrawPrefabOverrides();
+
     // Reference displacement placeholders (Maya unload stand-ins):
     // created content under a disabled reference moves to a root
     // placeholder transform (original parent's local values); re-enable

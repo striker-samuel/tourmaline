@@ -31,6 +31,19 @@ class EditorClientTests(unittest.TestCase):
                 client.authenticate.assert_called_once_with("a" * 64)
             self.assertNotIn("a" * 64, output.getvalue())
 
+    def test_prefab(self):
+        for command in ("prefab 7 0", "prefab 7 0 row 2", "prefab 7 1 layer 2",
+                        "prefab 7 1 apply 2 all", "prefab 7 1 revert 1",
+                        "prefab 7 1 variant Hill-Guard empty", "prefab 7 0 variant West all"):
+            self.invoke(command, "v2 " + command)
+        for arguments in ("0 variant ../escape all", "0 layer 0", "0 apply 1", "0 revert 0",
+                          "0 variant clone", "0 apply 2 empty", "0 row 4294967295"):
+            with patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "prefab", "7", *arguments.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
+
     def test_linked_game(self):
         for command in ("game 7", "game 7 status", "game 7 play 1", "game 7 replay 3 520003",
                         "game 7 restart", "game 7 stop"):

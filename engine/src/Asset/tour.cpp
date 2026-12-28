@@ -1079,7 +1079,11 @@ std::string SerializeShapePlacements(const Doc& doc) {
 
 static constexpr size_t kHeightRunLimit = 128;
 
-bool SaveTour(const std::string& path, const Doc& doc, std::string& err, HeightEncoding encoding) {
+bool SaveTour(const std::string& path,
+              const Doc& doc,
+              std::string& err,
+              HeightEncoding encoding,
+              const std::string& publishedName) {
     // Validate before truncating the destination; invalid authored names
     // are an error, never a request to generate a fallback identity.
     for (const Command& c : doc.commands) {
@@ -1113,10 +1117,12 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err, HeightE
     // Maya-style header: scene name + last-modified stamp (the old
     // source-asset/cluster-space comment lines are gone).
     {
-        std::string name = path;
+        std::string name = publishedName.empty() ? path : publishedName;
         const size_t slash = name.find_last_of("/\\");
         if (slash != std::string::npos)
             name = name.substr(slash + 1);
+        std::replace_if(
+            name.begin(), name.end(), [](char c) { return c == '\r' || c == '\n'; }, ' ');
         std::time_t now = std::time(nullptr);
         char stamp[64] = {};
         if (std::tm* lt = std::localtime(&now))
