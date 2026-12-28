@@ -49,14 +49,24 @@ This scope covers reported I/O errors. Crash recovery after process termination 
 
 ## 3. Distinguish a visible GI page from a saved bake
 
+**Implemented.** With a file blocking the output directory the original
+fixed-light Vulkan run exited successfully. Both updated auto-bakers
+returned failure and retained the blocking file. In fresh directories
+the same scene baked four fixed-light pages and four solar pages with
+ten keys each. Pak verified both outputs. A cold launch of each package
+loaded all four pages. Changing the scene name rejected the fingerprints.
+The runs used 3840 × 2160 output, 2880 × 1620 internal rendering and
+bilinear scaling. The fault tests passed on Windows in Debug and Release.
+See [DDGI baking](ddgi_interactive_baking.md) for reproduction steps.
+
 [WorldRenderer.cpp L5696-5738](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/engine/src/Renderer/WorldRenderer.cpp#L5696-L5738) checks several disk failures only for solar pages. The queue records success before persistence at [WorldRenderer.cpp L5840-5858](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/engine/src/Renderer/WorldRenderer.cpp#L5840-L5858). A user can see lighting in memory while the next cook reads missing or stale data.
 
 Keep runtime-only baking valid. When an output directory is requested, track disk completion separately. Stage page bytes and publish the manifest last. Preserve the old page as well as the old manifest when replacing the same page name. Propagate a failed save to editor feedback and automated bake callers. Keep the existing renderer ownership model.
 
-- [ ] For both solar and ordinary bakes, inject directory creation, page close and manifest replacement failures. No failed save may be reported as durable success.
-- [ ] Start with a valid bake, overwrite an existing page and fail the manifest commit. Reopen from disk and verify the prior generation byte for byte.
-- [ ] Retry successfully and load every page named by the manifest. Verify the no-output-directory path performs no disk writes.
-- [ ] Extend ddgi_bake_page_tests and editor_bake_feedback_tests. Include a real bake and reload on a Vulkan-capable machine. Coordinate with #508 only where the same renderer code changes.
+- [x] For both solar and ordinary bakes, inject directory creation, page close and manifest replacement failures. No failed save may be reported as durable success.
+- [x] Start with a valid bake, overwrite an existing page and fail the manifest commit. Reopen from disk and verify the prior generation byte for byte.
+- [x] Retry successfully and load every page named by the manifest. Verify the no-output-directory path performs no disk writes.
+- [x] Extend ddgi_bake_page_tests and editor_bake_feedback_tests. Include a real bake and reload on a Vulkan-capable machine. Coordinate with #508 only where the same renderer code changes.
 
 ## Review evidence
 

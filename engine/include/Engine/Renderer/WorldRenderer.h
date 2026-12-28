@@ -6060,6 +6060,8 @@ class WorldRenderer : public IRenderer {
     // only, nothing written). Pages land as <dir>/<x>_<y>_<z>.ddgipage plus a
     // <dir>/ddgimanifest. Packaging these files is still a separate step.
     void SetBakeOutputDir(const std::string& dir) {
+        if (m_ddgiBakeOutputDir != dir)
+            m_ddgiSavedManifest.clear();
         m_ddgiBakeOutputDir = dir;
     }
 
@@ -6072,10 +6074,11 @@ class WorldRenderer : public IRenderer {
                           const uint8_t* irr,
                           const uint8_t* dist,
                           size_t expectedPages);
-    void WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
-                        const uint8_t* irr,
-                        const uint8_t* dist);
+    std::string WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
+                               const uint8_t* irr,
+                               const uint8_t* dist);
     std::string m_ddgiBakeOutputDir;
+    std::string m_ddgiSavedManifest;
     // Auto-bake (TOURMALINE_DDGI_BAKE=<dir>): register pages over the scene
     // bounds + enable the bake on the first frame, persisting to <dir>.
     bool m_ddgiBakeAuto = false;

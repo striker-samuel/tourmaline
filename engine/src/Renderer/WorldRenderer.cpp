@@ -40,6 +40,7 @@
 #include <Engine/Asset/pak.h>
 #include <Engine/GI/bake_digest.h>
 #include <Engine/GI/bake_inputs.h>
+#include <Engine/GI/ddgi_page_output.h>
 #include <Engine/Memory/alloc_config.h> // (#148) scoped snapshot buffer sizing
 #include <Engine/Memory/arena.h>
 #include <Engine/Memory/arena.h> // per-frame decal scratch
@@ -4195,6 +4196,7 @@ void WorldRenderer::onDetach() {
     m_ddgiSolarBake.reset();
     m_ddgiPagePools.clear();
     m_ddgiBakedPages.clear();
+    m_ddgiSavedManifest.clear();
     m_ddgiPageDescriptors.clear();
     m_ddgiBakedPagesLoaded = false;
     m_ddgiBakedPageDescBuf = {};
@@ -5337,6 +5339,7 @@ void WorldRenderer::LoadBakedDdgiPages() {
     m_ddgiLoggedKeys = UINT32_MAX;
     m_ddgiBakedPagesLoaded = false;
     m_ddgiBakedPages.clear();
+    m_ddgiSavedManifest.clear();
     m_ddgiPageDescriptors.clear();
     m_ddgiPagePools.clear();
     m_ddgiBakedPageDescBuf = {};
@@ -5693,12 +5696,12 @@ const char* WorldRenderer::ExportBakePages(const std::string& directory) {
 // reloads it via ReadBakeBytes) and, when the editor set a bake output dir,
 // also to disk for the cook fold. VFS convention: gi/<scene>.<x>_<y>_<z>.ddgipage
 // per page + gi/<scene>.ddgimanifest listing them.
-void WorldRenderer::WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
-                                   const uint8_t* irr,
-                                   const uint8_t* dist) {
+std::string WorldRenderer::WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
+                                          const uint8_t* irr,
+                                          const uint8_t* dist) {
     std::vector<uint8_t> blob;
     if (!smvk::ddgi::PackBakePage(hdr, irr, dist, nullptr, blob))
-        return;
+        return "Cannot serialize DDGI page";
     const std::string name = gi::DdgiPageName(hdr);
     const std::string pageVfs = "gi/" + DdgiStem() + "." + name;
     const std::string manifestVfs = "gi/" + DdgiStem() + ".ddgimanifest";
@@ -5711,31 +5714,10 @@ void WorldRenderer::WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
         m_world->InjectBakePayload(manifestVfs,
                                    std::vector<uint8_t>(manifest.begin(), manifest.end()));
     }
-    if (m_ddgiBakeOutputDir.empty())
-        return;
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    fs::create_directories(fs::path(m_ddgiBakeOutputDir), ec);
-    if (ec && hdr.Solar())
-        throw std::runtime_error("Cannot create solar DDGI bake output directory");
-    const fs::path out = fs::path(m_ddgiBakeOutputDir) / name;
-    std::ofstream f(out, std::ios::binary);
-    if (f)
-        f.write(reinterpret_cast<const char*>(blob.data()),
-                static_cast<std::streamsize>(blob.size()));
-    f.close();
-    if (!f && hdr.Solar())
-        throw std::runtime_error("Failed to write solar DDGI page " + out.string());
-    // Rewrite the manifest (deduped by key) so a later cook/reload sees every
-    // published page, not an append-only log.
-    std::ofstream mf(fs::path(m_ddgiBakeOutputDir) / "ddgimanifest", std::ios::trunc);
-    if (mf) {
-        for (const auto& p : m_ddgiBakedPages)
-            mf << gi::DdgiPageName(p.header) << "\n";
-    }
-    mf.close();
-    if (!mf && hdr.Solar())
-        throw std::runtime_error("Failed to write solar DDGI manifest");
+    std::string error;
+    if (!gi::SaveDdgiPage(m_ddgiBakeOutputDir, hdr, blob, m_ddgiSavedManifest, error))
+        return error;
+    return {};
 }
 
 // Record one fixed-grid iteration per frame. The synchronous copy ordered
@@ -5839,8 +5821,8 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
         FillDdgiBakeFingerprints(hdr);
         if (!PublishBakedPage(hdr, irr->data(), dist->data(), m_ddgiBakeQueue.ReservedCount())) {
             m_ddgiBakeQueue.Complete(pending, false);
-            if (m_ddgiSolarBake && m_ddgiBakeAuto)
-                throw std::runtime_error("Solar DDGI bake page publication failed");
+            if (m_ddgiBakeAuto)
+                throw std::runtime_error("DDGI bake page publication failed");
             m_pageBakeFault = "publish_failed";
             m_ddgiBakeEnabled = false;
             if (m_ddgiSolarBake)
@@ -5848,8 +5830,19 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
             std::cerr << "[DDGI] bake page publication failed\n";
             return;
         }
+        const auto failure = WriteBakedPage(hdr, irr->data(), dist->data());
+        if (!failure.empty()) {
+            m_ddgiBakeQueue.Complete(pending, false);
+            m_ddgiBakeEnabled = false;
+            m_pageBakeFault = "save_failed";
+            if (m_ddgiSolarBake)
+                InvalidateBakeAll();
+            std::cerr << "[DDGI] bake save failed: " << failure << "\n";
+            if (m_ddgiBakeAuto)
+                throw std::runtime_error("DDGI bake save failed: " + failure);
+            return;
+        }
         m_ddgiBakeQueue.Complete(pending, true);
-        WriteBakedPage(hdr, irr->data(), dist->data());
         if (!m_ddgiBakeAuto && !BakePendingCount())
             m_ddgiBakeEnabled = false;
         if (m_ddgiSolarBake && !BakePendingCount()) {

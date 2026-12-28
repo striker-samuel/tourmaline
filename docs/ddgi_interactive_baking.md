@@ -195,6 +195,17 @@ as `<x>_<y>_<z>.ddgipage` and `ddgimanifest`. The loader reads
 On a ray-query device the fixed bake requests its own tracing work, even
 with a pages-only display preset. You can leave `TOURMALINE_DDGI` unset.
 An explicit baked-only device pin conflicts with baking and fails at startup.
+A page can be visible in memory before it reaches disk. The writer
+replaces a closed page first, then its manifest. A failed manifest
+replacement restores the previous page. The editor reports `save_failed`
+and keeps work pending. The automated baker exits with an error. When
+no output folder is set, a successful in-memory bake needs no disk writes.
+
+Keep the scene name identical across the original and the repacked
+package. The name participates in the regional fingerprint. Use different
+directories for the two packages, as in the example below. Keep the
+shared pipeline cache enabled during capture and validation.
+
 To package a fixed-light bake, run the GPU baker on the original cooked
 pak. Use a fresh directory, a fixed clock and enough frames to converge
 all pages. For a 16-page Sponza scene at 16 iterations, 600 frames suffice.
@@ -206,11 +217,11 @@ $env:TOURMALINE_DDGI = "1"
 $env:TOURMALINE_DDGI_BAKE = "bake-10"
 $env:TOURMALINE_BENCH_OUTPUT = "3840x2160"
 $env:TOURMALINE_RENDER_SCALE = "0.75"
-.\Benchmark.exe --pak original/Reflections.pak --disable_control --bench 600 --lean
+.\Benchmark.exe --pak original/Reflections.pak --disable_control --bench 600
 Remove-Item Env:TOURMALINE_DDGI_BAKE
 .\Pak.exe content --tour Reflections.tour --out-pak staged/Reflections.pak --ddgi-pages bake-10 --verify on
 $env:TOURMALINE_DDGI = "baked"
-.\Benchmark.exe --pak staged/Reflections.pak --disable_control --bench 600 --lean
+.\Benchmark.exe --pak staged/Reflections.pak --disable_control --bench 600
 ```
 
 Run these commands from the build directory with the original content
@@ -242,12 +253,12 @@ before packaging. An interrupted bake can leave a partial manifest.
 $env:TOURMALINE_BENCH_OUTPUT = "3840x2160"
 $env:TOURMALINE_RENDER_SCALE = "0.75"
 $env:TOURMALINE_DDGI_BAKE_SOLAR = "bake-solar"
-.\Benchmark.exe --pak original/Reflections.pak --disable_control --bench 2790 --present immediate --lean
+.\Benchmark.exe --pak original/Reflections.pak --disable_control --bench 2790 --present immediate
 Remove-Item Env:TOURMALINE_DDGI_BAKE_SOLAR
 .\Pak.exe content --tour Reflections.tour --out-pak staged/Reflections.pak --ddgi-pages bake-solar --verify on
 $env:TOURMALINE_TIME_OF_DAY = "5"
 $env:TOURMALINE_DAY_SECONDS = "10"
-.\Benchmark.exe --pak staged/Reflections.pak --disable_control --bench 600 --lean
+.\Benchmark.exe --pak staged/Reflections.pak --disable_control --bench 600
 ```
 
 Solar pages (DDGP v2) contain ten irradiance grids in the same order as

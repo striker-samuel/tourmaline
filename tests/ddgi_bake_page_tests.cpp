@@ -3,16 +3,105 @@
 // (ddgi_bake_page.h): the immutable, world-space, versioned on-disk form the
 // interactive bake persists and the non-RT / far-cascade reader reloads.
 #include <Engine/GI/ddgi_page.h>
+#include <Engine/GI/ddgi_page_output.h>
 #include <Engine/GI/ddgi_prototype_plan.h>
 #include <Engine/Rendergraph/ddgi_bake_pages.h>
 #include <Engine/Rendergraph/ddgi_types.h>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <vector>
 
 using namespace smvk::ddgi;
+
+static void TestPagePublication(BakePageHeader page) {
+    namespace fs = std::filesystem;
+    using File = tour::io::StagedOutput;
+    using namespace tour::gi;
+    const auto root = fs::temp_directory_path() /
+                      ("tourmaline-ddgi-" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    assert(fs::create_directory(root));
+    const auto read = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        assert(in);
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {});
+    };
+
+    std::string manifest, error;
+    const auto dir = root / "bake";
+    std::vector<uint8_t> irr(page.irradianceBytes, 1), dist(page.distanceBytes, 2), bytes;
+    const auto save = [&](const fs::path& destination) {
+        assert(PackBakePage(page, irr.data(), dist.data(), nullptr, bytes));
+        return SaveDdgiPage(destination, page, bytes, manifest, error);
+    };
+    assert(save({}) && manifest.empty() && fs::is_empty(root));
+    const auto blocked = root / "blocked";
+    std::ofstream(blocked) << "file";
+    assert(!save(blocked) && !error.empty() && manifest.empty() && fs::is_regular_file(blocked));
+
+    assert(save(dir));
+    const auto file = dir / DdgiPageName(page);
+    const auto index = dir / "ddgimanifest";
+    const auto before = read(file);
+    const auto original = read(index);
+    const auto previous = manifest;
+    assert(before == bytes && manifest == file.filename().string() + "\n");
+
+    irr.front() = 3;
+    ++page.revision;
+    const auto priorIntact = [&] {
+        assert(read(index) == original && read(file) == before && manifest == previous);
+        assert(std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 2);
+    };
+    File::testFault = [](File::Step op, const fs::path& name) {
+        return op == File::Step::Close && name.extension() == ".ddgipage"
+                   ? std::make_error_code(std::errc::no_space_on_device)
+                   : std::error_code{};
+    };
+    // A new name forces the close failure on the payload itself, before
+    // any previous version would have to be backed up.
+    ++page.keyZ;
+    page.origin[2] += 14;
+    assert(!save(dir) && !error.empty());
+    priorIntact();
+    File::testFault = [](File::Step op, const fs::path& name) {
+        return op == File::Step::Install && name.filename() == "ddgimanifest"
+                   ? std::make_error_code(std::errc::permission_denied)
+                   : std::error_code{};
+    };
+    assert(!save(dir) && !error.empty());
+    priorIntact();
+    --page.keyZ;
+    page.origin[2] -= 14;
+    assert(!save(dir) && error.find("ddgimanifest") != error.npos);
+    priorIntact();
+    File::testFault = nullptr;
+
+    assert(save(dir) && manifest == previous && read(file) == bytes && bytes != before);
+    ++page.keyZ;
+    page.origin[2] += 14;
+    assert(save(dir));
+    size_t loaded = 0;
+    std::ifstream stream(index);
+    for (std::string name; std::getline(stream, name);) {
+        const auto blob = read(dir / name);
+        BakePageHeader h{};
+        const uint8_t *i, *d, *o;
+        assert(UnpackBakePage(blob.data(), blob.size(), h, i, d, o));
+        assert(DdgiPageLayoutMatches(h) && DdgiPageName(h) == name);
+        assert(h.Solar() == page.Solar() && h.revision == page.revision && i[0] == 3);
+        ++loaded;
+    }
+    assert(loaded == 2);
+    stream.close();
+    fs::remove_all(root);
+}
 
 static void TestDdgiHierarchy() {
     using tour::gi::ProbeRegion;
@@ -196,6 +285,7 @@ int main() {
     h.distanceBytes = 512 * kDistanceBins * sizeof(DistanceMoments);
     h.offsetBytes = 0;
     assert(tour::gi::DdgiPageLayoutMatches(h));
+    TestPagePublication(h);
     {
         auto coarse = h;
         coarse.spacing = 4.f;
@@ -255,6 +345,7 @@ int main() {
     assert(!tour::gi::DdgiPageLayoutMatches(h)); // single key is incomplete
     h.irradianceBytes = solar.irradiance.size();
     assert(tour::gi::DdgiPageLayoutMatches(h));
+    TestPagePublication(h);
     assert(PackBakePage(h, solar.irradiance.data(), solar.distance.data(), nullptr, blob));
     assert(UnpackBakePage(blob.data(), blob.size(), out, oIr, oDist, oOff));
     assert(out.Solar() && oDist - oIr == static_cast<std::ptrdiff_t>(h.irradianceBytes));

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_app.h"
+#include "editor_bake_progress.h"
 #include <Engine/GI/ddgi_page.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <chrono>
@@ -15,25 +16,6 @@ using tcp::PageArea;
 using tcp::PageOp;
 using Key = smvk::ddgi::BakePageKey;
 
-const char* PageIssue(std::string_view code) {
-    if (code == "over_budget")
-        return "Over budget. Reduce the radius or increase the GPU limit.";
-    if (code == "mixed_schedules")
-        return "This session already has another sun schedule. Keep the existing schedule.";
-    if (code == "lit_required")
-        return "Open the Lit viewport for GPU baking.";
-    if (code == "no_pages")
-        return "No pages here. Place a pin or move the pivot inside the terrain.";
-    if (code == "no_terrain")
-        return "This scene has no terrain. Try the pivot or pins.";
-    if (code == "ray_queries_required")
-        return "The GPU must support ray queries to bake pages.";
-    if (code == "clock_playing")
-        return "Pause the clock for a fixed-light bake.";
-    if (code == "busy")
-        return "Wait for the current task to finish.";
-    return code.data();
-}
 } // namespace
 
 tcp::PageInfo EditorApp::PageAction(PageOp op, const tcp::PagePlan& p, float hour) {
@@ -252,7 +234,7 @@ void EditorApp::DrawPageBakeTool() {
             ImGui::Text("Sun key %u / %u", state.key + 1, state.keys);
     }
     if (state.published) {
-        ImGui::TextDisabled("%u published in this session", state.published);
+        ImGui::TextDisabled("%u available in memory", state.published);
         ImGui::BeginDisabled(state.running || state.pending || m_projectRoot.empty());
         if (ImGui::Button("Export pages"))
             run(PageOp::Export);
