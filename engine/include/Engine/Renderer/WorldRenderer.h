@@ -43,6 +43,7 @@
 #include <Engine/GI/bake.h>
 #include <Engine/GI/bc6h.h>
 #include <Engine/GI/cubemap_volume.h>
+#include <Engine/GI/ddgi_prototype_plan.h>
 #include <Engine/GI/lightmap.h>
 #include <Engine/GI/probe_census.h>
 #include <Engine/GI/regular_volume.h>
@@ -6129,6 +6130,7 @@ class WorldRenderer : public IRenderer {
         uint64_t materials = 0, materialTopology = 0, registry = 0, textures = 0;
         bool micromaps = false;
         uint64_t acceleration = 0;
+        tour::gi::DdgiRegion region{};
         bool operator==(const RaySceneInputs&) const = default;
     };
     RaySceneInputs m_rayTracingInputs{};

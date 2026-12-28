@@ -55,7 +55,13 @@ struct CanopyMixtures {
         std::array<uint32_t, EcotopeCollections::MaxCanopy> tickets{};
         uint32_t tint = 0;
     };
+    struct Edge {
+        Recipe mix;
+        uint32_t low = 0, high = 0;
+    };
     std::array<Recipe, EcotopeTable::Capacity> rows{};
+    std::array<Edge, EcotopeTable::Capacity> edges{};
+    uint32_t edgeRows = 0;
     uint32_t active = 0;
 
     void Parse(std::istringstream& in, size_t rowCount, std::span<const uint32_t> allowed) {
@@ -65,6 +71,28 @@ struct CanopyMixtures {
             throw std::runtime_error("Invalid or duplicate canopyMix row or tint");
         auto& dst = rows[row];
         dst.tint = tint;
+        ReadWeights(in, row, allowed, dst);
+        active |= 1u << row;
+    }
+
+    void ParseEdge(std::istringstream& in, std::span<const uint32_t> allowed) {
+        uint32_t row;
+        if (!(in >> row) || row >= rows.size() || !(active & (1u << row)) ||
+            (edgeRows & (1u << row)))
+            throw std::runtime_error("Expected a unique edge row following canopyMix");
+        auto& edge = edges[row];
+        if (!(in >> edge.low >> edge.high) || edge.high > 255 || edge.low >= edge.high)
+            throw std::runtime_error("Expected 0 <= low < high <= 255");
+        ReadWeights(in, row, allowed, edge.mix);
+        edgeRows |= 1u << row;
+    }
+
+    static void ReadWeights(std::istringstream& in,
+                            uint32_t row,
+                            std::span<const uint32_t> allowed,
+                            Recipe& dst) {
+        if (allowed.size() > dst.tickets.size())
+            throw std::runtime_error("Too many canopy species");
         uint32_t total = 0;
         for (size_t i = 0; i < allowed.size(); ++i) {
             auto& w = dst.tickets[i];
@@ -75,14 +103,23 @@ struct CanopyMixtures {
         std::string extra;
         if (!total || (in >> extra))
             throw std::runtime_error("Expected one canopyMix weight per mesh and a nonzero sum");
-        active |= 1u << row;
         // Give painted rows the same influence regardless of how many
         // species each contains. Quantise only after spatial blending.
         for (auto& w : dst.tickets)
             w = (w * 65535u + total / 2) / total;
     }
 
-    void Bake(EcotopeCollections::Tile& tile, const EcotopeTable::Tile& paint) const {
+    // Only the source green plane is needed until rule binding, and only on painted tiles.
+    static std::vector<uint8_t> Green(std::span<const uint8_t> rgba) {
+        std::vector<uint8_t> result(rgba.size() / 4);
+        for (size_t i = 0; i < result.size(); ++i)
+            result[i] = rgba[i * 4 + 1];
+        return result;
+    }
+
+    void Bake(EcotopeCollections::Tile& tile,
+              const EcotopeTable::Tile& paint,
+              std::span<const uint8_t> green = {}) const {
         using C = EcotopeCollections;
         if (!(tile.rows & active) || paint.empty())
             return;
@@ -90,10 +127,12 @@ struct CanopyMixtures {
         static_assert(side == 8 * C::StandSide);
         if (paint.size() != side * side)
             throw std::runtime_error("Canopy paint dimensions do not match the terrain");
+        if (edgeRows && green.size() != paint.size())
+            throw std::runtime_error("Missing source density for canopyEdgeMix");
         tile.stands.resize(C::StandCount);
         for (unsigned j = 0; j < C::StandSide; ++j)
             for (unsigned i = 0; i < C::StandSide; ++i) {
-                std::array<uint32_t, C::MaxCanopy> weights{};
+                std::array<uint64_t, C::MaxCanopy> weights{};
                 uint32_t total = 0, tint = 0;
                 for (unsigned z = j * 8; z < (j + 1) * 8; ++z)
                     for (unsigned x = i * 8; x < (i + 1) * 8; ++x) {
@@ -104,8 +143,18 @@ struct CanopyMixtures {
                                 continue;
                             total += w;
                             tint += w * rows[id].tint;
-                            for (size_t p = 0; p < weights.size(); ++p)
-                                weights[p] += w * rows[id].tickets[p];
+                            const auto& edge = edges[id];
+                            const auto span = edge.high - edge.low;
+                            const auto t = span ? std::clamp<uint32_t>(green[z * side + x],
+                                                                       edge.low, edge.high) - edge.low
+                                                : 0u;
+                            for (size_t p = 0; p < weights.size(); ++p) {
+                                auto tickets = rows[id].tickets[p];
+                                if (span)
+                                    tickets = (edge.mix.tickets[p] * (span - t) + tickets * t +
+                                               span / 2) / span;
+                                weights[p] += w * tickets;
+                            }
                         }
                     }
                 if (!total)
@@ -161,7 +210,8 @@ inline void ApplyEcotopeRules(EcotopeCollections& c,
                               const std::map<std::string, EcotopePrototype>& prototypes,
                               std::span<const EcotopeTable::Tile> paint = {},
                               std::string_view contentPrefix = {},
-                              PlacementPlan* plan = nullptr) {
+                              PlacementPlan* plan = nullptr,
+                              std::span<const std::vector<uint8_t>> green = {}) {
     CanopyMixtures mixes;
     if (plan) {
         *plan = {};
@@ -173,11 +223,22 @@ inline void ApplyEcotopeRules(EcotopeCollections& c,
     if (!(input >> line) || line != "ecotopes1")
         throw std::runtime_error("expected ecotopes1 header");
     bool hasMember = true;
+    unsigned lineNumber = 0;
     while (std::getline(input, line)) {
+        ++lineNumber;
         std::istringstream in(line);
         std::string op, key;
         if (!(in >> op) || op[0] == '#')
             continue;
+        if (op == "canopyEdgeMix") {
+            try {
+                mixes.ParseEdge(in, allowed);
+            } catch (const std::runtime_error& e) {
+                throw std::runtime_error("Line " + std::to_string(lineNumber) + " (" + line +
+                                         "): " + e.what());
+            }
+            continue;
+        }
         if (op == "canopyMix") {
             mixes.Parse(in, rowCount, allowed);
             continue;
@@ -287,8 +348,14 @@ inline void ApplyEcotopeRules(EcotopeCollections& c,
     if (mixes.active) {
         if (paint.size() != c.tiles.size())
             throw std::runtime_error("Missing ecotope paint for canopyMix");
-        for (size_t i = 0; i < paint.size(); ++i)
-            mixes.Bake(c.tiles[i], paint[i]);
+        if (mixes.edgeRows && green.size() != paint.size())
+            throw std::runtime_error("Missing terrain masks for canopyEdgeMix");
+        for (size_t i = 0; i < paint.size(); ++i) {
+            std::span<const uint8_t> density;
+            if (mixes.edgeRows)
+                density = green[i];
+            mixes.Bake(c.tiles[i], paint[i], density);
+        }
     }
     if (!hasMember || c.rules.empty())
         throw std::runtime_error("missing rule or prototype");
@@ -337,7 +404,8 @@ inline void BuildEcotopeCollections(EcotopeCollections& c,
                                     const std::vector<const tour::WorldPage*>& pages,
                                     std::span<const EcotopeTable::Tile> paint = {},
                                     std::string_view contentPrefix = {},
-                                    PlacementPlan* plan = nullptr) {
+                                    PlacementPlan* plan = nullptr,
+                                    std::span<const std::vector<uint8_t>> green = {}) {
     using Kind = EcotopeCollections::Kind;
     std::map<std::pair<Kind, std::string>, uint32_t> ids;
     std::map<std::string, EcotopePrototype> prototypes;
@@ -423,7 +491,7 @@ inline void BuildEcotopeCollections(EcotopeCollections& c,
             std::sort(list->begin(), list->end());
             list->erase(std::unique(list->begin(), list->end()), list->end());
         }
-    ApplyEcotopeRules(c, source, rowCount, prototypes, paint, contentPrefix, plan);
+    ApplyEcotopeRules(c, source, rowCount, prototypes, paint, contentPrefix, plan, green);
     CompactEcotopeAssets(c, plan);
 }
 } // namespace terraincook
