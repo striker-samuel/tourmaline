@@ -3474,8 +3474,8 @@ class EditorApp : public tour::App {
     // First directional wins as the viewport sun (App parity). Aim is the
     // node's G*(0,0,-1): the glTF -Z convention — raw locals (the
     // coordFix basis rides the imported chain's top node; see
-    // GltfPunctualAimAxis). Points/spots are counted and
-    // logged; the editor has no forward+ path, so only the sun renders.
+    // GltfPunctualAimAxis). Live Lit renders dynamic local lights.
+    // Positioning views use the sun or a simplified material.
     bool m_hasCookedSun = false;
     std::string m_cookedSunName;
     uint32_t m_cookedDirs = 0, m_cookedPoints = 0, m_cookedSpots = 0;

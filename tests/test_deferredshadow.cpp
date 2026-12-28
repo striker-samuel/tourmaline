@@ -35,6 +35,7 @@
 // rendergraph.h's Pool members are not self-contained: the includer must
 // pull Engine/Memory/pool.h in first (same pattern as GI/bake.h).
 #include <Engine/Memory/pool.h>
+#include <Engine/Renderer/light.h>
 #include <Engine/Rendergraph/deferredshadow.h>
 
 namespace {
@@ -323,6 +324,22 @@ void CompareBins(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b,
 } // namespace
 
 int main() {
+    // Match the PCSS/EVSM depth inversion and the editor's light camera.
+    // A window fitted to the main camera has constant clip.w and fails both.
+    {
+        const glm::vec3 eye(0, 1.3f, 5);
+        constexpr float nearPlane = .5f, range = 9.f;
+        const float cone = glm::radians(29.f);
+        const auto vp = smvk::GetSpotLightVP(eye, {0, 0, -1}, cone, range, nearPlane);
+        for (const float d : {nearPlane, 2.f, 5.f, range}) {
+            const auto clip = vp * glm::vec4(eye + glm::vec3(d * std::tan(cone), 0, -d), 1);
+            const float z = clip.z / clip.w;
+            const float distance = range * nearPlane / (range - z * (range - nearPlane));
+            Check(std::abs(clip.w - d) < 1e-5f && std::abs(clip.x / clip.w - 1.f) < 1e-5f &&
+                      std::abs(distance - d) < 1e-4f,
+                  "local shadow cone and eye depth match the light lens");
+        }
+    }
     std::mt19937 rng(20260911);
 
     // ---- Sort: decorate-sort-undecorate == old stable_sort order ----

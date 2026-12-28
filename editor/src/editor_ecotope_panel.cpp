@@ -782,11 +782,16 @@ bool Panel::resolutions(bool scene, bool busy) {
     bool copy = false;
     const auto world = doc->meta.worldSize;
     const auto width = doc->sourceWidth();
+    ImGui::PushTextWrapPos(0.f);
     ImGui::TextDisabled(
         "%.0f m square   %u x %u   %.3f m/sample", world, width, width, world / width);
+    ImGui::PopTextWrapPos();
     auto& grid = doc->grid;
-    ImGui::PushItemWidth(116);
     const auto label = [](unsigned w) { return std::to_string(w) + " x " + std::to_string(w); };
+    // Size the value separately from the dropdown arrow at desktop font sizes.
+    const auto widest = label(SourceGrid::maxTiles * SourceGrid::tile);
+    ImGui::PushItemWidth(ImGui::CalcTextSize(widest.c_str()).x + ImGui::GetFrameHeight() +
+                         2 * ImGui::GetStyle().FramePadding.x);
     if (ImGui::BeginCombo("Source grid", label(grid.width()).c_str())) {
         for (unsigned n = 1; n <= SourceGrid::maxTiles; ++n) {
             unsigned w = n * SourceGrid::tile;
@@ -834,10 +839,12 @@ bool Panel::resolutions(bool scene, bool busy) {
     }
     ImGui::PopItemWidth();
     ImGui::TextWrapped("Presets replace all overrides. Balanced halves ecotope and density only.");
+    ImGui::PushTextWrapPos(0.f);
     ImGui::TextDisabled("Cooked heights  %u x %u   %.3f m/sample",
                         r.Cells(Surface::Height, width),
                         r.Cells(Surface::Height, width),
                         world / r.Cells(Surface::Height, width));
+    ImGui::PopTextWrapPos();
     if (ImGui::Button("Reset to saved resolution")) {
         r = doc->meta.resolution;
         grid.setWidth(width);

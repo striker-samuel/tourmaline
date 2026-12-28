@@ -122,12 +122,26 @@ void EditorApp::DrawLightingLegend(ImDrawList* dl, const ViewportRect& rect) {
         const bool outline = report.mode == Mode::Affected && report.session.current.scoped();
         label(9, 5, "Lights / tile");
         if (outline)
-            label(118, 5, "Selected", IM_COL32(255, 226, 43, 255));
+            label(105, 5, "Selected", IM_COL32(255, 226, 43, 255));
+        // Match the over-budget corner mark in the shader. Place the key
+        // above the scale so the midpoint can carry its actual light count.
+        if (report.ceiling < int(smvk::kDsMaxLightsPerTile)) {
+            dl->AddTriangleFilled({a.x + 173, a.y + 10},
+                                  {a.x + 182, a.y + 10},
+                                  {a.x + 173, a.y + 19},
+                                  IM_COL32(255, 0, 255, 255));
+            const auto overflow = ">" + std::to_string(report.ceiling);
+            label(185, 5, overflow.c_str(), IM_COL32(255, 133, 250, 255));
+        }
         ramp(dl, {a.x + 9, a.y + 26}, 204);
-        label(9, 37, "0");
-        label(60, 37, "Above limit", IM_COL32(255, 133, 250, 255));
-        const auto cap = std::to_string(report.ceiling);
-        label(212 - ImGui::CalcTextSize(cap.c_str()).x, 37, cap.c_str());
+        const int steps = std::min(report.ceiling, 4);
+        for (int i = 0; i <= steps; ++i) {
+            const int count = (report.ceiling * i + steps / 2) / steps;
+            const auto tick = std::to_string(count);
+            const float width = ImGui::CalcTextSize(tick.c_str()).x;
+            const float x = 9 + 204.f * count / report.ceiling;
+            label(std::clamp(x - width * .5f, 9.f, 213.f - width), 37, tick.c_str());
+        }
     }
 }
 

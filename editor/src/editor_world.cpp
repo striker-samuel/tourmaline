@@ -262,8 +262,7 @@ void EditorApp::RebuildCookedLights() {
                   sunTaken ? "" : " — no sun, viewport default stands in");
     Log(buf);
     if ((m_cookedPoints + m_cookedSpots) != 0)
-        Log("Note: points/spots are logged only — the viewport renders the sun (no forward+ "
-            "path).");
+        Log("Use Live Lit to preview dynamic point and spot lights.");
     // The cooked sun seeded the scene default above — resolve into the
     // rendered look.
     ResolveSceneEnv();

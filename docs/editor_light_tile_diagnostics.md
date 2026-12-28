@@ -74,6 +74,23 @@ variants without the report or overlay passes.
 See the [acceptance cases and measurements](editor_lighting_cost_proposal.md)
 and [editor TCP protocol](editor_tcp.md).
 
+## Checking a moving light with a stationary camera
+
+A spotlight uses the same perspective cone for the clay view and shadow
+depth. The shadow lookup reconstructs distance from perspective depth.
+Each assigned spot tile or point face starts with fresh depth or EVSM
+moments when its casters are redrawn. A stationary sun and camera say
+nothing about a local light's pose, its casters or its atlas assignment.
+
+For a quick check, face a spot towards a wall, keep the main camera still,
+then rotate the light away. The affected footprint should cover the lit
+wall and then disappear. In a 1920 × 1080 editor replay with a wall 5 m
+away, 9 m range and 29° outer half-angle, the corrected footprint covered
+1,215 tiles (previously 120) and dropped to zero on reversal. These counts
+depend on the viewport and scene. The center tile retained all three
+candidate lights after the shadow test. Only enable CPU statistics if you
+need to inspect the numbers or pin a comparison.
+
 ## Limits and safeguards
 
 - Requires the **deferred-shadow** pipeline (the original DS debug buffer

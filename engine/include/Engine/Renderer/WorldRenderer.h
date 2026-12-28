@@ -4422,12 +4422,6 @@ class WorldRenderer : public IRenderer {
     // mesh-bound discard (tour::BeginShadowView's contributionView).
     smvk::RenderView m_casterContributionView{};
     bool m_casterContributionViewValid = false;
-    // LiSPSM (Light Space Perspective Shadow Maps) for spotlights: warp the
-    // spot projection to match the camera's perspective frustum, maximizing
-    // texel density in camera/view space. When enabled, the spot projection is
-    // warped to match the main camera's perspective frustum for better texel
-    // density.
-    bool m_spotLightLiSPSM = true;
     // ---- EVSM (Exponential Variance Shadow Maps, prefiltered async) ----
     // Opt-IN (default OFF; the ImGui checkbox or TOURMALINE_EVSM=1). When
     // enabled (and the device supports RG32F 2xMSAA moments), the

@@ -10507,41 +10507,22 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
                     tour::LinearAllocatorSTL<smvk::GpuCascadeDescription>{&tour::FrameAllocator()});
                 for (size_t k = 0; k < selected.size(); ++k) {
                     smvk::ForwardPlusLight& sl = lights[selected[k].lightIndex];
-                    if (m_spotLightLiSPSM) {
-                        tiles[k] = m_viewportResources.spotShadows.BuildSpotTileLiSPSM(
-                            glm::vec3(sl.position[0], sl.position[1], sl.position[2]),
-                            glm::normalize(
-                                glm::vec3(sl.direction[0], sl.direction[1], sl.direction[2])),
-                            sl.outerAngle,
-                            sl.range,
-                            atlasIdx,
-                            (uint32_t)k,
-                            frame.view,
-                            frame.proj,
-                            frame.nearPlane,
-                            frame.farPlane,
-                            SPOT_SHADOW_NEAR,
-                            SPOT_SHADOW_BIAS,
-                            // Soft spot shadows: emitting-sphere diameter +
-                            // artistic softness (tile pads, see evsm.hlsli).
-                            m_evsmSpotLightSize,
-                            m_evsmSoftness);
-                    } else {
-                        tiles[k] = m_viewportResources.spotShadows.BuildSpotTile(
-                            glm::vec3(sl.position[0], sl.position[1], sl.position[2]),
-                            glm::normalize(
-                                glm::vec3(sl.direction[0], sl.direction[1], sl.direction[2])),
-                            sl.outerAngle,
-                            sl.range,
-                            atlasIdx,
-                            (uint32_t)k,
-                            SPOT_SHADOW_NEAR,
-                            SPOT_SHADOW_BIAS,
-                            // Soft spot shadows: emitting-sphere diameter +
-                            // artistic softness (tile pads, see evsm.hlsli).
-                            m_evsmSpotLightSize,
-                            m_evsmSoftness);
-                    }
+                    // PCSS and EVSM reconstruct eye distance from perspective
+                    // depth. Fit the cone to the light, independent of the camera.
+                    tiles[k] = m_viewportResources.spotShadows.BuildSpotTile(
+                        glm::vec3(sl.position[0], sl.position[1], sl.position[2]),
+                        glm::normalize(
+                            glm::vec3(sl.direction[0], sl.direction[1], sl.direction[2])),
+                        sl.outerAngle,
+                        sl.range,
+                        atlasIdx,
+                        (uint32_t)k,
+                        SPOT_SHADOW_NEAR,
+                        SPOT_SHADOW_BIAS,
+                        // Soft spot shadows: emitting-sphere diameter +
+                        // artistic softness (tile pads, see evsm.hlsli).
+                        m_evsmSpotLightSize,
+                        m_evsmSoftness);
                     sl.shadowTile = (int32_t)k;
                     sl.shadowMapIndex = sampleIdx;
                     sl.shadowBias = SPOT_SHADOW_BIAS;
@@ -23843,6 +23824,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             *m_rendergraph, *m_context, fb.frameIndex);
     }
 
+    // Local shadows redraw all casters. Clear each assigned tile even with
+    // a stationary camera and sun. Slots can be newly allocated, reassigned
+    // between spot and point lights, or contain depth from an old transform.
     // ---- Spot shadow passes - one per selected caster tile ----
     // Selection (upper limit + screenspace/distance heuristic) ran in
     // UpdateForwardPlusLights; m_spotShadowCount tiles are valid. Each
@@ -23895,13 +23879,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const bool evsmTsBegin = (si == 0) && !evsmDirOn;
                 const bool evsmTsEnd = (si == spotCount - 1) && !pointPassesOn;
                 auto& momentPass = smvk::EvsmAsyncPrefilter::AddMomentPass(
-                    *m_rendergraph,
-                    m_viewportResources.evsmSpot,
-                    si,
-                    fb.frameIndex,
-                    spotNames[si],
-                    /*preserve=*/!m_cameraCutThisFrame && !m_cameraMovedThisFrame &&
-                        !m_sunChangedThisFrame);
+                    *m_rendergraph, m_viewportResources.evsmSpot, si, fb.frameIndex, spotNames[si]);
                 ShadowCasterFrame& spotMomentFrame =
                     m_rendergraph->PassFrameData<ShadowCasterFrame>(momentPass);
                 spotMomentFrame.program = &m_viewportResources.spotShadows.program;
@@ -23914,12 +23892,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 (void)momentPass;
                 continue;
             }
-            auto& spotPass = m_viewportResources.spotShadows.AddSpotPass(
-                *m_rendergraph,
-                si,
-                spotNames[si],
-                /*preserve=*/!m_cameraCutThisFrame && !m_cameraMovedThisFrame &&
-                    !m_sunChangedThisFrame);
+            auto& spotPass =
+                m_viewportResources.spotShadows.AddSpotPass(*m_rendergraph, si, spotNames[si]);
             // GPU stage timer: the FIRST spot opens kGpuStagePcfRaster
             // when the directional block didn't (spot-only frames); the
             // LAST spot tile closes it unless point faces follow (the spot
@@ -23997,14 +23971,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // closes it (spot faces run LAST in the window).
                 const bool evsmTsBegin = (fi == 0) && !evsmDirOn && !spotPassesOn;
                 const bool evsmTsEnd = (fi == faceCount - 1);
-                auto& momentPass = smvk::EvsmAsyncPrefilter::AddMomentPass(
-                    *m_rendergraph,
-                    m_viewportResources.evsmSpot,
-                    tileIndex,
-                    fb.frameIndex,
-                    pointNames[fi],
-                    /*preserve=*/!m_cameraCutThisFrame && !m_cameraMovedThisFrame &&
-                        !m_sunChangedThisFrame);
+                auto& momentPass =
+                    smvk::EvsmAsyncPrefilter::AddMomentPass(*m_rendergraph,
+                                                            m_viewportResources.evsmSpot,
+                                                            tileIndex,
+                                                            fb.frameIndex,
+                                                            pointNames[fi]);
                 ShadowCasterFrame& faceMomentFrame =
                     m_rendergraph->PassFrameData<ShadowCasterFrame>(momentPass);
                 faceMomentFrame.program = &m_viewportResources.spotShadows.program;
@@ -24018,11 +23990,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 continue;
             }
             auto& facePass = m_viewportResources.spotShadows.AddSpotPass(
-                *m_rendergraph,
-                tileIndex,
-                pointNames[fi],
-                /*preserve=*/!m_cameraCutThisFrame && !m_cameraMovedThisFrame &&
-                    !m_sunChangedThisFrame);
+                *m_rendergraph, tileIndex, pointNames[fi]);
             // GPU stage timer: the faces follow the spot tiles in the
             // raster stage - the first opens kGpuStagePcfRaster when no
             // earlier raster shadow pass did, the LAST face closes it.
