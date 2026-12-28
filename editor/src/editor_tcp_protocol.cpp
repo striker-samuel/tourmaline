@@ -92,6 +92,17 @@ constexpr std::array<Text, 14> views{"current",
                                      "baked",
                                      "flat_uv0",
                                      "flat_uv1"};
+constexpr std::array<Text, 11> mapActions{"status",
+                                          "scene",
+                                          "channels",
+                                          "fit",
+                                          "local",
+                                          "follow",
+                                          "pan",
+                                          "pin",
+                                          "ruler",
+                                          "paint",
+                                          "clear"};
 constexpr std::array<Text, 3> finishes{"clay", "silver", "terracotta"};
 constexpr std::array<Text, 4> histories{"focus", "tour", "scatter", "channels"};
 template <class T, size_t N> bool choice(Text text, const std::array<Text, N>& options, T& out) {
@@ -364,6 +375,8 @@ Request control(Text rest, Text token, bool& authorized) {
                 a.gizmo = args[3] == "node" ? GizmoSetting::Node : GizmoSetting::Bounds;
             else if (args[2] == "space" && (args[3] == "local" || args[3] == "world"))
                 a.gizmo = args[3] == "local" ? GizmoSetting::Local : GizmoSetting::World;
+            else if (args[2] == "mode" && args[3] == "cycle")
+                a.gizmo = GizmoSetting::Cycle;
             else if (args[2] == "mode" &&
                      (args[3] == "move" || args[3] == "rotate" || args[3] == "scale"))
                 a.gizmo = args[3] == "move"     ? GizmoSetting::Move
@@ -991,6 +1004,10 @@ Request control(Text rest, Text token, bool& authorized) {
                  a.points[0] <= 100 && a.points[1] >= .1f && a.points[1] <= 5000)
             a.probe = Probe::Set;
         else
+            return {bad, {}};
+    } else if (cmd == "map" && (n == 2 || n == 3)) {
+        a.verb = Verb::Map;
+        if (n == 3 && !choice(args[2], mapActions, a.map))
             return {bad, {}};
     } else if (cmd == "layout" && (n == 2 || n == 3)) {
         a.verb = Verb::Layout;
@@ -1823,6 +1840,12 @@ std::string format(const Result& r) {
                           : "single") +
                " panels=" + std::to_string(v->panels) + " active=" + std::to_string(v->active) +
                " helpers=" + (v->helpersMain ? "main" : "all") + "\n";
+    if (auto* m = std::get_if<MapInfo>(&r.data))
+        return prefix + " visible=" + std::to_string(m->visible) +
+               " source=" + (m->channels ? "channels" : "scene") +
+               " terrain=" + std::to_string(m->terrain) + " follow=" + std::to_string(m->follow) +
+               " pending=" + std::to_string(m->pending) + " tool=" + m->tool +
+               " x=" + decimal(m->x) + " z=" + decimal(m->z) + " scale=" + decimal(m->scale) + "\n";
     if (auto* p = std::get_if<PanelInfo>(&r.data))
         return prefix + " panel=" + p->key + " open=" + std::to_string(p->open) +
                " visible=" + std::to_string(p->visible) + " pending=" + std::to_string(p->pending) +

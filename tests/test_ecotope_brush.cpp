@@ -397,7 +397,8 @@ void panelGesture(const fs::path& dir) {
         ImGui::SetNextWindowSize({800, 640});
         ImGui::Begin("Map", nullptr, ImGuiWindowFlags_NoDecoration);
         const auto axes = tour::ui::CurrentPen().value_or(tour::ui::PenSample{pressure});
-        panel.draw(target, axes, true, true);
+        std::string readout;
+        panel.draw(target, tour::worldmap::Command::None, readout, axes, true, true);
         ImGui::End();
         ImGui::Render();
     };
@@ -627,7 +628,7 @@ void panelGesture(const fs::path& dir) {
     ImGui::NewFrame();
     ImGui::Begin("World Channels");
     check(panel.bindScene(fs::absolute(dir)), "channel view shares the map source");
-    panel.channelControls({0, 0});
+    panel.channelControls({0, 0}, false);
     // Programmatic contacts, including TCP, must never read local hotkeys.
     const bool previousCtrl = io.KeyCtrl;
     io.KeyCtrl = true;

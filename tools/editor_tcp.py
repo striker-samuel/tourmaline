@@ -316,7 +316,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -346,8 +346,10 @@ def main():
             cmd.add_argument("operation", nargs="*", help=(
                 "grid SAMPLES | spacing METRES | preset full|balanced|half|quarter | saved | copy | assets. "
                 "Edits require an active block, copy also requires --editor-tcp-project."))
+        elif name == "map":
+            cmd.description = "Inspect the World Map. Use an active block to send toolbar actions."
         elif name == "layout":
-            cmd.add_argument("mode", nargs="?", choices=("single", "quad", "focus", "panels", "helpers-main", "helpers-all"),
+            cmd.add_argument("mode", nargs="?", choices=("single", "quad", "focus", "panels", "helpers-main", "helpers-all", "light"),
                              help="select the viewport grid or hide/restore the workspace")
         elif name == "panel":
             cmd.add_argument("mode", help="panel key to inspect, use block to show, hide, detach or dock")
@@ -499,7 +501,7 @@ def main():
         if not re.fullmatch(r"[0-9]{1,10}", args.mode) or int(args.mode) >= 0xffffffff:
             parser.error("bounds expects a node ID or all")
     if args.command == "gizmo" and args.mode:
-        allowed = {"mode": ("move", "rotate", "scale"), "space": ("world", "local"),
+        allowed = {"mode": ("move", "rotate", "scale", "cycle"), "space": ("world", "local"),
                    "pivot": ("node", "bounds")}[args.mode]
         if args.value not in allowed:
             parser.error(f"gizmo {args.mode} requires one of {', '.join(allowed)}")

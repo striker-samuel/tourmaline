@@ -3,6 +3,8 @@
 #pragma once
 
 #include "editor_brush_presets.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <imgui.h>
 #include <stb_image.h>
@@ -82,6 +84,48 @@ inline void DrawFootprint(const tour::brush::Tip& tip,
         }
 }
 
+// Shared by every terrain brush in the 2D and 3D Inspector. Keep numbers
+// stationary as the handle moves, and allow precise direct entry.
+inline void Value(const char* label,
+                  float& value,
+                  float lo,
+                  float hi,
+                  const char* format = "%.2f",
+                  bool logarithmic = false) {
+    const auto& style = ImGui::GetStyle();
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float gap = style.ItemSpacing.x;
+    const float field = ImGui::CalcTextSize("9999.99 m").x + 2 * style.FramePadding.x;
+    const float labelWidth = ImGui::CalcTextSize("Hardness").x + gap;
+    const bool stacked = available < field + labelWidth + 3 * gap + 48;
+    ImGui::PushID(label);
+    const float left = ImGui::GetCursorPosX();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    if (!stacked)
+        ImGui::SameLine(left + labelWidth, 0);
+    const float track = ImGui::GetContentRegionAvail().x - field - gap;
+    if (track >= 32.f) {
+        ImGui::SetNextItemWidth(track);
+        ImGui::SliderFloat("##track",
+                           &value,
+                           lo,
+                           hi,
+                           "",
+                           ImGuiSliderFlags_NoInput | ImGuiSliderFlags_NoRoundToFormat |
+                               (logarithmic ? ImGuiSliderFlags_Logarithmic : 0));
+        ImGui::SameLine();
+    }
+    ImGui::SetNextItemWidth(-1);
+    float candidate = value;
+    if (ImGui::DragFloat(
+            "##number", &candidate, .01f, lo, hi, format, ImGuiSliderFlags_AlwaysClamp) &&
+        std::isfinite(candidate))
+        value = std::clamp(candidate, lo, hi);
+    ImGui::SetItemTooltip("Drag or Ctrl-click to enter a value.");
+    ImGui::PopID();
+}
+
 inline void DrawTipControls(tour::brush::Tip& tip,
                             bool rake,
                             float radius,
@@ -104,11 +148,13 @@ inline void DrawTipControls(tour::brush::Tip& tip,
             ImGui::OpenPopup("Tip");
         ImGui::SetItemTooltip("Edit %s, depth and the combined brush footprint.", name);
     };
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
     slot("Profile", profiles[int(tip.profile)]);
     ImGui::SameLine();
     slot("Alpha", tip.alpha ? "Image" : shapes[int(tip.stencil)]);
     ImGui::SameLine();
     slot("Texture", tip.texture ? "Image" : "Off");
+    ImGui::PopStyleColor();
 
     ImGui::SetNextWindowSizeConstraints({320, 0},
                                         {360, ImGui::GetMainViewport()->WorkSize.y * .84f});

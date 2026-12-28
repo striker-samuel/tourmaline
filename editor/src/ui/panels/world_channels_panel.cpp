@@ -5,46 +5,32 @@
 
 namespace editor {
 void EditorApp::DrawWorldChannels() {
-    if (!m_world || !m_landscape.loaded()) {
-        ImGui::TextWrapped(
-            "Open a scene with terrain, or double-click a .terrain asset in Assets to attach it.");
-        if (!m_landscape.guid.empty())
-            ImGui::TextWrapped("Unresolved terrain %s", m_landscape.guid.c_str());
+    const bool map = MapChannels();
+    if (!map && (!m_world || !m_landscape.loaded())) {
+        ImGui::TextWrapped("Open a terrain scene or attach a terrain asset in Assets.");
         return;
     }
-    ImGui::TextUnformatted(m_landscape.name.c_str());
-    ImGui::SameLine();
-    if (!m_ecotopes.bindScene(m_landscape.directory)) {
+    if (!map && !m_ecotopes.bindScene(m_landscape.directory)) {
         ImGui::TextWrapped("%s", m_ecotopes.message.c_str());
         return;
     }
-    auto& d = *m_ecotopes.bound(m_landscape.directory);
-    ImGui::TextDisabled("%.2f m/px   %zu modified tiles", d.pitch(), d.dirtyCount());
-    const bool painting = m_tool == Tool::Channels;
-    if (ImGui::Button(painting ? "Done" : "Paint in viewport"))
-        ActivateTool(painting ? Tool::Select : Tool::Channels);
-    ImGui::SameLine();
-    ImGui::BeginDisabled(d.drawing() || !d.canUndo());
-    if (ImGui::Button("Undo"))
-        d.undo();
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(d.drawing() || !d.canRedo());
-    if (ImGui::Button("Redo"))
-        d.redo();
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(d.drawing() || !m_ecotopes.dirty());
-    if (ImGui::Button("Save source"))
-        m_ecotopes.save();
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Ctrl+S saves the terrain source for every scene using this asset.");
+    auto* source = m_ecotopes.document();
+    if (!source) {
+        ImGui::TextWrapped("Choose a terrain source in the map.");
+        return;
+    }
+    const bool scene = m_world && m_landscape.loaded() && m_ecotopes.bound(m_landscape.directory);
+    ImGui::TextWrapped("%s",
+                       scene ? m_landscape.name.c_str() : source->root.filename().string().c_str());
+    ImGui::TextDisabled("%.2f m/px   %zu modified tiles", source->pitch(), source->dirtyCount());
     if (!m_ecotopes.message.empty())
         ImGui::TextWrapped("%s", m_ecotopes.message.c_str());
+    m_ecotopes.channelControls(m_landscape.samplePoint, map);
+    ImGui::SeparatorText("Source");
     auto& copy = m_terrainCopy;
-    if (m_ecotopes.resolutions(true, copy.worker.valid()))
+    if (m_ecotopes.resolutions(scene, copy.worker.valid()) && scene)
         StartTerrainCopy();
-    if (copy.project == m_projectGeneration && copy.source == m_landscape.guid) {
+    if (scene && copy.project == m_projectGeneration && copy.source == m_landscape.guid) {
         if (copy.worker.valid())
             ImGui::TextDisabled("Resampling and verifying terrain...");
         else if (!copy.error.empty())
@@ -59,7 +45,6 @@ void EditorApp::DrawWorldChannels() {
                 ImGui::TextWrapped("Save current edits before switching scenes.");
         }
     }
-    m_ecotopes.channelControls(m_landscape.samplePoint);
-    ImGui::TextDisabled("Ctrl+S saves the shared terrain source.");
+    m_ecotopes.sourceControls();
 }
 } // namespace editor

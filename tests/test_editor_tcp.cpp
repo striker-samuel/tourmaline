@@ -91,6 +91,10 @@ void protocol() {
     assert(capped && capped->present == 1 && capped->maxFps == 90);
     assert(action("v2 pacing 7 immediate 1000").action->present == 2);
     assert(action("v2 pacing 7 relaxed 1").action->present == 3);
+    assert(action("v2 map 7").action->map == MapAction::Status);
+    assert(action("v2 map 7 channels").action->map == MapAction::Channels);
+    assert(action("v2 map 7 paint").action->map == MapAction::Paint);
+    assert(action("v2 map 7 clear").action->map == MapAction::Clear);
     assert(action("v2 preview 7").action->verb == Verb::Preview);
     assert(action("v2 preview 7 overlay 0").action->preview == PreviewSetting::Overlay);
     assert(action("v2 preview 7 grid 1 .05 2").action->preview == PreviewSetting::Grid);
@@ -202,6 +206,7 @@ void protocol() {
     assert(action("v2 gizmo 1 pivot bounds").action->gizmo == GizmoSetting::Bounds);
     assert(action("v2 gizmo 1 space local").action->gizmo == GizmoSetting::Local);
     assert(action("v2 gizmo 1 space world").action->gizmo == GizmoSetting::World);
+    assert(action("v2 gizmo 1 mode cycle").action->gizmo == GizmoSetting::Cycle);
     assert(action("v2 gizmo 1 mode move").action->gizmo == GizmoSetting::Move);
     assert(action("v2 gizmo 1 mode rotate").action->gizmo == GizmoSetting::Rotate);
     assert(action("v2 gizmo 1 mode scale").action->gizmo == GizmoSetting::Scale);
@@ -685,6 +690,8 @@ void protocol() {
                          "v2 preview 7 grid 1 1 513",
                          "v2 preview 7 grid 1 2 3.5",
                          "v2 preview 7 grid 2 1 100",
+                         "v2 map 7 bogus",
+                         "v2 map 7 paint clear",
                          "v2 preview 7 overlay -1",
                          "v2 preview 7 overlay 1 0",
                          "v2 brush 7 tip 0",

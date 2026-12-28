@@ -17,6 +17,8 @@ class Panel {
   public:
     bool attach(std::unique_ptr<Document> source);
     bool draw(glm::vec3& target,
+              tour::worldmap::Command command,
+              std::string& readout,
               tour::ui::PenSample pen,
               bool pressureRadius,
               bool pressureFlow,
@@ -34,7 +36,22 @@ class Panel {
         return doc && doc->root == directory ? doc.get() : nullptr;
     }
     bool bindScene(const std::filesystem::path& directory);
-    void channelControls(glm::vec2 point);
+    // An explicitly opened map can edit a different source from the 3D viewport.
+    bool mapActive() const {
+        return active;
+    }
+    void selectMap(bool enabled);
+    void toggleSource() {
+        showSource = !showSource;
+    }
+    const tour::worldmap::State& mapState() const {
+        return map;
+    }
+    Document* document() const {
+        return doc.get();
+    }
+    void channelControls(glm::vec2 point, bool onMap);
+    void sourceControls();
     bool resolutions(bool scene = false, bool busy = false);
     bool applyPreset(const editor::brush::Preset& preset);
     void paintOnly(int layer);
@@ -118,7 +135,7 @@ class Panel {
     void ecotopeControls();
     void presets();
     int overlayChannel = 0;
-    void controls();
+    glm::vec2 mapSample{};
     void open();
     void poll();
     std::filesystem::path requested;

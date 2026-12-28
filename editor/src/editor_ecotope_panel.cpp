@@ -43,7 +43,7 @@ bool Panel::cancel() {
     return true;
 }
 bool Panel::undo() {
-    if (!focused())
+    if (!doc)
         return false;
     // Only the remainder of a live gesture needs suppressing. With
     // the map closed, the next contact may come from a different view.
@@ -52,7 +52,7 @@ bool Panel::undo() {
     return true;
 }
 bool Panel::redo() {
-    if (!focused())
+    if (!doc)
         return false;
     suppress = suppress || doc->drawing();
     doc->redo();
@@ -382,7 +382,7 @@ void Panel::channelSelector(bool viewport) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1);
     }
-    if (ImGui::BeginCombo(viewport ? "##channel" : "Paint",
+    if (ImGui::BeginCombo(viewport ? "##channel" : "Layer",
                           enabled ? names[previewMode] : "No channels")) {
         ImGui::SeparatorText("Paint only");
         for (int i = 0; i < 3; ++i) {
@@ -434,68 +434,82 @@ void Panel::channelTargets() {
     }
 }
 
-void Panel::channelControls(glm::vec2 p) {
+void Panel::channelControls(glm::vec2 p, bool onMap) {
     if (!doc)
         return;
     if (!ImGui::IsMouseDown(0) && !doc->drawing())
         suppress = false;
+    if (onMap)
+        p = mapSample;
     const auto sample = doc->sample(p);
     const int meadow = std::max(0, 255 - int(sample.r) - int(sample.b));
-    channelSelector(true);
-    // A local, north-up preview of the actual painted samples. Fixed work
-    // independent of source dimensions, centered on the last brush hit.
-    const float width = std::max(32.f, ImGui::GetContentRegionAvail().x);
-    const float height = std::clamp(width * .38f, 68.f, 140.f);
-    const float scale = std::max(brush.radius * 6.f, doc->pitch() * 48.f) / height;
-    const auto a = ImGui::GetCursorScreenPos();
-    auto* dl = ImGui::GetWindowDrawList();
-    const auto loc = [&](float x, float z) { return ImVec2(a.x + x, a.y + z); };
-    constexpr int cols = 96, rows = 36;
-    for (int z = 0; z < rows; ++z)
-        for (int x = 0; x < cols; ++x) {
-            const float u = width / cols, v = height / rows;
-            const auto texel = doc->sample(
-                p + glm::vec2((x + .5f) * u - width * .5f, (z + .5f) * v - height * .5f) * scale);
-            glm::vec3 color;
-            if (!previewMode) {
-                const float heath = texel.r / 255.f, wet = texel.b / 255.f;
-                color = glm::vec3(103, 173, 91) * std::max(0.f, 1.f - heath - wet) +
-                        glm::vec3(227, 166, 76) * heath + glm::vec3(87, 175, 227) * wet;
-            } else {
-                const float value = (previewMode == 1 ? texel.g : texel.a) / 255.f;
-                color = glm::mix(glm::vec3(30, 34, 41), glm::vec3(106, 233, 200), value);
+    const float label =
+        ImGui::CalcTextSize("Row operation").x + 2 * ImGui::GetStyle().ItemSpacing.x;
+    ImGui::PushItemWidth(-label);
+    channelSelector(!onMap);
+    presets();
+    if (ImGui::TreeNode("Sample preview")) {
+        // A local, north-up preview of the actual painted samples. Fixed work
+        // independent of source dimensions, centered on the last brush hit.
+        const float width = std::max(32.f, ImGui::GetContentRegionAvail().x);
+        const float height = std::clamp(width * .38f, 68.f, 140.f);
+        const float scale = std::max(brush.radius * 6.f, doc->pitch() * 48.f) / height;
+        const auto a = ImGui::GetCursorScreenPos();
+        auto* dl = ImGui::GetWindowDrawList();
+        const auto loc = [&](float x, float z) { return ImVec2(a.x + x, a.y + z); };
+        constexpr int cols = 96, rows = 36;
+        for (int z = 0; z < rows; ++z)
+            for (int x = 0; x < cols; ++x) {
+                const float u = width / cols, v = height / rows;
+                const auto texel = doc->sample(
+                    p +
+                    glm::vec2((x + .5f) * u - width * .5f, (z + .5f) * v - height * .5f) * scale);
+                glm::vec3 color;
+                if (!previewMode) {
+                    const float heath = texel.r / 255.f, wet = texel.b / 255.f;
+                    color = glm::vec3(103, 173, 91) * std::max(0.f, 1.f - heath - wet) +
+                            glm::vec3(227, 166, 76) * heath + glm::vec3(87, 175, 227) * wet;
+                } else {
+                    const float value = (previewMode == 1 ? texel.g : texel.a) / 255.f;
+                    color = glm::mix(glm::vec3(30, 34, 41), glm::vec3(106, 233, 200), value);
+                }
+                if (texel.a < 128 && previewMode != 2)
+                    color = glm::vec3(24);
+                dl->AddRectFilled(loc(x * u, z * v),
+                                  loc((x + 1) * u + .5f, (z + 1) * v + .5f),
+                                  IM_COL32(int(color.r), int(color.g), int(color.b), 255));
             }
-            if (texel.a < 128 && previewMode != 2)
-                color = glm::vec3(24);
-            dl->AddRectFilled(loc(x * u, z * v),
-                              loc((x + 1) * u + .5f, (z + 1) * v + .5f),
-                              IM_COL32(int(color.r), int(color.g), int(color.b), 255));
-        }
-    dl->AddCircle(loc(width * .5f, height * .5f), brush.radius / scale, IM_COL32_WHITE, 40, 1.5f);
-    dl->AddCircleFilled(loc(width * .5f, height * .5f), 2, IM_COL32_WHITE);
-    ImGui::Dummy({width, height + 2.f});
-    if (!previewMode) {
-        const auto mix = doc->painted(p);
-        for (unsigned i = 0; i < mix.weight.size(); ++i)
-            if (mix.weight[i])
-                ImGui::Text("%u  %s  %.0f%%",
-                            unsigned(mix.index[i]),
-                            doc->ecotopes.rows[mix.index[i]].Name(),
-                            mix.weight[i] * (100.f / 255.f));
-        const float values[] = {float(meadow), float(sample.r), float(sample.b)};
-        const char* legend[] = {"Base", "Red", "Blue"};
-        const ImVec4 colors[] = {{.50f, .85f, .48f, 1}, {1, .74f, .38f, 1}, {.45f, .79f, 1, 1}};
-        for (int i = 0; i < 3; i++) {
-            if (i)
-                ImGui::SameLine();
-            ImGui::TextColored(colors[i], "%s %.0f%%", legend[i], values[i] * (100.f / 255.f));
-        }
-    } else
-        ImGui::Text("Sample %.3f", (previewMode == 1 ? sample.g : sample.a) / 255.f);
+        dl->AddCircle(
+            loc(width * .5f, height * .5f), brush.radius / scale, IM_COL32_WHITE, 40, 1.5f);
+        dl->AddCircleFilled(loc(width * .5f, height * .5f), 2, IM_COL32_WHITE);
+        ImGui::Dummy({width, height + 2.f});
+        if (!previewMode) {
+            const auto mix = doc->painted(p);
+            for (unsigned i = 0; i < mix.weight.size(); ++i)
+                if (mix.weight[i])
+                    ImGui::Text("%u  %s  %.0f%%",
+                                unsigned(mix.index[i]),
+                                doc->ecotopes.rows[mix.index[i]].Name(),
+                                mix.weight[i] * (100.f / 255.f));
+            const float values[] = {float(meadow), float(sample.r), float(sample.b)};
+            const char* legend[] = {"Base", "Red", "Blue"};
+            const ImVec4 colors[] = {{.50f, .85f, .48f, 1}, {1, .74f, .38f, 1}, {.45f, .79f, 1, 1}};
+            for (int i = 0; i < 3; i++) {
+                if (i)
+                    ImGui::SameLine();
+                ImGui::TextColored(colors[i], "%s %.0f%%", legend[i], values[i] * (100.f / 255.f));
+            }
+        } else
+            ImGui::Text("Sample %.3f", (previewMode == 1 ? sample.g : sample.a) / 255.f);
+        ImGui::TreePop();
+    }
+    ImGui::SeparatorText("Brush");
     int op = int(brush.mode);
     ImGui::SetNextItemWidth(-85);
     if (ImGui::Combo("##mode", &op, "Paint\0Smooth\0Restore\0")) {
         brush.mode = Mode(op);
+        if (onMap)
+            map.tool = wm::Tool::Sculpt;
         picking = false;
     }
     ImGui::SameLine();
@@ -503,26 +517,19 @@ void Panel::channelControls(glm::vec2 p) {
         togglePick();
     ImGui::SetItemTooltip(
         "Sample palette and scalar targets at the next map or viewport click. Esc cancels.");
-    ImGui::PushItemWidth(-90.f);
-    ImGui::SliderFloat("Radius",
-                       &brush.radius,
-                       doc->pitch(),
-                       doc->maxBrushRadius(),
-                       "%.1f m",
-                       ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SliderFloat("Flow", &brush.flow, .01f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SliderFloat("Hardness", &brush.hardness, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SliderFloat(
-        "Spacing", &brush.spacing, .05f, .9f, "%.2f radii", ImGuiSliderFlags_AlwaysClamp);
+    editor::brush::Value(
+        "Radius", brush.radius, doc->pitch(), doc->maxBrushRadius(), "%.2f m", true);
+    editor::brush::Value("Flow", brush.flow, .01f, 1.f);
+    editor::brush::Value("Hardness", brush.hardness, 0.f, 1.f);
+    editor::brush::Value("Spacing", brush.spacing, .05f, .9f);
+    ImGui::SetItemTooltip("Distance between stamps as a fraction of brush radius.");
     editor::brush::DrawTipControls(brush.tip, false, brush.radius, true, false, brush.hardness);
+    ImGui::SeparatorText("Targets");
     channelTargets();
     if (ImGui::TreeNode("Elevation and slope")) {
         terrainFilters();
         ImGui::TreePop();
     }
-    ImGui::PushItemWidth(-145.f);
-    presets();
-    ImGui::PopItemWidth();
     ImGui::PopItemWidth();
     if (!brush.channels.valid())
         ImGui::TextWrapped("Give at least one channel a nonzero weight.");
@@ -900,22 +907,11 @@ bool Panel::resolutions(bool scene, bool busy) {
     return copy;
 }
 
-void Panel::controls() {
+void Panel::sourceControls() {
+    if (!doc)
+        return;
     auto& d = *doc;
-    ImGui::BeginDisabled(!d.canUndo());
-    if (ImGui::Button("Undo"))
-        d.undo();
-    ImGui::EndDisabled();
-    wm::next("Redo");
-    ImGui::BeginDisabled(!d.canRedo());
-    if (ImGui::Button("Redo"))
-        d.redo();
-    ImGui::EndDisabled();
-    wm::next("Save source");
-    ImGui::BeginDisabled(!dirty());
-    if (ImGui::Button("Save source"))
-        save();
-    wm::next("Revert");
+    ImGui::BeginDisabled(!dirty() || d.drawing());
     if (ImGui::Button("Revert"))
         ImGui::OpenPopup("Discard paint?");
     ImGui::EndDisabled();
@@ -936,8 +932,8 @@ void Panel::controls() {
         if (!doc)
             return;
     }
-    wm::next("Status");
-    ImGui::TextDisabled("%zu dirty  |  %.2f m/px", d.dirtyCount(), d.pitch());
+    wm::next("History");
+    ImGui::TextDisabled("History");
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
         const auto h = d.history();
         constexpr double kib = 1024;
@@ -951,78 +947,41 @@ void Panel::controls() {
                           h.restoreBytes / kib);
     }
 
-    channelSelector(false);
-    channelTargets();
-    resolutions();
+    ImGui::PushItemWidth(-ImGui::CalcTextSize("Terrain overlay   ").x);
     tour::ui::DrawWorldPalette(d.palette, d.ecotopes, false);
     if (d.palette != d.meta.palette && ImGui::Button("Reset to saved palette"))
         d.palette = d.meta.palette;
-    presets();
-    ImGui::Combo("Overlay",
-                 &overlayChannel,
-                 "Ecotope\0Placement density\0Coverage\0Deep "
-                 "water\0Shallows\0Soil\0Grass\0Moisture\0Fertility\0Traction\0Warmth\0");
-    if (overlayChannel >= 3 &&
-        !d.palette.Enabled(tour::worldchannels::PaletteBank(std::min(4, overlayChannel - 3))))
-        ImGui::TextDisabled("Enable this group under World palette to preview it.");
-    if (wm::toggle("Apply", brush.mode == Mode::Paint && !picking)) {
-        brush.mode = Mode::Paint;
-        map.tool = wm::Tool::Sculpt;
-        picking = false;
-    }
-    wm::next("Pick");
-    if (wm::toggle("Pick", picking))
-        togglePick();
-    wm::hint("Sample the exact mixture. Hold Alt to sample while painting.");
-    for (auto mode : {Mode::Smooth, Mode::Restore}) {
-        const auto label = mode == Mode::Smooth ? "Smooth" : "Restore";
-        wm::next(label);
-        if (wm::toggle(label, brush.mode == mode && !picking)) {
-            brush.mode = mode;
-            map.tool = wm::Tool::Sculpt;
-            picking = false;
-        }
-        wm::hint(mode == Mode::Smooth ? "Blend a 3 x 3 neighbourhood, including adjacent tiles."
-                                      : "Return to the masks as opened, even after saving.");
-    }
-    if (map.tool != wm::Tool::Sculpt)
-        return;
-    const auto pitch = d.pitch();
-    ImGui::PushItemWidth(-95);
-    ImGui::SliderFloat("Radius (m)",
-                       &brush.radius,
-                       pitch,
-                       d.maxBrushRadius(),
-                       "%.2f",
-                       ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SliderFloat("Flow", &brush.flow, 0.01f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    editor::brush::DrawTipControls(brush.tip, false, brush.radius, true, false, brush.hardness);
-    ImGui::SliderFloat("Hardness", &brush.hardness, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    if (ImGui::TreeNode("Spacing, terrain filters and overlay")) {
-        ImGui::SliderFloat(
-            "Spacing", &brush.spacing, 0.05f, .9f, "%.2f radii", ImGuiSliderFlags_AlwaysClamp);
-        terrainFilters();
-        ImGui::SliderFloat("Overlay", &overlay, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::TextWrapped("Alt picks. Shift smooths. Ctrl restores. Esc cancels the stroke. "
-                           "Middle or right drag pans.");
+    if (active && ImGui::TreeNode("Map overlay")) {
+        ImGui::Combo("Layer",
+                     &overlayChannel,
+                     "Ecotope\0Placement density\0Coverage\0Deep "
+                     "water\0Shallows\0Soil\0Grass\0Moisture\0Fertility\0Traction\0Warmth\0");
+        if (overlayChannel >= 3 &&
+            !d.palette.Enabled(tour::worldchannels::PaletteBank(std::min(4, overlayChannel - 3))))
+            ImGui::TextDisabled("Enable this group under World palette to preview it.");
+        ImGui::SliderFloat("Opacity", &overlay, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         ImGui::TreePop();
     }
     ImGui::PopItemWidth();
 }
 
+void Panel::selectMap(bool enabled) {
+    if (enabled == active)
+        return;
+    deactivate();
+    active = enabled;
+    picking = false;
+}
+
 bool Panel::draw(glm::vec3& target,
+                 wm::Command command,
+                 std::string& readout,
                  tour::ui::PenSample pen,
                  bool pressureRadius,
                  bool pressureFlow,
                  const std::filesystem::path& scene,
                  const smvk::terrain::TerrainHField* surface,
                  uint64_t heightRevision) {
-    if (wm::toggle("Scene", !active))
-        active = false;
-    wm::next("Ecotopes *");
-    if (wm::toggle(dirty() ? "Ecotopes *" : "Ecotopes", active))
-        active = true;
-    wm::hint("Paint channel weights on the scene terrain or open a separate terrain source.");
     if (!active) {
         deactivate();
         return false;
@@ -1036,7 +995,6 @@ bool Panel::draw(glm::vec3& target,
         if (!doc && requested != scene) {
             bindScene(scene);
         } else {
-            wm::next("Use scene terrain");
             if (ImGui::Button("Use scene terrain")) {
                 requested.clear();
                 bindScene(scene);
@@ -1046,17 +1004,6 @@ bool Panel::draw(glm::vec3& target,
     const bool sceneBound = !scene.empty() && bound(scene);
     if (!sceneBound)
         surface = nullptr;
-    if (doc) {
-        wm::next("Source");
-        if (wm::toggle("Source", showSource))
-            showSource = !showSource;
-        const auto label = doc->root.filename().u8string();
-        wm::next("Terrain");
-        ImGui::TextDisabled(
-            "%s%s", reinterpret_cast<const char*>(label.c_str()), sceneBound ? "  (scene)" : "");
-        const auto path = doc->root.u8string();
-        ImGui::SetItemTooltip("%s", reinterpret_cast<const char*>(path.c_str()));
-    }
     if (!doc || showSource) {
         ImGui::BeginDisabled(dirty() || loading.valid());
         ImGui::SetNextItemWidth(-135.f);
@@ -1080,7 +1027,7 @@ bool Panel::draw(glm::vec3& target,
             open();
         ImGui::EndDisabled();
     }
-    if (!message.empty())
+    if (!doc && !message.empty())
         ImGui::TextWrapped("%s", message.c_str());
     if (!doc || loading.valid()) {
         if (!loading.valid())
@@ -1089,28 +1036,6 @@ bool Panel::draw(glm::vec3& target,
                                "A zero weight protects a channel.");
         ImGui::PopID();
         return true;
-    }
-    // Give the full island the panel height on a wide dock. Stack only
-    // when the controls would crowd the canvas out of a narrow panel.
-    const auto avail = ImGui::GetContentRegionAvail();
-    const float sidebar = 21.f * ImGui::GetFontSize();
-    const bool wide = avail.x >= sidebar * 2.1f;
-    const auto start = ImGui::GetCursorPos();
-    if (ImGui::BeginChild("Brush settings",
-                          wide ? ImVec2(sidebar, 0) : ImVec2(0, std::max(90.f, avail.y * .38f)))) {
-        ImGui::PushItemWidth(-114.f);
-        controls();
-        ImGui::PopItemWidth();
-    }
-    ImGui::EndChild();
-    if (!doc) {
-        ImGui::PopID();
-        return true;
-    }
-    const float indent = sidebar + ImGui::GetStyle().ItemSpacing.x;
-    if (wide) {
-        ImGui::SetCursorPos(start);
-        ImGui::Indent(indent);
     }
     auto& d = *doc;
     const auto elevation = [&](glm::vec2 at) {
@@ -1132,11 +1057,10 @@ bool Panel::draw(glm::vec3& target,
                 ImGui::DragFloat("Sea level", &water, .25f);
         },
         [] {},
-        "Paint");
+        "Paint",
+        command);
     wm::Canvas canvas{map};
     if (!canvas.begin(bounds, eye)) {
-        if (wide)
-            ImGui::Unindent(indent);
         if (!viewportStroke)
             d.finish();
         ImGui::PopID();
@@ -1145,6 +1069,8 @@ bool Panel::draw(glm::vec3& target,
     const auto p = canvas.cursor;
     const auto& io = ImGui::GetIO();
     const bool inside = canvas.hovered && bounds.contains(p);
+    if (inside)
+        mapSample = p;
     if (!viewportStroke && canvas.click && inside)
         target = {p.x, elevation(p), p.y};
     // Undo/redo may arrive between a release and the next press.
@@ -1344,9 +1270,8 @@ bool Panel::draw(glm::vec3& target,
                 return {};
             return elevation(point);
         },
-        info);
-    if (wide)
-        ImGui::Unindent(indent);
+        info,
+        &readout);
     ImGui::PopID();
     return true;
 }

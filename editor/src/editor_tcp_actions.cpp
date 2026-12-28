@@ -381,6 +381,72 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
             m_vpLayout == 1, m_uiMode, m_activeVp, m_helpersMainOnly, m_vpLayout == 2};
         return result;
     }
+    if (a.verb == Verb::Map) {
+        using M = tcp::MapAction;
+        using C = tour::worldmap::Command;
+        using T = tour::worldmap::Tool;
+        const bool visible = m_uiMode && m_showWorldMapPanel && m_worldMapVisible;
+        if (a.map != M::Status) {
+            if (a.mode != tcp::WorkMode::Active)
+                return {"active_required"};
+            if (!visible)
+                return {"map_hidden"};
+            if (m_mapCommand != C::None)
+                return {"busy"};
+        }
+        switch (a.map) {
+        case M::Status:
+            break;
+        case M::Scene:
+        case M::Channels:
+            SelectMapSource(a.map == M::Channels);
+            break;
+        case M::Fit:
+            m_mapCommand = C::Fit;
+            break;
+        case M::Local:
+            m_mapCommand = C::Local;
+            break;
+        case M::Follow:
+            m_mapCommand = C::Follow;
+            break;
+        case M::Pan:
+            m_mapCommand = C::Navigate;
+            break;
+        case M::Pin:
+            m_mapCommand = C::Pin;
+            break;
+        case M::Ruler:
+            m_mapCommand = C::Ruler;
+            break;
+        case M::Paint:
+            if (!m_mapHasTerrain)
+                return {"no_terrain"};
+            m_mapCommand = C::Paint;
+            ShowBrushInspector();
+            break;
+        case M::Clear:
+            m_mapCommand = C::Clear;
+            break;
+        }
+        const auto& state = m_ecotopes.mapActive() ? m_ecotopes.mapState() : m_map;
+        const char* tool = state.tool == T::Pin      ? "pin"
+                           : state.tool == T::Ruler  ? "ruler"
+                           : state.tool == T::Sculpt ? "paint"
+                                                     : "pan";
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        result.data = tcp::MapInfo{visible,
+                                   m_ecotopes.mapActive(),
+                                   visible && m_mapHasTerrain,
+                                   state.view.follow,
+                                   m_mapCommand != C::None,
+                                   tool,
+                                   state.view.center.x,
+                                   state.view.center.y,
+                                   state.view.scale};
+        return result;
+    }
     if (a.verb == Verb::Panel)
         return TcpPanel(a);
     if (a.node != UINT32_MAX) {

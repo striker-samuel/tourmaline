@@ -8,6 +8,8 @@
 #include <Engine/App/world_map_view.h>
 #include <cstdio>
 #include <imgui.h>
+#include <optional>
+#include <string>
 #include <type_traits>
 
 namespace tour::worldmap {
@@ -53,23 +55,34 @@ void toolbar(State& state,
              bool editor,
              Layers layers,
              Places places,
-             const char* paintLabel = "Sculpt") {
-    if (ImGui::Button("Fit"))
+             const char* paintLabel = "Sculpt",
+             std::optional<Command> command = {}) {
+    // When the host supplies a command, reuse the map actions and popups
+    // without allocating a second row of controls above the canvas.
+    const auto button = [&](Command id, const char* label, bool active = false) {
+        if (command)
+            return *command == id;
+        if (id != Command::Fit && id != Command::Navigate)
+            next(label);
+        return toggle(label, active);
+    };
+    const auto help = [&](const char* detail) {
+        if (!command)
+            hint(detail);
+    };
+    if (button(Command::Fit, "Fit"))
         state.frame = bounds;
-    hint("Frame the entire map");
-    next("Local");
-    if (ImGui::Button("Local")) {
+    help("Frame the entire map");
+    if (button(Command::Local, "Local")) {
         const glm::vec2 span = bounds.hi - bounds.lo;
         const glm::vec2 r(std::min(1000.f, 0.25f * std::max(span.x, span.y)));
         state.frame = Bounds{eye - r, eye + r};
     }
-    hint("Zoom in around the active camera");
-    next("Follow");
-    if (toggle("Follow", state.view.follow))
+    help("Zoom in around the active camera");
+    if (button(Command::Follow, "Follow", state.view.follow))
         state.view.follow = !state.view.follow;
-    hint("Track the active camera. Drag to stop following.");
-    next("Layers");
-    if (ImGui::Button("Layers"))
+    help("Track the active camera. Drag to stop following.");
+    if (button(Command::Layers, "Layers"))
         ImGui::OpenPopup("##layers");
     if (ImGui::BeginPopup("##layers")) {
         ImGui::SeparatorText("Map");
@@ -84,12 +97,11 @@ void toolbar(State& state,
         layers();
         ImGui::EndPopup();
     }
-    next("Go to");
-    if (ImGui::Button("Go to")) {
+    if (button(Command::Location, "Go to")) {
         state.destination = state.view.center;
         ImGui::OpenPopup("##locations");
     }
-    hint("Center the map on coordinates, a pin or an authored location");
+    help("Center the map on coordinates, a pin or an authored location");
     if (ImGui::BeginPopup("##locations")) {
         ImGui::SeparatorText("Center map");
         ImGui::SetNextItemWidth(210.f);
@@ -126,33 +138,29 @@ void toolbar(State& state,
 
     if ((!editor || !hasTerrain) && state.tool == Tool::Sculpt)
         state.tool = Tool::Navigate;
-    if (toggle("Navigate", state.tool == Tool::Navigate))
+    if (button(Command::Navigate, "Navigate", state.tool == Tool::Navigate))
         state.tool = Tool::Navigate;
-    hint(editor ? "Click to aim the viewport or select a marker. Drag to pan."
+    help(editor ? "Click to aim the viewport or select a marker. Drag to pan."
                 : "Click to move the camera. Drag to pan. Wheel to zoom.");
-    next("Pin");
-    if (toggle("Pin", state.tool == Tool::Pin))
+    if (button(Command::Pin, "Pin", state.tool == Tool::Pin))
         state.tool = Tool::Pin;
-    hint("Click to place a pin. Go to shows its coordinates.");
-    next("Ruler");
-    if (toggle("Ruler", state.tool == Tool::Ruler))
+    help("Click to place a pin. Go to shows its coordinates.");
+    if (button(Command::Ruler, "Ruler", state.tool == Tool::Ruler))
         state.tool = Tool::Ruler;
-    hint("Click twice to measure horizontal distance and elevation change");
+    help("Click twice to measure horizontal distance and elevation change");
     if (editor && hasTerrain) {
-        next(paintLabel);
-        if (toggle(paintLabel, state.tool == Tool::Sculpt))
+        if (button(Command::Paint, paintLabel, state.tool == Tool::Sculpt))
             state.tool = Tool::Sculpt;
-        hint("Left-drag to paint terrain. Middle or right-drag to pan.");
+        help("Left-drag to paint terrain. Middle or right-drag to pan.");
     }
-    next("Clear");
     ImGui::BeginDisabled(!state.pin && !state.start);
-    if (ImGui::Button("Clear")) {
+    if (button(Command::Clear, "Clear")) {
         state.pin.reset();
         state.start.reset();
         state.end.reset();
     }
     ImGui::EndDisabled();
-    hint("Clear the pin and ruler");
+    help("Clear the pin and ruler");
 }
 
 struct Canvas {
@@ -276,7 +284,10 @@ struct Canvas {
     }
 
     template <class Height>
-    void finish(glm::vec2 eye, Height height, const char* detail = "") const {
+    void finish(glm::vec2 eye,
+                Height height,
+                const char* detail = "",
+                std::string* readout = nullptr) const {
         char buf[192];
         if (state.pin) {
             const auto p = screen(*state.pin);
@@ -335,9 +346,15 @@ struct Canvas {
                 std::snprintf(buf, sizeof(buf), "%sX %.1f  Z %.1f  H %.1f m", label, p.x, p.y, *y);
             else
                 std::snprintf(buf, sizeof(buf), "%sX %.1f  Z %.1f", label, p.x, p.y);
-            tag(pos + 7.f, buf);
-            if (*detail && size.y > 115)
-                tag(pos + glm::vec2(7, 15 + ImGui::GetFontSize()), detail, mint);
+            if (readout) {
+                *readout = buf;
+                if (*detail)
+                    readout->append("    ").append(detail);
+            } else {
+                tag(pos + 7.f, buf);
+                if (*detail && size.y > 115)
+                    tag(pos + glm::vec2(7, 15 + ImGui::GetFontSize()), detail, mint);
+            }
         }
         dl->PopClipRect();
     }

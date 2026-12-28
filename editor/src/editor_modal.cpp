@@ -663,7 +663,9 @@ void EditorApp::ModalUndo() {
         return;
     if (m_particleLab.focused)
         return ParticleShortcut(particles::Op::Undo);
-    if (!m_ecotopes.undo())
+    if (ChannelHistory())
+        m_ecotopes.undo();
+    else
         ToolHistory(false, m_mapSceneFocused && m_tool != Tool::Scatter ? Tool::Select : m_tool);
 }
 void EditorApp::ModalRedo() {
@@ -671,7 +673,9 @@ void EditorApp::ModalRedo() {
         return;
     if (m_particleLab.focused)
         return ParticleShortcut(particles::Op::Redo);
-    if (!m_ecotopes.redo())
+    if (ChannelHistory())
+        m_ecotopes.redo();
+    else
         ToolHistory(true, m_mapSceneFocused && m_tool != Tool::Scatter ? Tool::Select : m_tool);
 }
 void EditorApp::ToolHistory(bool redo, Tool tool) {
@@ -691,8 +695,7 @@ void EditorApp::ModalExportProject() {
     OpenProjectExportWindow();
 }
 void EditorApp::ModalSave() {
-    if (m_ecotopes.focused() || (!m_mapSceneFocused && m_tool == Tool::Channels &&
-                                 m_ecotopes.bound(m_landscape.directory))) {
+    if (ChannelHistory()) {
         m_ecotopes.save();
         return;
     }

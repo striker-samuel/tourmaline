@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_app.h"
+#include "editor_brush_tip_ui.h"
 #include "editor_brush_trace.h"
 #include "editor_sculpt_preview.h"
 #include <Engine/Profile/profile.h>
@@ -108,6 +109,20 @@ void EditorApp::CancelGesture() {
     m_dragRoots.clear();
 }
 
+void EditorApp::ShowBrushInspector() {
+    m_showRightSide = m_showInspectorPanel = true;
+    m_requestedPanel = "Inspector";
+}
+
+void EditorApp::SelectMapSource(bool channels) {
+    if (m_ecotopes.mapActive() != channels) {
+        FinishMapStroke();
+        m_ecotopes.selectMap(channels);
+    }
+    if (channels || SceneMapBrush())
+        ShowBrushInspector();
+}
+
 void EditorApp::ActivateTool(Tool tool) {
     if (m_tool != tool)
         CancelGesture();
@@ -119,15 +134,18 @@ void EditorApp::ActivateTool(Tool tool) {
         m_requestedPanel = "GI probe viz";
     }
     m_selMode = SelMode::Mesh;
-    if (BrushActive() || tool == Tool::Transpose) {
-        m_showToolSettingsPanel = true;
+    if (tool == Tool::Transpose) {
+        m_showRightSide = m_showToolSettingsPanel = true;
         m_requestedPanel = "Tool Settings";
     }
-    if (BrushActive())
+    if (BrushActive()) {
         m_lastBrush = tool;
-    if (tool == Tool::Channels) {
-        m_showWorldChannels = true;
-        m_requestedPanel = "World Channels";
+        ShowBrushInspector();
+        if (m_worldMapVisible && m_showWorldMapPanel) {
+            SelectMapSource(tool == Tool::Channels);
+            if (tool != Tool::Channels)
+                m_map.tool = tour::worldmap::Tool::Sculpt;
+        }
     }
     if (tool == Tool::Scatter) {
         if (!m_placement.current()) {
@@ -257,31 +275,39 @@ bool EditorApp::BrushHit(int index, float x, float y, glm::vec3& point) const {
 }
 
 void EditorApp::DrawBrushSettings() {
-    int op = m_tool == Tool::Channels  ? 7
-             : m_tool == Tool::Scatter ? (m_eraseScatter ? 6 : 5)
-                                       : m_paintOp;
+    if (MapChannels()) {
+        DrawWorldChannels();
+        return;
+    }
+    const bool map = SceneMapBrush();
+    const bool group = map && m_worldMapGroup != UINT32_MAX;
+    int op = !map && m_tool == Tool::Channels    ? 7
+             : !group && m_tool == Tool::Scatter ? (m_eraseScatter ? 6 : 5)
+                                                 : m_paintOp;
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo(
-            "##operation",
-            &op,
-            "Raise\0Lower\0Flatten\0Smooth\0Rake\0Scatter\0Erase scatter\0World channels\0")) {
+    const char* names[] = {"Raise",
+                           "Lower",
+                           "Flatten",
+                           "Smooth",
+                           "Rake",
+                           "Scatter",
+                           "Erase scatter",
+                           "World channels"};
+    if (ImGui::Combo("##operation", &op, names, group ? 5 : 8)) {
+        FinishMapStroke();
         if (op < 5)
             m_paintOp = op;
         else if (op < 7)
             m_eraseScatter = op == 6;
         ActivateTool(op == 7 ? Tool::Channels : op < 5 ? Tool::Sculpt : Tool::Scatter);
+        if (map && op == 7)
+            m_mapCommand = tour::worldmap::Command::Paint;
     }
-    if (m_tool == Tool::Channels) {
-        ImGui::TextWrapped("Drag on the landscape. Shift smooths, Ctrl restores. Esc cancels the "
-                           "stroke or exits the brush.");
-        if (ImGui::Button("Show channels"))
-            ActivateTool(Tool::Channels);
-        ImGui::SameLine();
-        if (ImGui::Button("Done"))
-            ActivateTool(Tool::Select);
+    if (op == 7) {
+        DrawWorldChannels();
         return;
     }
-    const bool scatter = m_tool == Tool::Scatter;
+    const bool scatter = op >= 5;
     DrawBrushPresetControls(scatter);
     if (!scatter && TerrainGroupOf(m_selected) == UINT32_MAX)
         ImGui::TextWrapped("%s",
@@ -308,14 +334,9 @@ void EditorApp::DrawBrushSettings() {
             }
         }
     }
-    auto control =
-        [](const char* label, float& v, float speed, float lo, float hi, const char* fmt) {
-            ImGui::SetNextItemWidth(-80);
-            ImGui::DragFloat(label, &v, speed, lo, hi, fmt, ImGuiSliderFlags_AlwaysClamp);
-        };
-    const bool terrain =
-        !scatter && m_landscape.loaded() && TerrainGroupOf(m_selected) == UINT32_MAX;
-    if (terrain) {
+    const bool terrain = !group && !scatter && m_landscape.loaded() &&
+                         (map || TerrainGroupOf(m_selected) == UINT32_MAX);
+    if (terrain && ImGui::CollapsingHeader("Sculpt detail")) {
         const auto& meta = m_world->terrainSource.hfield.meta;
         if (ImGui::Button("Terrain shading"))
             ImGui::OpenPopup("Shading");
@@ -329,20 +350,14 @@ void EditorApp::DrawBrushSettings() {
         brush::GridControls(
             meta, m_paintRadius, m_paintStrength, m_terrainTip, m_paintOp, m_fitSculptGrid);
     }
-    control("Radius", scatter ? m_scatterBrushRadius : m_paintRadius, .25f, .5f, 256.f, "%.1f m");
-    control("Strength",
-            scatter ? m_scatterBrushStrength : m_paintStrength,
-            .01f,
-            .01f,
-            scatter ? 1.f : 64.f,
-            terrain && (m_paintOp < 2 || m_paintOp == 4) ? "%.2f m" : "%.2f");
-    control("Spacing",
-            scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing,
-            .01f,
-            .05f,
-            2.f,
-            "%.2f radius");
-    if (ImGui::Button("Done (Esc)"))
-        ActivateTool(Tool::Select);
+    brush::Value(
+        "Radius", scatter ? m_scatterBrushRadius : m_paintRadius, .5f, 256.f, "%.2f m", true);
+    brush::Value("Strength",
+                 scatter ? m_scatterBrushStrength : m_paintStrength,
+                 .01f,
+                 scatter ? 1.f : 64.f,
+                 terrain && (m_paintOp < 2 || m_paintOp == 4) ? "%.2f m" : "%.2f",
+                 !scatter);
+    brush::Value("Spacing", scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing, .05f, 2.f);
 }
 } // namespace editor

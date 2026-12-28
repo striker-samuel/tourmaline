@@ -69,6 +69,21 @@ struct View {
 };
 
 enum class Tool { Navigate, Pin, Ruler, Sculpt };
+// A host with its own toolbar can submit one command to the map at draw
+// time. Bounds, menu contents and camera position belong to the live canvas.
+enum class Command {
+    None,
+    Fit,
+    Local,
+    Follow,
+    Layers,
+    Location,
+    Navigate,
+    Pin,
+    Ruler,
+    Paint,
+    Clear
+};
 
 // Only hosts with versioned, immutable inputs opt in. Keep one visible grid,
 // never page leases, projected coordinates or pointers into ImGui draw lists.

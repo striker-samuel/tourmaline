@@ -28,20 +28,23 @@ class PanelRegistry {
     static void DrawAll(EditorContext& context,
                         std::initializer_list<Panel> panels,
                         std::string_view focus = {},
-                        ui::PanelWindows* windows = nullptr) {
+                        ui::PanelWindows* windows = nullptr,
+                        const std::function<bool(std::string_view)>& include = {}) {
         for (const auto& panel : panels) {
             IM_ASSERT(panel.title && *panel.title);
 #ifndef NDEBUG
             for (auto* p = panels.begin(); p != &panel; ++p)
                 IM_ASSERT(std::string_view(p->title) != panel.title && "Duplicate panel title");
 #endif
-            if (!panel.visible)
+            if (!panel.visible || (include && !include(panel.title)))
                 continue;
             if (focus == panel.title)
                 ImGui::SetNextWindowFocus();
             if (windows)
                 windows->prepare(panel.title);
-            if (ImGui::Begin(panel.title, &panel.visible)) {
+            // The workspace may re-open a whole dock at once. Let explicit
+            // panel requests and saved tab choices decide which panel gets focus.
+            if (ImGui::Begin(panel.title, &panel.visible, ImGuiWindowFlags_NoFocusOnAppearing)) {
                 const auto pos = ImGui::GetCursorScreenPos();
                 const auto size = ImGui::GetContentRegionAvail();
                 const float side = panel.settings ? ImGui::GetFrameHeight() : 0.f;

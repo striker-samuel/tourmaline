@@ -257,6 +257,35 @@ void gestures() {
     }
     ImGui::End();
     ImGui::Render();
+    // A host toolbar dispatches the same operations with no extra row.
+    ImGui::NewFrame();
+    ImGui::SetNextWindowSize({540, 420});
+    ImGui::Begin("Host toolbar", nullptr, ImGuiWindowFlags_NoDecoration);
+    const auto top = ImGui::GetCursorPosY();
+    const auto action = [&](wm::Command c, bool terrain = true) {
+        wm::toolbar(state, bounds, {5, 6}, terrain, true, [] {}, [] {}, "Paint", c);
+    };
+    action(wm::Command::Clear);
+    check(!state.start && !state.end && !state.pin, "host clears pin and ruler");
+    action(wm::Command::Paint);
+    check(state.tool == wm::Tool::Sculpt, "host enters paint");
+    action(wm::Command::Paint, false);
+    check(state.tool == wm::Tool::Navigate, "host cannot paint without terrain");
+    action(wm::Command::Fit);
+    check(state.frame && state.frame->lo == bounds.lo && state.frame->hi == bounds.hi, "host fit");
+    action(wm::Command::Ruler);
+    action(wm::Command::None);
+    check(state.tool == wm::Tool::Ruler && ImGui::GetCursorPosY() == top,
+          "toolbar consumes no map space");
+    wm::Canvas full{state};
+    std::string readout;
+    if (full.begin(bounds, {5, 6}))
+        full.finish(
+            {5, 6}, [](glm::vec2) { return std::optional<float>(33); }, "Active layer", &readout);
+    check(readout.find("H 33.0 m") != std::string::npos && readout.ends_with("Active layer"),
+          "host receives coordinates and sample details");
+    ImGui::End();
+    ImGui::Render();
     reliefCache();
     ImGui::DestroyContext();
 }

@@ -105,6 +105,7 @@ enum class Verb {
     Pages,
     Resolution,
     Panel,
+    Map,
     OpenAsset,
     OpenPrefab,
     Clip,
@@ -120,7 +121,7 @@ enum class Verb {
     Unparent,
     Children
 };
-enum class GizmoSetting { Current, Node, Bounds, Local, World, Move, Rotate, Scale };
+enum class GizmoSetting { Current, Node, Bounds, Local, World, Move, Rotate, Scale, Cycle };
 enum class PreviewSetting { Current, Quality, MatCap, Overlay, Grid };
 enum class Finish { Clay, Silver, Terracotta };
 enum class BrushSetting {
@@ -167,6 +168,7 @@ struct PagePlan {
     int cascade = 0, radius = 0, iterations = 16, budget = 64;
 };
 enum class Probe { Status, Arm, Off, Camera, Place, Set };
+enum class MapAction { Status, Scene, Channels, Fit, Local, Follow, Pan, Pin, Ruler, Paint, Clear };
 enum class Layout { Current, Single, Quad, Focus, Panels, HelpersMain, HelpersAll, Light };
 enum class LayerOp { Status, On, Off, Layer, Radius, Strength, Stroke, Undo, Redo, Revert, Save };
 enum class ConsoleOp { Status, Level, Next, Clear };
@@ -323,6 +325,7 @@ struct Action {
     PageOp pages = PageOp::Status;
     PagePlan plan{};
     Layout layout = Layout::Current;
+    MapAction map = MapAction::Status;
     ResolutionOp resolution = ResolutionOp::Query;
     uint32_t gridWidth{};
     float gridSpacing{};
@@ -719,6 +722,11 @@ struct LayoutInfo {
     bool helpersMain;
     bool light{};
 };
+struct MapInfo {
+    bool visible, channels, terrain, follow, pending;
+    const char* tool;
+    float x, z, scale;
+};
 struct PanelInfo {
     const char* key;
     bool open, visible, pending, separate;
@@ -816,6 +824,7 @@ struct Result {
                  LayoutInfo,
                  ResolutionInfo,
                  PanelInfo,
+                 MapInfo,
                  WorkInfo,
                  ChangeInfo,
                  AnimationAssetInfo,

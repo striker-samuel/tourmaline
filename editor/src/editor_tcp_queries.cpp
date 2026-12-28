@@ -1146,6 +1146,9 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         case G::Local:
             ChooseGizmoSpace(a.gizmo == G::World ? GizmoSpace::World : GizmoSpace::Local);
             break;
+        case G::Cycle:
+            ModalGizmoCycle();
+            break;
         case G::Move:
         case G::Rotate:
         case G::Scale:

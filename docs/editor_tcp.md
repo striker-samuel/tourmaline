@@ -196,6 +196,22 @@ a panel also selects its tab. Detach and dock both open the panel. Wait for
 windows returns `windows_unavailable`. A background connection cannot
 change or inspect these windows.
 
+Use `panel S left hide` or `panel S right hide` to collapse a side without
+closing its tabs. Use `show` to restore it. These two groups stay in the
+main workspace and cannot be detached. Opening a panel on a collapsed
+side reveals it. The `channels` key opens the shared brush Inspector. With
+the World Map visible it selects the terrain channel map.
+
+Query `map S` for the map source, current tool, camera follow, center X/Z
+in metres, and scale in pixels per metre. After `panel S map show`, wait
+for `visible=1`. In an active block, use `map S scene` or `map S channels`
+to switch sources, then `map S fit`, `local`, `follow` (toggle), `pan`,
+`pin`, `ruler`, `paint` or `clear` (pin and ruler). A queued action reports
+`pending=1` until the next map draw. Wait for `terrain=1` before selecting
+Paint. These commands affect the UI. To apply a brush to the scene
+terrain in world coordinates, use `tool S channels` and `paint S ...`.
+The TCP paint path always targets the scene terrain.
+
 The keys are `viewport`, `map`, `channels`, `outliner`, `assets`, `inspector`,
 `tools`, `material`, `reference`, `overrides` and `console`. Additional tool
 keys include `placement`, `particles`, `stage`, `components`, `paths`, `references`,
@@ -820,6 +836,7 @@ stays the same.
 | `gizmo S pivot node\|bounds` | Choose primary origin or combined subtree bounds in the Q menu. |
 | `gizmo S space world\|local` | Choose handle orientation. Scale always uses local axes. |
 | `gizmo S mode move\|rotate\|scale` | Choose the W, E or R transform tool. |
+| `gizmo S mode cycle` | Cycle Move, Rotate and Scale with the same handler as the toolbar button and G. |
 | `frame S [all]` | Fit the selection (F) or all mesh instances (Shift+F) in the primary orbit viewport. Returns target, distance, projection and far clip. |
 | `bounds S [N]` | Read the world-space minimum and maximum XYZ of the selection or a node subtree without changing selection. |
 | `bounds S all` | Scan current mesh poses across the scene, including transform edits since the last topology change. |

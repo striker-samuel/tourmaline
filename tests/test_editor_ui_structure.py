@@ -38,7 +38,17 @@ registry = main[panel_call.end():].split("DrawStatusBar(workspace.status)", 1)[0
 registered = re.findall(r'\{"([^"]+)",\s*m_show\w+Panel,', registry)
 assert "ui::ArrangeWorkspace(" in main
 toolbar = main.split("void EditorApp::DrawToolTabs(", 1)[1].split("void EditorApp::DrawSaveDialog(", 1)[0]
+assert "ModalGizmoCycle();" in toolbar and "Local::Transform" in toolbar
 assert "ui::ToolbarSlots(" in toolbar and "RunCommandPaletteAction(" in toolbar
+# Only one set of brush controls, shared with the full-width 2D map.
+map_panel = main.split("void EditorApp::DrawWorldMapPanel()", 1)[1].split("canvas.finish(", 1)[0]
+channels = (src / "editor_ecotope_panel.cpp").read_text(encoding="utf-8")
+assert 'BeginChild("Brush settings"' not in channels
+assert "DrawBrushPresetControls" not in map_panel and 'Combo("Brush"' not in map_panel
+assert "DrawBrushSettings()" in registry and "DrawInspector()" in registry
+assert "m_console." not in main.split("void EditorApp::DrawStatusBar(", 1)[1].split("void EditorApp::DrawImportWindow()", 1)[0]
+for duplicate in ('Button("Undo")', 'Button("Redo")', 'Button("Save source")'):
+    assert duplicate not in channels
 workspace = (src / "ui" / "workspace.h").read_text(encoding="utf-8")
 assert "Render(" in workspace.split("inline Toolbar ToolbarSlots(", 1)[1].split("return t;", 1)[0]
 commands = (src / "ui" / "commands.h").read_text(encoding="utf-8")

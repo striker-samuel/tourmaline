@@ -4,6 +4,26 @@ A brush describes a footprint and a gesture. A target decides what the
 gesture means, who may edit it, and how changes reach the world. The same
 tip can carve a heightfield, paint a placement mask or mix palette entries.
 
+## Where to paint
+
+Choose **Brush** in Layout. The right Inspector holds the preset, tip,
+radius, strength and spacing for Sculpt and Scatter. Choose **Channels**
+to paint ecotope weights, placement density or coverage. The toolbar
+switches to brush tools. Choose **Done** to return to object editing.
+
+Open **World Map** with **C**. Use **Scene** for heights and scatter, or
+**Channels** to edit terrain masks. Choose **Paint** to show the same
+Inspector as the 3D view. **Pan**, **Pin** and **Ruler** use the canvas
+without stamping. **Clear** removes the pin and ruler. Map coordinates
+and tool hints appear along the bottom. **Left** and **Right** collapse
+each side of the workspace and restore the open tabs.
+
+Save, Undo and Redo follow the active document. In the Channels map,
+Save writes the displayed terrain source, including when you opened
+it separately. Check the source name in the Inspector before saving.
+To change grid spacing and the number of cells, open **Options** and
+select **Workspace**.
+
 ## Inspect the terrain
 
 Press **F5** over the primary viewport to see the selected terrain geometry
@@ -290,7 +310,7 @@ mask publication from rendering.
 
 ## World resolution
 
-Expand **World resolution** in **World Channels** or **World Map**.
+Choose **Channels** and expand **World resolution** in the Inspector.
 The terrain footprint and origin stay fixed. For a 40 km square, a
 4096 grid samples every 9.765625 m. Entering **5** in **Metres / sample**
 selects 8192, or about 4.88 m per sample. The editor supports one to
@@ -309,14 +329,14 @@ terrain. The copy opens only on request.
 and Quarter apply a single resolution to every channel. Balanced keeps
 height, coverage and navigation full and halves ecotope and density.
 Choosing a preset replaces individual overrides. Adjust **Channel
-overrides** afterwards, then **Save source** and recook. Existing scenes
+overrides** afterwards, then **Save** and recook. Existing scenes
 with sculpt edits on a reduced grid reopen on that exact grid to
 preserve sample indices. A resized copy of such a scene starts from
 the edited surface at its recorded resolution.
 
 ## World Channels history
 
-Hover the dirty tile count in the World Map to see the available undo
+Hover **History** in the channel Inspector to see the available undo
 and redo steps, their combined memory use and the separate Restore data.
 The same figures are available through the authenticated editor command
 `brush S history`.

@@ -978,7 +978,7 @@ class EditorApp : public tour::App {
         bool& open;
         const char* shortcut = nullptr;
     };
-    std::array<PanelBinding, 24> WorkspacePanels();
+    std::array<PanelBinding, 23> WorkspacePanels();
     ui::PanelWindows m_panelWindows;
     void SetPanelSeparate(const PanelBinding& panel, bool separate);
     ImGuiID m_stagePlatformId{};
@@ -3418,7 +3418,24 @@ class EditorApp : public tour::App {
     // Each dock tool has a close button; View > Panels can reopen it.
     bool m_showViewportPanel = true;
     bool m_showWorldMapPanel = true;
-    bool m_showWorldChannels = false;
+    bool m_showLeftSide = true, m_showRightSide = true;
+    bool MapChannels() const {
+        return m_showWorldMapPanel && m_worldMapVisible && m_ecotopes.mapActive();
+    }
+    bool SceneMapBrush() const {
+        return m_showWorldMapPanel && m_worldMapVisible && !m_ecotopes.mapActive() &&
+               m_map.tool == tour::worldmap::Tool::Sculpt;
+    }
+    bool ChannelHistory() const {
+        if (m_uiMode && m_showWorldMapPanel && m_worldMapVisible)
+            return m_ecotopes.mapActive();
+        return m_tool == Tool::Channels && m_ecotopes.bound(m_landscape.directory);
+    }
+    void ShowBrushInspector();
+    void SelectMapSource(bool channels);
+    tour::worldmap::Command m_mapCommand = tour::worldmap::Command::None;
+    std::string m_mapReadout;
+    bool m_mapHasTerrain = false;
     void DrawWorldChannels();
     bool m_showIntersectionToolsPanel = false;
     uint32_t m_worldMapGroup = UINT32_MAX;
