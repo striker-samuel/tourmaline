@@ -3747,46 +3747,15 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
     // the focused row previews IMMEDIATELY (no Enter - the nav
     // branch below treats focus as selection). Click still works;
     // Enter still activates (both funnel into the same select).
-    // TMP-DIAG (TOURMALINE_TEXVIEW_REPRO=<frame>): the deterministic
-    // headless replay of the texture-viewer X-close device-lost crash —
-    // open at N, select the first previewable live texture at N+2, then
-    // at N+8 drop the selection RIGHT AFTER the body rendered the
-    // preview (the exact X-close sequence: the close-click frame's
-    // body still renders once — Begin flips the flag mid-frame — so
-    // the frame's own draw data still binds the freed descriptor set
-    // when the ImGui pass renders it). Pre-fix this faulted the device
-    // (vkWaitForFences -4, tourmaline_fatal.log); post-fix (the
-    // deferred RetireUserTexture) the run must survive to the bench
-    // exit. The drop stage lives at the X-close check below (after the
-    // body). Remove with the investigation.
-    {
-        static const int reproFrame = [] {
-            const char* e = std::getenv("TOURMALINE_TEXVIEW_REPRO");
-            return e ? std::atoi(e) : -1;
-        }();
-        static int reproStage = 0;
-        if (reproFrame >= 0) {
-            if (reproStage == 0 && (int)m_frameCounter >= reproFrame) {
-                m_texDebugWindow = true;
-                reproStage = 1;
-            } else if (reproStage == 1 && (int)m_frameCounter >= reproFrame + 2) {
-                for (const smvk::TextureInfo& t : m_context->ListTextureInfos()) {
-                    const bool plain2d =
-                        t.type == smvk::ImageType::Image2D && !t.isCubemap && t.arrayLayers == 1;
-                    const bool cube = t.isCubemap && smvk::IsCubemapLayerCount(t.arrayLayers);
-                    if (plain2d || cube) {
-                        SelectTexDebugTexture(t);
-                        break;
-                    }
-                }
-                reproStage = 2;
-            } else if (reproStage == 2 && (int)m_frameCounter >= reproFrame + 8) {
-                // The X-close drop, AFTER this frame's body rendered the
-                // preview (see above): the stage-3 call lives at the
-                // close-check site below.
-            }
-        }
+    using Replay = TextureViewerReplay::Action;
+    const auto replay = m_textureReplay.BeforePreview(m_frameCounter);
+    if (replay == Replay::Open) {
+        m_texDebugWindow = true;
+        std::fprintf(stderr,
+                     "[TextureReplay] open frame=%llu\n",
+                     static_cast<unsigned long long>(m_frameCounter));
     }
+    bool previewReferenced = false;
     if (m_texDebugWindow) {
         ImGui::SetNextWindowSize(ImVec2(560.0f, 760.0f), ImGuiCond_Appearing);
         ImGui::Begin("Texture Viewer", &m_texDebugWindow);
@@ -3862,6 +3831,24 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
             }
         };
         // Selection staleness: the handle must still be live.
+        // The sampler exists now. Select from the same inventory the
+        // viewer will inspect and draw, without an extra resource walk.
+        if (replay == Replay::Select) {
+            for (const auto& t : texs) {
+                const bool plain = t.type == smvk::ImageType::Image2D && !t.isCubemap &&
+                                   t.arrayLayers == 1 && t.bindless >= 0;
+                if (!plain && !(t.isCubemap && smvk::IsCubemapLayerCount(t.arrayLayers)))
+                    continue;
+                SelectTexDebugTexture(t);
+                if (m_texDebugPreview || m_texDebugCubePreview[0]) {
+                    std::fprintf(stderr,
+                                 "[TextureReplay] select frame=%llu slot=%u\n",
+                                 static_cast<unsigned long long>(m_frameCounter),
+                                 unsigned(t.handle.index()));
+                    break;
+                }
+            }
+        }
         bool selAlive = m_texDebugSelected.empty();
         ImGui::BeginChild("##texlist", ImVec2(0.0f, 220.0f), true);
         for (const smvk::TextureInfo& t : texs) {
@@ -3948,6 +3935,7 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
                         ImGui::BeginGroup();
                         if (m_texDebugCubePreview[face] != 0) {
                             ImGui::Image(m_texDebugCubePreview[face], ImVec2(cell, cell));
+                            previewReferenced |= ImGui::IsItemVisible();
                         } else {
                             // Dead binding (the view died after the
                             // Add - never hand a null descriptor to
@@ -3992,6 +3980,7 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
                     const float aspect = float(std::max(sel->extent.height, 1u)) /
                                          float(std::max(sel->extent.width, 1u));
                     ImGui::Image(m_texDebugPreview, ImVec2(w, w * aspect));
+                    previewReferenced = ImGui::IsItemVisible();
                     ImGui::TextDisabled("%ux%u (raw sample - HDR "
                                         "formats read unexposed)",
                                         sel->extent.width,
@@ -4095,22 +4084,20 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
     // binding + selection so nothing samples a dead view.
     if (!m_texDebugWindow && (m_texDebugPreview != 0 || !m_texDebugSelected.empty()))
         DropTexDebugSelection();
-    // TMP-DIAG (TOURMALINE_TEXVIEW_REPRO): the replay's drop stage —
-    // the exact X-close position: AFTER this frame's body rendered the
-    // preview, BEFORE the ImGui pass renders the frame's draw data (the
-    // window stays open in the replay; only the drop matters — the
-    // freed set + the frame's own referencing draw data). Remove with
-    // the investigation.
-    {
-        static const int reproFrame = [] {
-            const char* e = std::getenv("TOURMALINE_TEXVIEW_REPRO");
-            return e ? std::atoi(e) : -1;
-        }();
-        static int reproStage = 0;
-        if (reproFrame >= 0 && reproStage == 2 && (int)m_frameCounter >= reproFrame + 8) {
-            DropTexDebugSelection();
-            reproStage = 3;
-        }
+    const auto after = m_textureReplay.AfterPreview(m_frameCounter, previewReferenced);
+    if (after == Replay::Drop) {
+        std::fprintf(stderr,
+                     "[TextureReplay] preview referenced frame=%llu\n",
+                     static_cast<unsigned long long>(m_frameCounter));
+        DropTexDebugSelection();
+        m_texDebugWindow = false;
+        std::fprintf(stderr,
+                     "[TextureReplay] drop frame=%llu before submission\n",
+                     static_cast<unsigned long long>(m_frameCounter));
+    } else if (after == Replay::Skip) {
+        std::fprintf(stderr,
+                     "[TextureReplay] skipped frame=%llu (no visible texture preview)\n",
+                     static_cast<unsigned long long>(m_frameCounter));
     }
 
     // ---- VRAM usage viewer (Ctrl+M) --------------------------

@@ -303,6 +303,7 @@ struct RunConfig {
     // Windowed benchmark output in pixels. Zero leaves the host size alone.
     uint32_t benchWidth = 0;
     uint32_t benchHeight = 0;
+    std::optional<uint32_t> textureViewerReplayFrame;
     bool benchHidden = false; // diagnostic --bench runs only, still acquires and presents
     bool statsHud = false;    // initial Ctrl+T state for interactive runs and recordings
     bool materialCensus = false;

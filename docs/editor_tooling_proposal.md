@@ -2,7 +2,7 @@
 
 Should editor persistence and Cook/Pak parity be tested before expanding frontend and tooling features? I propose four changes with small review surfaces, beginning with a broken diagnostic.
 
-This proposal uses [master at 4ffe6677](https://github.com/striker-samuel/tourmaline/tree/4ffe6677142a96bc53d16ed8fef0a546bb71c841) as its baseline. Each numbered section describes a separate implementation PR. The checkboxes are acceptance criteria for those changes. They have not been run as part of this proposal.
+This proposal uses [master at 4ffe6677](https://github.com/striker-samuel/tourmaline/tree/4ffe6677142a96bc53d16ed8fef0a546bb71c841) as its baseline. Each numbered section describes a separate implementation PR. The checkboxes are acceptance criteria for those changes. Checked items below record subsequent implementation and validation.
 
 ## 1. Exercise texture retirement at the intended point in the frame
 
@@ -10,9 +10,21 @@ This proposal uses [master at 4ffe6677](https://github.com/striker-samuel/tourma
 
 Use one per-viewer replay state. Run selection before preview construction and drop the selection after preview construction, before submission. Keep normal user interaction unchanged.
 
-- [ ] In a deterministic fixture with a texture available, observe one open, one selection and exactly one drop at the configured frame plus eight. Repeat in a second viewer in the same process.
-- [ ] With the variable unset, observe no synthetic actions. Report a skipped reproduction explicitly if no texture is available.
-- [ ] On Vulkan hardware, capture the event order and verify deferred descriptor retirement through the last referencing submission. Run retirement_fuzz_tests and check validation output. The isolated test alone cannot establish GPU safety.
+- [x] In a deterministic fixture with a texture available, observe one open, one selection and exactly one drop at the configured frame plus eight. Repeat in a second viewer in the same process.
+- [x] With the variable unset, observe no synthetic actions. Report a skipped reproduction explicitly if no texture is available.
+- [x] On Vulkan hardware, capture the event order and verify deferred descriptor retirement through the last referencing submission. Run retirement_fuzz_tests and check validation output. The isolated test alone cannot establish GPU safety.
+
+The per-viewer replay is armed once from `TOURMALINE_TEXVIEW_REPRO=N`.
+Use a scene with a resident texture and leave at least 14 frames after N.
+The trace includes the queued descriptor's last draw and its deferred release.
+Closing the last window now drains pending releases on empty UI passes too.
+On Windows with Vulkan synchronization validation, start 3 selected at 5,
+dropped before submission at 11, drew six indices at UI tick 11 and freed
+at tick 15. Start 1 drew at 9 and freed at 13. An unset run was silent.
+There were no validation errors or synchronization hazards. The separate
+unused fragment output warning also occurred in the unset control.
+`runconfig_tests` covers two independent viewers and a missing preview.
+Both it and `retirement_fuzz_tests` passed.
 
 ## 2. Make command persistence explicit
 

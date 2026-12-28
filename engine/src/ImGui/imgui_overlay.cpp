@@ -311,10 +311,6 @@ void ImGuiOverlay::Render(CommandBuffer& cmd) {
 
     if (!drawData)
         return;
-    // Nothing to draw?
-    if (drawData->CmdListsCount == 0)
-        return;
-
     // Deferred user-texture retirement drain (see RetireUserTexture): one
     // tick per render (each render = a frame boundary). Entries older than
     // kUserTextureRetireRenders frames free — by then every submission that
@@ -327,7 +323,22 @@ void ImGuiOverlay::Render(CommandBuffer& cmd) {
         size_t keep = 0;
         for (size_t i = 0; i < userTextureRetireQueue_.size(); ++i) {
             const auto [id, stamp] = userTextureRetireQueue_[i];
+            if (desc_.traceTextureRetirement) {
+                for (const ImDrawList* list : drawData->CmdLists)
+                    for (const ImDrawCmd& draw : list->CmdBuffer)
+                        if (draw.ElemCount && draw.TexRef.GetTexID() == id)
+                            std::fprintf(stderr,
+                                         "[UserTexture] draw stamp=%llu render=%llu elements=%u\n",
+                                         static_cast<unsigned long long>(stamp),
+                                         static_cast<unsigned long long>(renderTicks_),
+                                         draw.ElemCount);
+            }
             if (renderTicks_ - stamp > kUserTextureRetireRenders) {
+                if (desc_.traceTextureRetirement)
+                    std::fprintf(stderr,
+                                 "[UserTexture] free stamp=%llu render=%llu\n",
+                                 static_cast<unsigned long long>(stamp),
+                                 static_cast<unsigned long long>(renderTicks_));
                 ui::RemoveTexture(id);
             } else {
                 userTextureRetireQueue_[keep++] = userTextureRetireQueue_[i];
@@ -336,7 +347,10 @@ void ImGuiOverlay::Render(CommandBuffer& cmd) {
         userTextureRetireQueue_.resize(keep);
     }
 
-    ui::RenderDrawData(cmd.GetNativeHandle(), drawData);
+    // Closing the last window leaves empty UI frames. The pass is still
+    // recorded, so advance retirement even when there are no UI commands.
+    if (drawData->CmdListsCount)
+        ui::RenderDrawData(cmd.GetNativeHandle(), drawData);
 }
 
 void ImGuiOverlay::RenderPlatformWindows() {
@@ -438,6 +452,10 @@ void ImGuiOverlay::RetireUserTexture(ImTextureID id) {
     // referencing submissions are fence-complete.
     if (!initialized_ || id == ImTextureID(0))
         return;
+    if (desc_.traceTextureRetirement)
+        std::fprintf(stderr,
+                     "[UserTexture] queue stamp=%llu\n",
+                     static_cast<unsigned long long>(renderTicks_));
     userTextureRetireQueue_.emplace_back(static_cast<uint64_t>(id), renderTicks_);
 }
 

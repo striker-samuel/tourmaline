@@ -89,6 +89,8 @@ struct ImGuiOverlayDesc {
     // Opt-in per host: editor supports detached native tool windows;
     // standalone game overlays retain their single-window behavior.
     bool enableViewports = false;
+    // Opt-in diagnostics for the texture viewer close-frame reproduction.
+    bool traceTextureRetirement = false;
 };
 
 class ImGuiOverlay {

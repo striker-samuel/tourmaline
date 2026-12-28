@@ -78,6 +78,7 @@
 #include <Engine/Renderer/ray_tracing_debug.h>
 #include <Engine/Renderer/renderview.h>
 #include <Engine/Renderer/texture_streamer.h>
+#include <Engine/Renderer/texture_viewer_replay.h>
 #include <Engine/Rendergraph/bloom.h>
 #include <Engine/Rendergraph/cascadedshadowmap.h>
 #include <Engine/Rendergraph/cortao.h>
@@ -6617,6 +6618,7 @@ class WorldRenderer : public IRenderer {
     // listing (destroyed — the pool generation bumped, exactly what
     // UpdateTexture's recreate path does) drops the preview and the face
     // views instead of sampling a dead view.
+    TextureViewerReplay m_textureReplay;
     bool m_texDebugWindow = false; // backtick opens/closes
     // VRAM usage viewer (Ctrl+M): floating tool window listing the GPU
     // memory heaps — sizes + VMA budgets/usage per heap (see

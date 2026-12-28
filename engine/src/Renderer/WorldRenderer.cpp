@@ -658,6 +658,7 @@ void WorldRenderer::Configure(WorldRendererConfig passes, const RunConfig& run) 
     // every load/rebind). The snapshot never re-reads the environment,
     // so pins are stable for the whole run.
     m_headlessPins = run;
+    m_textureReplay.Arm(run.textureViewerReplayFrame);
     SeedAtmosphere({});
     auto& clock = m_settings.TimeOfDay();
     clock.enabled = run.timeOfDay || run.daySeconds || !run.dayProbes.empty();

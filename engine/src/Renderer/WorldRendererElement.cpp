@@ -98,6 +98,8 @@ bool WorldRendererElement::onAttach() {
         smvk::ImGuiOverlayDesc desc{};
         desc.fontPath = "content/fonts/Roboto-Medium.ttf";
         desc.fontBaseSize = 16.0f;
+        desc.traceTextureRetirement =
+            m_renderer.m_headlessPins.textureViewerReplayFrame.has_value();
         desc.colorFormat = m_renderer.m_viewportResources.ui.format;
         if (!m_imgui->Init(
                 *m_renderer.m_context, *m_renderer.m_swapchain, m_host.GetWindow(), desc)) {

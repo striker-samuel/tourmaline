@@ -941,6 +941,15 @@ RunConfig RunConfig::Parse() {
                 "[RunConfig] TOURMALINE_BENCH_OUTPUT expects WIDTHxHEIGHT, ignoring '%s'\n",
                 v);
     }
+    if ((v = Get("TOURMALINE_TEXVIEW_REPRO")) != nullptr) {
+        uint32_t first = 0;
+        const char* end = v + std::strlen(v);
+        const auto result = std::from_chars(v, end, first);
+        if (result.ec == std::errc{} && result.ptr == end)
+            c.textureViewerReplayFrame = first;
+        else
+            std::fprintf(stderr, "[RunConfig] TOURMALINE_TEXVIEW_REPRO expects a frame number\n");
+    }
     c.benchHidden = ToInt(Get("TOURMALINE_BENCH_HIDDEN"), 0) == 1;
     c.statsHud = ToInt(Get("TOURMALINE_STATS_HUD"), 0) == 1;
     c.materialCensus = Present("TOURMALINE_MATERIAL_CENSUS");
@@ -1347,6 +1356,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_LEAN",
         "TOURMALINE_BENCH_OUTPUT",
         "TOURMALINE_BENCH_HIDDEN",
+        "TOURMALINE_TEXVIEW_REPRO",
         "TOURMALINE_STATS_HUD",
         "TOURMALINE_NORMAL_FIX",
         "TOURMALINE_NORMAL_FIX_DEBUG",

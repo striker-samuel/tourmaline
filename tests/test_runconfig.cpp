@@ -15,6 +15,7 @@
 #include <Engine/App/RunConfig.h>
 #include <Engine/RHI/vulkan_layer_filter.h>
 #include <Engine/Renderer/WorldRendererSettings.h>
+#include <Engine/Renderer/texture_viewer_replay.h>
 
 namespace {
 
@@ -262,6 +263,7 @@ int main() {
                               "TOURMALINE_LEAN",
                               "TOURMALINE_BENCH_OUTPUT",
                               "TOURMALINE_BENCH_HIDDEN",
+                              "TOURMALINE_TEXVIEW_REPRO",
                               "TOURMALINE_STATS_HUD",
                               "TOURMALINE_MESH",
                               "TOURMALINE_CAPTURE",
@@ -315,6 +317,50 @@ int main() {
     SetVar("TOURMALINE_BENCH_HIDDEN", "0");
     Check(!tour::RunConfig::Parse().benchHidden, "bench.visible-zero");
     UnsetVar("TOURMALINE_BENCH_HIDDEN");
+    using Replay = tour::TextureViewerReplay;
+    using Action = Replay::Action;
+    for (const char* invalid : {"-1", "8junk", "4294967296"}) {
+        SetVar("TOURMALINE_TEXVIEW_REPRO", invalid);
+        Check(!tour::RunConfig::Parse().textureViewerReplayFrame, "texture-replay.invalid");
+    }
+    const auto runReplay = [&](bool available, bool enabled) {
+        Replay replay;
+        replay.Arm(tour::RunConfig::Parse().textureViewerReplayFrame);
+        int opens = 0, selections = 0, drops = 0, skips = 0;
+        bool selected = false;
+        for (unsigned frame = 0; frame < 30; ++frame) {
+            auto action = replay.BeforePreview(frame);
+            if (action == Action::Open) {
+                ++opens;
+                Check(frame == 1, "texture-replay.open");
+            }
+            if (action == Action::Select) {
+                ++selections;
+                Check(frame == 3 && opens == 1, "texture-replay.selection");
+                selected = available;
+            }
+            const bool referenced = selected;
+            action = replay.AfterPreview(frame, referenced);
+            if (action == Action::Drop) {
+                ++drops;
+                Check(referenced && frame == 9, "texture-replay.drop-after-draw-at-eight");
+                selected = false;
+            }
+            if (action == Action::Skip) {
+                ++skips;
+                Check(!referenced && frame == 9, "texture-replay.no-preview");
+            }
+        }
+        Check(opens == int(enabled) && selections == int(enabled) &&
+                  drops == int(enabled && available) && skips == int(enabled && !available),
+              "texture-replay.once-per-viewer");
+    };
+    SetVar("TOURMALINE_TEXVIEW_REPRO", "1");
+    runReplay(true, true);
+    runReplay(true, true);
+    runReplay(false, true);
+    UnsetVar("TOURMALINE_TEXVIEW_REPRO");
+    runReplay(true, false);
     Check(!tour::RunConfig::Parse().statsHud, "hud.default-off");
     SetVar("TOURMALINE_STATS_HUD", "1");
     Check(tour::RunConfig::Parse().statsHud, "hud.start-visible");
