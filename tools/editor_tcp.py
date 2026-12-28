@@ -326,7 +326,7 @@ def main():
                 "transition INDEX | priority INDEX DESTINATION | "
                 "reset | tick | stop | set NAME VALUE | refresh | take GUID INDEX | bind STATE GUID CLIP loop|once RATE | unbind STATE | undo | redo"
                 if name == "machine" else
-                "select INDEX | reload | play | pause | prev | next | prevkey | nextkey | track INDEX | range START END | fit | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | prefab 0|1 | follow 0|1 | joint INDEX"))
+                "select INDEX | reload | play | pause | prev | next | prevkey | nextkey | track INDEX | range START END | fit | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | add sound/effect NAME | set INDEX sound/effect NAME | remove INDEX | save | discard | prefab 0|1 | follow 0|1 | joint INDEX"))
         elif name == "pages":
             cmd.add_argument("operation", nargs="*", help=(
                 "plan|start pivot|terrain|pins CASCADE RADIUS solar|fixed ITERATIONS MIB | "
@@ -513,9 +513,19 @@ def main():
         if args.value not in allowed:
             parser.error(f"gizmo {args.mode} requires one of {', '.join(allowed)}")
     if args.command in ("machine", "clip", "particle", "effect", "probe", "pages"):
+        if args.command == "clip" and args.operation[:1] in (["add"], ["set"]) and len(args.operation) >= 3:
+            label = args.operation[-1]
+            if not label.strip() or any(ord(c) < 32 or ord(c) == 127 for c in label):
+                parser.error("expected a non-empty tag name")
+            args.operation[-1] = quote(label, safe="")
+            if not re.fullmatch(r"[a-zA-Z0-9_+.%~-]+", args.operation[-1]):
+                parser.error("invalid tag")
+            parts = args.operation[:-1]
+        else:
+            parts = args.operation
         operators = {"*", "==", "!=", "<", ">", "<=", ">="} if args.command == "machine" else set()
         if any(part not in operators and not re.fullmatch(r"[a-zA-Z0-9_+.-]+", part)
-               for part in args.operation):
+               for part in parts):
             parser.error("expected identifiers, comparison operators or numbers")
     if args.command in ("resolve", "openasset", "openprefab") and not re.fullmatch(r"[0-9a-f]{32}", args.guid):
         parser.error("expected a 32-digit lowercase hexadecimal project GUID")

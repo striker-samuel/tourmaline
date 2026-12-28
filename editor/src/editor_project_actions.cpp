@@ -89,7 +89,7 @@ const char* EditorApp::ResolveProjectClip(const tcp::Action& a, std::string& pat
         };
         auto* player = m_stateGraph.Player();
         const auto* playing = player ? player->CurrentMotion() : nullptr;
-        if (owns(m_assetsSel) || owns(m_prefabAnimationSource) ||
+        if (CueEditsPending(path) || owns(m_assetsSel) || owns(m_prefabAnimationSource) ||
             (playing && playing->guid == guid) || m_cookRunning || TaskWindowBlocking())
             return "asset_busy";
     }

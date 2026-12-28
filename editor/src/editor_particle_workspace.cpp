@@ -3,6 +3,7 @@
 
 #include "editor_app.h"
 #include "editor_asset_creation.h"
+#include "editor_change_ui.h"
 #include <artifact_cache/assetdb.h>
 
 namespace editor {
@@ -163,7 +164,7 @@ void EditorApp::DrawEffectWorkspace() {
     if (ImGui::Button("New effect"))
         EffectAction(FileOp::New);
     ImGui::SameLine();
-    if (ImGui::Button("Save effect"))
+    if (ui::SaveChanges(fx.dirty, "Save effect", true))
         EffectAction(FileOp::Save);
     ImGui::SameLine();
     if (ImGui::Button("Save copy"))
@@ -192,12 +193,15 @@ void EditorApp::DrawEffectWorkspace() {
     if (ImGui::GetContentRegionAvail().x > 630)
         ImGui::SameLine();
     auto name = fx.path.empty() ? std::string("Untitled effect") : fx.path.filename().string();
-    ImGui::TextDisabled("%s%s", name.c_str(), fx.dirty ? " *" : "");
+    {
+        ui::PendingChange mark(fx.dirty);
+        ImGui::TextUnformatted(mark.label(name).c_str());
+    }
     if (fx.external)
-        ImGui::TextWrapped(
-            "A newer source is on disk. Save a copy or discard your draft to reload.");
+        ImGui::TextColored(ui::changeColors.conflict,
+                           "Source changed on disk. Save a copy or discard edits.");
     else if (!fx.error.empty())
-        ImGui::TextColored({1.f, .7f, .28f, 1.f}, "%s", fx.error.c_str());
+        ImGui::TextColored(ui::changeColors.conflict, "%s", fx.error.c_str());
     auto preview = tour::Evaluate(
         lab.graph,
         [](const std::string& type, int, std::vector<tour::Point>& points, std::string& error) {

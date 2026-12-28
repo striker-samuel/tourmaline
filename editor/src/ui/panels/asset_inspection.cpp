@@ -7,7 +7,6 @@
 // Every edit goes through the CRUD command stack (Do/Undo/Redo); drags
 // coalesce into one command per gesture via m_pending.
 
-#include "editor_animation_cues.h"
 #include "editor_app.h"
 #include "editor_asset_browser_nav.h" // collection folders belong at root
 #include "editor_asset_creation.h"
@@ -15,6 +14,7 @@
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
+#include "editor_change_ui.h"
 #include "modal_bindings.h"
 
 #include <algorithm>
@@ -85,6 +85,102 @@ void EditorApp::RevealInExplorer(const std::string& absPath) {
 #endif
 }
 
+void EditorApp::DrawCueEditor(const tour::Clip& clip, int picked) {
+    auto& draft = m_cueDraft;
+    const auto pending = m_cueEdits.find(m_assetsSel);
+    const CueChanges::Take* take = nullptr;
+    if (pending != m_cueEdits.end()) {
+        auto it = pending->second.takes.find(size_t(m_animationInspectClip));
+        if (it != pending->second.takes.end())
+            take = &it->second;
+    }
+    ImGui::SeparatorText("Sound and effect tags");
+    if (!clip.cues.empty() &&
+        ImGui::BeginListBox(
+            "##cues",
+            ImVec2(-1,
+                   ImGui::GetTextLineHeightWithSpacing() * std::min(5.f, float(clip.cues.size())) +
+                       8))) {
+        ImGuiListClipper visible;
+        visible.Begin(int(clip.cues.size()));
+        if (picked >= 0)
+            visible.IncludeItemByIndex(picked);
+        while (visible.Step())
+            for (int i = visible.DisplayStart; i < visible.DisplayEnd; ++i) {
+                const auto& cue = clip.cues[size_t(i)];
+                ImGui::PushID(i);
+                const auto pos = ImGui::GetCursorScreenPos();
+                ui::PendingChange mark(take && take->changed(cue));
+                if (ImGui::Selectable("##cue", draft.selected == i)) {
+                    InspectCue(clip, i);
+                    SyncClipTransport();
+                }
+                ui::PendingBar(mark.active);
+                if (picked == i)
+                    ImGui::SetScrollHereY();
+                char label[340];
+                std::snprintf(label,
+                              sizeof(label),
+                              "%.3f s    %s    %s%s",
+                              cue.time,
+                              cue.kind == tour::CueKind::Sound ? "Sound" : "Effect",
+                              cue.tag.c_str(),
+                              mark.active ? " *" : "");
+                ImGui::GetWindowDrawList()->AddText(
+                    {pos.x + 8, pos.y}, ImGui::GetColorU32(ImGuiCol_Text), label);
+                ImGui::PopID();
+            }
+        ImGui::EndListBox();
+    }
+    const bool editing = size_t(draft.selected) < clip.cues.size();
+    const auto* current = editing ? &clip.cues[size_t(draft.selected)] : nullptr;
+    const bool pendingRow = current && take && take->changed(*current);
+    const auto editKind = [&] {
+        return draft.kind == 0 ? tour::CueKind::Sound : tour::CueKind::Effect;
+    };
+    ImGui::SetNextItemWidth(-75);
+    ImGui::Combo("Type", &draft.kind, "Sound\0Effect\0");
+    ui::PendingBar(pendingRow || (current && current->kind != editKind()));
+    ImGui::SetNextItemWidth(-75);
+    ImGui::InputTextWithHint("Name", "Tag name", draft.tag, sizeof(draft.tag));
+    const tour::AnimationCue cue{draft.time, editKind(), CueTag(editKind(), draft.tag)};
+    const bool entered = draft.tag[0] && (!editing || !SameCue(*current, cue));
+    ui::PendingBar(pendingRow || entered);
+    ImGui::TextDisabled("Final name");
+    ImGui::SameLine();
+    ImGui::TextUnformatted(cue.tag.empty() ? "-" : cue.tag.c_str());
+    const bool invalid = !ValidCueSource();
+    if (invalid)
+        ImGui::TextWrapped("Correct invalid cues in the source file and reload before saving.");
+    if (cue.tag.size() >= sizeof(draft.tag))
+        ImGui::TextWrapped("Final names must fit in 255 bytes.");
+    ImGui::BeginDisabled(invalid || !entered || !cue.Valid(clip.duration) ||
+                         cue.tag.size() >= sizeof(draft.tag) ||
+                         (current && current->tag.size() >= sizeof(draft.tag)));
+    const bool apply = ImGui::Button(editing ? "Update tag" : "Add tag");
+    ImGui::EndDisabled();
+    bool remove = false;
+    if (editing) {
+        ImGui::SameLine();
+        if (ImGui::Button("New tag")) {
+            draft.selected = -1;
+            draft.tag[0] = 0;
+            draft.error.clear();
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(invalid);
+        remove = ImGui::Button("Remove tag");
+        ImGui::EndDisabled();
+    }
+    if (apply || remove) {
+        const auto action = remove    ? tcp::CueEdit::Remove
+                            : editing ? tcp::CueEdit::Set
+                                      : tcp::CueEdit::Add;
+        if (const auto error = EditClipTag(action, draft.selected, editKind(), draft.tag))
+            draft.error = error;
+    }
+}
+
 void EditorApp::DrawAssetGenericPage() {
     // Fallback for every browser entry without a specialized inspector.
     // Never read arbitrary files on every frame; keep previews bounded.
@@ -108,7 +204,12 @@ void EditorApp::DrawAssetGenericPage() {
     if (animation && !m_animationInspectDoc && m_animationInspectError.empty())
         LoadInspectedAnimation();
     const auto& preview = m_assetGenericPreview;
-    ImGui::TextWrapped("%s", path.filename().string().c_str());
+    const auto cueAsset = m_cueEdits.find(m_assetsSel);
+    const bool dirty = cueAsset != m_cueEdits.end();
+    {
+        ui::PendingChange mark(dirty);
+        ImGui::TextWrapped("%s", mark.label(path.filename().string()).c_str());
+    }
     ImGui::TextDisabled("%s", m_assetsSel.c_str());
     ImGui::Separator();
     const auto type = preview.isDirectory        ? "Directory"
@@ -134,6 +235,47 @@ void EditorApp::DrawAssetGenericPage() {
     if (!preview.readOk && !animation)
         return;
     if (m_animationInspectDoc || !m_animationInspectError.empty()) {
+        const auto& io = ImGui::GetIO();
+        const bool saveKey = m_workspace == Workspace::Animation && dirty && io.KeyCtrl &&
+                             !io.KeyAlt && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S, false) &&
+                             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+        if (ui::SaveChanges(dirty) || saveKey) {
+            SaveCueChanges(m_assetsSel);
+            return;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(dirty ? "Discard edits" : "Reload")) {
+            if (dirty)
+                ImGui::OpenPopup("Discard tag edits?");
+            else {
+                LoadInspectedAnimation();
+                return;
+            }
+        }
+        if (ImGui::BeginPopup("Discard tag edits?")) {
+            ImGui::TextWrapped("Reload all takes from disk and lose unsaved tag edits?");
+            if (ImGui::Button("Discard")) {
+                ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+                LoadInspectedAnimation(true);
+                return;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel"))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        if (m_animationSourceChanged || !m_cueDraft.error.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ui::changeColors.conflict);
+            ImGui::TextWrapped(
+                "%s",
+                m_animationSourceChanged
+                    ? (dirty ? "Conflict. The source changed on disk. Discard edits to reload or "
+                               "keep the draft open."
+                             : "Source changed on disk. Reload to see the new version.")
+                    : m_cueDraft.error.c_str());
+            ImGui::PopStyleColor();
+        }
         ImGui::SeparatorText("Animation clips");
         if (!m_animationInspectError.empty()) {
             ImGui::TextWrapped("Cannot parse animation: %s", m_animationInspectError.c_str());
@@ -159,9 +301,12 @@ void EditorApp::DrawAssetGenericPage() {
                 ImGui::PushID(i);
                 const std::string name =
                     clip.name.empty() ? "Unnamed clip " + std::to_string(i + 1) : clip.name;
-                if (ImGui::Selectable(name.c_str(), i == m_animationInspectClip)) {
+                ui::PendingChange mark(dirty && cueAsset->second.takes.contains(size_t(i)));
+                if (ImGui::Selectable(("  " + mark.label(name) + "###take").c_str(),
+                                      i == m_animationInspectClip)) {
                     InspectClip(i);
                 }
+                ui::PendingBar(mark.active);
                 ImGui::PopID();
             }
             ImGui::EndListBox();
@@ -191,107 +336,9 @@ void EditorApp::DrawAssetGenericPage() {
             const auto input = draft.draw(clip, draft.selected);
             if (input.pickedCue >= 0 && input.pickedCue != draft.selected)
                 InspectCue(clip, input.pickedCue);
-            bool seek = draft.samples(clip);
-            ImGui::SeparatorText("Sound and effect tags");
-            if (!clip.cues.empty() &&
-                ImGui::BeginListBox("##cues",
-                                    ImVec2(-1, ImGui::GetTextLineHeightWithSpacing() * 5))) {
-                for (int i = 0; i < int(clip.cues.size()); ++i) {
-                    const auto& cue = clip.cues[size_t(i)];
-                    ImGui::PushID(i);
-                    const auto row = ImGui::GetCursorScreenPos();
-                    if (ImGui::Selectable("##cue", draft.selected == i)) {
-                        InspectCue(clip, i);
-                        seek = true;
-                    }
-                    if (input.pickedCue == i)
-                        ImGui::SetScrollHereY();
-                    char label[320];
-                    std::snprintf(label,
-                                  sizeof(label),
-                                  "%.4f  %s  %s",
-                                  cue.time,
-                                  cue.kind == tour::CueKind::Sound ? "Sound" : "Effect",
-                                  cue.tag.c_str());
-                    ImGui::GetWindowDrawList()->AddText(
-                        row, ImGui::GetColorU32(ImGuiCol_Text), label);
-                    ImGui::PopID();
-                }
-                ImGui::EndListBox();
-            }
-            if (seek || input.changed)
+            if (draft.samples(clip) || input.changed)
                 SyncClipTransport();
-            ImGui::Combo("Type", &draft.kind, "Sound\0Effect\0");
-            ImGui::InputText("Tag", draft.tag, sizeof(draft.tag));
-            const tour::AnimationCue cue{draft.time,
-                                         draft.kind == 0 ? tour::CueKind::Sound
-                                                         : tour::CueKind::Effect,
-                                         draft.tag};
-            const bool editing = draft.selected >= 0;
-            const bool tooLong =
-                editing && clip.cues[size_t(draft.selected)].tag.size() >= sizeof(draft.tag);
-            if (tooLong)
-                ImGui::TextDisabled("Tag exceeds 255 bytes. Edit it in the source file.");
-            const bool invalidSource =
-                std::any_of(m_animationInspectWarnings.begin(),
-                            m_animationInspectWarnings.end(),
-                            [](const auto& w) {
-                                return w.starts_with("invalid cue") ||
-                                       w.find(": cue outside") != std::string::npos;
-                            });
-            if (invalidSource)
-                ImGui::TextWrapped(
-                    "Correct invalid cues in the source file and reload before saving.");
-            ImGui::BeginDisabled(invalidSource || !cue.Valid(clip.duration) || tooLong);
-            const bool save = ImGui::Button(editing ? "Save changes" : "Add and save");
-            ImGui::EndDisabled();
-            bool remove = false;
-            if (editing) {
-                ImGui::SameLine();
-                ImGui::BeginDisabled(invalidSource);
-                remove = ImGui::Button("Delete and save");
-                ImGui::EndDisabled();
-                ImGui::SameLine();
-                if (ImGui::Button("New tag")) {
-                    draft.selected = -1;
-                    draft.tag[0] = 0;
-                    draft.error.clear();
-                }
-            }
-            if (save || remove) {
-                auto cues = clip.cues;
-                if (remove)
-                    cues.erase(cues.begin() + draft.selected);
-                else if (editing)
-                    cues[size_t(draft.selected)] = cue;
-                else
-                    cues.push_back(cue);
-                std::string saved;
-                draft.error = SaveClipCues(
-                    path, m_animationSourceText, size_t(m_animationInspectClip), cues, &saved);
-                if (draft.error.empty()) {
-                    NotifyAssetChanged(m_assetsSel,
-                                       AssetUpdates::Kind::Animation,
-                                       AssetUpdates::Source::Editor,
-                                       AssetUpdates::revision(saved));
-                    ++m_tcpScene; // Saving can reorder the cue indices used by queued requests.
-                    m_animationInspectDoc.reset();
-                    m_assetGenericPreview = ReadBrowserFilePreview(path);
-                    const ClipTimeline transport = draft;
-                    draft = {};
-                    static_cast<ClipTimeline&>(draft) = transport;
-                    return;
-                }
-            }
-            if (!draft.error.empty())
-                ImGui::TextWrapped("%s", draft.error.c_str());
-        }
-        if (m_animationSourceChanged)
-            ImGui::TextWrapped("This clip changed on disk. Reload to see the new version and "
-                               "discard the current cue draft.");
-        if (ImGui::Button("Reload animation")) {
-            LoadInspectedAnimation();
-            return;
+            DrawCueEditor(clip, input.pickedCue);
         }
         ImGui::TextDisabled("Select a source track to inspect its keys.");
         if (ImGui::BeginTable("##animationTracks",

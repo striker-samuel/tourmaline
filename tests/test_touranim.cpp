@@ -11,6 +11,7 @@
 
 #include "../editor/src/editor_animation.h"
 #include "../editor/src/editor_animation_cues.h"
+#include "../editor/src/editor_cue_edits.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -71,6 +72,19 @@ track -joint 1 -name "foot" -attr translate -interp linear;
         first + "clip -name \"walk\" -duration 2 -fps 30;\ncue 0 sound \"old\";\n" + tail;
     const std::string windows =
         "clip -name \"walk\" -duration 2 -fps 30;\r\ncue 1 sound \"step\";\r\n";
+    Check(editor::CueTag(tour::CueKind::Sound, "step") == "st_step" &&
+              editor::CueTag(tour::CueKind::Sound, " st_step ") == "st_step" &&
+              editor::CueTag(tour::CueKind::Effect, "st_step") == "et_step" &&
+              editor::CueTag(tour::CueKind::Sound, "st_").empty(),
+          "cue.tag.names");
+    editor::CueChanges edits;
+    const editor::CueChanges::Cues step{{.2, tour::CueKind::Sound, "st_step"}};
+    edits.update(0, {}, step);
+    edits.update(1, step, {});
+    Check(edits.takes.size() == 2 && edits.takes.at(0).changed(step.front()),
+          "cue.draft.two-takes");
+    edits.update(0, step, {});
+    Check(!edits.takes.contains(0) && edits.takes.contains(1), "cue.draft.net-zero");
     Check(editor::ReplaceClipCues(windows, 0, {{1, tour::CueKind::Sound, "step"}}) == windows,
           "cue.save.keepCRLF");
     const std::string noFinalNewline = "clip -name \"idle\" -duration 1 -fps 30;";

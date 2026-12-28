@@ -472,7 +472,9 @@ workspace. `asset` and `resolve` remain available in all workspaces.
 | `clip S track INDEX`, `prevkey`, `nextkey` | Select a channel, or pause on its previous or next source key. Joint channels come first, followed by morphs. The clock reports `tracks`, `morphs` and zero-based `track` (-1 for none). `no_key` leaves the clock unchanged. |
 | `clip S range START END`, `clip S fit` | Zoom the ruler and curves to an interval in seconds, or fit the complete take. Read back `begin` and `end`. The minimum span is one frame or the entire take if shorter. Pause first to keep a range away from the playhead. |
 | `clip S loop 0/1`, `clip S rate FACTOR` | Set preview loop and speed (0.05 to 4). |
-| `clip S cue INDEX` | Pause at the exact marker and return kind, time and percent-encoded tag. Check `truncated` before using a long tag. A local cue save invalidates S because it may reorder markers. |
+| `clip S cue INDEX` | Pause at the exact marker and return kind, time and percent-encoded tag. Check `truncated` before using a long tag. Editing and saving can invalidate S. Use the returned scene for the next command. |
+| `clip S add sound NAME`, `clip S set INDEX effect NAME`, `clip S remove INDEX` | Edit the inspected take at the playhead. Both commands with names accept sound or effect and a percent-encoded name. Sound gets `st_`, effect gets `et_`. Read `dirty` and the new sorted count. |
+| `clip S save`, `clip S discard` | Save all pending takes in the active asset with project writes enabled, or explicitly discard and reload. Plain reload refuses dirty assets. Background `anim` uses exact stored tag names and refuses files with pending editor edits. |
 | `clip S follow 0/1` | Toggle horizontal camera tracking for the prefab. The clip and graph share this preview preference. |
 | `clip S prefab 0/1`, `clip S joint INDEX` | Detach or attach the selected motion to a skinned preview. Query its page-local transform by node index, with basis columns x, y, z and origin o. |
 | `machine S state NAME`, `machine S param NAME TYPE` | Add a state or a parameter to the open graph. Types are bool, int, float and trigger. |

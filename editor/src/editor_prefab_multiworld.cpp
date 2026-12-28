@@ -5,6 +5,7 @@
 // different namespace/selection mode in EditorApp's parent world.
 // The host's ResourceManager and GPU device remain shared.
 #include "editor_app.h"
+#include "editor_change_ui.h"
 #include "editor_prefab_sync.h"
 #include "editor_secondary_view.h"
 #include "editor_world_session.h"
@@ -996,9 +997,12 @@ void EditorApp::DrawPrefabWindow() {
     } else
         ImGui::SetNextWindowSize(ImVec2(960, 575), ImGuiCond_FirstUseEver);
     bool showing = m_showPrefabWindow;
-    const std::string title = m_prefab.path.empty()
-                                  ? "Prefab World"
-                                  : "Prefab World - " + fs::path(m_prefab.path).filename().string();
+    const bool animationView = m_workspace == Workspace::Animation ||
+                               m_workspace == Workspace::Graph || m_prefabAnimationPreview;
+    const auto title =
+        std::string(animationView ? "Animation preview" : "Prefab World") +
+        (m_prefab.path.empty() ? "" : " - " + fs::path(m_prefab.path).filename().string()) +
+        (!animationView && m_prefab.dirty ? " *" : "") + "###prefabWorld";
     if (!ImGui::Begin(title.c_str(),
                       &showing,
                       dock ? (ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
@@ -1027,43 +1031,44 @@ void EditorApp::DrawPrefabWindow() {
     if (m_prefab.world) {
         if (ImGui::SmallButton(m_prefabDocked ? "Float pane" : "Dock pane"))
             m_prefabDocked = !m_prefabDocked;
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", fs::path(m_prefab.path).filename().string().c_str());
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Editing source: %s", m_prefab.path.c_str());
-        if (m_prefab.dirty) {
+        if (!animationView) {
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(.96f, .73f, .3f, 1), "UNSAVED");
-        }
-        if (ImGui::Button("Edit in main editor")) {
-            RequestFullPrefabEdit(m_prefab.path);
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Use the full outliner, inspector, gizmos and scene tools. "
-                              "The current scene is snapshotted; File > Save prefab & return "
-                              "restores it without losing pending changes.");
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!m_prefab.dirty);
-        if (ImGui::Button("Save prefab"))
-            SavePrefab();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(m_prefab.undo.empty());
-        if (ImGui::Button("Undo"))
-            PrefabUndo();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(m_prefab.redo.empty());
-        if (ImGui::Button("Redo"))
-            PrefabRedo();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!m_prefab.dirty);
-        if (ImGui::Button("Revert unsaved"))
-            RevertPrefab();
-        ImGui::EndDisabled();
-        ImGui::Separator();
-        DrawLayerBrush();
+            {
+                ui::PendingChange marker(m_prefab.dirty);
+                ImGui::TextUnformatted(
+                    marker.label(fs::path(m_prefab.path).filename().string()).c_str());
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", m_prefab.path.c_str());
+            if (ImGui::Button("Edit in main editor")) {
+                RequestFullPrefabEdit(m_prefab.path);
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Use the full outliner, inspector, gizmos and scene tools. "
+                                  "The current scene is snapshotted; File > Save prefab & return "
+                                  "restores it without losing pending changes.");
+            ImGui::SameLine();
+            if (ui::SaveChanges(m_prefab.dirty, "Save prefab"))
+                SavePrefab();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(m_prefab.undo.empty());
+            if (ImGui::Button("Undo"))
+                PrefabUndo();
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(m_prefab.redo.empty());
+            if (ImGui::Button("Redo"))
+                PrefabRedo();
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!m_prefab.dirty);
+            if (ImGui::Button("Revert unsaved"))
+                RevertPrefab();
+            ImGui::EndDisabled();
+            ImGui::Separator();
+            DrawLayerBrush();
+        } else
+            ImGui::SameLine();
         const bool stacked = assetWidth > 0 || ImGui::GetContentRegionAvail().x < 660.f;
         if (m_prefabAnimationPreview &&
             (m_workspace == Workspace::Animation || m_workspace == Workspace::Graph)) {
@@ -1087,13 +1092,16 @@ void EditorApp::DrawPrefabWindow() {
             if (ImGui::Button("Stop preview"))
                 StopPrefabAnimation();
             ImGui::PopID();
+        } else if (animationView) {
+            ImGui::TextDisabled("Select a clip to preview");
         }
         ImGui::Separator();
         const float side = std::clamp(ImGui::GetContentRegionAvail().x * 0.42f, 175.0f, 360.0f);
         const float panelH = std::max(140.0f, ImGui::GetContentRegionAvail().y);
         ImGui::BeginChild(
             "##prefabView",
-            ImVec2(stacked ? 0.f : -side - 6.0f, stacked ? std::max(135.f, panelH * .66f) : panelH),
+            ImVec2(animationView || stacked ? 0.f : -side - 6.0f,
+                   !animationView && stacked ? std::max(135.f, panelH * .66f) : panelH),
             true,
             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -1116,8 +1124,15 @@ void EditorApp::DrawPrefabWindow() {
             m_prefab.distance = std::clamp(
                 m_prefab.distance * std::pow(0.88f, ImGui::GetIO().MouseWheel), .25f, 500.0f);
         }
-        DrawLayerCursor(origin, size);
+        if (!animationView)
+            DrawLayerCursor(origin, size);
         ImGui::EndChild();
+        if (animationView) {
+            if (!m_prefab.error.empty())
+                ImGui::TextWrapped("%s", m_prefab.error.c_str());
+            ImGui::End();
+            return;
+        }
         if (!stacked)
             ImGui::SameLine();
         ImGui::BeginChild("##prefabInspector", ImVec2(-1, stacked ? 0.f : panelH), true);
@@ -1194,9 +1209,17 @@ void EditorApp::DrawPrefabWindow() {
             glm::vec3 t, r, sc;
             if (ReadTrs(source.localTransform[node], t, r, sc)) {
                 ImGui::Text("Node %u", node);
+                glm::vec3 saved[3]{};
+                const bool compare =
+                    m_prefab.dirty && node < m_prefab.savedLocals.size() &&
+                    ReadTrs(m_prefab.savedLocals[node], saved[0], saved[1], saved[2]);
                 auto editField = [&](int field, const char* label, glm::vec3& value, float speed) {
                     float data[3] = {value.x, value.y, value.z};
                     const bool changed = ImGui::DragFloat3(label, data, speed);
+                    ui::PendingBar(compare && glm::any(glm::greaterThan(
+                                                  glm::abs(glm::vec3(data[0], data[1], data[2]) -
+                                                           saved[field]),
+                                                  glm::vec3(1.e-4f))));
                     if (changed) {
                         if (m_prefab.dragNode != node || m_prefab.dragField != field) {
                             CapturePrefabUndo();

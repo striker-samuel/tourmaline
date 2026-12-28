@@ -14,6 +14,8 @@ standalone `.anim` and `.tourAnim` files share this inspector. Play, pause,
 step a frame at the authored rate, set playback speed or enter an exact
 time in seconds and press Enter. The ruler works even on takes with no tags.
 
+- Short, medium and tall notches mark individual frames, fives and tens.
+  Zoom to see ticks that would otherwise fall inside one pixel.
 - Drag to scrub by frame. Hold Shift for subframe timing.
 - Scroll over the timeline to zoom around the pointer. Drag with the middle
   button to pan. **Fit** restores the whole take. Playback follows the playhead.
@@ -25,7 +27,7 @@ time in seconds and press Enter. The ruler works even on takes with no tags.
 The inspector, motion graph and attached prefab use the same timeline
 controls. Scrubbing never fires gameplay events or modifies imported keys.
 
-After an external export, choose **Reload animation**. The inspector
+After an external export, choose **Reload**. The inspector
 pauses at the same time, clamped to the new duration, and updates the
 attached pose. It follows a reordered take only if its name is unique in
 both versions. A missing or ambiguous take stops the prefab preview.
@@ -35,9 +37,8 @@ Reloading does not rewrite graph bindings or save uncommitted tag text.
 
 Use **New Animation Clip** to create a timed event track without any motion.
 [Sound and effect tags](animation_cues.md) are the editable part of a clip.
-Click the blue sound markers or orange effect markers to pause at a cue.
-Click again to cycle through simultaneous tags in the same lane. Only the clip inspector
-can save tag edits. These file changes have no scene undo history.
+Click the blue sound markers or green effect markers to pause at a cue.
+Click again to cycle through simultaneous tags in the same lane. Use **Save changes to asset** after editing. See the [editor state guide](editor_visual_states.md). These file changes have no scene undo history.
 
 ## Author and test a state graph
 
@@ -108,7 +109,9 @@ take in the picker enables tracking, even if the index stays the same.
 
 In **Project assets**, select a `.tour` containing a compatible skinned
 mesh and choose **Edit as prefab world...**. In the clip inspector choose
-**Preview on prefab**. To preview a graph, enter a state with a motion and
+**Preview on prefab**. The viewport in Animation and State graph only
+shows the live pose and viewing controls. Return to Project assets to edit
+the prefab source. To preview a graph, enter a state with a motion and
 choose **Preview graph on prefab**. The prefab follows the graph timeline.
 A state with no motion restores the starting pose. Stop preview to release
 the skeleton. Switching takes within a clip file keeps the prefab attached

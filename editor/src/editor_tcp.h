@@ -256,6 +256,9 @@ struct PrototypeRequest {
 enum class AnimationOp {
     Inspect,
     Reload,
+    EditTag,
+    SaveTags,
+    DiscardTags,
     Play,
     Pause,
     Previous,

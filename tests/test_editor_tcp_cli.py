@@ -478,7 +478,8 @@ class EditorClientTests(unittest.TestCase):
             list(profile_summary("no timing"))
 
     def test_asset_workspace(self):
-        for command in ("clip 1 reload", "clip 1 prefab 1", "clip 1 joint 8", "openprefab 1 "+"a"*32, "clip 1", "clip 1 play", "clip 1 cue 0", "clip 1 seek 1.5",
+        for command in ("clip 1 add sound step", "clip 1 set 0 effect dust", "clip 1 remove 0",
+                        "clip 1 save", "clip 1 discard", "clip 1 reload", "clip 1 prefab 1", "clip 1 joint 8", "openprefab 1 "+"a"*32, "clip 1", "clip 1 play", "clip 1 cue 0", "clip 1 seek 1.5",
                         "machine 1 state run", "machine 1 param speed float", "clip 1 follow 0",
                         "machine 1 connect idle run speed > 1.25", "machine 1 connect * idle reset",
                         "machine 1 move run -12 30", "machine 1 transition 0", "machine 1 priority 1 0", "machine 1 reset", "machine 1 tick", "machine 1 set run 1",

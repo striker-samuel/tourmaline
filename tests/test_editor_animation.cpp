@@ -411,6 +411,12 @@ void graphDocument() {
 } // namespace
 
 int main() {
+    require(editor::FrameTickStep(1.05) == 1 && editor::FrameTickStep(.25) == 5 &&
+                editor::FrameTickStep(.10) == 10 && editor::FrameTickStep(.0001) >= 10000,
+            "ruler resolves every visible frame with bounded work");
+    require(editor::FrameTickTier(1) == 1 && editor::FrameTickTier(15) == 5 &&
+                editor::FrameTickTier(10) == 10 && editor::FrameTickTier(0) == 10,
+            "ruler tiers");
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;

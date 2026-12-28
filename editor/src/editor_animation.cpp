@@ -253,7 +253,7 @@ ClipTimeline::Input ClipTimeline::cueTrack(const tour::Clip& c, int selectedCue)
     const auto ink = ImGui::GetColorU32(ImGuiCol_Text);
     const auto faint = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     const auto accent = ImGui::GetColorU32(ImGuiCol_CheckMark);
-    const ImU32 colors[] = {faint, ink, IM_COL32(92, 192, 255, 255), IM_COL32(255, 177, 80, 255)};
+    const ImU32 colors[] = {faint, ink, IM_COL32(92, 192, 255, 255), IM_COL32(111, 215, 164, 255)};
     const char* labels[] = {"Frame", "Keys", "Sound", "Effect"};
     for (int i = 0; i < 4; ++i) {
         const float y = origin.y + i * lane;
@@ -263,28 +263,27 @@ ClipTimeline::Input ClipTimeline::cueTrack(const tour::Clip& c, int selectedCue)
             list->AddText({origin.x + 5, y + 2}, colors[i], labels[i]);
     }
     list->PushClipRect({origin.x + labelWidth, origin.y}, ImGui::GetItemRectMax(), true);
-    // Graduations use whole authoring frames. Choose a 1/2/5 interval
-    // large enough for a readable label and bound iteration for extreme clips.
+    // Separate the 1/5/10-frame ruler from label spacing. At subpixel
+    // densities keep the next coarser tier until the user zooms back in.
     const double rate = fps(c);
-    const double rawStep = std::max(1., view.span() * rate * lane * 3 / span);
-    const double unit = std::pow(10., std::floor(std::log10(rawStep)));
-    const double step = unit * (rawStep <= unit       ? 1
-                                : rawStep <= 2 * unit ? 2
-                                : rawStep <= 5 * unit ? 5
-                                                      : 10);
-    const double minor = step >= 5 && std::fmod(step, 5.) == 0 ? step / 5.
-                         : step >= 2                           ? step / 2.
-                                                               : 1;
+    const double pixels = span / (view.span() * rate);
+    const double minor = FrameTickStep(pixels);
+    const auto stride = std::max(1., std::ceil((lane * 2.35) / (pixels * 10.))) * 10.;
     const double first = std::ceil(view.begin * rate / minor);
+    float lastRight = left - 6.f;
     for (int i = 0; i <= int(span) + 1; ++i) {
         const double f = (first + i) * minor;
         if (!(f <= view.end * rate))
             break;
-        const float cx = xAt(f / rate);
-        const bool major = std::fmod(f, step) == 0;
-        list->AddLine(
-            {cx, origin.y + (major ? .75f : .86f) * lane}, {cx, origin.y + lane - 1}, faint);
-        if (!major)
+        const float cx = std::round(xAt(f / rate));
+        const int tier = FrameTickTier(f);
+        const auto y = origin.y + lane - 1;
+        const auto height = lane * (tier == 10 ? .40f : tier == 5 ? .27f : .14f);
+        list->AddLine({cx, y - height},
+                      {cx, y},
+                      tier == 10 ? ink
+                                 : ImGui::GetColorU32(ImGuiCol_Text, tier == 5 ? .69f : .38f));
+        if (std::fmod(f, stride) != 0.)
             continue;
         list->AddLine({cx, origin.y + lane},
                       {cx, origin.y + 4 * lane},
@@ -292,10 +291,13 @@ ClipTimeline::Input ClipTimeline::cueTrack(const tour::Clip& c, int selectedCue)
         char label[32];
         std::snprintf(label, sizeof(label), "%.0f", f);
         const float w = ImGui::CalcTextSize(label).x;
-        if (w <= span)
-            list->AddText({std::clamp(cx - w / 2, left - 2, left + span - w + 2), origin.y - 1},
-                          faint,
-                          label);
+        if (w > span)
+            continue;
+        const float lx = std::clamp(cx + 3.f, left - 2, left + span - w + 2);
+        if (lx >= lastRight + 4.f) {
+            list->AddText({lx, origin.y - 2}, faint, label);
+            lastRight = lx + w;
+        }
     }
 
     double picked = -1;

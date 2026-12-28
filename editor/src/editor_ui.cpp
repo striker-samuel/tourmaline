@@ -16,6 +16,7 @@
 #include "editor_brush_presets.h"
 #include "editor_brush_tip_ui.h"
 #include "editor_brush_trace.h"
+#include "editor_change_ui.h"
 #include "editor_map_path.h"
 #include "editor_sculpt_preview.h"
 #include "editor_secondary_view.h"
@@ -984,7 +985,10 @@ void EditorApp::DrawAssetWorkspace() {
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoBringToFrontOnFocus);
-    const auto tab = [&](const char* title, Workspace mode) {
+    const auto tab = [&](const char* label, Workspace mode, bool dirty = false) {
+        ui::PendingChange change(dirty);
+        const auto text = change.label(label) + "###" + label;
+        const auto* title = text.c_str();
         if (ImGui::Selectable(
                 title,
                 m_workspace == mode,
@@ -994,9 +998,9 @@ void EditorApp::DrawAssetWorkspace() {
         ImGui::SameLine();
     };
     tab("Project assets", Workspace::Assets);
-    tab("Animation clips", Workspace::Animation);
-    tab(m_stateGraph.Dirty() ? "State graph *###graph" : "State graph###graph", Workspace::Graph);
-    tab(m_effect.dirty ? "Particles *###fx" : "Particles###fx", Workspace::Particles);
+    tab("Animation clips", Workspace::Animation, !m_cueEdits.empty());
+    tab("State graph", Workspace::Graph, m_stateGraph.Dirty());
+    tab("Particles", Workspace::Particles, m_effect.dirty);
     if (m_world) {
         if (ImGui::Button("Return to scene"))
             SetWorkspace(Workspace::World);
@@ -3148,6 +3152,8 @@ void EditorApp::DrawMenuDialogs() {
                 ImGui::TextWrapped("World channel settings or paint have unsaved changes.");
             if (m_tourDirty)
                 ImGui::TextWrapped("The current scene has unsaved changes.");
+            for (const auto& [path, edits] : m_cueEdits)
+                ImGui::TextWrapped("Animation edits pending in %s", path.c_str());
             if (m_stateGraph.Dirty())
                 ImGui::TextWrapped("The state graph has unsaved changes.");
             if (m_effect.dirty)
@@ -3157,7 +3163,8 @@ void EditorApp::DrawMenuDialogs() {
             ImGui::TextWrapped("Save changes before closing Tourmaline Editor?");
             ImGui::Separator();
             if (ImGui::Button("Save and exit", ImVec2(140, 0))) {
-                if ((!m_effect.dirty || !EffectAction(particles::FileOp::Save)) &&
+                if (SaveAllCueChanges() &&
+                    (!m_effect.dirty || !EffectAction(particles::FileOp::Save)) &&
                     (!m_stateGraph.Dirty() || m_stateGraph.Save()) &&
                     (!m_prefab.dirty || SavePrefab()) &&
                     (!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
@@ -3392,8 +3399,7 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
             ImGui::BeginDisabled(why != nullptr);
             clicked = ImGui::InvisibleButton("##tool", {button, height});
             const auto lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
-            const auto fg = ImGui::GetColorU32(t.active ? ImVec4(1, .90f, .74f, 1)
-                                                        : ImVec4(.85f, .88f, .91f, 1));
+            const auto fg = ImGui::GetColorU32(t.active ? ImGuiCol_CheckMark : ImGuiCol_Text);
             if (t.active || ImGui::IsItemHovered()) {
                 dl->AddRectFilled(
                     lo,

@@ -195,6 +195,10 @@ bool animationAction(const auto& args, size_t n, Action& a) {
         if (n == 3) {
             if (sub == "reload")
                 return op(Op::Reload);
+            if (sub == "save")
+                return op(Op::SaveTags);
+            if (sub == "discard")
+                return op(Op::DiscardTags);
             if (sub == "play")
                 return op(Op::Play);
             if (sub == "pause")
@@ -220,6 +224,10 @@ bool animationAction(const auto& args, size_t n, Action& a) {
                 return row(args[3]) && op(Op::Joint);
             if (sub == "cue")
                 return row(args[3]) && op(Op::Cue);
+            if (sub == "remove") {
+                a.edit = CueEdit::Remove;
+                return row(args[3]) && op(Op::EditTag);
+            }
             if (sub == "select")
                 return row(args[3]) && op(Op::Select);
             if (sub == "seek")
@@ -231,6 +239,11 @@ bool animationAction(const auto& args, size_t n, Action& a) {
                 a.loop = args[3] == "1";
                 return op(Op::Loop);
             }
+        } else if ((sub == "add" && n == 5) || (sub == "set" && n == 6 && row(args[3]))) {
+            a.edit = sub == "add" ? CueEdit::Add : CueEdit::Set;
+            a.sound = args[n - 2] == "sound";
+            return (a.sound || args[n - 2] == "effect") && decodeLabel(args[n - 1], a.tag) &&
+                   op(Op::EditTag);
         } else if (n == 5 && sub == "range") {
             return value(args[3]) && a.animationValue >= 0 && number(args[4], a.rangeEnd) &&
                    std::isfinite(a.rangeEnd) && a.rangeEnd > a.animationValue && op(Op::Range);
@@ -1807,9 +1820,10 @@ std::string format(const Result& r) {
                " tracks=" + std::to_string(anim->tracks) + " cues=" + std::to_string(anim->cues) +
                " time=" + decimal(anim->seconds) + " playing=" + std::to_string(anim->playing) +
                " loop=" + std::to_string(anim->loop) + " pose=" + std::to_string(anim->pose) +
-               " follow=" + std::to_string(anim->follow) + " rate=" + decimal(anim->rate) +
-               " morphs=" + std::to_string(anim->morphs) + " track=" + std::to_string(anim->track) +
-               " begin=" + decimal(anim->begin) + " end=" + decimal(anim->end) + "\n";
+               " dirty=" + std::to_string(anim->dirty) + " follow=" + std::to_string(anim->follow) +
+               " rate=" + decimal(anim->rate) + " morphs=" + std::to_string(anim->morphs) +
+               " track=" + std::to_string(anim->track) + " begin=" + decimal(anim->begin) +
+               " end=" + decimal(anim->end) + "\n";
     }
     if (auto* v = std::get_if<ExchangeInfo>(&r.data)) {
         auto line = prefix + " job=" + v->job + " id=" + (v->folderId.empty() ? "-" : v->folderId);

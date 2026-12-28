@@ -14,6 +14,7 @@
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
+#include "editor_change_ui.h"
 #include "modal_bindings.h"
 #include "ui/dialogs/system_modal.h"
 
@@ -1027,6 +1028,17 @@ void EditorApp::DrawAssetsPanel() {
                 DrawAssetIconFallback(dl, ico, iconS, e.icon);
             }
         }
+        // Keep drafts discoverable after switching the inspected asset.
+        const bool pending =
+            !e.dir &&
+            (m_cueEdits.contains(e.abs.Str()) || (m_prefab.dirty && m_prefab.path == e.abs.Str()) ||
+             (m_effect.dirty && m_effect.path == e.abs.Str()) ||
+             (m_stateGraph.Dirty() && m_stateGraph.Path() == e.abs.Str()));
+        if (pending) {
+            const auto ink = ImGui::GetColorU32(ui::changeColors.pending);
+            dl->AddRectFilled(bmin, {bmin.x + 3, bmax.y}, ink);
+            dl->AddText({bmin.x + 6, bmin.y + 1}, ink, "*");
+        }
         // Registered-asset badge (green dot, bottom-right of icon).
         const auto registered = guidByAbs.find(e.abs.Str());
         const bool changed = registered != guidByAbs.end() &&
@@ -1036,7 +1048,7 @@ void EditorApp::DrawAssetsPanel() {
             if (changed)
                 dl->AddCircle(ImVec2(ico.x + iconS - 3.f, ico.y + iconS - 3.f),
                               6.5f,
-                              IM_COL32(255, 194, 81, 255),
+                              IM_COL32(111, 190, 245, 255),
                               16,
                               2.f);
             dl->AddCircleFilled(ImVec2(ico.x + iconS - 3.0f, ico.y + iconS - 3.0f),

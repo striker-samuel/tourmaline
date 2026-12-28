@@ -5,7 +5,114 @@
 #include "editor_app.h"
 
 namespace editor {
-bool EditorApp::LoadInspectedAnimation() {
+bool EditorApp::CueEditsPending(const std::string& path) const {
+    if (m_cueEdits.contains(path))
+        return true;
+    for (const auto& [pending, _] : m_cueEdits) {
+        std::error_code ec;
+        if (std::filesystem::equivalent(path, pending, ec))
+            return true;
+    }
+    return false;
+}
+
+bool EditorApp::ValidCueSource() const {
+    return std::none_of(
+        m_animationInspectWarnings.begin(), m_animationInspectWarnings.end(), [](const auto& w) {
+            return w.starts_with("invalid cue") || w.find(": cue outside") != std::string::npos;
+        });
+}
+
+const char* EditorApp::EditClipTag(tcp::CueEdit action,
+                                   int index,
+                                   tour::CueKind kind,
+                                   std::string_view name) {
+    using tcp::CueEdit;
+    if (!m_animationInspectDoc || m_assetGenericPath != m_assetsSel ||
+        size_t(m_animationInspectClip) >= m_animationInspectDoc->clips.size())
+        return "not_ready";
+    if (!ValidCueSource())
+        return "invalid_source";
+    auto& clip = m_animationInspectDoc->clips[size_t(m_animationInspectClip)];
+    const bool add = action == CueEdit::Add;
+    const bool erase = action == CueEdit::Remove;
+    if (!add && size_t(index) >= clip.cues.size())
+        return "invalid_cue";
+    tour::AnimationCue cue{m_cueDraft.time, kind, CueTag(kind, name)};
+    if (!erase && (!cue.Valid(clip.duration) || cue.tag.size() >= sizeof(m_cueDraft.tag)))
+        return "invalid_tag";
+    auto next = clip.cues;
+    if (erase)
+        next.erase(next.begin() + index);
+    else if (add)
+        next.push_back(cue);
+    else
+        next[size_t(index)] = cue;
+    std::stable_sort(
+        next.begin(), next.end(), [](const auto& a, const auto& b) { return a.time < b.time; });
+    if (std::equal(next.begin(), next.end(), clip.cues.begin(), clip.cues.end(), SameCue))
+        return nullptr;
+    auto [asset, first] = m_cueEdits.try_emplace(m_assetsSel);
+    if (first)
+        asset->second.original = m_animationSourceText;
+    asset->second.update(size_t(m_animationInspectClip), clip.cues, next);
+    if (asset->second.takes.empty())
+        m_cueEdits.erase(asset);
+    clip.cues = std::move(next);
+    if (PrefabPlayingClip())
+        m_prefabAnimationClip.cues = clip.cues;
+    m_cueDraft.error.clear();
+    m_cueDraft.selected = -1;
+    m_cueDraft.tag[0] = 0;
+    ++m_tcpScene;
+    return nullptr;
+}
+
+bool EditorApp::SaveCueChanges(const std::string& path) {
+    auto item = m_cueEdits.find(path);
+    if (item == m_cueEdits.end())
+        return true;
+    auto& changes = item->second;
+    std::string saved = changes.original;
+    for (const auto& [index, take] : changes.takes)
+        saved = ReplaceClipCues(saved, index, take.after);
+    StagedClipCues staged;
+    auto error = staged.stage(path, saved);
+    if (error.empty())
+        error = staged.commit(path, changes.original);
+    if (!error.empty()) {
+        if (m_assetGenericPath == path) {
+            m_cueDraft.error = error;
+            m_animationSourceChanged |= error.starts_with("Animation changed on disk");
+        }
+        Log(path + " " + error, console::Level::Error);
+        return false;
+    }
+    if (m_assetGenericPath == path) {
+        m_animationSourceText = saved;
+        m_animationSourceChanged = false;
+        m_assetGenericPreview = ReadBrowserFilePreview(path);
+        m_cueDraft.error.clear();
+    }
+    NotifyAssetChanged(path,
+                       AssetUpdates::Kind::Animation,
+                       AssetUpdates::Source::Editor,
+                       AssetUpdates::revision(saved));
+    m_cueEdits.erase(item);
+    ++m_tcpScene;
+    return true;
+}
+
+bool EditorApp::SaveAllCueChanges() {
+    while (!m_cueEdits.empty()) {
+        const auto path = m_cueEdits.begin()->first;
+        if (!SaveCueChanges(path))
+            return false;
+    }
+    return true;
+}
+
+bool EditorApp::LoadInspectedAnimation(bool discard) {
     const bool replacing = m_animationInspectDoc.has_value();
     const bool attached = PrefabPlayingClip();
     const bool sameSource =
@@ -17,12 +124,31 @@ bool EditorApp::LoadInspectedAnimation() {
     m_animationInspectError.clear();
     std::string source;
     tour::AnimDoc next;
-    if (!ReadCueSource(m_assetsSel, source))
+    const bool loaded = ReadCueSource(m_assetsSel, source);
+    const auto pending = m_cueEdits.find(m_assetsSel);
+    const bool restore = pending != m_cueEdits.end() && !discard;
+    const bool conflict = restore && (!loaded || source != pending->second.original);
+    if (restore)
+        source = pending->second.original;
+    if (!loaded && !restore)
         m_animationInspectError = "Cannot read animation";
     else if (!tour::LoadTourAnimText(
                  source, next, m_animationInspectError, &m_animationInspectWarnings) &&
              m_animationInspectError.empty())
         m_animationInspectError = "Invalid animation";
+    if (discard && !m_animationInspectError.empty() && replacing) {
+        m_cueDraft.error = m_animationInspectError;
+        m_animationInspectError.clear();
+        return false;
+    }
+    if (restore) {
+        for (const auto& [index, take] : pending->second.takes)
+            if (index < next.clips.size())
+                next.clips[index].cues = take.after;
+    } else if (discard && m_animationInspectError.empty() && pending != m_cueEdits.end()) {
+        m_cueEdits.erase(pending);
+        ++m_tcpScene;
+    }
     if (!m_animationInspectError.empty()) {
         if (sameSource)
             StopPrefabAnimation();
@@ -56,7 +182,7 @@ bool EditorApp::LoadInspectedAnimation() {
         }
     }
     m_animationInspectClip = matched ? index : 0;
-    m_animationSourceChanged = false;
+    m_animationSourceChanged = conflict;
     m_animationSourceText = std::move(source);
     m_animationInspectDoc = std::move(next);
     if (sameSource) {
@@ -104,7 +230,8 @@ void EditorApp::InspectCue(const tour::Clip& clip, int index) {
     m_cueDraft.selected = index;
     m_cueDraft.seek(clip, cue.time);
     m_cueDraft.kind = cue.kind == tour::CueKind::Sound ? 0 : 1;
-    std::snprintf(m_cueDraft.tag, sizeof(m_cueDraft.tag), "%s", cue.tag.c_str());
+    std::snprintf(
+        m_cueDraft.tag, sizeof(m_cueDraft.tag), "%s", std::string(CueLabel(cue.tag)).c_str());
     m_cueDraft.error.clear();
 }
 
@@ -241,21 +368,39 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
     ClipTimeline& clock = preview ? graph.Timeline() : m_cueDraft;
     if (preview) {
         clip = graph.PreviewClip();
-        if (!clip || a.animation == Op::Select || a.animation == Op::Reload)
+        if (!clip || a.animation == Op::Select || a.animation == Op::Reload ||
+            a.animation == Op::SaveTags || a.animation == Op::DiscardTags ||
+            a.animation == Op::EditTag)
             return {"not_ready"};
         info.clip = graph.Player()->CurrentMotion()->clip;
     } else {
         if (m_workspace != Workspace::Animation || m_assetGenericPath != m_assetsSel)
             return {"not_ready"};
-        if (a.animation == Op::Reload) {
+        if (a.animation == Op::Reload && m_cueEdits.contains(m_assetsSel))
+            return {"unsaved_changes"};
+        if (a.animation == Op::Reload || a.animation == Op::DiscardTags) {
             if (ClassifyBrowserInspector(m_assetsSel) != BrowserInspectorKind::AnimationClip)
                 return {"not_ready"};
-            if (!LoadInspectedAnimation())
+            if (!LoadInspectedAnimation(a.animation == Op::DiscardTags))
                 return {"reload_failed"};
             result.scene = m_tcpScene;
         }
         if (!m_animationInspectDoc)
             return {"not_ready"};
+        if (a.animation == Op::SaveTags) {
+            if (!m_tcpConfig.projectWrites)
+                return {"project_read_only"};
+            std::string guid;
+            std::error_code ec;
+            const auto rel = std::filesystem::relative(m_assetsSel, m_projectRoot, ec);
+            if (ec || rel.empty() || !rel.is_relative() || *rel.begin() == ".." ||
+                std::filesystem::is_symlink(m_assetsSel, ec) || ec || !m_assetDb.IsOpen() ||
+                !m_assetDb.GuidForPath(m_assetsSel, guid))
+                return {"invalid_asset"};
+            if (!SaveCueChanges(m_assetsSel))
+                return {"save_failed"};
+            result.scene = m_tcpScene;
+        }
         const auto& clips = m_animationInspectDoc->clips;
         if (a.animation == Op::Select) {
             if (size_t(a.cursor) >= clips.size())
@@ -270,6 +415,14 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
     if (!std::isfinite(clip->duration) || clip->duration <= 0)
         return {"invalid_clip"};
     switch (a.animation) {
+    case Op::EditTag:
+        if (const char* err = EditClipTag(a.edit,
+                                          int(a.cursor),
+                                          a.sound ? tour::CueKind::Sound : tour::CueKind::Effect,
+                                          a.tag.data()))
+            return {err};
+        result.scene = m_tcpScene;
+        break;
     case Op::Joint: {
         if (!m_prefab.world || m_prefabAnimationClusterIndex >= m_prefab.world->pages.size())
             return {"no_skeleton"};
@@ -357,6 +510,8 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
     }
     case Op::Select:
     case Op::Reload:
+    case Op::SaveTags:
+    case Op::DiscardTags:
     case Op::Inspect:
         break;
     default:
@@ -364,6 +519,7 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
     }
     if (!preview && a.animation != Op::Inspect && a.animation != Op::Select)
         SyncClipTransport();
+    info.dirty = preview ? graph.Dirty() : m_cueEdits.contains(m_assetsSel);
     info.follow = m_followPreviewMotion;
     info.pose = preview ? m_graphPose : PrefabPlayingClip();
     const auto range = clock.window(*clip);

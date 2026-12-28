@@ -30,6 +30,19 @@ inline int MatchPreviewTake(const tour::AnimDoc& before, int index, const tour::
     return UniqueTakeIndex(before, name) == index ? UniqueTakeIndex(after, name) : -1;
 }
 
+inline double FrameTickStep(double pixels) {
+    if (pixels >= 1.)
+        return 1.;
+    if (pixels >= .2)
+        return 5.;
+    if (!(pixels > 0))
+        return 10.;
+    return 10. * std::ceil(.1 / pixels);
+}
+inline int FrameTickTier(double frame) {
+    return std::fmod(frame, 10.) == 0 ? 10 : std::fmod(frame, 5.) == 0 ? 5 : 1;
+}
+
 // Preview owns a clock only. The DCC owns every key and tangent.
 // A seek, including frame stepping, never dispatches gameplay events.
 struct ClipTimeline {

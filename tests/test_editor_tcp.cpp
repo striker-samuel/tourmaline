@@ -633,6 +633,13 @@ void protocol() {
     assert(action("v2 clip 1 joint 8").action->cursor == 8);
     assert(!action("v2 clip 1 joint -1").action);
     assert(action("v2 clip 1 seek 1.25").action->animationValue == 1.25);
+    assert(action("v2 clip 1 add sound step").action->animation == AnimationOp::EditTag);
+    assert(action("v2 clip 1 set 3 effect dust").action->edit == CueEdit::Set);
+    assert(action("v2 clip 1 remove 8").action->edit == CueEdit::Remove);
+    assert(action("v2 clip 1 save").action->animation == AnimationOp::SaveTags);
+    assert(action("v2 clip 1 discard").action->animation == AnimationOp::DiscardTags);
+    assert(!action("v2 clip 1 set 2 body dust").action);
+    assert(!action("v2 clip 1 remove -1").action);
     assert(action("v2 clip 1 fit").action->animation == AnimationOp::Fit);
     assert(action("v2 clip 1 prevkey").action->animation == AnimationOp::PreviousKey);
     assert(action("v2 clip 1 nextkey").action->animation == AnimationOp::NextKey);

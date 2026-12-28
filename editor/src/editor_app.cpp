@@ -13,6 +13,7 @@
 
 #include "editor_app.h"
 #include "editor_brush_trace.h"
+#include "editor_change_ui.h"
 #include "editor_hierarchy.h"
 #include "editor_particle_stage.h"
 #include <Engine/App/input_sdl3.h>
@@ -84,7 +85,8 @@ void ApplyEditorStyle(smvk::Format surface) {
         };
         return ImVec4(channel(hex >> 16), channel(hex >> 8), channel(hex), alpha);
     };
-    c[ImGuiCol_Text] = rgb(0xE2E5E8);
+    ui::changeColors = {rgb(0xFFAD54), rgb(0xC4ABFF), rgb(0xFF897F)};
+    c[ImGuiCol_Text] = rgb(0xF5F6F7);
     c[ImGuiCol_TextDisabled] = rgb(0x9CA6AE);
     c[ImGuiCol_WindowBg] = rgb(0x25282B);
     c[ImGuiCol_ChildBg] = rgb(0x1C1F22);
@@ -98,7 +100,7 @@ void ApplyEditorStyle(smvk::Format surface) {
     c[ImGuiCol_FrameBgActive] = rgb(0x424B52);
     c[ImGuiCol_Button] = rgb(0x3A4046);
     c[ImGuiCol_ButtonHovered] = rgb(0x505A63);
-    c[ImGuiCol_ButtonActive] = rgb(0x995927);
+    c[ImGuiCol_ButtonActive] = rgb(0x515C66);
     c[ImGuiCol_Header] = rgb(0x3F5163);
     c[ImGuiCol_HeaderHovered] = rgb(0x47515B);
     c[ImGuiCol_HeaderActive] = rgb(0x566879);
@@ -107,10 +109,10 @@ void ApplyEditorStyle(smvk::Format surface) {
     c[ImGuiCol_TabSelected] = rgb(0x41474D);
     c[ImGuiCol_TabHovered] = rgb(0x494F55);
     c[ImGuiCol_TabSelectedOverline] = c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrabActive] =
-        c[ImGuiCol_SeparatorActive] = c[ImGuiCol_ResizeGripActive] = rgb(0xFFAD54);
+        c[ImGuiCol_SeparatorActive] = c[ImGuiCol_ResizeGripActive] = rgb(0xFFFFFF);
     c[ImGuiCol_TabDimmedSelectedOverline] = rgb(0x727D86);
-    c[ImGuiCol_SliderGrab] = c[ImGuiCol_SeparatorHovered] = rgb(0xDA934D);
-    c[ImGuiCol_DockingPreview] = rgb(0xF09D4D, .48f);
+    c[ImGuiCol_SliderGrab] = c[ImGuiCol_SeparatorHovered] = rgb(0xADB6BE);
+    c[ImGuiCol_DockingPreview] = rgb(0xCCD4DA, .48f);
     c[ImGuiCol_DockingEmptyBg] = rgb(0x141619);
     c[ImGuiCol_ModalWindowDimBg] = rgb(0x06080B, .53f);
 }

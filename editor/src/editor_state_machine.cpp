@@ -3,6 +3,7 @@
 
 #include "editor_state_machine.h"
 #include "editor_asset_inspect.h"
+#include "editor_change_ui.h"
 #include <Engine/Asset/state_machine_writer.h>
 #include <algorithm>
 #include <charconv>
@@ -708,7 +709,7 @@ void StateMachineGraphEditor::DrawBody(smvk::cache::AssetDatabase* registry,
     if (ImGui::Button("Reload") && !m_path.empty())
         Open(m_path);
     ImGui::SameLine();
-    if (ImGui::Button("Save"))
+    if (ui::SaveChanges(m_dirty, "Save", true))
         Save();
     ImGui::SameLine();
     if (ImGui::Button("Undo"))
@@ -718,7 +719,7 @@ void StateMachineGraphEditor::DrawBody(smvk::cache::AssetDatabase* registry,
         Redo();
     if (m_dirty) {
         ImGui::SameLine();
-        ImGui::TextColored(ImVec4(.95f, .70f, .3f, 1.0f), "Unsaved");
+        ImGui::TextColored(ui::changeColors.pending, "Pending");
         ImGui::SameLine();
         if (ImGui::SmallButton("Discard & new"))
             New(true);

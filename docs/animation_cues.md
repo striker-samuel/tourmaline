@@ -9,25 +9,29 @@ emitter or socket. Scrubbing and graph previews are silent.
 
 1. Open **Animation Clips** in Assets and choose the walk clip. Both new
    .anim files and legacy .tourAnim files use the same inspector.
-2. Open the matching prefab world and start the clip preview. Drag the seconds
-   slider to pause at foot contact. The slider also works without a prefab.
-3. Choose Sound, enter foot.left and click **Add and save**. Add an Effect
-   named dust.left at the same time. Blue marks sound and orange marks effects.
-   Click a marker to pause at its exact time. Click again to cycle through
-   simultaneous tags in that lane, or select a specific row in the list.
-4. Drag across the strip to retime the selected tag. It snaps to source frames.
-   Hold Shift for subframe timing. The original marker stays in place while
-   the playhead shows the proposed time. **Save changes** and **Delete and
-   save** write immediately. **New tag** clears the selection. Reload to pick
-   up external edits. These file edits have no scene undo history.
+2. Open a matching skinned prefab and start previewing. Scrub the ruler
+   to pause at foot contact. The timeline also works without a prefab.
+3. Choose **Sound** and type `step` in **Name**. **Final name** shows
+   `st_step`. Press **Add tag**. Choose **Effect** and add `dust` for
+   `et_dust`. Pasting a prefixed name replaces its prefix when switching
+   type. Unedited tags keep their original spelling.
+4. Choose a marker or a list row. Blue marks sound and green marks effects.
+   Click again to cycle through simultaneous tags. Scrub to a new frame
+   or hold Shift for subframe timing. **Update tag** accepts the new time
+   and name. **Remove tag** deletes the selected event from the draft.
+5. The orange bar and asterisk mark pending edits. **Save changes to asset**
+   or Ctrl+S writes the changed takes in this file together. Switching files
+   preserves added, updated and removed tags. A name still in the input
+   field needs **Add tag** or **Update tag** first. **Discard edits** asks
+   before reloading. A conflicting external save stops the write.
 
 The inspector previews the pose silently. Motion tracks stay read-only.
 The text format adds optional statements within each clip, for example
 
 ```text
 clip -name "walk" -duration 1 -fps 30;
-cue 0.25 sound "foot.left";
-cue 0.25 effect "dust.left";
+cue 0.25 sound "st_step";
+cue 0.25 effect "et_dust";
 ```
 
 Time is in seconds from zero through duration inclusive. The loader warns

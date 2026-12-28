@@ -106,6 +106,7 @@
 #include <Engine/Placement/placement_terrain.h>
 
 #include "editor_animation.h"
+#include "editor_cue_edits.h"
 #include "editor_ecotope_panel.h"
 #include "editor_placement.h"
 #include "editor_state_machine.h"
@@ -3012,7 +3013,17 @@ class EditorApp : public tour::App {
         char tag[256]{};
         std::string error;
     } m_cueDraft;
-    bool LoadInspectedAnimation();
+    std::map<std::string, CueChanges> m_cueEdits;
+    bool LoadInspectedAnimation(bool discard = false);
+    bool ValidCueSource() const;
+    const char* EditClipTag(tcp::CueEdit action,
+                            int index,
+                            tour::CueKind kind,
+                            std::string_view name);
+    bool SaveCueChanges(const std::string& path);
+    bool SaveAllCueChanges();
+    bool CueEditsPending(const std::string& path) const;
+    void DrawCueEditor(const tour::Clip& clip, int picked);
     void InspectClip(int index);
     void InspectCue(const tour::Clip& clip, int index);
     bool PrefabPlayingClip() const;
