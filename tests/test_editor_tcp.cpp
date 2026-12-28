@@ -581,6 +581,9 @@ void renderProtocol(const auto& action, const std::string& guid) {
     }
     assert(action("v2 rayscene 1 rebuild-crowns").action->rayOp == Action::RayOp::RebuildCrowns);
     assert(!action("v2 rayscene 1 rebuild-crowns other").action);
+    assert(action("v2 rayscene 1 ground").action->rayOp == Action::RayOp::Ground);
+    assert(action("v2 rayscene 1 rebuild-ground").action->rayOp == Action::RayOp::RebuildGround);
+    assert(!action("v2 rayscene 1 rebuild-ground extra").action);
     assert(action("v2 rayscene 1 rebuild").action->rayOp == Action::RayOp::Rebuild);
     assert(action("v2 rayscene 1 save").action->rayOp == Action::RayOp::Save);
     assert(action("v2 rayscene 1 load").action->rayOp == Action::RayOp::Load);

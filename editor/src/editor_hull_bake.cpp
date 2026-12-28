@@ -5,6 +5,7 @@
 #include <Engine/Placement/baked_placement_runtime.h>
 #include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/placement_eval.h>
+#include <Engine/Renderer/ray_ground_bake.h>
 #include <Engine/Renderer/ray_hulls.h>
 #include <Engine/WorldPartition/env_tile_pak.h>
 #include <chrono>
@@ -224,6 +225,49 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
         (m_wysiwyg && m_wysiwyg->BakeBusy()) || m_dragVp >= 0 || m_pending.active ||
         m_gizmoDragging || m_transposeDrag)
         return "busy";
+    if (op == Op::RebuildGround) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto& src = m_world->terrainSource;
+        const auto& f = src.hfield;
+        if (!src.hasTerrain || !f.valid())
+            return "no_terrain";
+        const auto nh = f.tilesPerAxis(), ns = smvk::terrain::BlocksPerAxis(f.meta);
+        if (!ns || !nh || (!src.masks.empty() && src.masks.size() != size_t(ns) * ns))
+            return "invalid_ground_tiles";
+        // Preview the same final page the cooker generates. No writes to
+        // the source, the saved placement bake or the project registry.
+        GroundBake grid(f.meta);
+        for (unsigned z = 0; z < nh; ++z)
+            for (unsigned x = 0; x < nh; ++x)
+                if (!grid.Height(x, z, f.Tile(size_t(z) * nh + x)))
+                    return "invalid_ground_tiles";
+        const bool unpainted = src.masks.empty() && !src.maskPages;
+        if (!unpainted) {
+            for (unsigned z = 0; z < ns; ++z)
+                for (unsigned x = 0; x < ns; ++x) {
+                    const auto i = size_t(z) * ns + x;
+                    const auto& tile = src.maskPages ? src.maskPages->Sample<1>(i) : src.masks[i];
+                    if (!grid.Mask(x, z, tile))
+                        return "invalid_ground_tiles";
+                }
+        }
+        std::vector<uint8_t> data;
+        if (!grid.Finish(data, unpainted))
+            return "invalid_ground_tiles";
+        const auto size = data.size();
+        const auto built = std::chrono::steady_clock::now();
+        if (!m_wysiwyg->InstallRayGround(GroundPage::Own(std::move(data))))
+            return "ground_upload_failed";
+        m_wysiwyg->InvalidateBakeAll();
+        const auto end = std::chrono::steady_clock::now();
+        using Ms = std::chrono::duration<double, std::milli>;
+        std::fprintf(stderr,
+                     "[GroundBake] bytes=%zu build_ms=%.2f install_ms=%.2f\n",
+                     size,
+                     Ms(built - start).count(),
+                     Ms(end - built).count());
+        return nullptr;
+    }
     const auto worldName = fs::path(m_tourPath).stem().string();
     const auto stem = tour::SceneBakeStem(worldName.empty() ? SceneIdForHost() : worldName);
     const auto file = saving && !m_pendingHullFile.empty() ? m_pendingHullFile : stem + ".rayhulls";

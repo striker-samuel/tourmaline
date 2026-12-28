@@ -43,6 +43,7 @@ struct Range {
 };
 struct Asset {
     static constexpr uint32_t MaxVertices = 1u << 20;
+    static constexpr uint32_t MaxIndices = 6 * MaxVertices;
     static constexpr uint32_t MaxRanges = 4096;
     static constexpr uint32_t MaxBytes = 48u << 20;
     Plan plan;
@@ -76,11 +77,17 @@ inline bool Decode(std::span<const uint8_t> bytes, Asset& result) {
     if (bytes.size() < sizeof(h) || bytes.size() > Asset::MaxBytes)
         return false;
     std::memcpy(&h, bytes.data(), sizeof(h));
-    if (h.magic != wire::Magic || h.version != 1 || !h.plan.valid() ||
-        h.vertices > Asset::MaxVertices || h.vertices % 8 || h.indices != h.vertices / 8 * 36 ||
+    // V1 is the original prism layout. V2 uses arbitrary shared triangles
+    // in the same container. Keep strict legacy validation for old paks.
+    const bool legacy = h.version == 1;
+    const uint32_t unit = legacy ? 36u : 3u;
+    if (h.magic != wire::Magic || (!legacy && h.version != 2) || !h.plan.valid() ||
+        h.vertices > Asset::MaxVertices || h.indices > Asset::MaxIndices ||
+        (legacy && (h.vertices % 8 || h.indices != h.vertices / 8 * 36)) ||
+        (h.vertices == 0) != (h.indices == 0) || h.indices % unit ||
         h.stats.triangles != h.indices / 3 || !h.stats.stamps ||
         h.stats.splitTiles > h.stats.tiles || h.ranges > Asset::MaxRanges ||
-        h.ranges > h.indices / 36 || wire::Checksum(bytes) != h.checksum)
+        h.ranges > h.indices / unit || wire::Checksum(bytes) != h.checksum)
         return false;
     bytes = bytes.subspan(sizeof(h));
     Asset next;
@@ -95,7 +102,7 @@ inline bool Decode(std::span<const uint8_t> bytes, Asset& result) {
         std::memcpy(record, bytes.data(), sizeof(record));
         bytes = bytes.subspan(sizeof(record));
         const auto [count, layer, length] = record;
-        if (!count || count > left || count % 36 || layer > 1 || (upper && !layer) ||
+        if (!count || count > left || count % unit || layer > 1 || (upper && !layer) ||
             length > 4096 || length > bytes.size())
             return false;
         upper = layer != 0;

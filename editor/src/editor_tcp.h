@@ -376,6 +376,8 @@ struct Action {
         Close,
         Rebuild,
         RebuildCrowns,
+        Ground,
+        RebuildGround,
         Save,
         Load,
         Stats
@@ -746,6 +748,9 @@ struct RayInspectionInfo {
     RayInspection requested;
     bool open{}, active{}, failed{}, fallback{};
     bool unsaved{}, pending{}, statsOnly{};
+    bool groundOnly{}, groundFailed{}, groundStale{};
+    uint64_t groundGeneration{};
+    uint32_t groundTriangles{};
     int cell{}, openings{}, radius{}, x{}, z{};
     uint64_t generation{};
     uint32_t stamps{}, tiles{}, split{}, lower{}, upper{}, holes{}, triangles{};

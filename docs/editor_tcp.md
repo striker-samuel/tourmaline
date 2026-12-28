@@ -983,6 +983,8 @@ stays the same.
 | `thumbnail S close` | Close the preview in an active work unit. |
 | `rayscene S` | Read the shared device's ray-query and opacity micromap capabilities, acceleration readiness and revision counters. |
 | `rayscene S inspect` | Inspect the live ray panel, requested settings, published generation and save state. |
+| `rayscene S ground` | Read preview generation, triangle count, stale and upload failure flags while the ray panel is open. Stale counts describe the last bake, which is hidden. |
+| `rayscene S rebuild-ground` | Regenerate the whole terrain preview in an idle Lit viewport. Works with hull cells off. Export cooks saved terrain independently. |
 | `rayscene S stats` | Read the published anchor tile, stamps, occupied cells, holes, splits and triangles. |
 | `rayscene S inspect VIEW CELL OPENINGS [RADIUS]` | Open live ray inspection and set the draft for the next explicit bake. |
 | `rayscene S rebuild` | Force a new offline placement hull bake around the viewport pivot. |

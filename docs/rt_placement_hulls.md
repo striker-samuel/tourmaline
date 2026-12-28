@@ -10,13 +10,67 @@ low-detail overworld seen at a grazing angle. Its raised forest islands
 motivate the 8 m setting. The raster trees, terrain and camera projection
 stay unchanged.
 
-Tourmaline already shares BLAS for repeated geometry. Replacing a thousand
-copies of one tree with a thousand boxes can still cost a thousand TLAS
-entries. This experiment batches boxes by layer and material. A continuous
-patch of equal cells can become one closed prism. There is a tradeoff here.
-A unique baked mesh consumes new static heap space, and one material range
-can cover a very wide area. Compare traversal, build time and memory as
-well as the number of submitted triangles.
+## What the mesh represents
+
+![Concept for a shared crown envelope](images/rt-canopy-overlay.jpg)
+
+The cyan surface is the intended approximation. Every connected stand
+shares vertices across neighbouring crowns. A track between stands can
+stay open. The terrain beneath the crowns has its own mesh.
+
+![Concept for wireframe and textured canopy](images/rt-canopy-lod.jpg)
+
+Both images above are concept art. They illustrate the shape and the
+desired textured appearance. The current material path still samples
+the compact probe material described below.
+
+![CPU mesh projection of two stands, low vegetation and terrain](images/rt-canopy-cpu.svg)
+
+The last image projects triangles produced by the CPU baker on a
+synthetic stand at 4 m with 5% openings. Green is the upper layer,
+orange the lower one and grey the 16 m terrain. This diagnostic uses a
+simple orthographic projection and flat colours. It shows the geometry
+independently of Vulkan and the lighting estimator.
+
+## Ground in the ray scene
+
+The terrain cooker bakes a full-extent ray mesh as it reads the height
+and mask tiles. The editor uses the same sampling code. This works in
+terrain-only scenes and with placement hulls disabled. It needs no
+placement asset. The coarsest block grid uses 16 quads per 256 m block
+by default. A 4,096 m square therefore uses 66,049 shared vertices and
+131,072 triangles before masking. The grid caps at 512 quads per axis
+and keeps the world edges fixed on larger maps.
+
+The ground uses the raster grid diagonal, upward winding and no skirts.
+A centre sample of mask alpha below 0.5 removes the quad. The largest
+base/red/blue weight selects one of three Ground palette entries for
+linear albedo and dry roughness. The three ranges precede both hull
+layers in the TLAS. They appear grey in layer inspection. The base colour
+and probe views use the same material records as lighting.
+
+**View → Ray scene → Rebuild ground** replaces the preview explicitly,
+even with Hull cells off. The button requires a live idle Lit viewport.
+The result stays in memory. Save the terrain source before exporting.
+Export always regenerates the page from the saved terrain. The separate
+Save bake action writes only the placement mesh.
+
+The terrain package carries a single raw `terrain/rt/ground` page.
+Its TRG1 header contains the side in quads and three index counts.
+Shared float XYZ positions precede contiguous 32-bit triangle indices.
+The reader checks the SMPA CRC, dimensions, finite positions and every
+cell's winding and bounds before publishing a view of the bytes. A
+pinned pak retains the original byte ranges. Unpinned readers own one
+copy. Recook packages without this page to include ground.
+
+The first ray consumer uploads the page. That upload and the acceleration
+build can stall. Camera motion, palette edits, placement edits and hiding
+and showing terrain reuse the static geometry. A sculpt, mask change or
+terrain refresh detaches stale ground until a new explicit rebuild. A
+failed replacement retains the previous allocation. Small holes, cliffs
+and roads can disappear. Coarse triangles can cross detailed raster
+receivers and cause self-shadowing. There is no microdisplacement, wet
+surface shading, water mesh or fine texture lookup in this ground proxy.
 
 ## Bake placement hulls in Editor
 
@@ -25,7 +79,7 @@ Choose **View → Ray scene**. The first inspection mode displays base
 colour. **Hull layers and edges** shows existing casters in grey, lower
 hulls in orange, upper hulls in green and misses in black. The instance
 identifier preserves submission order even when the backend rejects a
-candidate. Raster-only terrain is absent. Use the full-resolution ray
+candidate. Active terrain contributes coarse ground. Use the full-resolution ray
 setting for small triangles.
 
 1. Choose a cell size, openings percentage and tile radius. A radius of
@@ -54,7 +108,7 @@ setting for small triangles.
    can work entirely from source.
 4. To compare coverage, rebuild with the same pivot at 8 m and 2 m. At
    100% openings, an eligible upper crown disappears. The ray can reach
-   a lower layer, ordinary casters or the sky. Closed sides still occlude
+   a lower layer, ground, ordinary casters or the sky. Closed sides still occlude
    oblique rays. **Lit** leaves the chosen hulls enabled for existing RT
    lighting. **Close and restore Lit** leaves inspection and disables
    their contribution in the editor.
@@ -121,14 +175,31 @@ visibility during inspection. It runs over background pixels too.
 
 | Stage | Contract | Main source of error |
 | --- | --- | --- |
-| Procedural input | QueryCanopy reconstructs roots from source terrain and ecotope masks in the requested area. Use its species, scale and vertical prototype range. Remove the cull padding from the average horizontal diameter. | Wind, seasons and later GPU constraint kills are absent. |
+| Procedural input | QueryCanopy reconstructs roots from source terrain and ecotope masks in the requested area. Use its species, scale and vertical prototype range. Estimate radius from the average horizontal diameter. | Wind, seasons and later GPU constraint kills are absent. |
 | Authored input | Resolve tile-local palette IDs, rotate scaled bounds and project the world AABB. Use the first draw material matching the mesh URI. | AABB ellipses exaggerate slender rotated objects. Unresolved materials use neutral solid shading. Authored solids keep their entire height. |
 | Footprint | Add a stamp to each intersected 32 m tile. Test ellipse versus cell area on a world-aligned XZ grid. | Conservative occupancy expands edges by up to a cell. Very narrow streams can close. |
 | Layer fit | Four iterations of two-means seeded at minimum and maximum object height. Require a gap of at least 2 m and 30% of the taller mean. | A lone outlier can split a tile. Neighbouring tiles can classify a boundary tree differently. |
 | Height and material | Highest top wins within each layer. Keep the top 45% of a crown and the full height of a solid. Quantize vertical bounds outward in quarter-cell increments. | Overhangs, trunks, multiple strata within one band and true foliage density are lost. |
 | Openings | Compare a deterministic grid hash modulo 100 with the slider. Remove an entire upper crown cell before clipping lower overlap. | The slider is an expected area fraction. Individual tiles need not match it. LOD changes resample openings. |
-| Mesh | Merge matching cells into rectangles, emit eight vertices and twelve outward-facing triangles each. Close the underside. | Adjacent prisms can retain internal walls. A probe inside a solid can report a backface. |
+| Mesh | Weld edge neighbours, fit the roof and underside and close only exposed edges. | A ray originating inside a shell can see a backface. Coarse cells can bridge narrow gaps. |
 | Publication | Group indices by layer and material, upload once through UploadStaticGeometry and append identity transforms to the existing shared ray scene. | Explicit publication and BLAS construction can stall. Edits require a fresh bake. |
+
+The bake collects both layers before triangulation. Each directed edge
+has a world-space segment key including its layer and crown/solid class.
+On a resolution boundary the coarse side splits at fine endpoints. Paired
+segments join the corresponding corner fans. This lets adjacent species
+share the same seam while retaining separate material ranges. Diagonal
+contacts stay independent. The resulting mesh has no wall along matched
+edges. Tile-local layer disagreement can still leave two separate rims.
+
+The roof and underside average incident intervals at each shared vertex.
+For bounds-only trees the sampled top falls toward the crown shoulder.
+Measured columns retain their sampled profile. Exposed crown edges bend
+down and taper toward the underside. An isolated crown gets a centre
+peak. Ordinary quads choose the diagonal with the smaller roof height
+change. Transition cells use a centre fan to meet every split edge.
+The selected cell size controls triangle density. This spends more
+triangles than large flat rectangles on uniform fields.
 
 The fit uses object height above its own base. Two identical trees on
 different terraces should remain in the same class. A weak fit uses crown
@@ -139,8 +210,8 @@ per-bounce coin flip, extra any-hit shader or opacity micromap requirement
 for the hulls.
 
 The top-down bake is an **indexed material map**. A texel stores a material
-identity together with the height interval. Equal texels merge, and their
-material identity becomes a BLAS range. Existing hit records carry base
+identity together with the height interval. Triangles sharing a material
+and layer are submitted together in one BLAS range. Existing hit records carry base
 colour, emissive intensity, metallic and roughness factors and the resident
 base and metal texture slots. Live probe shading samples the existing
 coarse mips. This avoids a new descriptor and keeps a rock from averaging
@@ -161,7 +232,9 @@ against this palette before adding another texture stream.
   Material references resolve by mesh URI. Changes to ordinary material
   values and texture residency can update lighting without retessellation.
   An unresolved reference uses neutral shading.
-- The RHUL v1 asset contains the plan, counters, material ranges, vertex
+- Rebuild and save to get connected geometry. Existing RHUL v1 assets
+  still load as prisms. The new RHUL v2 asset permits shared triangle
+  indices and variable-length ranges. It contains the plan, counters, material ranges, vertex
   positions and indices. The reader checks the version, size, checksum,
   finite bounds, complete index partition, layer ordering and index range.
   Manual publication swaps complete assets. Failure to decode or allocate
@@ -173,10 +246,10 @@ against this palette before adding another texture stream.
   baked fully open crown field can validly have zero triangles.
 - The renderer retains the published allocation across toggles and retires
   previous generations through deferred frees. At the vertex ceiling
-  position and shading streams cost 28 MiB plus 18 MiB of indices. Budget
+  position and shading streams cost 28 MiB plus up to 24 MiB of indices. Budget
   for CPU scratch, upload staging and acceleration structures separately.
   The experiment adds placement coverage. It leaves ordinary casters,
-  splines, particles and terrain on their existing paths.
+  splines and particles on their existing paths.
 
 ## Validation and release gates
 
@@ -191,11 +264,14 @@ the measured CPU outputs are as follows. These are geometry counts only.
 
 | Cell | Upper cells retained | Open | Triangles |
 | --- | ---: | ---: | ---: |
-| 2 m | 806 | 218 | 2,376 |
-| 4 m | 197 | 59 | 732 |
-| 8 m | 45 | 19 | 252 |
+| 2 m | 806 | 218 | 4,788 |
+| 4 m | 197 | 59 | 1,236 |
+| 8 m | 45 | 19 | 340 |
 
-### Highlands, 28 December 2026
+### Historical Highlands measurements, 28 December 2026
+
+These results predate the connected meshes and coarse ground. Repeat
+them before making performance claims about the new geometry.
 
 A private Highlands test at 35fc5fc5b used an RTX 5070 Ti, Release,
 3840×2160 output from 2880×1620 via the tonemap linear sampler, AA off,
@@ -259,7 +335,13 @@ geometry reference and peak heap measurement remain separate checks.
   Require no filled interior of a clearing more than one cell from occupied
   footprints. At 100% openings verify an unobstructed vertical ray reaches
   the expected low patch. Confirm an isolated solid survives every setting.
-- Compare regular Lit with both controls disabled against the base commit.
+- Test a terrain-only world before loading a placement asset. Check a
+  ridge, valley, world boundary and masked hole. Change a height and
+  repaint a mask. Verify stale preview removal and an unchanged bake
+  generation, then rebuild and check the new shape. Disable terrain
+  and check that all ground hits disappear. Reload a v1 bake,
+  rebuild as v2 and verify the paths through Pak and live inspection.
+- Compare regular Lit with all ray consumers disabled against the base commit.
   Require identical deterministic pixels on the same device, no hull
   allocation and no extra dispatch. Test missing RT capability, an empty
   scene and an exhausted static heap. Verify switching back restores sun
@@ -279,5 +361,5 @@ geometry reference and peak heap measurement remain separate checks.
 - Keep this experimental until an agreed scene budget and visual tolerance
   are met. If crossing spikes dominate, partition the allocation by tile,
   retain an outer LOD ring and promote ready batches on the graphics
-  timeline. If geometry dominates, remove shared walls and fit sloped
-  caps before reducing coverage further.
+  timeline. If geometry dominates, consider simplifying coplanar
+  regions while preserving seam vertices and material boundaries.

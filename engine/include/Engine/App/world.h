@@ -36,6 +36,9 @@ namespace tour {
 class TextureStreamer;
 struct SplinePlacementAsset;
 struct WorldEffects;
+namespace ray_hulls {
+class GroundPage;
+}
 namespace worldchannels {
 struct EcotopeCollections;
 }
@@ -47,6 +50,8 @@ struct TerrainSource {
     std::vector<std::vector<uint8_t>> masks{};
     std::shared_ptr<const TerrainTileCache> maskPages{};
     std::shared_ptr<const TerrainTileCache> shadowPages{};
+    // Final ray geometry, independent of raster residency and vegetation.
+    std::shared_ptr<const ray_hulls::GroundPage> rayGround;
     // Optional packed conservative max-Y pyramid from the cook.
     std::vector<uint8_t> occlusionPyramid{};
     // Sparse overrides for the shadow ray's full-resolution height samples.
