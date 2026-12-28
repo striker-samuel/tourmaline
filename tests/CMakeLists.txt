@@ -668,6 +668,15 @@ if(TARGET EditorCore)
     endforeach()
     _tourmaline_editor_link(EditorPlayLinkCheck EditorProofC TOURMALINE_EDITOR_PLAY_V1_LINKED)
     _tourmaline_editor_link(EditorCppLinkCheck EditorProofCpp TOURMALINE_EDITOR_GAME_LINKED)
+    foreach(first IN ITEMS ON OFF)
+        set(fixture "editor_entry_conflict_play_first_${first}")
+        add_test(NAME ${fixture} COMMAND "${CMAKE_COMMAND}"
+            -S "${CMAKE_CURRENT_SOURCE_DIR}/editor_entry_conflict"
+            -B "${CMAKE_CURRENT_BINARY_DIR}/${fixture}" -G "${CMAKE_GENERATOR}"
+            "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}" "-DPLAY_FIRST=${first}")
+        set_tests_properties(${fixture} PROPERTIES PASS_REGULAR_EXPRESSION
+            "Editor already has a game entry .OFF.")
+    endforeach()
 
     add_executable(EditorPersistenceTests test_editor_persistence.cpp)
     target_link_libraries(EditorPersistenceTests PRIVATE EditorCore)

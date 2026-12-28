@@ -170,7 +170,7 @@ A C interface alone does not provide crash isolation, hot reload or compatibilit
 
 ### Integration with the current editor
 
-1. Keep the existing [explicit link helper](../editor/CMakeLists.txt). Offer a separate CMake opt-in, `tourmaline_editor_link_play_v1(target)`. Reject ambiguous selection of two backends at configure time. A generic build references neither optional symbol. The top-level Editor build remains the initial integration target.
+1. Keep the existing [explicit link helper](../editor/GameEntry.cmake). Offer a separate CMake opt-in, `tourmaline_editor_link_play_v1(target)`. Reject ambiguous selection of two backends at configure time. A generic build references neither optional symbol. The top-level Editor build remains the initial integration target.
 2. Replace the boolean request internally with a queued action carrying mode, document generation, selected instance token and owned recording bytes. The UI captures identity at click time. Resolve the token again at the existing [synchronized boundary](../editor/src/editor_render.cpp#L3717-L3720), after reference processing. A stale selection must never start another instance.
 3. At [ApplyGamePlayRequest](../editor/src/editor_game.cpp), construct borrowed views of current authored data, including unsaved edits. Call only the selected entry. A thin adapter can translate valid session callbacks into the existing GameSessionRunner. Preserve the current same-frame first tick for a successful start.
 4. Route Stop through the same cleanup path on [project change](../editor/src/editor_project.cpp#L157-L160), [scene replacement](../editor/src/editor_app.cpp#L862-L867) and [shutdown](../editor/src/editor_app.cpp#L485-L490). Cancel stale queued starts before destroying their source.
@@ -276,7 +276,10 @@ Keep implementation changes independent of the runtime refactors above. Each inc
 
 ### Acceptance criteria and evidence
 
-- [ ] **Build independence.** On Linux and Windows build the generic editor, an unchanged linked C++ game, an opt-in C game and a standalone app with its own main. Confirm the generic target has no game symbol dependency and ambiguous registrations fail configuration.
+- [x] **Build independence.** [Windows and Linux](https://github.com/striker-samuel/tourmaline/actions/runs/52321547262)
+  linked the generic Editor without a game implementation, both C and C++ editor
+  link checks, and the standalone app. The configuration fixtures reject a second
+  game entry in both orders, even if the first target is named `OFF`.
 - [x] **Binary boundary.** Compile C11 and C++20 consumers separately. Compare sizes and offsets for the same target. Reject truncated records, unknown versions and missing mandatory slots. Accept larger records with sentinel bytes untouched and absent optional services.
 - [x] **Scene isolation.** Place one scene twice under different parents. Edit the second without saving. Verify instance identity, local and root transforms, referenced assets and no reads from the first instance. Compare document bytes, dirty flag, undo sequence and authored transforms before and after Play. Replace the document between click and dispatch and verify zero launches.
 - [x] **Lifecycle.** Extend [test_editor_game_session.cpp](../tests/test_editor_game_session.cpp) with entry-only, ticked and worker-owned fixtures. Record ordered events for duplicate starts, queued cancellation, failed entry, tick completion, reentrant Stop, project changes and shutdown. Assert zero callbacks after Stop, exactly one cleanup per accepted stateful session and no surviving workers.
