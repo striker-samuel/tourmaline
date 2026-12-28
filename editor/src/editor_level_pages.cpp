@@ -48,7 +48,8 @@ struct NodeRow {
     bool changed{}, diverged{};
 };
 struct ReviewedGroup {
-    std::vector<pages::Local> pages;
+    std::vector<pages::PageReview> pages;
+    size_t before{}, after{}, changed{};
     std::vector<pages::Fence> fences;
 };
 struct ShelfReview {
@@ -295,6 +296,11 @@ void loadLocal(View& out, const Home& home, const Command& cmd) {
             require(out.local && sameScope(cmd, focus.page), "Select the requested page first.");
             out.review = std::make_shared<ReviewedGroup>();
             out.review->pages = db.reviewGroup(focus.page);
+            for (const auto& row : out.review->pages) {
+                out.review->before += row.beforeCount;
+                out.review->after += row.afterCount;
+                out.review->changed += row.changed;
+            }
             out.outcome = "reviewed";
             out.message = "Review the linked pages together before committing.";
         }
@@ -401,7 +407,7 @@ void remote(View& out, const Home& home, const Command& cmd, const std::string& 
         pages::Scope low = page, high = page;
         std::set<pages::Scope> scopes;
         for (auto& row : out.review->pages) {
-            auto s = row.base.version.scope;
+            auto s = row.version.scope;
             scopes.insert(s);
             low.x = std::min(low.x, s.x);
             low.z = std::min(low.z, s.z);
@@ -489,12 +495,9 @@ View execute(const std::string& root,
         } else if (cmd.op == Op::CommitGroup) {
             require(group && !group->pages.empty(), "Review linked pages first.");
             std::vector<pages::Scope> scopes;
-            bool dirty = false;
-            for (const auto& row : group->pages) {
-                scopes.push_back(row.base.version.scope);
-                dirty |= row.dirty();
-            }
-            require(dirty, "The reviewed group has no changes.");
+            for (const auto& row : group->pages)
+                scopes.push_back(row.version.scope);
+            require(group->changed, "The reviewed group has no changes.");
             auto change = writer.freeze(
                 pages::NewAttempt(), reason, std::move(scopes), group->fences, group->pages);
             out.focus.attempt = change.attempt;
@@ -506,8 +509,9 @@ View execute(const std::string& root,
             std::vector<pages::Fence> fences;
             if (cmd.token)
                 fences.push_back({f.page, cmd.token});
+            const auto checked = reviewed->review();
             auto change = writer.freeze(
-                pages::NewAttempt(), reason, {f.page}, std::move(fences), {reviewed.get(), 1});
+                pages::NewAttempt(), reason, {f.page}, std::move(fences), {&checked, 1});
             out.focus.attempt = change.attempt;
             out.outcome = "committed";
             out.message = "Local change committed. Review it before submitting.";
@@ -602,6 +606,40 @@ void copy(auto& dst, std::string_view s) {
 }
 std::string cell(pages::Scope s) {
     return std::to_string(s.x) + ", " + std::to_string(s.z);
+}
+void reviewRows(const char* label, size_t count, const char* first, const char* second, auto draw) {
+    const auto row = ImGui::GetTextLineHeight() + 2 * ImGui::GetStyle().CellPadding.y;
+    const auto height = (1 + std::min<size_t>(6, count)) * row;
+    if (!ImGui::BeginTable(label,
+                           5,
+                           ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+                               ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable,
+                           {0, height}))
+        return;
+    ImGui::TableSetupColumn("Page X, Z");
+    ImGui::TableSetupColumn("Snapshot");
+    ImGui::TableSetupColumn("Generation");
+    ImGui::TableSetupColumn(first);
+    ImGui::TableSetupColumn(second);
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableHeadersRow();
+    ImGuiListClipper clipper;
+    clipper.Begin(int(count));
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            ImGui::TableNextRow();
+            draw(size_t(i));
+        }
+    ImGui::EndTable();
+}
+void reviewBase(const pages::Version& version, int64_t snapshot, bool changed) {
+    ImGui::TableNextColumn();
+    ImGui::Text("  %s%s", cell(version.scope).c_str(), changed ? "  *" : "");
+    ui::PendingBar(changed);
+    ImGui::TableNextColumn();
+    ImGui::Text("%lld", (long long)snapshot);
+    ImGui::TableNextColumn();
+    ImGui::Text("%lld", (long long)version.generation);
 }
 std::string shortId(const std::string& s) {
     return s.empty() ? "None" : s.substr(0, 8);
@@ -1152,7 +1190,7 @@ struct EditorApp::LevelPanel {
                         c.x = i;
                         invoke(c);
                     }
-                    if (ImGui::IsItemHovered())
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
                         ImGui::SetTooltip("Shelf  %s\nOwner  %s\nRecipient  %s",
                                           key.attempt.c_str(),
                                           key.owner.c_str(),
@@ -1182,28 +1220,22 @@ struct EditorApp::LevelPanel {
                             change.edits.size(),
                             change.edits.size() == 1 ? "" : "s",
                             change.attempt.c_str());
-        float height = std::min<size_t>(5, change.edits.size()) * row +
-                       2 * ImGui::GetStyle().WindowPadding.y + 4;
-        ImGui::BeginChild("shelfReview", {0, height}, ImGuiChildFlags_Borders);
-        ImGuiListClipper edits;
-        edits.Begin(int(change.edits.size()));
-        while (edits.Step())
-            for (int i = edits.DisplayStart; i < edits.DisplayEnd; ++i) {
-                auto& edit = change.edits[size_t(i)];
-                auto page = cell(edit.before.scope);
-                ImGui::Text("%s     Base %lld", page.c_str(), (long long)edit.snapshot);
-                ImGui::SameLine();
-                if (edit.desired.empty())
-                    ImGui::TextColored(ui::changeColors.conflict, "Remove page");
-                else {
-                    auto& first = edit.desired.front();
-                    ImGui::Text("%zu node%s    %s",
-                                edit.desired.size(),
-                                edit.desired.size() == 1 ? "" : "s",
-                                first.name.empty() ? first.id.c_str() : first.name.c_str());
-                }
+        reviewRows("shelfReview", change.edits.size(), "Nodes", "First node", [&](size_t i) {
+            const auto& edit = change.edits[i];
+            reviewBase(edit.before, edit.snapshot, false);
+            ImGui::TableNextColumn();
+            ImGui::Text("%zu", edit.desired.size());
+            ImGui::TableNextColumn();
+            if (edit.desired.empty()) {
+                ImGui::TextColored(ui::changeColors.conflict, "Remove page");
+            } else {
+                const auto& first = edit.desired.front();
+                const auto& label = first.name.empty() ? first.id : first.name;
+                ImGui::TextUnformatted(label.c_str());
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+                    ImGui::SetTooltip("%s", label.c_str());
             }
-        ImGui::EndChild();
+        });
         if (key.owner == f.id) {
             if (!key.recipient.empty()) {
                 auto label = "Revoke access for " + workspaceLabel(key.recipient) + "...";
@@ -1277,7 +1309,8 @@ tcp::Result EditorApp::TcpLevelPages(const tcp::Action& a) {
 #ifdef TOURMALINE_LEVEL_PAGES
     auto cmd = a.level;
     if (cmd.op != Op::Status && cmd.op != Op::Selection && cmd.op != Op::Service &&
-        cmd.op != Op::Placement && cmd.op != Op::Shelf && cmd.op != Op::ShelfAt) {
+        cmd.op != Op::Placement && cmd.op != Op::Shelf && cmd.op != Op::ShelfAt &&
+        cmd.op != Op::GroupAt) {
         if (a.mode != tcp::WorkMode::Active)
             return {"active_required"};
         if (writes(cmd.op) && !m_tcpConfig.projectWrites)
@@ -1303,6 +1336,20 @@ tcp::Result EditorApp::TcpLevelPages(const tcp::Action& a) {
     info.open = m_showLevelPages;
     if (m_levelPanel)
         m_levelPanel->status(info);
+    if (cmd.op == Op::GroupAt) {
+        if (!info.open || !m_levelPanel || !m_levelPanel->view.review || cmd.token != info.review)
+            return {"stale_review"};
+        if (size_t(cmd.x) >= info.linked)
+            return {"missing_page"};
+        const auto& row = m_levelPanel->view.review->pages[size_t(cmd.x)];
+        info.x = row.version.scope.x;
+        info.z = row.version.scope.z;
+        info.snapshot = row.snapshot;
+        info.generation = row.version.generation;
+        info.beforeCount = row.beforeCount;
+        info.afterCount = row.afterCount;
+        info.dirty = row.changed;
+    }
     if (cmd.op == Op::ShelfAt) {
         if (!m_levelPanel || size_t(cmd.x) >= info.shelfCount)
             return {"missing_shelf"};
@@ -1652,26 +1699,24 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                 ImGui::InputTextWithHint(
                     "##description", "Describe the change", description, sizeof(description));
                 if (view.review) {
-                    const auto& linked = view.review->pages;
-                    bool any = false;
-                    auto height =
-                        ImGui::GetTextLineHeightWithSpacing() * std::min<size_t>(6, linked.size()) +
-                        2 * ImGui::GetStyle().WindowPadding.y + 4.f;
-                    ImGui::BeginChild("linked", {0, height}, ImGuiChildFlags_Borders);
-                    for (auto& row : linked) {
-                        auto s = row.base.version.scope;
-                        bool dirty =
-                            std::binary_search(view.modified.begin(), view.modified.end(), s);
-                        any |= dirty;
-                        ImGui::Text("  %s     %zu to %zu nodes%s",
-                                    cell(s).c_str(),
-                                    row.base.nodes.size(),
-                                    row.working.size(),
-                                    dirty ? "  *" : "");
-                        ui::PendingBar(dirty);
-                    }
-                    ImGui::EndChild();
-                    ImGui::BeginDisabled(!any || !description[0]);
+                    const auto& group = *view.review;
+                    ImGui::TextWrapped("%zu of %zu pages changed     %zu to %zu nodes",
+                                       group.changed,
+                                       group.pages.size(),
+                                       group.before,
+                                       group.after);
+                    reviewRows("linked", group.pages.size(), "Before", "After", [&](size_t i) {
+                        const auto& row = group.pages[i];
+                        reviewBase(row.version, row.snapshot, row.changed);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%zu", row.beforeCount);
+                        ImGui::TableNextColumn();
+                        if (row.beforeCount && !row.afterCount)
+                            ImGui::TextColored(ui::changeColors.conflict, "0   Removed");
+                        else
+                            ImGui::Text("%zu", row.afterCount);
+                    });
+                    ImGui::BeginDisabled(!group.changed || !description[0]);
                     button("Commit group locally", Op::CommitGroup);
                     ImGui::EndDisabled();
                     ImGui::SameLine();

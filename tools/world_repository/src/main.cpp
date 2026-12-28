@@ -28,6 +28,11 @@ int64_t integer(const Json& value) {
          "Expected signed integer");
     return value.get<int64_t>();
 }
+uint32_t rangeBudget(const Json& req) {
+    auto budget = req.contains("rangeBytes") ? integer(req.at("rangeBytes")) : 32 << 20;
+    need(budget > 0 && budget <= 32 << 20, "Invalid range budget");
+    return uint32_t(budget);
+}
 Scope scope(const Json& value) {
     need(value.is_object() && value.size() == 2, "Expected a page key");
     return {integer(value.at("x")), integer(value.at("z"))};
@@ -153,12 +158,8 @@ struct Client {
                  "Expected cached page and XYZ");
             return ws->setPosition(*page, req.at("node"), xyz.get<std::array<double, 3>>());
         }
-        if (op == "linked-pages") {
-            Json pages = Json::array();
-            for (const auto& local : ws->reviewGroup(scope(req.at("scope"))))
-                pages.push_back(local.base.version.scope);
-            return pages;
-        }
+        if (op == "linked-pages")
+            return ws->linkedPages(scope(req.at("scope")));
         if (op == "undo")
             return ws->undo();
         if (op == "redo")
@@ -258,7 +259,8 @@ struct Client {
             return true;
         }
         if (op == "apply-shelf") {
-            ws->applyShelf(db, req.value("owner", info.id), req.at("attempt"));
+            ws->applyShelf(
+                db, req.value("owner", info.id), req.at("attempt"), nullptr, rangeBudget(req));
             return true;
         }
         if (op == "read-shelf")
@@ -311,16 +313,14 @@ struct Client {
         if (op == "manifest" || op == "sync") {
             auto keys = selection(req);
             auto at = integer(req.at("at"));
-            auto budget = req.contains("rangeBytes") ? integer(req.at("rangeBytes")) : 32 << 20;
-            need(budget > 0 && budget <= 32 << 20, "Invalid range budget");
+            auto budget = rangeBudget(req);
             if (op == "sync") {
-                ws->sync(db, std::move(keys), at, uint32_t(budget));
+                ws->sync(db, std::move(keys), at, budget);
                 return true;
             }
             auto plan = db.manifest(keys, at);
             if (req.contains("rangeBytes"))
-                return PlanPageReads(
-                    db.identity(), keys, at, std::move(plan.entries), uint32_t(budget));
+                return PlanPageReads(db.identity(), keys, at, std::move(plan.entries), budget);
             return plan;
         }
         if (op == "batch")

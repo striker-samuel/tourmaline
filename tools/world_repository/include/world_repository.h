@@ -318,7 +318,18 @@ class Ledger final : public Repository {
     std::unique_ptr<Store> db;
 };
 
+// A commit guard for a reviewed group. The preview holds no copies of
+// the page bodies. Recheck every row inside the final write transaction.
+struct PageReview {
+    Version version;
+    int64_t snapshot{};
+    std::string workingDigest;
+    size_t beforeCount{}, afterCount{};
+    bool changed{};
+    bool operator==(const PageReview&) const = default;
+};
 struct Local {
+    PageReview review() const;
     int64_t snapshot{};
     Record base;
     Page working;
@@ -384,7 +395,8 @@ class Workspace {
                       const std::string& node,
                       std::array<double, 3> position);
     // All pages connected by applied undo groups, ordered by scope.
-    std::vector<Local> reviewGroup(Scope page) const;
+    std::vector<Scope> linkedPages(Scope page) const;
+    std::vector<PageReview> reviewGroup(Scope page) const;
     bool canUndo() const;
     bool canRedo() const;
     bool undo();
@@ -395,7 +407,7 @@ class Workspace {
                   std::string description,
                   std::vector<Scope> scopes,
                   std::vector<Fence> fences = {},
-                  std::span<const Local> reviewed = {});
+                  std::span<const PageReview> reviewed = {});
     std::string credential() const;
     Batch poll(const Repository&, Interest, Policy);
     std::vector<Notice> notices() const;
@@ -405,7 +417,8 @@ class Workspace {
     void applyShelf(const Repository&,
                     const std::string& owner,
                     const std::string& attempt,
-                    const Change* reviewed = nullptr);
+                    const Change* reviewed = nullptr,
+                    uint32_t rangeBytes = 32u << 20);
     Change frozen(const std::string& attempt) const;
     std::vector<std::string> pending() const;
     // Replaying the same frozen change after a lost reply is safe.

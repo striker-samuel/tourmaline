@@ -226,6 +226,7 @@ enum class LevelOp {
     ShelfAt,
     Shelf,
     ReviewShelf,
+    GroupAt,
     ApplyShelf,
     ShareShelf,
     UnshareShelf,
@@ -721,6 +722,8 @@ struct LevelInfo {
     std::array<double, 3> position{};
     int64_t review{};
     size_t linked{}, shelfCount{}, shelfSize{};
+    int64_t generation{};
+    size_t beforeCount{}, afterCount{};
     std::array<char, 33> shelfOwner{}, shelfAttempt{}, recipient{};
     bool local{}, mergeable{};
     const char* outcome = "idle";

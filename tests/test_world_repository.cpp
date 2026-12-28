@@ -353,9 +353,11 @@ void positionEdits(const std::string& path, const std::string& local) {
               ws.read(B)->working.size() == 3 && ws.read(B)->working.front().position[0] == 8192.,
           "descendants with lower IDs move together and retain locals");
     auto review = ws.reviewGroup(B);
-    check(review.size() == 2 && review[0].base.version.scope == A &&
-              review[1].base.version.scope == B,
+    check(review.size() == 2 && review[0].version.scope == A && review[1].version.scope == B &&
+              review[0].beforeCount == 0 && review[1].afterCount == 3 && review[1].changed,
           "review includes all affected pages in key order");
+    check(ws.linkedPages(B) == std::vector{A, B}, "keys match reviewed group");
+    reject([&] { ws.linkedPages(D); }, "cannot review uncached keys");
     Workspace other(local, level, id(51));
     other.setPosition(*other.read(A), rock.id, {-5., 0., 0.});
     reject([&] { ws.freeze(id(80), "Stale", {A, B}, {}, review); }, "remote writer on linked page");
@@ -382,14 +384,14 @@ void move(const std::string& path, const std::string& local) {
     {
         Ledger db(path, level);
         ws.sync(db, {A, B}, 0);
-        auto prior = ws.read(A);
+        auto prior = ws.read(A)->review();
         ws.edit({{A, {n, child}}});
         check(ws.changedPages() == std::vector<Scope>{A}, "working page in sparse index");
         check(ws.canUndo() && !ws.canRedo(), "workspace undo available");
-        reject([&] { ws.freeze(id(1), "Stale read", {A}, {}, {&*prior, 1}); },
+        reject([&] { ws.freeze(id(1), "Stale read", {A}, {}, {&prior, 1}); },
                "stale review rejected");
-        auto reviewed = ws.read(A);
-        ws.freeze(id(1), "Plant a tree", {A}, {}, {&*reviewed, 1});
+        auto reviewed = ws.read(A)->review();
+        ws.freeze(id(1), "Plant a tree", {A}, {}, {&reviewed, 1});
         check(!ws.canUndo() && !ws.canRedo(), "commit checkpoint");
         check(ws.submit(db, id(1)).published(), "initial tree");
         check(ws.changedPages().empty(), "ack clears dirty index");
@@ -613,6 +615,47 @@ void retry(const std::string& path) {
     SQLite::Database corrupt(path, SQLite::OPEN_READWRITE);
     corrupt.exec("UPDATE objects SET payload='bad'");
     reject([&] { db.read(B, 1); }, "read verifies content");
+}
+void mixedShelf(const std::string& path, const std::string& local) {
+    const auto owner = id(11);
+    Ledger db(path, level);
+    Workspace recipient(local, level, owner);
+    const auto a = root(51, -50, "oak");
+    const auto b = root(52, 50, "stone");
+    const auto c = root(53, 8195, "fir");
+    const auto one = db.submit({level, owner, id(1), "West", {{{A}, 0, {a}}}, {}});
+    const auto two = db.submit({level, owner, id(2), "East", {{{B}, 1, {b}}, {{C}, 1, {c}}}, {}});
+    check(one.published() && two.published(), "publish shelf bases independently");
+    // Interleave base revisions and a hot page. Only two historical pages
+    // are cold. Force them into separate ranges with a one-page budget.
+    Change shelf{
+        level,
+        owner,
+        id(3),
+        "Clearing",
+        {{two.versions.at(0), 2, {}}, {one.versions.at(0), 1, {}}, {two.versions.at(1), 2, {}}},
+        {}};
+    db.shelve(shelf);
+    const uint32_t budget =
+        uint32_t(std::max(EncodePage(level, A, {a}).size(), EncodePage(level, B, {b}).size()));
+    recipient.sync(db, {C}, 2);
+    reject([&] { recipient.applyShelf(db, owner, id(3), &shelf, budget - 1); },
+           "historical page does not fit");
+    check(recipient.pages() == std::vector{C} && !recipient.canUndo(), "no partial fetch");
+    recipient.edit({{C, {}}});
+    reject([&] { recipient.applyShelf(db, owner, id(3), &shelf, budget); }, "last hot page dirty");
+    check(recipient.pages() == std::vector{C} && recipient.undo() && !recipient.canUndo(),
+          "late conflict rolls back both cold pages and undo");
+    recipient.applyShelf(db, owner, id(3), &shelf, budget);
+    check(recipient.read(A)->snapshot == 1 && recipient.read(B)->snapshot == 2 &&
+              recipient.changedPages() == std::vector{A, B, C} && !recipient.canRedo(),
+          "pin the exact bases and replace prior redo only on success");
+    check(recipient.undo() && recipient.changedPages().empty() && !recipient.canUndo() &&
+              recipient.read(A)->working == Page{a} && recipient.read(B)->working == Page{b} &&
+              recipient.read(C)->working == Page{c},
+          "one undo restores three pages");
+    check(recipient.redo() && recipient.changedPages() == std::vector{A, B, C} && db.head() == 2,
+          "redo does not publish");
 }
 void sharing(const std::string& path, const std::string& recipientPath) {
     auto owner = id(1), viewer = id(2), stranger = id(3);
@@ -965,13 +1008,15 @@ int main() {
         mergeFields(path("merge"), path("mAlice"), path("mBob"));
         retry(path("concurrent"));
         reservations(path("locks"));
+        mixedShelf(path("mixed"), path("mixedLocal"));
         sharing(path("shares"), path("recipient"));
         assets(path("events"), path("notices"));
         registry(dir);
         for (auto name :
-             {"placement",  "placementWS", "history", "summaries", "plan",   "receiver", "moves",
-              "offline",    "store",       "ana",     "ben",       "merge",  "mAlice",   "mBob",
-              "concurrent", "locks",       "shares",  "recipient", "events", "notices"})
+             {"mixed",  "mixedLocal", "placement", "placementWS", "history",    "summaries",
+              "plan",   "receiver",   "moves",     "offline",     "store",      "ana",
+              "ben",    "merge",      "mAlice",    "mBob",        "concurrent", "locks",
+              "shares", "recipient",  "events",    "notices"})
             std::filesystem::remove(dir / name);
         std::filesystem::remove(dir);
         std::cout << checks << " repository checks passed\n";

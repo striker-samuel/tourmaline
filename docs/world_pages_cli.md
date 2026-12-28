@@ -279,9 +279,14 @@ from the local base. No live world nodes participate in these operations.
   between pages. **Commit locally** freezes the selected page. For a move
   use **Review linked pages** and **Commit group locally**. The review
   follows linked edits transitively and includes known exclusive fences
-  when connected. A later edit to any reviewed page prevents a stale
-  commit. An accepted submission advances the local base while retaining
-  edits made after the commit.
+  when connected. The table shows the base snapshot and generation for
+  each page, before and after counts and a total across the group. The
+  pending mark also covers edits that leave the node count unchanged.
+  The editor checks each page's version, snapshot, node counts and working
+  digest again under the commit lock. A later edit to any reviewed page
+  prevents a stale commit. The CLI's `linked-pages` only reads the keys.
+  An accepted submission advances the local base while retaining edits
+  made after the commit.
 * **Reservations** connects to a named same-user service when enabled.
   Select a cached page to reserve, renew or release it. Switching workspaces
   disconnects. Disconnecting leaves the reservation in effect until expiry.
@@ -403,7 +408,12 @@ then import it as a single undoable local edit.
   Missing pages fetch their historical bases before the local transaction.
   A different base, a pending change, a local edit or an incoming comparison
   on any affected page prevents the entire import. The 32 MiB edit limit
-  also applies to the undo data. Changes carrying explicit read guards
+  applies to the new contents. Historical bases can span several revisions
+  and exceed that total. Optional `rangeBytes` bounds each fetch as it does
+  for `sync`. The workspace stages the original bytes before writing and
+  records a single undo action backed by per-page rows. A failed transfer
+  or a local change during the fetch leaves the group unapplied.
+- Changes carrying explicit read guards
   require a separately guarded change and can only be inspected here.
 - Use `undo` to reverse an import, or freeze the edited pages under a fresh
   attempt. Any reservations must be the recipient's own. Publication remains

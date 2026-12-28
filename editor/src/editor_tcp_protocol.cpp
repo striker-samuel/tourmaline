@@ -252,6 +252,9 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
                    set(Op::Connect, args[3]);
         return false;
     }
+    if (n == 5 && op == "group-at")
+        return number(args[3], out.token) && out.token > 0 && number(args[4], out.x) &&
+               out.x >= 0 && out.x < 1024 && set(Op::GroupAt, {});
     if (n == 5 && (op == "review-shelf" || op == "share-shelf" || op == "unshare-shelf")) {
         if (!number(args[3], out.token) || out.token <= 0)
             return false;
@@ -2055,6 +2058,11 @@ std::string format(const Result& r) {
                " grid_extent=" + std::to_string(v->gridExtent) + "\n";
     if (auto* p = std::get_if<LevelInfo>(&r.data)) {
         const auto start = prefix + " busy=" + std::to_string(p->working);
+        if (p->detail == LevelOp::GroupAt)
+            return start + " review=" + decimal(p->review) + " x=" + decimal(p->x) +
+                   " z=" + decimal(p->z) + " snapshot=" + decimal(p->snapshot) +
+                   " generation=" + decimal(p->generation) + " before=" + decimal(p->beforeCount) +
+                   " after=" + decimal(p->afterCount) + " changed=" + decimal(int(p->dirty)) + "\n";
         if (p->detail == LevelOp::Shelf || p->detail == LevelOp::ShelfAt) {
             auto result = start + " review=" + decimal(p->review) +
                           " count=" + decimal(p->shelfCount) +

@@ -923,11 +923,21 @@ Scope Workspace::setPosition(const Local& reviewed,
     return dest;
 }
 
-std::vector<Local> Workspace::reviewGroup(Scope page) const {
-    Tx tx(db->conn);
+namespace {
+PageReview summarize(const Local& local, const std::string& working) {
+    return {local.base.version,
+            local.snapshot,
+            hash(working),
+            local.base.nodes.size(),
+            local.working.size(),
+            local.dirty()};
+}
+
+std::vector<Scope> linkedScopes(SQLite::Database& conn, Scope page) {
+    valid(page);
     // Only on explicit review. Follow every edit containing an affected
     // page, including later moves of the same subtree (A -> B -> C).
-    Query q(db->conn,
+    Query q(conn,
             "SELECT a.id,json_extract(w.value,'$.scope.x'),json_extract(w.value,'$.scope.z') "
             "FROM actions a,json_each(a.updated) w WHERE a.undone=0 ORDER BY a.id");
     std::map<Scope, std::vector<Scope>> links;
@@ -954,13 +964,32 @@ std::vector<Local> Workspace::reviewGroup(Scope page) const {
             }
         }
     }
-    std::vector<Local> result;
-    size_t bytes = 0;
-    for (auto s : group) {
-        auto& local = result.emplace_back(db->get(s));
-        bytes += json(local).size();
-        require(bytes <= MaxChangeBytes * 2, "Linked review exceeds limit");
+    return {group.begin(), group.end()};
+}
+} // namespace
+
+PageReview Local::review() const {
+    return summarize(*this, json(working));
+}
+
+std::vector<Scope> Workspace::linkedPages(Scope page) const {
+    Tx tx(db->conn);
+    auto keys = linkedScopes(db->conn, page);
+    Query cached(db->conn, "SELECT 1 FROM pages WHERE x=? AND z=?");
+    for (auto s : keys) {
+        bindAll(cached, s.x, s.z);
+        require(cached.executeStep(), "Page unavailable offline");
+        cached.reset();
     }
+    tx.commit();
+    return keys;
+}
+
+std::vector<PageReview> Workspace::reviewGroup(Scope page) const {
+    Tx tx(db->conn);
+    std::vector<PageReview> result;
+    for (auto s : linkedScopes(db->conn, page))
+        result.push_back(db->get(s).review());
     tx.commit();
     return result;
 }
@@ -980,7 +1009,7 @@ Change Workspace::freeze(std::string attempt,
                          std::string description,
                          std::vector<Scope> scopes,
                          std::vector<Fence> fences,
-                         std::span<const Local> reviewed) {
+                         std::span<const PageReview> reviewed) {
     require(reviewed.empty() || reviewed.size() == scopes.size(), "Incomplete page review");
     require(guid(attempt) && !description.empty() && description.size() <= 2048 &&
                 !scopes.empty() && scopes.size() <= MaxScopes,
@@ -992,9 +1021,11 @@ Change Workspace::freeze(std::string attempt,
     for (auto s : scopes) {
         require(seen.insert(s).second && !db->reserved(s), "Overlapping pending change");
         auto local = db->get(s);
+        auto working = json(local.working);
         if (!reviewed.empty())
-            Store::match(local, reviewed[c.edits.size()]);
-        bytes += json(local.working).size();
+            require(reviewed[c.edits.size()] == summarize(local, working),
+                    "Page changed since review. Refresh and retry.");
+        bytes += working.size();
         require(bytes <= MaxChangeBytes, "Changelist exceeds limit");
         c.edits.push_back({local.base.version, local.snapshot, std::move(local.working)});
     }
@@ -1015,7 +1046,8 @@ Change Workspace::freeze(std::string attempt,
 void Workspace::applyShelf(const Repository& repo,
                            const std::string& owner,
                            const std::string& attempt,
-                           const Change* reviewed) {
+                           const Change* reviewed,
+                           uint32_t rangeBytes) {
     require(repo.identity() == db->level && guid(owner) && guid(attempt), "Invalid shelf identity");
     auto change = repo.shelf(db->workspace, attempt, owner);
     require(change.level == db->level && change.workspace == owner && change.attempt == attempt &&
@@ -1027,57 +1059,52 @@ void Workspace::applyShelf(const Repository& repo,
     // all service calls before starting a local write transaction. Never
     // silently rewind a cached page or update an existing draft.
     std::map<int64_t, std::vector<Scope>> missing;
-    std::set<Scope> seen;
-    const auto validate = [&](const Edit& edit, const Local& local) {
-        auto s = edit.before.scope;
-        require(local.base.version == edit.before, "Shelf base differs from cached page");
-        require(!local.dirty() && !db->reserved(s) && !incoming(s),
-                "Page has local or incoming work");
-    };
-    for (auto& edit : change.edits) {
-        auto s = edit.before.scope;
-        require(seen.insert(s).second, "Duplicate shelf page");
-        if (auto local = db->find(s))
-            validate(edit, *local);
-        else
-            missing[edit.snapshot].push_back(s);
+    std::map<Scope, size_t> offsets;
+    {
+        // Test membership without hydrating the working copy. Perform all
+        // checks below inside the transaction, including any page that
+        // became cached while the remote reads were in progress.
+        Query cached(db->conn, "SELECT 1 FROM pages WHERE x=? AND z=?");
+        for (auto& edit : change.edits) {
+            const auto s = edit.before.scope;
+            valid(s);
+            require(offsets.emplace(s, MaxScopes).second, "Duplicate shelf page");
+            bindAll(cached, s.x, s.z);
+            if (!cached.executeStep())
+                missing[edit.snapshot].push_back(s);
+            cached.reset();
+        }
     }
-    std::map<Scope, Local> loaded;
-    size_t beforeBytes = 0;
+    StagedPages stage(repo, rangeBytes);
     for (auto& [at, keys] : missing) {
-        StagedPages stage(repo, keys, at);
-        for (size_t i = 0; i < keys.size(); ++i) {
-            auto record = stage.take(i);
-            require(record.version.scope == keys[i] && record.version.changedAt <= at,
-                    "Unexpected shelf base");
-            beforeBytes += json(record.nodes).size();
-            require(beforeBytes <= MaxChangeBytes, "Shelf bases exceed undo budget");
-            auto& target = loaded[keys[i]];
-            target.snapshot = at;
-            target.working = record.nodes;
-            target.base = std::move(record);
-        }
+        auto slot = stage.append(keys, at);
+        for (auto s : keys)
+            offsets.at(s) = slot++;
     }
+
     Tx tx(db->conn, WriteLock);
-    bool different = false;
-    std::vector<Write> edits;
+    Store::History history(db->conn);
     for (auto& edit : change.edits) {
-        auto s = edit.before.scope;
-        auto current = db->find(s);
-        if (!current) {
-            require(loaded.contains(s), "Refresh the shelf bases");
-            current = std::move(loaded.at(s));
-            db->replace(*current);
-        } else if (!loaded.contains(s)) {
-            beforeBytes += json(current->working).size();
-            require(beforeBytes <= MaxChangeBytes, "Shelf bases exceed undo budget");
-        }
-        validate(edit, *current);
-        different |= edit.desired != current->working;
-        edits.push_back({s, std::move(edit.desired)});
+        const auto s = edit.before.scope;
+        auto local = db->find(s);
+        if (!local) {
+            const auto slot = offsets.at(s);
+            require(slot < stage.size(), "Refresh the shelf bases");
+            local.emplace();
+            local->snapshot = edit.snapshot;
+            local->base = stage.take(slot);
+            require(local->base.version.changedAt <= local->snapshot, "Unexpected shelf base");
+        } else
+            require(!local->dirty(), "Page has local or incoming work");
+        require(local->base.version == edit.before, "Shelf base differs from cached page");
+        require(!db->reserved(s) && !incoming(s), "Page has local or incoming work");
+        canonical(db->level, s, edit.desired);
+        history.add(s, local->base.nodes, edit.desired);
+        local->working = std::move(edit.desired);
+        db->replace(*local);
     }
-    require(different, "Shelf has no changes");
-    db->record(std::move(edits));
+    require(history.changed, "Shelf has no changes");
+    history.finish();
     tx.commit();
 }
 

@@ -1917,6 +1917,7 @@ paths, secret keys or a remote host.
 | `select-node WS NODE` | Select a working node by full GUID on the current page. |
 | `position WS REVIEW X Y Z` | Apply one position edit. For a root the whole subtree follows to the destination page. |
 | `review-group WS X Z` | Review the applied undo groups linked to the selected page. |
+| `group-at REVIEW N` | Inspect linked page N in the current group, including signed coordinates, base snapshot and generation, before and after node counts and the changed flag. |
 | `commit-group WS REVIEW` | Freeze all reviewed pages together, with known exclusive fences. |
 | `open`, `close`, `refresh` | Show, hide or refresh the panel. |
 | `workspace WS`, `page WS X Z`, `compare ATTEMPT` | Select a private workspace, cached page or pending change. |
@@ -1944,6 +1945,12 @@ values are double-precision world metres for roots and parent-local
 metres for children. An unconfirmed position in the UI blocks competing
 commands until the user applies or resets it.
 
+Before a group commit, check each index from zero through `linked - 1`
+with `group-at` using the same review token. Compare `before` and `after`
+to catch deletions. A rename or transform can set `changed=1` with equal
+counts. A stale token returns `stale_review`. An index outside the reviewed
+list returns `missing_page`. The query leaves selection unchanged.
+
 For [shelf recovery](world_pages_cli.md#recover-a-private-shelf), wait for
 `outcome=listed`, then read `shelf` and `shelf-at N`. Check that their
 `review` tokens agree before calling `review-shelf`. After `outcome=reviewed`,
@@ -1953,7 +1960,7 @@ selection. A missing grant, stale review, local edit or mismatched page
 base prevents import. Keys and counters are the only shelf data returned
 over TCP.
 
-The status, selection, service, placement, shelf and shelf-at queries are
+The status, selection, service, placement, group-at, shelf and shelf-at queries are
 separate to fit bounded replies. Other operations require active work.
 Position edits, sync, undo, redo, both commits, shelve, share-shelf,
 unshare-shelf, apply-shelf, submit, resolution,

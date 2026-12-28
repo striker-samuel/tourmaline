@@ -426,7 +426,7 @@ def main():
             cmd.add_argument("operation", nargs="*", help=(
                 "open | close | refresh | selection | service | workspace GUID | compare ATTEMPT | page WS X Z | "
                 "placement | select-node WS GUID | position WS REVIEW X Y Z | "
-                "commit WS X Z | review-group WS X Z | commit-group WS REVIEW | "
+                "commit WS X Z | review-group WS X Z | group-at REVIEW N | commit-group WS REVIEW | "
                 "undo/redo WS | sync WS X Z REVISION | "
                 "merge/keep-local/take-incoming/shelve/submit WS ATTEMPT | preview/dismiss WS ID | "
                 "shelves WS | next-shelves REVIEW | shelf | shelf-at N | review-shelf REVIEW N | "

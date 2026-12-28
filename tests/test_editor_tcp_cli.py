@@ -208,6 +208,7 @@ class EditorClientTests(unittest.TestCase):
             ("levelpages 3 open", "v2 levelpages 3 open"),
             ("levelpages 3 placement", "v2 levelpages 3 placement"),
             ("levelpages 3 shelves " + "c"*32, "v2 levelpages 3 shelves " + "c"*32),
+            ("levelpages 3 group-at 7 11", "v2 levelpages 3 group-at 7 11"),
             ("levelpages 3 shelf-at 0", "v2 levelpages 3 shelf-at 0"),
             ("levelpages 3 review-shelf 78 1", "v2 levelpages 3 review-shelf 78 1"),
             ("levelpages 3 share-shelf 79 " + "a"*32, "v2 levelpages 3 share-shelf 79 " + "a"*32),

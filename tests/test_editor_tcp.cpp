@@ -78,6 +78,9 @@ void protocol() {
     assert(action("v2 levelpages 1 next-shelves 10").action->level.op == LevelOp::NextShelves);
     assert(action("v2 levelpages 1 shelf").action->level.op == LevelOp::Shelf);
     assert(action("v2 levelpages 1 shelf-at 255").action->level.op == LevelOp::ShelfAt);
+    auto linked = action("v2 levelpages 1 group-at 75 1023").action;
+    assert(linked && linked->level.op == LevelOp::GroupAt && linked->level.token == 75 &&
+           linked->level.x == 1023);
     auto shelfPick = action("v2 levelpages 1 review-shelf 987 42").action;
     assert(shelfPick && shelfPick->level.op == LevelOp::ReviewShelf && shelfPick->level.x == 42 &&
            shelfPick->level.token == 987);
@@ -87,6 +90,11 @@ void protocol() {
            LevelOp::UnshareShelf);
     for (auto invalid : {"shelf-at -1",
                          "shelf-at 256",
+                         "group-at 0 0",
+                         "group-at 1 -1",
+                         "group-at 2 1024",
+                         "group-at 2",
+                         "group-at bad 0",
                          "apply-shelf 0",
                          "review-shelf 1 256",
                          "review-shelf 0 1",
@@ -1465,7 +1473,8 @@ void queries() {
         std::fill_n(info.shelfOwner.begin(), 32, 'd');
         std::fill_n(info.shelfAttempt.begin(), 32, 'e');
         std::fill_n(info.recipient.begin(), 32, 'f');
-        info.review = INT64_MAX;
+        info.generation = info.review = INT64_MAX;
+        info.beforeCount = info.afterCount = SIZE_MAX;
         info.position.fill(-(std::numeric_limits<double>::max)());
         std::fill_n(info.node.begin(), 32, 'd');
         for (auto detail : {LevelOp::Status,
@@ -1473,10 +1482,22 @@ void queries() {
                             LevelOp::Service,
                             LevelOp::Placement,
                             LevelOp::Shelf,
+                            LevelOp::GroupAt,
                             LevelOp::ShelfAt}) {
             info.detail = detail;
             assert(format(status).size() <= maxReply);
         }
+        info.detail = LevelOp::GroupAt;
+        info.review = 12;
+        info.x = -1;
+        info.z = 3;
+        info.snapshot = 5;
+        info.generation = 4;
+        info.beforeCount = 10;
+        info.afterCount = 0;
+        info.dirty = true;
+        assert(format(status).ends_with(
+            " review=12 x=-1 z=3 snapshot=5 generation=4 before=10 after=0 changed=1\n"));
     }
     r.data = RaySceneInfo{10, 5, 6, 43, true, false, true};
     assert(format(r).ends_with(" frame=10 supported=1 omm_supported=0 ready=1 world_rev=5 "

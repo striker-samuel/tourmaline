@@ -122,56 +122,94 @@ namespace {
 // a private temporary SQLite file, with no ledger or workspace lock held
 // during transport. A failed transfer discards the stage on destruction.
 class StagedPages {
-    std::vector<PageBytes> inlinePages;
+    const Repository& source;
+    uint32_t budget;
+    size_t resident{};
+    std::vector<PageBytes> memory;
+    std::vector<PageEntry> entries;
     std::unique_ptr<SQLite::Database> spill;
-    PageManifest plan;
+
+    void store(std::vector<PageBytes> batch, bool multiple = false) {
+        size_t bytes = 0;
+        for (auto& page : batch)
+            bytes += page.body.size();
+        require(bytes <= budget, "Fetch exceeds range budget");
+        if (!multiple && !spill && resident + bytes <= budget) {
+            resident += bytes;
+            if (memory.empty())
+                memory = std::move(batch);
+            else
+                for (auto& page : batch)
+                    memory.push_back(std::move(page));
+            return;
+        }
+        if (!spill) {
+            spill = std::make_unique<SQLite::Database>(
+                "", SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+            spill->exec("CREATE TABLE staged(seq INTEGER PRIMARY KEY,body TEXT NOT NULL)");
+        }
+        Tx tx(*spill);
+        Query insert(*spill, "INSERT INTO staged VALUES(?,?)");
+        auto write = [&](std::vector<PageBytes>& rows) {
+            for (auto& page : rows) {
+                bindAll(insert, int(entries.size()), page.body);
+                insert.exec();
+                insert.reset();
+                entries.push_back({std::move(page.version), uint32_t(page.body.size())});
+            }
+        };
+        write(memory);
+        memory.clear();
+        write(batch);
+        tx.commit();
+    }
 
   public:
-    StagedPages(const Repository& source,
+    explicit StagedPages(const Repository& repo, uint32_t rangeBytes)
+        : source(repo), budget(rangeBytes) {
+        require(budget && budget <= MaxChangeBytes, "Invalid range budget");
+    }
+    StagedPages(const Repository& repo,
                 const std::vector<Scope>& keys,
                 int64_t at,
-                uint32_t budget = MaxChangeBytes) {
-        require(budget && budget <= MaxChangeBytes, "Invalid range budget");
-        plan.level = source.identity();
-        if (keys.size() <= budget / MaxPageBytes) {
-            inlinePages = source.readBytes(keys, at);
-        } else {
-            plan = source.manifest(keys, at);
+                uint32_t rangeBytes = MaxChangeBytes)
+        : StagedPages(repo, rangeBytes) {
+        append(keys, at);
+    }
+
+    // Different parts of a shelf can have different pinned base revisions.
+    // They share one memory budget and one temporary file.
+    size_t append(const std::vector<Scope>& keys, int64_t at) {
+        const auto first = size();
+        require(!keys.empty() && keys.size() <= MaxScopes - first, "Invalid fetch size");
+        if (keys.size() <= budget / MaxPageBytes)
+            store(source.readBytes(keys, at));
+        else {
+            auto plan = source.manifest(keys, at);
+            require(plan.level == source.identity() && plan.at == at, "Wrong snapshot manifest");
             if (budget != MaxChangeBytes)
                 plan = PlanPageReads(source.identity(), keys, at, std::move(plan.entries), budget);
-            if (plan.ranges.size() == 1)
-                inlinePages = readRangeBytes(source, plan, 0);
-            else {
-                spill = std::make_unique<SQLite::Database>(
-                    "", SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
-                spill->exec("CREATE TABLE staged(seq INTEGER PRIMARY KEY,body TEXT NOT NULL)");
-                for (size_t n = 0; n < plan.ranges.size(); ++n) {
-                    const auto bodies = readRangeBytes(source, plan, n);
-                    Tx tx(*spill);
-                    auto seq = plan.ranges[n].first;
-                    Query insert(*spill, "INSERT INTO staged VALUES(?,?)");
-                    for (auto& page : bodies) {
-                        bindAll(insert, int(seq++), page.body);
-                        insert.exec();
-                        insert.reset();
-                    }
-                    tx.commit();
-                }
-            }
+            for (size_t n = 0; n < plan.ranges.size(); ++n)
+                store(readRangeBytes(source, plan, n), plan.ranges.size() > 1);
         }
-        require((spill ? plan.entries.size() : inlinePages.size()) == keys.size(),
-                "Incomplete snapshot");
+        require(size() == first + keys.size(), "Incomplete snapshot");
+        return first;
+    }
+
+    size_t size() const {
+        return spill ? entries.size() : memory.size();
     }
 
     PageBytes takeBytes(size_t index) {
         if (!spill)
-            return std::move(inlinePages.at(index));
-        auto& e = plan.entries.at(index);
+            return std::move(memory.at(index));
+        auto& e = entries.at(index);
         Query q(*spill, "SELECT body FROM staged WHERE seq=?");
         q.bind(1, int(index));
         require(q.executeStep(), "Missing staged page");
         auto data = q.getColumn(0).getString();
-        require(data.size() == e.bytes && (data.empty() || hash(data) == e.version.digest),
+        require(data.size() == e.bytes &&
+                    (data.empty() ? e.version.digest.empty() : hash(data) == e.version.digest),
                 "Damaged staged page");
         return {e.version, std::move(data)};
     }
@@ -179,7 +217,7 @@ class StagedPages {
         auto bytes = takeBytes(index);
         Record row{std::move(bytes.version), {}};
         if (!row.version.digest.empty())
-            row.nodes = DecodePage(plan.level, row.version.scope, bytes.body);
+            row.nodes = DecodePage(source.identity(), row.version.scope, bytes.body);
         else
             require(bytes.body.empty(), "Unexpected data for empty page");
         return row;
