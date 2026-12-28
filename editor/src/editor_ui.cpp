@@ -3297,9 +3297,9 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         IM_ASSERT(count < storage.size());
         storage[count++] = item;
     };
-    add({A::Save, I::Count, "Save"});
-    add({A::Undo, I::Count, "Undo"});
-    add({A::Redo, I::Count, "Redo"});
+    add({A::Save, I::ToolSave, "Save"});
+    add({A::Undo, I::ToolUndo, "Undo"});
+    add({A::Redo, I::ToolRedo, "Redo"});
     if (map) {
         add({A::Count,
              I::Scene,
@@ -3369,7 +3369,7 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         if (m_tool == Tool::Scatter)
             add({A::OpenPlacementGraph, I::BrushTrees, "Graph", m_placement.showGraph, true});
         add({A::ShowWorldMap, I::Scene, "Map", false, true});
-        add({A::Brush, I::Brush, "Done"});
+        add({A::Brush, I::Brush, "Done", true});
     } else {
         add({A::ShowAssets, I::Folder, "Assets", false, true});
         add({nextSelection, I::ToolObject, SelModeName(m_selMode), m_tool == Tool::Select, true});
@@ -3390,7 +3390,7 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         add({A::Transpose, I::ToolTranspose, "Transpose", m_tool == Tool::Transpose});
         if (m_mode == EditorMode::Lighting) {
             add({A::CreatePointLight, I::Light, "Point", false, true});
-            add({A::CreateSpotLight, I::ToolLighting, "Spot"});
+            add({A::CreateSpotLight, I::Spot, "Spot"});
             add({A::ShowGi, I::GI, "Probes"});
         } else
             add({A::Brush, I::Brush, "Brush", false, true});
@@ -3464,6 +3464,12 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
                                 2);
             }
             const float cx = (lo.x + hi.x) * .5f, cy = lo.y + 14;
+            I icon = t.icon;
+            if (!t.active && icon == I::Brush)
+                icon = I::BrushInactive;
+            if (!t.active && icon == I::ToolTranspose)
+                icon = I::TransposeInactive;
+            const auto tex = icon == I::Count ? ImTextureID{} : m_icons[size_t(icon)].imgui;
             if (t.local == Local::Left || t.local == Local::Right)
                 ui::DrawSideIcon(*dl, cx, cy, fg, t.local == Local::Right);
             else if (t.local == Local::Map && t.command != C::Paint)
@@ -3506,20 +3512,13 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
                     dl->AddLine({cx - 10, y}, {cx + 10, y}, fg, 1.5f);
                     dl->AddCircleFilled({knob, y}, 2.75f, fg);
                 }
-            } else if (t.action == A::Brush && BrushActive()) {
-                dl->AddLine({cx - 9, cy}, {cx - 3, cy + 6}, fg, 2.4f);
-                dl->AddLine({cx - 3, cy + 6}, {cx + 10, cy - 7}, fg, 2.4f);
-            } else if (t.icon != I::Count) {
-                const auto tex = m_icons[size_t(t.icon)].imgui;
-                if (tex)
-                    dl->AddImage(tex, {cx - 11, cy - 11}, {cx + 11, cy + 11}, {0, 0}, {1, 1}, fg);
-                else
-                    DrawAssetIconFallback(dl, {cx - 11, cy - 11}, 22, t.icon);
+            } else if (tex) {
+                dl->AddImage(tex, {cx - 11, cy - 11}, {cx + 11, cy + 11}, {0, 0}, {1, 1}, fg);
             } else if (t.action == A::Save) {
                 dl->AddRect({cx - 9, cy - 9}, {cx + 9, cy + 9}, fg, 2, 0, 1.8f);
                 dl->AddRectFilled({cx - 5, cy - 9}, {cx + 5, cy - 3}, fg);
                 dl->AddRect({cx - 5, cy + 1}, {cx + 5, cy + 9}, fg);
-            } else {
+            } else if (t.action == A::Undo || t.action == A::Redo) {
                 const float d = t.action == A::Undo ? 1.f : -1.f;
                 dl->PathLineTo({cx - 6 * d, cy - 4});
                 dl->PathBezierCubicCurveTo(
@@ -3527,6 +3526,8 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
                 dl->PathStroke(fg, 0, 2);
                 dl->AddTriangleFilled(
                     {cx - 10 * d, cy - 4}, {cx - 3 * d, cy - 10}, {cx - 3 * d, cy + 2}, fg);
+            } else if (t.icon != I::Count) {
+                DrawAssetIconFallback(dl, {cx - 11, cy - 11}, 22, t.icon);
             }
             if (cycle || transform) {
                 // Both cycle buttons keep one stable hit target and show the current mode.

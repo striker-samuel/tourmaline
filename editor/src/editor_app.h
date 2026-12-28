@@ -2984,6 +2984,18 @@ class EditorApp : public tour::App {
         BrushStroke,
         BrushPoints,
         BrushTrees,
+        Material,
+        SpriteSet,
+        Particles,
+        StateMachine,
+        Terrain,
+        Prefab,
+        Spot,
+        ToolSave,
+        ToolUndo,
+        ToolRedo,
+        BrushInactive,
+        TransposeInactive,
         Count
     };
     struct IconTex {

@@ -660,7 +660,7 @@ void EditorApp::DrawAssetsPanel() {
         };
         static const VFolderDef kVFolders[6] = {
             {"Meshes", 1, IconType::Model},
-            {"Materials", 2, IconType::Texture},
+            {"Materials", 2, IconType::Material},
             {"Animation Clips", 3, IconType::Animation},
             {"GI bakes", 4, IconType::GI},
             {"Lightmap cooks", 5, IconType::GI},
@@ -696,7 +696,7 @@ void EditorApp::DrawAssetsPanel() {
         case smvk::assets::AssetKind::Geometry:
             return IconType::Model;
         case smvk::assets::AssetKind::Material:
-            return IconType::Texture;
+            return IconType::Material;
         case smvk::assets::AssetKind::Anim:
             return IconType::Animation;
         }
