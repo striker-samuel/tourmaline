@@ -1101,7 +1101,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                        vp->Pos.y + vp->Size.y - size.y - 14);
         dl->AddRectFilled(
             {p.x - 8, p.y - 5}, {p.x + size.x + 8, p.y + size.y + 5}, IM_COL32(23, 37, 48, 248), 5);
-        dl->AddText(p, ImGui::GetColorU32(ImGuiCol_Text), message);
+        dl->AddText(p, IsLightTheme() ? IM_COL32_WHITE : ImGui::GetColorU32(ImGuiCol_Text), message);
     }
     (void)targetExtent;
     // The pinned Vulkan backend waits for the graphics queue on every dirty
@@ -1114,8 +1114,12 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         m_labelFontId = font->BakedId;
     }
     if ((m_uiMode || m_workspace != Workspace::World) && ImGui::BeginMainMenuBar()) {
+        const size_t previousTheme = m_theme;
         DrawMenuBar();
         ImGui::EndMainMenuBar();
+        // Wait until the menu has popped its temporary style overrides.
+        if (m_theme != previousTheme)
+            ApplyEditorColors();
     }
     // A normal floating project configuration window must not be
     // nested in ImGui's main menu-bar window stack.
@@ -2703,6 +2707,8 @@ void EditorApp::DrawMenuBar() {
             SetWorkspace(Workspace::Graph);
         if (ImGui::MenuItem("Particle effects", nullptr, m_workspace == Workspace::Particles))
             SetWorkspace(Workspace::Particles);
+        ImGui::Separator();
+        DrawThemeMenu();
         if (HasLevelPages()) {
             ImGui::Separator();
             ImGui::MenuItem("Level pages", nullptr, &m_showLevelPages, !m_projectRoot.empty());
