@@ -205,6 +205,8 @@ class EditorClientTests(unittest.TestCase):
             ("thumbnail 3 close", "v2 thumbnail 3 close"),
             ("levelpages 3 open", "v2 levelpages 3 open"),
             ("levelpages 3 placement", "v2 levelpages 3 placement"),
+            ("levelpages 3 merge " + "a"*32 + " " + "b"*32,
+             "v2 levelpages 3 merge " + "a"*32 + " " + "b"*32),
             ("levelpages 3 position " + "a"*32 + " 42 -3.25 0 1",
              "v2 levelpages 3 position " + "a"*32 + " 42 -3.25 0 1"),
             ("levelpages 3 review-group " + "a"*32 + " -1 0",

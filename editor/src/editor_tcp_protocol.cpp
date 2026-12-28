@@ -258,6 +258,8 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
             return false;
         if (op == "select-node")
             return set(Op::SelectNode, args[4]);
+        if (op == "merge")
+            return set(Op::Merge, args[4]);
         if (op == "keep-local")
             return set(Op::KeepLocal, args[4]);
         if (op == "take-incoming")
@@ -2031,7 +2033,8 @@ std::string format(const Result& r) {
                    " attempt=" + (p->attempt[0] ? p->attempt.data() : "none") +
                    " x=" + std::to_string(p->x) + " z=" + std::to_string(p->z) +
                    " snapshot=" + std::to_string(p->snapshot) +
-                   " dirty=" + std::to_string(p->dirty) + "\n";
+                   " dirty=" + std::to_string(p->dirty) +
+                   " mergeable=" + std::to_string(p->mergeable) + "\n";
         if (p->detail == LevelOp::Placement)
             return start + " node=" + (p->node[0] ? p->node.data() : "none") +
                    " xyz=" + decimal(p->position[0]) + "," + decimal(p->position[1]) + "," +

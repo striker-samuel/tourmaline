@@ -44,7 +44,7 @@ struct Focus {
 };
 struct NodeRow {
     std::string id;
-    std::array<int, 4> at{-1, -1, -1, -1};
+    std::array<int, 5> at{-1, -1, -1, -1, -1};
     bool changed{}, diverged{};
 };
 struct ReviewedGroup {
@@ -66,6 +66,9 @@ struct View {
     std::string name, description, message;
     std::shared_ptr<const pages::Local> local;
     pages::Page frozen;
+    std::optional<pages::Page> combined;
+    std::string mergeBlock;
+    bool mergeable{};
     std::optional<pages::Record> incoming;
     std::shared_ptr<LocalDb> observer;
     level_review::Inbox inbox;
@@ -84,13 +87,15 @@ struct View {
             return member ? &frozen : nullptr;
         case 2:
             return incoming ? &incoming->nodes : nullptr;
-        default:
+        case 3:
             return &local->working;
+        default:
+            return combined ? &*combined : nullptr;
         }
     }
     void compare() {
         std::map<std::string, NodeRow> rows;
-        for (size_t col = 0; col < 4; ++col)
+        for (size_t col = 0; col < 5; ++col)
             if (auto* page = column(col)) {
                 for (size_t i = 0; i < page->size(); ++i) {
                     auto& row = rows[(*page)[i].id];
@@ -157,7 +162,8 @@ std::vector<Home> discover(const std::string& root, const std::string& project, 
     return out;
 }
 bool changeAction(Op op) {
-    return op == Op::KeepLocal || op == Op::TakeIncoming || op == Op::Shelve || op == Op::Submit;
+    return op == Op::Merge || op == Op::KeepLocal || op == Op::TakeIncoming || op == Op::Shelve ||
+           op == Op::Submit;
 }
 bool leaseAction(Op op) {
     return op == Op::Reserve || op == Op::Exclusive || op == Op::Renew || op == Op::Release;
@@ -221,6 +227,29 @@ void loadLocal(View& out, const Home& home, const Command& cmd) {
                 out.frozen = std::move(edit.desired);
                 break;
             }
+        if (!conflicts.empty()) {
+            auto plan = pages::ReviewMerge(home.info.level, conflicts);
+            out.mergeable = plan.ready();
+            if (out.mergeable) {
+                for (auto& row : conflicts) {
+                    const auto latest = db.read(row.base.version.scope);
+                    if (!latest || latest->working != row.working ||
+                        latest->base.version != row.base.version) {
+                        out.mergeable = false;
+                        out.mergeBlock = "Working copy changed after review";
+                        break;
+                    }
+                }
+                if (out.mergeable)
+                    for (auto& edit : plan.edits)
+                        if (edit.scope == focus.page)
+                            out.combined = std::move(edit.nodes);
+            } else {
+                out.mergeBlock = std::move(plan.reason);
+                if (!plan.node.empty())
+                    out.mergeBlock += " (" + plan.node.substr(0, 8) + ")";
+            }
+        }
         for (auto& conflict : conflicts)
             if (conflict.incoming.version.scope == focus.page) {
                 out.incoming = std::move(conflict.incoming);
@@ -361,9 +390,10 @@ View execute(const std::string& root,
     if (writes(cmd.op) || cmd.op == Op::Page || cmd.op == Op::Preview || cmd.op == Op::ReviewGroup)
         require(f.id == cmd.workspace.data(), "Workspace selection changed.");
     out.focus = f;
-    if (cmd.op == Op::Dismiss || cmd.op == Op::KeepLocal || cmd.op == Op::TakeIncoming ||
-        cmd.op == Op::Submit || cmd.op == Op::Sync || cmd.op == Op::Commit || cmd.op == Op::Undo ||
-        cmd.op == Op::Redo || cmd.op == Op::Position || cmd.op == Op::CommitGroup) {
+    if (cmd.op == Op::Dismiss || cmd.op == Op::Merge || cmd.op == Op::KeepLocal ||
+        cmd.op == Op::TakeIncoming || cmd.op == Op::Submit || cmd.op == Op::Sync ||
+        cmd.op == Op::Commit || cmd.op == Op::Undo || cmd.op == Op::Redo ||
+        cmd.op == Op::Position || cmd.op == Op::CommitGroup) {
         LocalDb writer(home.file, home.info.level, f.id, LocalDb::Access::Update);
         if (cmd.op == Op::Position) {
             require(reviewed && sameScope(cmd, f.page), "Select the requested page first.");
@@ -434,10 +464,13 @@ View execute(const std::string& root,
 #endif
         } else {
             writer.resolve(f.attempt,
-                           cmd.op == Op::KeepLocal ? pages::Resolution::KeepLocal
-                                                   : pages::Resolution::TakeIncoming);
-            out.outcome = "resolved";
-            out.message = cmd.op == Op::KeepLocal
+                           cmd.op == Op::Merge       ? pages::Resolution::Merge
+                           : cmd.op == Op::KeepLocal ? pages::Resolution::KeepLocal
+                                                     : pages::Resolution::TakeIncoming);
+            out.outcome = cmd.op == Op::Merge ? "merged" : "resolved";
+            out.message = cmd.op == Op::Merge
+                              ? "Merged locally. Review the working copy before publication."
+                          : cmd.op == Op::KeepLocal
                               ? "Working copy kept on the reviewed base. Commit again to publish."
                               : "Accepted the reviewed pages in this workspace.";
         }
@@ -592,6 +625,8 @@ struct EditorApp::LevelPanel {
         if (changeAction(cmd.op) &&
             (view.focus.attempt != cmd.target.data() || view.focus.attempt.empty()))
             return "stale_change";
+        if (cmd.op == Op::Merge && !view.mergeable)
+            return "manual_resolution";
         if ((cmd.op == Op::TakeIncoming || cmd.op == Op::KeepLocal) && !view.conflicts)
             return "no_conflict";
         if (cmd.op == Op::Commit) {
@@ -750,6 +785,7 @@ struct EditorApp::LevelPanel {
         info.pages = view.keys.size();
         info.pending = view.pending.size();
         info.conflicts = view.conflicts;
+        info.mergeable = view.mergeable;
         info.notices = view.notices.size();
         info.leases = view.leases.size();
         info.head = view.head;
@@ -774,8 +810,10 @@ struct EditorApp::LevelPanel {
             return;
         }
         if (view.conflicts) {
-            ImGui::TextColored(ui::changeColors.conflict,
-                               "Review required    %zu page%s",
+            ImGui::TextColored(view.mergeable ? ImGui::GetStyleColorVec4(ImGuiCol_Text)
+                                              : ui::changeColors.conflict,
+                               "%s    %zu page%s",
+                               view.mergeable ? "Ready to merge" : "Review required",
                                view.conflicts,
                                view.conflicts == 1 ? "" : "s");
             for (auto& issue : view.issues) {
@@ -789,6 +827,8 @@ struct EditorApp::LevelPanel {
             ImGui::Text("  Working copy%s", view.dirty ? " *" : "");
             ui::PendingBar(view.dirty);
         }
+        if (!view.mergeBlock.empty())
+            ImGui::TextWrapped("Manual review needed. %s", view.mergeBlock.c_str());
         if (!view.description.empty())
             ImGui::TextWrapped("%s", view.description.c_str());
         if (!view.member && !view.focus.attempt.empty())
@@ -839,16 +879,18 @@ struct EditorApp::LevelPanel {
         if (it == view.nodes.end())
             return;
         selectPlacement(it->id);
-        if (it->diverged)
+        if (it->diverged && !view.mergeable)
             ImGui::TextColored(ui::changeColors.conflict, "Both versions changed this placement.");
-        if (!ImGui::BeginTable("versions",
-                               5,
+        if (!ImGui::BeginTable(view.combined ? "proposed" : "versions",
+                               view.combined ? 6 : 5,
                                ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg |
                                    ImGuiTableFlags_SizingStretchSame))
             return;
         ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthFixed, 95);
         for (auto* h : {"Base", "Committed", "Incoming", "Working"})
             ImGui::TableSetupColumn(h);
+        if (view.combined)
+            ImGui::TableSetupColumn("Proposed");
         ImGui::TableHeadersRow();
         struct Cell {
             std::string label, full;
@@ -857,8 +899,8 @@ struct EditorApp::LevelPanel {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::TextDisabled("%s", title);
-            Cell base;
-            for (size_t col = 0; col < 4; ++col) {
+            Cell base, incoming;
+            for (size_t col = 0; col < (view.combined ? 5u : 4u); ++col) {
                 ImGui::TableNextColumn();
                 auto* page = view.column(col);
                 int ix = it->at[col];
@@ -870,15 +912,21 @@ struct EditorApp::LevelPanel {
                                  : Cell{col && it->at[0] >= 0 ? "Removed" : "Absent", ""};
                 if (!col)
                     base = v;
+                if (col == 2)
+                    incoming = v;
                 const bool changed = col && ((ix >= 0) != (it->at[0] >= 0) || base.full != v.full);
                 if (changed) {
                     ImGui::PushStyleColor(ImGuiCol_Text,
-                                          col == 2 ? ui::changeColors.inherited
-                                                   : ui::changeColors.pending);
+                                          col == 2 || (col == 4 && v.full == incoming.full &&
+                                                       (ix >= 0) == (it->at[2] >= 0))
+                                              ? ui::changeColors.inherited
+                                              : ui::changeColors.pending);
                     if (base.label == v.label)
                         v.label = v.full;
                 }
+                ImGui::PushTextWrapPos(0.0f);
                 ImGui::TextUnformatted(v.label.c_str());
+                ImGui::PopTextWrapPos();
                 if (changed)
                     ImGui::PopStyleColor();
                 if (ImGui::IsItemHovered() && !v.full.empty())
@@ -1085,6 +1133,11 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                 compare();
                 ImGui::EndChild();
                 if (view.conflicts) {
+                    if (view.mergeable) {
+                        if (ImGui::Button("Merge..."))
+                            confirm = command(Op::Merge, f.attempt);
+                        ImGui::SameLine();
+                    }
                     if (ImGui::Button("Keep working copy"))
                         invoke(command(Op::KeepLocal, f.attempt));
                     ImGui::SameLine();
@@ -1489,20 +1542,24 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
         ImGui::OpenPopup("Confirm change");
     if (ImGui::BeginPopupModal("Confirm change", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const bool submit = confirm.op == Op::Submit;
+        const bool merge = confirm.op == Op::Merge;
         ImGui::Text("%s %zu page%s in %s?",
-                    submit ? "Publish" : "Replace",
+                    submit  ? "Publish"
+                    : merge ? "Merge"
+                            : "Replace",
                     view.groupSize,
                     view.groupSize == 1 ? "" : "s",
                     view.name.c_str());
         ImGui::TextUnformatted(
-            submit ? "This submits the frozen change to the shared ledger."
-                   : "This replaces the whole local group with the incoming pages.");
+            submit  ? "This submits the frozen change to the shared ledger."
+            : merge ? "Combine the reviewed fields locally in one undoable edit."
+                    : "This replaces the whole local group with the incoming pages.");
         if (ImGui::Button("Cancel")) {
             confirm = {};
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button(submit ? "Submit" : "Take incoming")) {
+        if (ImGui::Button(submit ? "Submit" : merge ? "Merge locally" : "Take incoming")) {
             invoke(confirm);
             confirm = {};
             ImGui::CloseCurrentPopup();

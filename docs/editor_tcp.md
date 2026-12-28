@@ -1908,7 +1908,7 @@ paths, secret keys or a remote host.
 | Operation | Meaning |
 | --- | --- |
 | `status` or no argument | Panel state, busy flag, counts and last action outcome. |
-| `selection` | Workspace, attempt, coordinates, cached snapshot and dirty flag. |
+| `selection` | Workspace, attempt, coordinates, cached snapshot, dirty flag and `mergeable` for the whole group. |
 | `service` | Connection, last head, lease count, own fence, watching and first notice ID. |
 | `placement` | Working node GUID, XYZ metres, parent-local flag, review token and linked page count. |
 | `select-node WS NODE` | Select a working node by full GUID on the current page. |
@@ -1922,6 +1922,7 @@ paths, secret keys or a remote host.
 | `undo WS`, `redo WS` | Apply one complete local undo group. |
 | `commit WS X Z` | Freeze the changed page currently under review. |
 | `shelve WS ATTEMPT`, `submit WS ATTEMPT` | Shelve or submit the selected change. |
+| `merge WS ATTEMPT` | When `mergeable=1`, combine independent edits in one local undo group. Expect `outcome=merged`. A conflicting field or changed working copy prevents the merge. |
 | `keep-local WS ATTEMPT`, `take-incoming WS ATTEMPT` | Resolve the entire selected group. Take incoming discards the reviewed local version. |
 | `reserve WS X Z TTL`, `exclusive WS X Z TTL` | Request a lease for the selected page, for 1 to 3600 seconds. |
 | `renew WS X Z FENCE TTL`, `release WS X Z FENCE` | Use the exact returned fence. |

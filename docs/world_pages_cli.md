@@ -193,7 +193,13 @@ from the local base. No live world nodes participate in these operations.
 * **Compare** shows each stable placement in the base, frozen commit,
   incoming page and current working copy. Changed placements come first.
   Hover a value for its full ID or precision. Missing columns mean that
-  version is unavailable. A removal means the placement was deleted.
+  version is unavailable. A removal means the placement left that page.
+  When the entire blocked group can be merged, **Proposed** shows the
+  result on each affected page. **Merge... > Merge locally** rechecks that
+  group, then combines the independent fields in one undoable edit on top
+  of the reviewed incoming versions. Inspect the result and commit again
+  to publish it. If two edits disagree on a field, Compare explains why
+  manual review is needed.
 * **Placement** edits a working node's position. A root uses world metres.
   A child uses parent-local metres. Orange bars mark unconfirmed fields.
   **Apply position** moves a root and its entire subtree together. The

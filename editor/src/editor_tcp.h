@@ -206,6 +206,7 @@ enum class LevelOp {
     Workspace,
     Compare,
     Page,
+    Merge,
     KeepLocal,
     TakeIncoming,
     Preview,
@@ -708,7 +709,7 @@ struct LevelInfo {
     std::array<double, 3> position{};
     int64_t review{};
     size_t linked{};
-    bool local{};
+    bool local{}, mergeable{};
     const char* outcome = "idle";
 };
 struct MemoryInfo {

@@ -504,6 +504,10 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(action("v2 levelpages 1 open").action->level.op == LevelOp::Open);
     assert(!action("v2 levelpages 1 connect ../remote").action);
     assert(!action("v2 levelpages 1 keep-local a b").action);
+    assert(action("v2 levelpages 1 merge 00000000000000000000000000000001 "
+                  "00000000000000000000000000000003")
+               .action->level.op == LevelOp::Merge);
+    assert(!action("v2 levelpages 1 merge a b").action);
     assert(action("v2 levelpages 1 keep-local 00000000000000000000000000000001 "
                   "00000000000000000000000000000003")
                .action->level.op == LevelOp::KeepLocal);
