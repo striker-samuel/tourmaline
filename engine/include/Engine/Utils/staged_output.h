@@ -15,6 +15,12 @@ namespace tour::io {
 // Exclusive creation prevents concurrent writers from sharing a scratch file.
 class StagedOutput {
   public:
+    // Failure injection stays on the calling thread, including nested
+    // writes to the project registry. Normal callers never set this hook.
+    enum class Step { Close, Install };
+    using Fault = std::error_code (*)(Step, const std::filesystem::path&);
+    inline static thread_local Fault testFault = nullptr;
+
     explicit StagedOutput(const std::filesystem::path& target) : target_(target) {
         namespace fs = std::filesystem;
         if (target.empty() || target.filename().empty())
@@ -44,12 +50,18 @@ class StagedOutput {
     StagedOutput& operator=(const StagedOutput&) = delete;
 
     ~StagedOutput() {
-        if (file_)
-            std::fclose(file_);
+        Discard();
+    }
+
+    std::error_code Discard() {
+        std::error_code ec;
+        Close();
         if (owned_) {
-            std::error_code ec;
             std::filesystem::remove(temp_, ec);
+            if (!ec)
+                owned_ = false;
         }
+        return ec;
     }
 
     std::FILE* File() const {
@@ -73,7 +85,7 @@ class StagedOutput {
         const bool clean = std::ferror(file_) == 0;
         const bool closed = std::fclose(file_) == 0;
         file_ = nullptr;
-        failed_ = failed_ || !clean || !closed;
+        failed_ = failed_ || !clean || !closed || (testFault && testFault(Step::Close, target_));
         return !failed_;
     }
 
@@ -87,6 +99,8 @@ class StagedOutput {
             ec = std::make_error_code(std::errc::io_error);
             return false;
         }
+        if (testFault && (ec = testFault(Step::Install, target_)))
+            return false;
         if (replace) {
             std::filesystem::rename(temp_, target_, ec);
             if (!ec)
@@ -97,6 +111,26 @@ class StagedOutput {
             std::filesystem::create_hard_link(temp_, target_, ec);
         }
         return !ec;
+    }
+
+    bool WriteAndPublish(const void* bytes, size_t count, std::string& err) {
+        err.clear();
+        std::error_code ec;
+        const char* action = "stage";
+        if (Write(bytes, count)) {
+            action = "close";
+            if (Close()) {
+                action = "install";
+                if (Publish(true, ec))
+                    return true;
+            }
+        }
+        err = std::string("Cannot ") + action + " '" + target_.generic_string() + "'";
+        if (ec)
+            err += ": " + ec.message();
+        if (const auto cleanup = Discard())
+            err += ". Cleanup failed for '" + temp_.generic_string() + "': " + cleanup.message();
+        return false;
     }
 
   private:

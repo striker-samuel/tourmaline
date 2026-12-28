@@ -25,6 +25,7 @@
 #include <Engine/Renderer/dxc_integration.h>
 #include <Engine/Utils/file_watcher.h>
 #include <Engine/Utils/shader_library.h>
+#include <Engine/Utils/staged_output.h>
 
 namespace smvk::shader_reload {
 
@@ -34,9 +35,7 @@ namespace fs = std::filesystem;
 
 // ---- the stage/entry conventions (CompileShaders.cmake's
 // _detect_hlsl_stage_and_entry, the runtime mirror) ------------------
-bool StageAndEntry(const std::string& fileName,
-                   tour::DxcShaderStage& stage,
-                   std::wstring& entry) {
+bool StageAndEntry(const std::string& fileName, tour::DxcShaderStage& stage, std::wstring& entry) {
     auto endsWith = [&](const char* suffix) {
         const size_t n = std::strlen(suffix);
         return fileName.size() >= n && fileName.compare(fileName.size() - n, n, suffix) == 0;
@@ -139,37 +138,6 @@ void AddEntryDependents(const fs::path& root, std::vector<std::string>& dirty) {
     }
 }
 
-// Atomic landing: write <name>.tmp beside the target, then rename over
-// it (a reader never sees a torn file; the shader library's next Read
-// picks the whole blob up).
-bool WriteAtomic(const fs::path& target, const char* data, size_t size, std::string& err) {
-    const fs::path tmp = target.parent_path() / (target.filename().generic_string() + ".reloading");
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) {
-            err = "cannot write '" + tmp.generic_string() + "'";
-            return false;
-        }
-        f.write(data, std::streamsize(size));
-        if (!f.good()) {
-            err = "failed writing '" + tmp.generic_string() + "'";
-            return false;
-        }
-    }
-    std::error_code ec;
-    fs::rename(tmp, target, ec);
-    if (ec) {
-        // Cross-device/locked fallback: copy + remove.
-        fs::copy_file(tmp, target, fs::copy_options::overwrite_existing, ec);
-        fs::remove(tmp, ec);
-        if (ec) {
-            err = "cannot land '" + target.generic_string() + "'";
-            return false;
-        }
-    }
-    return true;
-}
-
 // One compile landing (the base output or a variant twin): compile ->
 // validate -> byte-compare (skip identical) -> atomic write. False +
 // diagnostic on failure (the target is NEVER touched then).
@@ -189,11 +157,11 @@ bool CompileAndLand(const std::string& sourceText,
     std::vector<char> spirv;
     try {
         spirv = tour::CompileHLSLToSPIRV(sourceText,
-                                              stage,
-                                              entry.c_str(),
-                                              sourcePath.parent_path().wstring(),
-                                              wideDefines,
-                                              &diagnostic);
+                                         stage,
+                                         entry.c_str(),
+                                         sourcePath.parent_path().wstring(),
+                                         wideDefines,
+                                         &diagnostic);
     } catch (const std::exception& e) {
         out.status = Status::Failed;
         out.diagnostic = e.what();
@@ -212,11 +180,14 @@ bool CompileAndLand(const std::string& sourceText,
     // Byte-identical no-op: never move the file (no mtime churn, no
     // downstream swap churn).
     {
-        std::ifstream in(outSpv, std::ios::binary);
-        if (in) {
-            const std::vector<char> existing((std::istreambuf_iterator<char>(in)),
-                                             std::istreambuf_iterator<char>());
-            if (existing == spirv) {
+        std::error_code ec;
+        std::ifstream in;
+        if (fs::is_regular_file(fs::symlink_status(outSpv, ec)))
+            in.open(outSpv, std::ios::binary);
+        if (in.is_open()) {
+            std::vector<char> existing(spirv.size());
+            if (in.read(existing.data(), std::streamsize(existing.size())) &&
+                in.peek() == std::char_traits<char>::eof() && !in.bad() && existing == spirv) {
                 out.status = Status::Recompiled;
                 out.bytes = spirv.size();
                 return true; // already current — nothing to land
@@ -224,7 +195,7 @@ bool CompileAndLand(const std::string& sourceText,
         }
     }
     std::string wErr;
-    if (!WriteAtomic(outSpv, spirv.data(), spirv.size(), wErr)) {
+    if (!tour::io::StagedOutput(outSpv).WriteAndPublish(spirv.data(), spirv.size(), wErr)) {
         out.status = Status::Failed;
         out.diagnostic = wErr;
         return false;

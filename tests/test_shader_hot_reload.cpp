@@ -20,6 +20,7 @@
 
 #include <Engine/Utils/shader_hot_reload.h>
 #include <Engine/Utils/shader_library.h>
+#include <Engine/Utils/staged_output.h>
 // The consumer leg's coverage set (LiveSwapCovers — a static
 // classifier; including the renderer header pulls no GPU state).
 #include <Engine/Renderer/WorldRenderer.h>
@@ -93,7 +94,7 @@ void WriteBytes(const fs::path& p, const char* text) {
 bool ValidSpirv(const fs::path& p) {
     const std::vector<char> b = ReadBytes(p);
     return !b.empty() && tour::DetectBytecode(reinterpret_cast<const uint8_t*>(b.data()),
-                                                       b.size()) == tour::Bytecode::Spirv;
+                                              b.size()) == tour::Bytecode::Spirv;
 }
 
 bool HasChange(const std::vector<smvk::shader_reload::Change>& log,
@@ -141,6 +142,21 @@ void TestRecompile() {
     const std::vector<char> before = ReadBytes(out / "testonly.frag.hlsl.spv");
     Check(!before.empty(), "reload.initial-bytes");
 
+    // A directory in the output slot must survive a failed landing. In
+    // particular, successful cleanup cannot erase the installation error.
+    {
+        const auto blocked = out / "directory.spv";
+        fs::create_directory(blocked);
+        WriteBytes(blocked / "sentinel", "unchanged");
+        smvk::shader_reload::Change c;
+        Check(!smvk::shader_reload::Recompile(
+                  (src / "testonly.frag.hlsl").generic_string(), "directory.spv", c) &&
+                  c.status == smvk::shader_reload::Status::Failed &&
+                  c.diagnostic.find("directory.spv") != std::string::npos &&
+                  fs::is_regular_file(blocked / "sentinel"),
+              "reload.directory-is-not-a-landed-file");
+    }
+
     // The byte-identical no-op: the same source skips the write.
     {
         smvk::shader_reload::Change c;
@@ -149,6 +165,56 @@ void TestRecompile() {
                   c.status == smvk::shader_reload::Status::Recompiled,
               "reload.unchanged-noop");
     }
+
+    // Even an injected install failure must stay invisible when the
+    // compilation was byte-identical.
+    using File = tour::io::StagedOutput;
+    const auto failInstall = +[](File::Step op, const fs::path&) {
+        return op == File::Step::Install ? std::make_error_code(std::errc::permission_denied)
+                                         : std::error_code{};
+    };
+    {
+        const auto target = out / "testonly.frag.hlsl.spv";
+        const auto time = fs::last_write_time(target);
+        smvk::shader_reload::Change c;
+        File::testFault = failInstall;
+        const bool ok = smvk::shader_reload::Recompile(
+            (src / "testonly.frag.hlsl").generic_string(), "testonly.frag.hlsl.spv", c);
+        File::testFault = nullptr;
+        Check(ok && fs::last_write_time(target) == time, "reload.identical-skips-install");
+    }
+
+    WriteBytes(src / "testonly.frag.hlsl", kFragB);
+    const auto refused = [&](File::Fault failure, const char* label) {
+        smvk::shader_reload::Change c;
+        File::testFault = failure;
+        const bool ok = smvk::shader_reload::Recompile(
+            (src / "testonly.frag.hlsl").generic_string(), "testonly.frag.hlsl.spv", c);
+        File::testFault = nullptr;
+        bool clean = true;
+        for (auto& f : fs::directory_iterator(out))
+            clean &= f.path().filename().string().find(".tmp-") == std::string::npos;
+        Check(!ok && c.status == smvk::shader_reload::Status::Failed &&
+                  c.diagnostic.find("testonly.frag.hlsl.spv") != std::string::npos &&
+                  ReadBytes(out / "testonly.frag.hlsl.spv") == before && clean,
+              label);
+    };
+    refused(failInstall, "reload.install-failure-keeps-old-file");
+    refused(
+        [](File::Step op, const fs::path&) {
+            return op == File::Step::Close ? std::make_error_code(std::errc::no_space_on_device)
+                                           : std::error_code{};
+        },
+        "reload.close-failure-keeps-old-file");
+#ifdef _WIN32
+    {
+        // MSVC opens this stream without FILE_SHARE_DELETE. The replacement
+        // must report a sharing violation rather than truncating in place.
+        std::ifstream reader(out / "testonly.frag.hlsl.spv", std::ios::binary);
+        Check(reader.good(), "reload.live-reader-open");
+        refused(nullptr, "reload.windows-locked-file");
+    }
+#endif
 
     // The EDIT: the bytes move.
     {
@@ -237,10 +303,11 @@ void TestWatcher() {
         Check(HasChange(log, "testonly.frag.hlsl.spv", smvk::shader_reload::Status::Recompiled),
               "watch.hlsl-edit-recompiles");
         Check(ValidSpirv(out / "testonly.frag.hlsl.spv"), "watch.edited-spv-valid");
-        Check(log.size() == 3 &&
-                  HasChange(log, "wrapper.frag.hlsl.spv", smvk::shader_reload::Status::Recompiled) &&
-                  HasChange(log, "outer.frag.hlsl.spv", smvk::shader_reload::Status::Recompiled),
-              "watch.recompiles-only-entry-and-transitive-wrappers");
+        Check(
+            log.size() == 3 &&
+                HasChange(log, "wrapper.frag.hlsl.spv", smvk::shader_reload::Status::Recompiled) &&
+                HasChange(log, "outer.frag.hlsl.spv", smvk::shader_reload::Status::Recompiled),
+            "watch.recompiles-only-entry-and-transitive-wrappers");
     }
     // A .hlsli edit invalidates EVERYTHING (the coarse include rule):
     // both stages recompile.

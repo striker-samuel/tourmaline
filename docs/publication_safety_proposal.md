@@ -2,17 +2,25 @@
 
 Should Tourmaline require every persistent output to remain usable after a failed update? I propose three independent fixes, starting with shader reload. Keep each format and consumer API compatible where possible.
 
-This proposal uses [master at 4ffe6677](https://github.com/striker-samuel/tourmaline/tree/4ffe6677142a96bc53d16ed8fef0a546bb71c841) as its baseline. Each numbered section describes a separate implementation PR. The checkboxes are acceptance criteria for those changes. They have not been run as part of this proposal.
+This proposal uses [master at 4ffe6677](https://github.com/striker-samuel/tourmaline/tree/4ffe6677142a96bc53d16ed8fef0a546bb71c841) as its baseline. Each numbered section describes a separate implementation PR. The checkboxes are acceptance criteria for those changes. The implementation notes below record validation separately.
 
 ## 1. Preserve shader installation errors
+
+**Implemented.** Shader reload now uses `tour::io::StagedOutput` with
+exclusive sibling creation, checked close and one rename. There is no
+copy over the live file. The directory regression reproduced against the
+old watcher on Windows (34 of 35 checks passed). After the change all 40
+checks passed in `shader_hot_reload_tests` on Windows. The open MSVC
+reader prevented replacement and the previous bytes remained intact.
+Run the same suite on Linux for the portable cases.
 
 [shader_hot_reload.cpp L145-170](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/engine/src/Utils/shader_hot_reload.cpp#L145-L170) reuses the copy error variable for temporary-file cleanup. A successful removal can erase the failure. In an isolated C++20 run of WriteAtomic with a directory occupying the destination, the helper returned true with an empty diagnostic and no installed shader.
 
 Check close before replacement. Use a sibling temporary file and an atomic replacement operation supported on the target platform. On failure, preserve the original error and the prior shader. Never overwrite the live file through a partial copy. Report cleanup errors separately.
 
-- [ ] Reproduce the directory case in shader_hot_reload_tests. Require false, a diagnostic naming the destination and an unchanged directory.
-- [ ] Inject a replacement failure over an existing valid shader. Successful cleanup must leave the original bytes intact and report failure to the watcher.
-- [ ] Exercise close failure and successful replacement. Verify identical recompilation skips installation.
+- [x] Reproduce the directory case in shader_hot_reload_tests. Require false, a diagnostic naming the destination and an unchanged directory.
+- [x] Inject a replacement failure over an existing valid shader. Successful cleanup must leave the original bytes intact and report failure to the watcher.
+- [x] Exercise close failure and successful replacement. Verify identical recompilation skips installation.
 - [ ] Run on Linux and Windows. Record how a locked destination is handled on Windows.
 
 **Separate decision.** [shader_hot_reload.cpp L270-296](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/engine/src/Utils/shader_hot_reload.cpp#L270-L296) explicitly allows earlier variants to land before a later failure. Keep that behavior in the first fix. For a subsequent all-or-nothing variant change, fail the last variant and verify all prior files and the active program still reference the old generation.
