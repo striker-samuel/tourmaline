@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include "ThumbnailGenerator.h"
 #include "editor_brush_path.h"
 #include "editor_day_night.h"
 #include "editor_isolate_visibility.h"
@@ -3962,34 +3963,7 @@ class EditorApp : public tour::App {
     void StartReferenceRender();
     void CancelReferenceRender();
     void DrawReferencePanel();
-    // ---- LIVE MATERIAL PRIMITIVE PREVIEW (editor_matball.cpp) -----------
-    // An offscreen 256x256 pass — a unit sphere wearing the material's
-    // PBR look under a FIXED default sky (matball.vert/frag.hlsl — one
-    // program, a fullscreen sky tri + the sphere, the kDefaultEnv block
-    // in the FS) — read back post-submit and written as a display-ready
-    // PNG beside the material's SOURCE .material asset (the sidecar:
-    // <file>.png). The queue: QueueMaterialBallPreview sets the material
-    // index + the out path; RenderFrame's record position (the
-    // lightmap-export slot) records the pass; the post-submit wait +
-    // ExportMatBallPng lands the bytes. Resources build once
-    // (EnsureMatBallResources — the target, the sphere/sky geometry, the
-    // program).
-    bool m_matBallReady = false;
-    smvk::Holder<smvk::ImageHandle> m_matBallImage;
-    smvk::Holder<smvk::ImageViewHandle> m_matBallView;
-    smvk::LogicalImageViewHandle m_matBallLogical{};
-    smvk::Holder<smvk::BufferHandle> m_matBallSphereVB;
-    smvk::Holder<smvk::BufferHandle> m_matBallSphereIB;
-    smvk::Holder<smvk::BufferHandle> m_matBallSkyVB;
-    smvk::Holder<smvk::BufferHandle> m_matBallCubeVB;
-    smvk::Holder<smvk::BufferHandle> m_matBallCubeIB;
-    uint32_t m_matBallCubeIdx = 0;
-    uint32_t m_matBallSphereIdx = 0;
-    smvk::Holder<smvk::ShaderModuleHandle> m_matBallVsModule;
-    smvk::Holder<smvk::ShaderModuleHandle> m_matBallFsModule;
-    smvk::ShaderProgram m_matBallProgram{};
-    glm::mat4 m_matBallViewProj{1.0f};
-    glm::vec3 m_matBallEye{0.0f};
+    app::ThumbnailGenerator m_thumbnails;
     uint32_t m_matBallQueuedMat = UINT32_MAX; // live preview material
     bool m_showMaterialPreview = false;
     int m_materialPreviewPrimitive = 0; // 0 sphere, 1 cube
@@ -3997,10 +3971,7 @@ class EditorApp : public tour::App {
     void DrawMaterialPreview();
     ImTextureID MaterialPreviewTexture();
     std::string m_matBallOutPath;
-    bool EnsureMatBallResources();
-    void RecordMatBallPass(); // the frame's record position
-    void ExportMatBallPng();  // the post-submit readback + write
-    bool QueueMaterialBallPreview(uint32_t matWorld, const std::string& pngPath);
+    void ExportMatBallPng();
     // ---- material editor texture thumbnails -------------------------------
     // A streaming retarget replaces the backing view under a stable handle.
     struct MaterialThumb {
@@ -4047,6 +4018,7 @@ class EditorApp : public tour::App {
 bool NativeOpenFile(std::string& outPath, bool images = false, bool allFiles = false);
 bool NativeOpenExternalDocument(const std::string& file, std::string& err);
 bool NativeSaveFile(std::string& outPath, const std::string& suggestedName = {});
+bool NativeSaveThumbnail(std::string& outPath);
 bool NativeSaveTourFile(std::string& outPath, const std::string& suggestedPath);
 bool NativePickFolder(std::string& outPath);
 
