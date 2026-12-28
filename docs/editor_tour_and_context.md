@@ -109,7 +109,17 @@ reference -n 0 -source "shot.tour" -name "shotA" -t 1 0 3 -enabled off;
 | `-source` | `.gltf` (raw geometry) or `.tour` (import its source, replay its commands with id offsets) |
 | `-name` | Placeholder node name (`REF <name>`) |
 | `-t x y z` | Optional placement offset |
-| `-enabled off` | Unloaded (kept in list, not bound; Maya load/unload) |
+| `-enabled off` | Hide the subtree. Its nodes stay bound and addressable. |
+
+Right-click the placeholder or a child in the Outliner and choose **Reference > Unload**.
+The editor retains a dimmed placeholder and its transform while releasing the
+occurrence and skipping nested imports. **Reference > Load** brings it back.
+Use **Reload** to read an updated source. The root source always stays bound.
+These actions rebuild the scene at a frame boundary from the working document
+and preserve the camera and authored changes. As with reopening a scene, the
+replay rebuilds history and clears redo. Unload state lasts for this session
+until the reference list changes or the scene reopens. Saves and cooks still
+include the reference and its edits. Use the Visible checkbox for persistent hiding.
 
 Bound at import by `ApplySceneReferences` (recursive, cycle-guarded).
 Referenced nodes are ordinary nodes once inlined — overrides apply per occurrence.
@@ -515,7 +525,7 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
 | Modal keys | `editor_modal.cpp`, `modal_bindings.h` | One registry `kModalBindings`; exact key+mods match, file order = priority; `1-4` switch modes anywhere; `ValidateModalBindings` debug-checks overlaps |
 | Picking/gizmo | `editor_pick.cpp`, `editor_gizmo.cpp` | CPU brute-force ray (no accel); face/vertex are highlight-only; shift = snap; one upload/one line pass per visible viewport |
 | Overrides | `editor_overrides.cpp` | Regex expand + guarded restore; `HasLocalOverride` history scan; inspector badges (local vs inherited/wide) |
-| References | `editor_references.cpp` | `m_references` master list + `m_refPlaceholders`; add/remove/replace/reload/enable; `ReloadReferencesViaTemp` (snapshot temp tour, no lost edits); `DisplaceCreatedUnderRef` placeholder dance (`REFPH_*`) |
+| References | `editor_references.cpp` | `m_references` master list + `m_refPlaceholders`; add/remove/replace/reload/enable; `QueueReference` and `ProcessReferenceRequest` (in-memory working document); `DisplaceCreatedUnderRef` placeholder dance (`REFPH_*`) |
 | Environment | `editor_env.cpp` | `EditorEnv` aliases `tour::SceneEnv`. The default and per-node environments persist through `editorSet` and cook into the scene. |
 | Placement | `editor_placement*.cpp` | Scatter graphs and live CPU preview. Cook can process baked placement assets. |
 | Images/file nodes | `editor_app.h` | `ImageDef` stores the path, wrapping, color space and filter. The texture cook uses `fileNode` declarations. |

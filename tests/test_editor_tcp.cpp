@@ -201,6 +201,11 @@ void protocol() {
     assert(action("v2 bounds 1 4").action->node == 4);
     assert(action("v2 bounds 1 all").action->verb == Verb::SceneBounds);
     assert(action("v2 matrix 1 42").action->verb == Verb::Matrix);
+    assert(action("v2 reference 1").action->cursor == -1);
+    assert(action("v2 reference 1 4").action->cursor == 4);
+    assert(action("v2 reference 1 0 unload").action->reference == ReferenceOp::Unload);
+    assert(action("v2 reference 1 0 load").action->reference == ReferenceOp::Load);
+    assert(action("v2 reference 1 0 reload").action->reference == ReferenceOp::Reload);
     assert(action("v2 gizmo 1").action->gizmo == GizmoSetting::Current);
     assert(action("v2 gizmo 1 pivot node").action->gizmo == GizmoSetting::Node);
     assert(action("v2 gizmo 1 pivot bounds").action->gizmo == GizmoSetting::Bounds);
@@ -686,6 +691,10 @@ void protocol() {
                          "v2 bounds 1 4294967295",
                          "v2 bounds 1 -2",
                          "v2 bounds 1 all 0",
+                         "v2 reference 1 0 remove",
+                         "v2 reference 1 -1",
+                         "v2 reference 1 4294967295",
+                         "v2 reference 1 unload",
                          "v2 gizmo 1 mode",
                          "v2 gizmo 1 mode local",
                          "v2 gizmo 1 space bounds",

@@ -900,7 +900,7 @@ void EditorApp::ReimportAsset(const std::string& path) {
                     break;
                 }
         if (bound) {
-            if (ReloadReferencesViaTemp()) {
+            if (QueueReference()) {
                 Log("Reimport: refreshed the live scene with unsaved edits preserved.");
                 TaskWindowFinish(true, "Reimport finished; scene refreshed.");
             } else {
@@ -1017,7 +1017,7 @@ void EditorApp::ArmProjectWatcher() {
 //                 ONLY when the source changed; the identity ledger
 //                 preserves every GUID) + the GEOMETRY RE-OPEN flow
 //                 (item 16): when the SCENE'S OWN source re-derived,
-//                 the world rebinds through ReloadReferencesViaTemp —
+//                 the world rebinds through QueueReference —
 //                 the temp-tour snapshot preserves unsaved edits, so
 //                 the fresh geometry lands without losing any session
 //                 state (referenced models keep the reference-editor
@@ -1118,7 +1118,7 @@ void EditorApp::ConsumeWatchedProjectChanges() {
                 }
             }
             if (bound) {
-                if (ReloadReferencesViaTemp())
+                if (QueueReference())
                     Log("Watcher: published geometry refreshed LIVE "
                         "(working .tour changes preserved).");
                 else

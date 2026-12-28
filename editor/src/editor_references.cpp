@@ -59,8 +59,9 @@ std::string RefExt(const std::string& path) {
 } // namespace
 
 bool EditorApp::IsRefPlaceholder(uint32_t node) const {
-    return std::find(m_refPlaceholders.begin(), m_refPlaceholders.end(), node) !=
-           m_refPlaceholders.end();
+    return node != UINT32_MAX &&
+           std::find(m_refPlaceholders.begin(), m_refPlaceholders.end(), node) !=
+               m_refPlaceholders.end();
 }
 
 namespace {
@@ -282,7 +283,11 @@ bool EditorApp::RefSourceResolves(const std::string& source, const std::string& 
                 return true;
         }
     }
-    return RefSourceExists(m_gltfHostPath, source);
+    std::error_code ec;
+    if (!m_projectRoot.empty() &&
+        std::filesystem::is_regular_file(std::filesystem::path(m_projectRoot) / source, ec))
+        return true;
+    return RefSourceExists(m_gltfHostPath.empty() ? TourTarget() : m_gltfHostPath, source);
 }
 
 bool EditorApp::ResolveReferenceAsset(const std::string& input,
@@ -425,8 +430,7 @@ bool EditorApp::AddSceneReference(const std::string& source,
                                   const std::string& name,
                                   bool allowGeometryAsset) {
     // A loaded .tour scene can have a live world and save target without
-    // a glTF source. ReloadReferencesViaTemp already handles this case via
-    // OpenTourFile; do not reject asset placement solely on m_gltfPath.
+    // a glTF source. An open tour may only contain references.
     if (!m_world || (m_gltfPath.empty() && TourTarget().empty())) {
         Log("References: cannot add asset — no scene loaded.");
         return false;
@@ -473,10 +477,7 @@ bool EditorApp::AddSceneReference(const std::string& source,
     SaveTour(); // persist the reference list
     Log("Reference added: '" + rel + "' (uuid " + guid + ") under cluster node " +
         std::to_string(r.parent) + " — reloading to bind.");
-    // References bind at import: rebind through a temp snapshot of the
-    // WORKING doc (the on-disk target may be a save-as tour far from
-    // the source; the snapshot always carries the live list + edits).
-    return ReloadReferencesViaTemp();
+    return QueueReference();
 }
 
 bool EditorApp::RemoveSceneReference(uint32_t refWorldNode) {
@@ -499,11 +500,7 @@ bool EditorApp::RemoveSceneReferenceAt(size_t idx) {
     m_references.erase(m_references.begin() + ptrdiff_t(idx));
     SaveTour();
     Log("Reference removed: '" + src + "' — reloading to rebind.");
-    if (m_gltfPath.empty())
-        return true;
-    // Rebind through the temp snapshot (live list + unsaved edits; the
-    // on-disk target may be a save-as tour far from the source).
-    return ReloadReferencesViaTemp();
+    return QueueReference();
 }
 
 bool EditorApp::RemoveSceneReferencesAt(std::vector<size_t> idxs) {
@@ -535,9 +532,7 @@ bool EditorApp::RemoveSceneReferencesAt(std::vector<size_t> idxs) {
     SaveTour();
     for (const std::string& src : srcs)
         Log("Reference removed: '" + src + "' — reloading to rebind.");
-    if (m_gltfPath.empty())
-        return true;
-    return ReloadReferencesViaTemp();
+    return QueueReference();
 }
 
 bool EditorApp::SetSceneReferenceEnabled(size_t idx, bool enabled) {
@@ -600,80 +595,104 @@ uint32_t EditorApp::RefPlaceholderNode(size_t idx) const {
     // design — their sentinel entry maps to UINT32_MAX.
     if (m_references[idx].root)
         return UINT32_MAX;
-    // Name match first (robust when a failed bind shifted the parallel
-    // index assumption), index fallback second.
-    const std::string want = "REF " + m_references[idx].name;
-    for (uint32_t ph : m_refPlaceholders)
-        if (ph != UINT32_MAX && ::tour::getNodeName(m_world->m_hierarchy, int(ph)) == want)
-            return ph;
-    if (idx < m_refPlaceholders.size())
-        return m_refPlaceholders[idx];
-    return UINT32_MAX;
+    return idx < m_refPlaceholders.size() ? m_refPlaceholders[idx] : UINT32_MAX;
 }
 
-bool EditorApp::ReloadReferencesViaTemp() {
-    if (!m_world || (m_gltfPath.empty() && TourTarget().empty()))
-        return false;
-    // Snapshot the UI + save state a full rebind would otherwise reset:
-    // cameras (the loader refits viewport 0), selection (ids are
-    // deterministic when the reference set is unchanged), the save-as
-    // target (the loader resets it to the default) and the dirty flag
-    // (the replay clears it, but unsaved edits are still unsaved).
-    const std::vector<EditorCam> savedCams = m_editorCams;
-    const uint32_t savedSelected = m_selected;
-    const std::vector<uint32_t> savedSelection = m_selection;
-    const std::string savedTourPath = m_tourPath;
-    const bool savedDirty = m_tourDirty;
-    // The working doc — history, orphans, overrides, env, placement,
-    // images, reference list + flags — lands in a TEMP tour (never the
-    // real file: reload must not save, and the on-disk file may be
-    // stale behind the autosave). SaveTourTo retargets m_tourPath and
-    // clears the dirty flag as a side effect — restore both at once.
-    namespace fs = std::filesystem;
-    std::string stem = "scene";
-    try {
-        stem = fs::path(m_gltfPath.empty() ? TourTarget() : m_gltfPath).stem().string();
-        if (stem.empty())
-            stem = "scene";
-    } catch (...) {
+size_t EditorApp::ReferenceForNode(uint32_t node) const {
+    if (!m_world)
+        return SIZE_MAX;
+    const auto& links = m_world->m_hierarchy.hierarchy;
+    while (node < links.size()) {
+        const auto it = std::find(m_refPlaceholders.begin(), m_refPlaceholders.end(), node);
+        if (it != m_refPlaceholders.end())
+            return size_t(it - m_refPlaceholders.begin());
+        node = uint32_t(links[node].parent);
     }
-    std::error_code ec;
-    fs::path tmp = fs::temp_directory_path(ec) / ("tourmaline_" + stem + "_reload.tour");
-    if (ec)
+    return SIZE_MAX;
+}
+
+bool EditorApp::QueueReference(size_t index, RefAction action) {
+    if (!m_world || m_cookRunning || !m_pendingGltf.empty() || m_pendingReference ||
+        (m_gltfPath.empty() && TourTarget().empty()))
         return false;
-    if (!SaveTourTo(tmp.generic_string(), true, true)) {
-        Log("Reference reload: snapshot failed — reload cancelled.");
-        m_tourPath = savedTourPath;
-        m_tourDirty = savedDirty;
-        return false;
-    }
-    m_tourPath = savedTourPath;
-    m_tourDirty = savedDirty;
-    Log("Reference reload: rebinding through a temp snapshot (the tour file is untouched).");
-    const bool ok = m_gltfPath.empty() ? OpenTourFile(tmp.generic_string(), TourOpen::Snapshot)
-                                       : LoadGltfIntoWorld(m_gltfPath, tmp.generic_string());
-    std::error_code rmEc;
-    fs::remove(tmp, rmEc);
-    // Restore the session frame around the fresh bind (ids are stable
-    // when the reference set did not structurally change; anything
-    // out of bounds after a source edit is dropped, not crashed on).
-    m_tourPath = savedTourPath;
-    m_tourDirty = savedDirty;
-    if (!savedCams.empty())
-        m_editorCams = savedCams;
-    if (ok && m_world) {
-        const uint32_t n = uint32_t(m_world->m_hierarchy.hierarchy.size());
-        if (savedSelected != UINT32_MAX && savedSelected < n) {
-            m_selected = savedSelected;
-            m_selection.clear();
-            for (uint32_t s : savedSelection)
-                if (s < n)
-                    m_selection.push_back(s);
-        } else {
-            ClearSelection();
+    if (action != RefAction::Rebind) {
+        if (index >= m_references.size() || m_references[index].root)
+            return false;
+        const bool unloaded = m_referenceLayout.unloaded.contains(index);
+        if (unloaded != (action == RefAction::Load))
+            return false;
+        if (action != RefAction::Unload &&
+            !RefSourceResolves(m_references[index].source, m_references[index].guid)) {
+            Log("Cannot load reference: " + m_references[index].source, console::Level::Warning);
+            return false;
         }
     }
-    return ok;
+    m_pendingReference = RefRequest{m_tcpScene, index, action};
+    return true;
+}
+
+void EditorApp::ProcessReferenceRequest() {
+    if (!m_pendingReference)
+        return;
+    const auto request = *m_pendingReference;
+    m_pendingReference.reset();
+    if (request.scene != m_tcpScene || !m_world || m_cookRunning)
+        return;
+    // Serialize the same working definition as Save without a disk round trip.
+    // Keep source-relative resolution, unsaved edits and the real save target.
+    tour::Doc doc;
+    if (!BuildTourDoc(doc)) {
+        Log("Cannot snapshot the working scene for reference reload.", console::Level::Error);
+        return;
+    }
+    const auto cams = m_editorCams;
+    const auto target = m_tourPath;
+    const bool dirty = m_tourDirty;
+    const auto selected = WorldToCluster(m_selected);
+    const auto owner = ReferenceForNode(m_selected);
+    std::vector<uint32_t> expanded;
+    m_outliner.forEachOpen(m_world->m_hierarchy, [&](uint32_t node) {
+        if (const int slot = WorldToCluster(node); slot >= 0)
+            expanded.push_back(uint32_t(slot));
+    });
+    std::vector<uint32_t> selection;
+    for (auto node : m_selection)
+        if (const int slot = WorldToCluster(node); slot >= 0)
+            selection.push_back(uint32_t(slot));
+
+    // The full binding defines document addresses. For a structural edit
+    // rebuild that baseline rather than applying stale ordinals to new assets.
+    const bool sameList = request.action != RefAction::Rebind;
+    if (request.action == RefAction::Unload)
+        m_referenceLayout.unloaded.insert(request.index);
+    else if (request.action == RefAction::Load)
+        m_referenceLayout.unloaded.erase(request.index);
+
+    const bool ok = LoadGltfIntoWorld({}, target, &doc, sameList);
+    m_tourPath = target;
+    m_tourDirty = dirty;
+    if (!cams.empty())
+        m_editorCams = cams;
+    if (!ok || !m_world) {
+        Log("Reference reload failed.", console::Level::Error);
+        return;
+    }
+    if (sameList) {
+        for (auto slot : expanded)
+            if (const auto node = PageToWorld(slot); node != UINT32_MAX)
+                m_outliner.setOpen(m_world->m_hierarchy, node, true);
+        for (auto slot : selection)
+            if (const auto node = PageToWorld(slot); node != UINT32_MAX)
+                m_selection.push_back(node);
+        m_selected = PageToWorld(uint32_t(selected));
+        if (m_selected == UINT32_MAX && !m_selection.empty())
+            m_selected = m_selection.back();
+        if (m_selected == UINT32_MAX && owner < m_references.size())
+            SetSelection(RefPlaceholderNode(owner));
+        m_revealNode = m_selected == UINT32_MAX ? RefPlaceholderNode(request.index) : m_selected;
+    }
+    Log("Rebound scene references (" + std::to_string(m_referenceLayout.unloaded.size()) +
+        " unloaded in this session).");
 }
 
 void EditorApp::DrawReferencesPanel() {
@@ -695,7 +714,7 @@ void EditorApp::DrawReferencesPanel() {
     }
     ImGui::SameLine();
     ImGui::TextDisabled(
-        "%zu reference(s)%s", m_references.size(), m_gltfPath.empty() ? " (no scene open)" : "");
+        "%zu reference(s)%s", m_references.size(), !m_world ? " (no scene open)" : "");
     ImGui::SameLine();
     ImGui::TextDisabled("read-only trees; edits layer ON TOP (visibility/"
                         "TRS/attrs) — root namespace = this tour");
@@ -705,12 +724,11 @@ void EditorApp::DrawReferencesPanel() {
     int pendingToggle = -1;
     bool pendingToggleVal = false;
     int pendingReplace = -1;
-    int pendingReload = -1;
     if (ImGui::BeginTable("##refed",
                           6,
                           ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
                               ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY)) {
-        ImGui::TableSetupColumn("Enabled", ImGuiTableColumnFlags_WidthFixed, 58.0f);
+        ImGui::TableSetupColumn("Visible", ImGuiTableColumnFlags_WidthFixed, 58.0f);
         ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 74.0f);
         ImGui::TableSetupColumn("Name");
         ImGui::TableSetupColumn("Source");
@@ -722,6 +740,7 @@ void EditorApp::DrawReferencesPanel() {
             const bool isRoot = r.root; // the scene's own source
             const uint32_t ph = RefPlaceholderNode(i);
             const bool bound = ph != UINT32_MAX;
+            const bool unloaded = m_referenceLayout.unloaded.contains(i);
             // GUID-first existence (moves heal through the asset db),
             // recorded path second.
             const bool fileOk = RefSourceResolves(r.source, r.guid);
@@ -747,8 +766,10 @@ void EditorApp::DrawReferencesPanel() {
             ImGui::TableSetColumnIndex(1);
             if (isRoot)
                 ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "source");
+            else if (unloaded)
+                ImGui::TextDisabled("unloaded");
             else if (!r.enabled)
-                ImGui::TextDisabled("hidden (kept)");
+                ImGui::TextDisabled("hidden");
             else if (!fileOk)
                 ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "missing");
             else if (!bound)
@@ -782,12 +803,15 @@ void EditorApp::DrawReferencesPanel() {
                 if (isTour && fileOk)
                     ImGui::SameLine();
                 if (bound && ImGui::SmallButton("Select"))
-                    m_selected = ph;
+                    SetSelection(ph);
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Reload")) {
-                    pendingReload = int(i);
+                if (ImGui::SmallButton(unloaded ? "Load" : "Unload"))
+                    QueueReference(i, unloaded ? RefAction::Load : RefAction::Unload);
+                if (!unloaded) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Reload"))
+                        QueueReference(i, RefAction::Reload);
                 }
-                ImGui::SameLine();
                 if (ImGui::SmallButton("Replace..."))
                     pendingReplace = int(i);
                 ImGui::SameLine();
@@ -804,13 +828,6 @@ void EditorApp::DrawReferencesPanel() {
         RemoveSceneReferenceAt(size_t(pendingRemove));
     if (pendingToggle >= 0)
         SetSceneReferenceEnabled(size_t(pendingToggle), pendingToggleVal);
-    if (pendingReload >= 0 && !m_gltfPath.empty() && size_t(pendingReload) < m_references.size()) {
-        // Rebind through a temp snapshot of the WORKING doc (never the
-        // stale on-disk file, never an implicit save): unsaved edits,
-        // reference flags, cameras and selection all survive.
-        Log("Reference reload: '" + m_references[size_t(pendingReload)].source + "' — rebinding.");
-        ReloadReferencesViaTemp();
-    }
     if (pendingReplace >= 0) {
         std::string picked;
         if (NativeOpenFile(picked) && !picked.empty() &&
@@ -830,8 +847,7 @@ void EditorApp::DrawReferencesPanel() {
                     SaveTour();
                     Log("Reference replaced: '" + rel + "' (uuid " + guid +
                         ") — reloading to rebind.");
-                    if (!m_gltfPath.empty())
-                        ReloadReferencesViaTemp();
+                    QueueReference();
                 }
             }
         }

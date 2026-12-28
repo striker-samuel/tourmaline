@@ -306,14 +306,14 @@ void EditorApp::DrawPathsPanel() {
                     SaveTour();
                     Log("Path editor: reference replaced: '" + picked + "' — reloading to rebind.");
                     if (!m_gltfPath.empty())
-                        ReloadReferencesViaTemp();
+                        QueueReference();
                 }
             }
             if (pendingReload >= 0 && !m_gltfPath.empty() &&
                 size_t(pendingReload) < m_references.size()) {
                 Log("Path editor: reloading reference '" +
                     m_references[size_t(pendingReload)].source + "'.");
-                ReloadReferencesViaTemp();
+                QueueReference();
             }
         }
     }

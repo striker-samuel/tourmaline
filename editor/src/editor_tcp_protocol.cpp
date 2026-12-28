@@ -379,6 +379,21 @@ Request control(Text rest, Text token, bool& authorized) {
         if (!all && n == 3 && !node())
             return {bad, {}};
         a.verb = all ? Verb::SceneBounds : Verb::Bounds;
+    } else if (cmd == "reference" && n >= 2 && n <= 4) {
+        a.verb = Verb::Reference;
+        a.cursor = -1;
+        if (n >= 3 && (!number(args[2], a.cursor) || a.cursor < 0 || a.cursor >= UINT32_MAX))
+            return {bad, {}};
+        if (n == 4) {
+            if (args[3] == "load")
+                a.reference = ReferenceOp::Load;
+            else if (args[3] == "unload")
+                a.reference = ReferenceOp::Unload;
+            else if (args[3] == "reload")
+                a.reference = ReferenceOp::Reload;
+            else
+                return {bad, {}};
+        }
     } else if (cmd == "gizmo" && (n == 2 || n == 4)) {
         a.verb = Verb::Gizmo;
         if (n == 4) {
@@ -1495,6 +1510,21 @@ std::string format(const Result& r) {
                " gap=" + decimal(g->point[1] - g->height) + " span=" + decimal(g->span) +
                " normal=" + vec(g->normal) + " surface=" + (g->options.rawField ? "field" : "bed") +
                "\n";
+    if (auto* ref = std::get_if<ReferenceInfo>(&r.data)) {
+        auto line = prefix + " count=" + std::to_string(ref->count) +
+                    " pending=" + std::to_string(ref->pending);
+        if (ref->index != UINT32_MAX) {
+            auto cut = ref->truncated;
+            const auto label = field(ref->name.data(), 320, cut);
+            line +=
+                " index=" + std::to_string(ref->index) +
+                " anchor=" + (ref->anchor == UINT32_MAX ? "none" : std::to_string(ref->anchor)) +
+                " root=" + std::to_string(ref->root) + " loaded=" + std::to_string(ref->loaded) +
+                " visible=" + std::to_string(ref->visible) + " name=" + label +
+                " truncated=" + std::to_string(cut);
+        }
+        return line + "\n";
+    }
     if (auto* g = std::get_if<GizmoInfo>(&r.data))
         return prefix + " mode=" + g->mode + " space=" + (g->local ? "local" : "world") +
                " axes=" + (g->localAxes ? "local" : "world") +

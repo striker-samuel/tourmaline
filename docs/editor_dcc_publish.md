@@ -10,7 +10,7 @@ Maya scene .ma/.mb (or Blender .blend) [authoring source]
   -> <project>/content/.../<asset>.gltf [published representation]
   -> EditorContentServer [settled OS change]
   -> ImportMeshArtifactFor [stale-gated .geometry/.material/.anim]
-  -> ReloadReferencesViaTemp [visible refresh; unsaved .tour edits survive]
+  -> ProcessReferenceRequest [visible refresh; unsaved .tour edits survive]
   -> optional cook/pak [separate explicit project build]
 ```
 

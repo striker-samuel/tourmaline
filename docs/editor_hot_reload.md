@@ -18,7 +18,7 @@ dispatches to its existing selective refresh paths:
 
 - **Mesh source (.gltf/.glb/.obj):** stale-gated import. If it is the
   currently opened scene source and a new artifact was derived,
-  `ReloadReferencesViaTemp` preserves the working .tour commands,
+  `ProcessReferenceRequest` preserves the working .tour commands,
   cameras, selection, save target and dirty state.
 - **Image beside .texture:** force-import the texture under the existing
   URI and rewire live material slots without a scene restart.

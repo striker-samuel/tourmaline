@@ -459,8 +459,7 @@ struct ReferenceCmd {
     glm::vec3 scale{1.0f};
     bool hasRotate = false;
     bool hasScale = false;
-    bool enabled = true; // false = unloaded (kept in the list, not
-                         // bound; Maya-style load/unload)
+    bool enabled = true; // Authored visibility. An editor's temporary unload state is separate.
     // ROOT reference: the scene's OWN source glTF, kept in the document
     // as reference #0 (the definition is self-contained — no separate
     // `source` line). Inlined directly under the scene root with NO

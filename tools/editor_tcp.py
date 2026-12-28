@@ -316,7 +316,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "reference", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -448,6 +448,9 @@ def main():
                                  help="signed vertical offset in metres, defaults to zero")
                 cmd.add_argument("--embed", type=float, metavar="PERCENT",
                                  help="lower each anchor by 0 to 100 percent of its own world height")
+        elif name == "reference":
+            cmd.add_argument("index", type=int, nargs="?")
+            cmd.add_argument("mode", nargs="?", choices=("load", "unload", "reload"))
         elif name == "gizmo":
             cmd.add_argument("mode", nargs="?", choices=("mode", "space", "pivot"))
             cmd.add_argument("value", nargs="?")
@@ -744,6 +747,8 @@ def main():
                 fields = ["v2", args.command]
                 if args.command not in ("state", "work"):
                     fields.append(str(args.scene))
+                if args.command == "reference" and args.index is not None:
+                    fields.append(str(args.index))
                 if hasattr(args, "node"):
                     fields.append(str(args.node))
                 if getattr(args, "mode", None):

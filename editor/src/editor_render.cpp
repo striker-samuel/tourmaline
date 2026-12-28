@@ -3714,6 +3714,7 @@ void WorldLayer::onUpdate(float dt) {
     } else if (m_app->m_recoverRequested) {
         m_app->ProcessAutosaveRecovery();
     }
+    m_app->ProcessReferenceRequest();
     m_app->ApplyGamePlayRequest();
     m_app->m_gameSession.Tick(dt);
     m_app->UpdateWysiwygBoundary(dt);

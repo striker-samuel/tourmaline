@@ -66,6 +66,7 @@ enum class Verb {
     Textures,
     Transform,
     Matrix,
+    Reference,
     Gizmo,
     Frame,
     FrameAll,
@@ -121,6 +122,7 @@ enum class Verb {
     Unparent,
     Children
 };
+enum class ReferenceOp { Inspect, Load, Unload, Reload };
 enum class GizmoSetting { Current, Node, Bounds, Local, World, Move, Rotate, Scale, Cycle };
 enum class PreviewSetting { Current, Quality, MatCap, Overlay, Grid };
 enum class Finish { Clay, Silver, Terracotta };
@@ -312,6 +314,7 @@ struct Action {
     std::optional<unsigned> present;
     unsigned maxFps{};
     GroundOptions ground;
+    ReferenceOp reference = ReferenceOp::Inspect;
     GizmoSetting gizmo = GizmoSetting::Current;
     PreviewSetting preview = PreviewSetting::Current;
     Finish finish = Finish::Clay;
@@ -494,6 +497,11 @@ struct GroundInfo {
     Triple point;
     float height, span;
     Triple normal;
+};
+struct ReferenceInfo {
+    uint32_t count{}, index = UINT32_MAX, anchor = UINT32_MAX;
+    bool root{}, loaded{}, visible{}, pending{}, truncated{};
+    std::array<char, 101> name{};
 };
 struct GizmoInfo {
     uint32_t primary = UINT32_MAX;
@@ -795,6 +803,7 @@ struct Result {
                  TextureInfo,
                  TransformInfo,
                  MatrixInfo,
+                 ReferenceInfo,
                  GizmoInfo,
                  GroundInfo,
                  FrameInfo,

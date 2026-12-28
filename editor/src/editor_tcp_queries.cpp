@@ -1130,6 +1130,36 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         result.data = tcp::MatrixInfo{a.node, column(0), column(1), column(2), column(3)};
         return result;
     }
+    if (a.verb == Verb::Reference) {
+        using Op = tcp::ReferenceOp;
+        auto& info = result.data.emplace<tcp::ReferenceInfo>();
+        info.count = uint32_t(m_references.size());
+        if (a.cursor >= 0) {
+            const size_t index = size_t(a.cursor);
+            if (index >= m_references.size())
+                return {"invalid_reference"};
+            const auto& ref = m_references[index];
+            info.index = uint32_t(index);
+            info.root = ref.root;
+            info.visible = ref.enabled;
+            info.anchor = RefPlaceholderNode(index);
+            info.loaded = !m_referenceLayout.unloaded.contains(index) &&
+                          (ref.root ? index < m_refResolved.size() && !m_refResolved[index].empty()
+                                    : info.anchor != UINT32_MAX);
+            info.truncated = copyLabel(info.name, ref.name);
+            if (a.reference != Op::Inspect) {
+                if (ref.root)
+                    return {"root_reference"};
+                const auto operation = a.reference == Op::Load     ? RefAction::Load
+                                       : a.reference == Op::Unload ? RefAction::Unload
+                                                                   : RefAction::Reload;
+                if (!QueueReference(index, operation))
+                    return {"reference_unavailable"};
+            }
+        }
+        info.pending = m_pendingReference.has_value();
+        return result;
+    }
     if (a.verb == Verb::Gizmo) {
         using G = tcp::GizmoSetting;
         const bool active = m_tool == Tool::Select && m_selMode == SelMode::Mesh;

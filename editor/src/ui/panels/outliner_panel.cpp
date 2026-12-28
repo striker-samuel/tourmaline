@@ -275,7 +275,9 @@ void EditorApp::DrawOutlinerNode(uint32_t node, bool filtering) {
                 return IconType::Scene;
             return IconType::Count;
         }();
-        const bool dim = disabled || !tour::IsVisibleNode(scene, int(node));
+        const bool unloaded = !m_referenceLayout.unloaded.empty() && IsRefPlaceholder(node) &&
+                              m_referenceLayout.unloaded.contains(ReferenceForNode(node));
+        const bool dim = unloaded || disabled || !tour::IsVisibleNode(scene, int(node));
         const auto color = ImGui::GetColorU32(dim ? ImGuiCol_TextDisabled : ImGuiCol_Text);
         ImVec2 pos = ImGui::GetItemRectMin();
         const float side = ImGui::GetFontSize();
@@ -287,13 +289,18 @@ void EditorApp::DrawOutlinerNode(uint32_t node, bool filtering) {
             pos.x += side + ImGui::GetStyle().ItemInnerSpacing.x;
         }
         dl->AddText(pos, color, name.data(), name.data() + name.size());
+        if (unloaded) {
+            pos.x += ImGui::CalcTextSize(name.data(), name.data() + name.size()).x;
+            dl->AddText(pos, color, "  (unloaded)");
+        }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
             ImGui::SetTooltip("%.*s%s",
                               int(name.size()),
                               name.data(),
-                              disabled ? "\nReference disabled"
-                              : dim    ? "\nHidden"
-                                       : "");
+                              unloaded   ? "\nReference unloaded in this session"
+                              : disabled ? "\nReference disabled"
+                              : dim      ? "\nHidden"
+                                         : "");
     }
     if (ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload("EDITOR_NODE", &node, sizeof(node));
@@ -309,6 +316,21 @@ void EditorApp::DrawOutlinerNode(uint32_t node, bool filtering) {
             }
         }
         ImGui::EndDragDropTarget();
+    }
+    if (ImGui::BeginPopupContextItem("##nodeActions")) {
+        const auto index = ReferenceForNode(node);
+        if (index < m_references.size() && ImGui::BeginMenu("Reference")) {
+            const bool unloaded = m_referenceLayout.unloaded.contains(index);
+            ImGui::TextDisabled("%s", m_references[index].name.c_str());
+            if (ImGui::MenuItem(unloaded ? "Load" : "Unload"))
+                QueueReference(index, unloaded ? RefAction::Load : RefAction::Unload);
+            if (!unloaded && ImGui::MenuItem("Reload"))
+                QueueReference(index, RefAction::Reload);
+            ImGui::EndMenu();
+        }
+        if (ImGui::MenuItem("Select"))
+            SetSelection(node);
+        ImGui::EndPopup();
     }
     if (indent > 0)
         ImGui::Unindent(indent);

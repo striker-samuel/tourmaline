@@ -3686,7 +3686,8 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                             std::vector<SourceImportImage>* outImages,
                             const std::string& contentRoot,
                             std::vector<std::unique_ptr<tour::WorldPage>>* outPartPages,
-                            std::vector<std::string>* outPartSceneNames) {
+                            std::vector<std::string>* outPartSceneNames,
+                            tour::ReferenceLayout* layout) {
     (void)ctx;
     auto issue = [&](const std::string& msg) {
         if (outIssues)
@@ -3735,6 +3736,12 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
             return smvk::vfs::FileName(p);
         return std::filesystem::path(p).filename().generic_string();
     };
+    if (layout)
+        layout->begin();
+    const auto cursor = [&]() {
+        return tour::ReferenceLayout::Cursor{uint32_t(cluster.m_hierarchy.hierarchy.size()),
+                                             uint32_t(cluster.materials.numObjects())};
+    };
     if (doc.references.empty())
         return 0;
     struct Level {
@@ -3743,6 +3750,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
         std::vector<std::string> chain; // normalized sources up the chain
         std::string nsPrefix;           // reference-namespace chain ("a:b:")
                                         // applied to THIS level's inlines
+        tour::ReferenceLayout::Key key;
         int depth = 0;
         uint32_t nodeBase = 0; // owner-space offset of THIS level's scene
                                // (0 for the owner itself): nested reference
@@ -3762,7 +3770,18 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
     while (!queue.empty()) {
         Level cur = std::move(queue.front());
         queue.erase(queue.begin());
-        for (const auto& r : cur.doc.references) {
+        for (size_t index = 0; index < cur.doc.references.size(); ++index) {
+            const auto& r = cur.doc.references[index];
+            tour::ReferenceLayout::Key key;
+            if (layout) {
+                key = cur.key;
+                key.push_back(uint32_t(index));
+            }
+            const auto first = cursor();
+            // Always retain one slot per top-level occurrence, including
+            // unresolved sources. A failed sibling cannot shift later handles.
+            if (!cur.depth && outPlaceholderNodes)
+                outPlaceholderNodes->push_back(-1);
             // One entry per top-level reference in OUT list order
             // (filled with the canonical path once resolution is
             // known; stays empty on every early exit): keeps the
@@ -3794,8 +3813,49 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
             // owner space; deeper levels carry the offset their scene
             // was inlined with (the old code treated every parent as an
             // owner id, silently misparenting nested references).
-            const uint64_t pRaw =
-                (cur.depth == 0) ? uint64_t(r.parent) : uint64_t(cur.nodeBase) + uint64_t(r.parent);
+            const uint64_t pRaw = (cur.depth == 0)
+                                      ? (layout ? layout->liveNode(r.parent) : r.parent)
+                                      : uint64_t(cur.nodeBase) + uint64_t(r.parent);
+            const bool isRoot = r.root;
+            const int parentNode =
+                isRoot ? 0
+                       : ((pRaw < uint64_t(cluster.m_hierarchy.hierarchy.size())) ? int(pRaw) : 0);
+            const int level = cluster.m_hierarchy.hierarchy[size_t(parentNode)].level + 1;
+            glm::mat4 refTransform(1.0f);
+            if (!isRoot) {
+                if (r.hasTranslate || r.hasRotate || r.hasScale) {
+                    // Each occurrence gets its OWN frame. The referenced
+                    // scene's local transforms remain unchanged.
+                    if (r.hasTranslate)
+                        refTransform = glm::translate(refTransform, r.translate);
+                    if (r.hasRotate) {
+                        refTransform =
+                            glm::rotate(refTransform, glm::radians(r.rotate.x), glm::vec3(1, 0, 0));
+                        refTransform =
+                            glm::rotate(refTransform, glm::radians(r.rotate.y), glm::vec3(0, 1, 0));
+                        refTransform =
+                            glm::rotate(refTransform, glm::radians(r.rotate.z), glm::vec3(0, 0, 1));
+                    }
+                    if (r.hasScale)
+                        refTransform = glm::scale(refTransform, r.scale);
+                }
+            }
+            const auto placeholder = [&](const std::string& name) {
+                const int node = addNode(cluster.m_hierarchy, parentNode, level);
+                ::tour::setNodeName(cluster.m_hierarchy, node, "REF " + name, /*dedupe=*/false);
+                cluster.m_hierarchy.localTransform[size_t(node)] = refTransform;
+                if (!cur.depth && outPlaceholderNodes)
+                    outPlaceholderNodes->back() = node;
+                return node;
+            };
+            // Session unload keeps the authored transform and the document
+            // entry, but does not open the asset or walk its nested references.
+            if (layout && !cur.depth && !isRoot && layout->unloaded.contains(index)) {
+                placeholder(r.name.empty() ? std::filesystem::path(r.source).stem().string()
+                                           : r.name);
+                layout->record(key, {}, first, cursor());
+                continue;
+            }
             // Resolve the source (as-is, then owner-relative). A .tour
             // source is an authored scene: parse it now; its `source`
             // gltf (resolved against the tour's dir first) is what gets
@@ -4187,7 +4247,6 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
             // file's own contents carry no prefix). WorldPage ids match
             // a direct source import exactly, so editor and cook
             // builds are identical by construction.
-            const bool isRoot = r.root;
             // Flat offline grids use identical source hierarchies. Preallocate
             // the scene's node streams once rather than repeatedly growing
             // independent arrays for every reference. Leave command-created
@@ -4218,38 +4277,14 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
             // subtree offset math below keeps working). A PARTITIONED
             // reference builds its parts into separate clusters, so its
             // placeholder + transform move to each part cluster's root.
-            const int parentNode =
-                isRoot ? 0
-                       : ((pRaw < uint64_t(cluster.m_hierarchy.hierarchy.size())) ? int(pRaw) : 0);
-            const int level = cluster.m_hierarchy.hierarchy[size_t(parentNode)].level + 1;
             int ph = 0;                          // root anchor: the scene root node
             uint32_t instanceIndex = UINT32_MAX; // filled for `-instance` references
             bool skipSubtree = false;            // non-prototype placement: reuse the shared range
-            glm::mat4 refTransform(1.0f);
             std::string name =
                 r.name.empty() ? std::filesystem::path(resolved).stem().string() : r.name;
             if (!isRoot) {
-                if (r.hasTranslate || r.hasRotate || r.hasScale) {
-                    // Each occurrence gets its OWN frame. The referenced
-                    // scene's local transforms remain unchanged.
-                    if (r.hasTranslate)
-                        refTransform = glm::translate(refTransform, r.translate);
-                    if (r.hasRotate) {
-                        refTransform =
-                            glm::rotate(refTransform, glm::radians(r.rotate.x), glm::vec3(1, 0, 0));
-                        refTransform =
-                            glm::rotate(refTransform, glm::radians(r.rotate.y), glm::vec3(0, 1, 0));
-                        refTransform =
-                            glm::rotate(refTransform, glm::radians(r.rotate.z), glm::vec3(0, 0, 1));
-                    }
-                    if (r.hasScale)
-                        refTransform = glm::scale(refTransform, r.scale);
-                }
                 if (!partitioned) {
-                    ph = addNode(cluster.m_hierarchy, parentNode, level);
-                    ::tour::setNodeName(cluster.m_hierarchy, ph, "REF " + name, /*dedupe=*/false);
-                    if (r.hasTranslate || r.hasRotate || r.hasScale)
-                        cluster.m_hierarchy.localTransform[size_t(ph)] = refTransform;
+                    ph = placeholder(name);
                     // Hierarchical (sub-hierarchy) instance: record the
                     // placement + shared range. The FIRST placement of a source
                     // is the prototype (its subtree is built below); later
@@ -4274,8 +4309,6 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                     }
                 }
             }
-            if (cur.depth == 0 && outPlaceholderNodes)
-                outPlaceholderNodes->push_back(isRoot ? -1 : ph);
             // Pool bases for .tour replay (captured before the subtree
             // lands; the subtree's own tour ids translate by these).
             const uint32_t matBaseBefore = cluster.materials.numObjects();
@@ -4655,6 +4688,8 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                 }
             }
             ++applied;
+            if (layout)
+                layout->record(key, resolved, first, cursor());
             ++successfulReferences;
             // Nesting: follow further references with the subtree's
             // offset. .tour sources carry their own doc; .gltf sources
@@ -4696,6 +4731,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                     next.nsPrefix =
                         isRoot ? cur.nsPrefix
                                : cur.nsPrefix + (r.nameSpace.empty() ? name : r.nameSpace) + ":";
+                    next.key = key;
                     next.depth = cur.depth + 1;
                     next.nodeBase = subtreeBase;
                     queue.push_back(std::move(next));
@@ -4703,7 +4739,9 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
             }
         }
     }
-    if (applied != 0) {
+    if (layout)
+        layout->finish(cursor());
+    if (applied != 0 || (layout && layout->partial())) {
         if (successfulReferences > 1)
             std::cout << "[References] bound " << successfulReferences << " reference(s), "
                       << meshAssetCache.size() << " distinct geometry artifact(s), "

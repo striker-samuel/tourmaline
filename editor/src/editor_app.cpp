@@ -792,6 +792,8 @@ void EditorApp::CloseScene() {
     m_nextOverrideId = 1;
     m_refPlaceholders.clear();
     m_refPlaceholders.shrink_to_fit();
+    m_referenceLayout = {};
+    m_pendingReference.reset();
     m_references.clear();
     m_materialAssets.clear(); // session pool-import records (fresh scene)
     m_textureAssets.clear();  // cookie/.texture pool imports (fresh scene)
@@ -854,7 +856,8 @@ void EditorApp::CloseScene() {
 
 bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
                                   const std::string& tourOverride,
-                                  tour::Doc* definition) {
+                                  tour::Doc* definition,
+                                  bool keepReferenceLayout) {
     StopGamePlay(); // all load funnels invalidate active gameplay
     // Empty path = sourceless tour (DEPRECATED source mechanism): no
     // source to import — an empty world whose geometry comes entirely
@@ -971,6 +974,8 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
                                : "full") +
             ")...",
         console::Level::Trace);
+    if (!keepReferenceLayout)
+        m_referenceLayout = {};
     m_references.clear();
     m_materialAssets.clear(); // rebuilt from the tour's records below
     m_textureAssets.clear();  // cookie/.texture imports (rebuilt below)
@@ -1047,30 +1052,35 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
             // referenced image (loaded AND failed, users included) —
             // the path editor's texture rows replace the parsed model.
             m_importImages.clear();
-            const size_t applied =
-                ApplySceneReferences(cluster,
-                                     refDoc,
-                                     std::filesystem::path(loadPath).parent_path().generic_string(),
-                                     m_context.get(),
-                                     m_textureStreamer.get(),
-                                     nullptr /* host files — cook-parity resolution */,
-                                     importMeshOpt,
-                                     importMeshlets,
-                                     0,
-                                     &m_refPhCluster,
-                                     &m_refIssues,
-                                     &m_refResolved,
-                                     /*autoKtx=*/true,
-                                     /*fileNodes=*/nullptr,
-                                     /*artifactCache=*/m_texCacheAdapter.get(),
-                                     /*guidResolver=*/&m_guidResolver,
-                                     /*outImages=*/&m_importImages,
-                                     // Content root: project-relative tour sources resolve
-                                     // against the PROJECT tree first (the editor's own
-                                     // convention — "a relative marker resolves against the
-                                     // project root"), never the editor's CWD (the build dir
-                                     // carries its own synced content/ copy that would win).
-                                     /*contentRoot=*/m_projectRoot);
+            const size_t applied = ApplySceneReferences(
+                cluster,
+                refDoc,
+                (loadPath.empty() ? masterTour : std::filesystem::path(loadPath))
+                    .parent_path()
+                    .generic_string(),
+                m_context.get(),
+                m_textureStreamer.get(),
+                nullptr /* host files — cook-parity resolution */,
+                importMeshOpt,
+                importMeshlets,
+                0,
+                &m_refPhCluster,
+                &m_refIssues,
+                &m_refResolved,
+                /*autoKtx=*/true,
+                /*fileNodes=*/nullptr,
+                /*artifactCache=*/m_texCacheAdapter.get(),
+                /*guidResolver=*/&m_guidResolver,
+                /*outImages=*/&m_importImages,
+                // Content root: project-relative tour sources resolve
+                // against the PROJECT tree first (the editor's own
+                // convention — "a relative marker resolves against the
+                // project root"), never the editor's CWD (the build dir
+                // carries its own synced content/ copy that would win).
+                /*contentRoot=*/m_projectRoot,
+                nullptr,
+                nullptr,
+                &m_referenceLayout);
             Log("Definition: bound " + std::to_string(applied) + " reference subtree(s) (" +
                 std::to_string(refDoc.references.size()) + " top-level).");
             // Editor-side mirror of the definition (save round-trip).
@@ -1202,8 +1212,10 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
     }
     if (!m_refPhCluster.empty()) {
         m_refPlaceholders.clear();
+        const auto& merged = m_world->pageMergedNodes.front();
         for (int cn : m_refPhCluster)
-            m_refPlaceholders.push_back(cn < 0 ? UINT32_MAX : PageToWorld(uint32_t(cn)));
+            m_refPlaceholders.push_back(size_t(cn) < merged.size() ? merged[size_t(cn)]
+                                                                   : UINT32_MAX);
         m_refPhCluster.clear();
     }
     // Node indexing died with the kept glTF (picking resolves through the

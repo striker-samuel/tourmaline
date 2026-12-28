@@ -310,13 +310,15 @@ glm::mat4 EditorApp::LocalMatrixFromTRS(const glm::vec3& t,
 int EditorApp::WorldToCluster(uint32_t worldNode) const {
     if (!m_world || worldNode >= m_sourceSlots.size() || m_sourceSlots[worldNode] == UINT32_MAX)
         return -1;
-    return int(m_sourceSlots[worldNode]);
+    const auto slot = m_referenceLayout.documentNode(m_sourceSlots[worldNode]);
+    return slot == UINT32_MAX ? -1 : int(slot);
 }
 
 uint32_t EditorApp::PageToWorld(uint32_t clusterNode) const {
     if (!m_world || m_world->pageMergedNodes.empty())
         return UINT32_MAX;
     const auto& merged = m_world->pageMergedNodes.front();
+    clusterNode = m_referenceLayout.liveNode(clusterNode);
     return clusterNode < merged.size() ? merged[clusterNode] : UINT32_MAX;
 }
 
@@ -326,11 +328,13 @@ int EditorApp::WorldMatToCluster(uint32_t worldMat) const {
     const auto& loc = m_world->materialLocations[worldMat];
     if (!loc.cluster || !loc.handle.valid())
         return -1;
-    return int(loc.handle.index()); // cluster pool index (deterministic)
+    const auto slot = m_referenceLayout.documentMaterial(loc.handle.index());
+    return slot == UINT32_MAX ? -1 : int(slot);
 }
 
 int EditorApp::PageMatToWorld(uint32_t poolIdx) const {
-    if (!m_world)
+    poolIdx = m_referenceLayout.liveMaterial(poolIdx);
+    if (!m_world || poolIdx == UINT32_MAX)
         return -1;
     for (uint32_t i = 0; i < uint32_t(m_world->materialLocations.size()); ++i) {
         const auto& loc = m_world->materialLocations[i];
@@ -5619,6 +5623,26 @@ bool EditorApp::SaveTourTo(const std::string& tp,
             std::filesystem::create_directories(parent, ec);
     }
     tour::Doc doc;
+    if (!BuildTourDoc(doc, terrainCopy))
+        return false;
+    std::string err;
+    if (!tour::SaveTour(tp, doc, err, heights)) {
+        Log("tour save failed: " + err, console::Level::Error);
+        return false;
+    }
+    if (!becomeTarget)
+        return true; // snapshot (cook temp tour): live target untouched
+    m_tourPath = tp;
+    // Explicit project-file writes (anything but the autosave slot)
+    // clear the dirty star; the autosave path never does.
+    if (tp != AutosavePath())
+        m_tourDirty = false;
+    return true;
+}
+
+bool EditorApp::BuildTourDoc(tour::Doc& doc, const SceneTerrain* terrainCopy) {
+    if (!m_world)
+        return false;
     // THE DEFINITION IS SELF-CONTAINED: no `source` line, no
     // fingerprint — the scene's glTF rides as reference #0 (a ROOT
     // reference), bound identically by the editor and the cooker.
@@ -6247,18 +6271,6 @@ bool EditorApp::SaveTourTo(const std::string& tp,
     // the history replay above as createNode -at exportSettings +
     // setExportAttr lines); outPak/contentDir stay session-only — a
     // checked-in .tour must not pin a local output path.
-    std::string err;
-    if (!tour::SaveTour(tp, doc, err, heights)) {
-        Log("tour save failed: " + err, console::Level::Error);
-        return false;
-    }
-    if (!becomeTarget)
-        return true; // snapshot (cook temp tour): live target untouched
-    m_tourPath = tp;
-    // Explicit project-file writes (anything but the autosave slot)
-    // clear the dirty star; the autosave path never does.
-    if (tp != AutosavePath())
-        m_tourDirty = false;
     return true;
 }
 
@@ -6294,8 +6306,17 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
     // command's keys: they describe the CHILD (its symbolic parent
     // lane is tc.parentRef).
     auto resolveTarget = [&](const tour::Command& tc, uint32_t& worldNode) -> bool {
+        // The same source can occur several times. A hole in the working
+        // set must never fall back to another occurrence's matching key.
+        if (app.m_referenceLayout.missingNode(tc.node))
+            return false;
         if (!tc.uuid.empty()) {
             const ::tour::TransformHierarchy& ws = app.m_world->m_hierarchy;
+            const auto mapped = app.PageToWorld(tc.node);
+            if (mapped < ws.metadata.size() && ws.metadata[mapped].uuid == tc.uuid) {
+                worldNode = mapped;
+                return true;
+            }
             for (uint32_t n = 0; n < ws.metadata.size(); ++n)
                 if (n < ws.hierarchy.size() && ws.metadata[n].uuid == tc.uuid) {
                     worldNode = n;
@@ -6595,6 +6616,8 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         // Live-state capture happens at ExecCmd time (ExecDelete
         // records the links/entries from the live world), so the
         // replayed command is exactly undoable like a session delete.
+        if (app.m_referenceLayout.missingNode(tc.node))
+            return false;
         uint32_t target = UINT32_MAX;
         const uint32_t w = app.PageToWorld(tc.node);
         const uint32_t wid =

@@ -469,7 +469,8 @@ class EditorApp : public tour::App {
     // ---- scene ----
     bool LoadGltfIntoWorld(const std::string& path,
                            const std::string& tourOverride = {},
-                           tour::Doc* definition = nullptr);
+                           tour::Doc* definition = nullptr,
+                           bool keepReferenceLayout = false);
     // Baked-atlas probe for the open SOURCE scene (SceneIdForHost stem,
     // project content first / bundled content second): the F8 baked view
     // on a definition with a lightmap bake.
@@ -1331,6 +1332,7 @@ class EditorApp : public tour::App {
     std::string TourPath() const;   // default <stem>.tour next to the source
     std::string TourTarget() const; // live save target (save-as aware)
     bool SaveTour();                // -> current target
+    bool BuildTourDoc(tour::Doc& doc, const SceneTerrain* terrainCopy = nullptr);
     bool SaveTourTo(const std::string& path,
                     bool becomeTarget = true,
                     bool allowExternal = false,
@@ -2361,12 +2363,19 @@ class EditorApp : public tour::App {
     // nothing was removed.
     bool RemoveSceneReferencesAt(std::vector<size_t> idxs);
     bool SetSceneReferenceEnabled(size_t idx, bool enabled);
-    // Reference reload WITHOUT touching the real tour file: snapshots
-    // the working doc to a temp tour, rebinds through it (fresh import
-    // + replay), then restores cameras/selection/save-target. A plain
-    // OpenScene would replay the stale on-disk file and lose unsaved
-    // edits — the temp snapshot is the reload's document instead.
-    bool ReloadReferencesViaTemp();
+    // Session load state is independent of the authored visibility bit.
+    // Rebuild at the world boundary, never inside a UI or TCP traversal.
+    enum class RefAction { Rebind, Load, Unload, Reload };
+    struct RefRequest {
+        uint64_t scene;
+        size_t index;
+        RefAction action;
+    };
+    tour::ReferenceLayout m_referenceLayout;
+    std::optional<RefRequest> m_pendingReference;
+    size_t ReferenceForNode(uint32_t node) const;
+    bool QueueReference(size_t index = SIZE_MAX, RefAction action = RefAction::Rebind);
+    void ProcessReferenceRequest();
     // Reference displacement placeholders (Maya unload stand-ins):
     // created content under a disabled reference moves to a root
     // placeholder transform (original parent's local values); re-enable
@@ -2376,9 +2385,7 @@ class EditorApp : public tour::App {
     void DisplaceCreatedUnderRef(size_t refIdx);
     void RestoreRefPlaceholders(size_t refIdx); // + rebind
     bool IsRefPlaceholder(uint32_t node) const;
-    // Placeholder world node for list entry idx (name match, index
-    // fallback; UINT32_MAX when unbound). The index-parallel assumption
-    // breaks when a bind fails, so the panel never relies on it alone.
+    // Parallel by construction, including a sentinel for every failed import.
     uint32_t RefPlaceholderNode(size_t idx) const;
     void DrawReferenceSection(uint32_t node); // Inspector block
     // Maya-style Reference Editor (editor_references.cpp): list/status
@@ -3142,7 +3149,7 @@ class EditorApp : public tour::App {
     // rewires every material slot off the old GLOBAL RHI index — the
     // per-frame pool->bindless remap publishes, NO scene reload. The
     // GEOMETRY leg: when the scene's OWN .gltf re-derived, the world
-    // rebinds through ReloadReferencesViaTemp (the temp-tour snapshot
+    // rebinds through QueueReference (the working document snapshot
     // PRESERVES unsaved edits — cameras/selection/dirty flag restored).
     // Both defined beside ConsumeWatchedProjectChanges.
     void LiveRefreshTextureAsset(const std::string& changedImagePath);

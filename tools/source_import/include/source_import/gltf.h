@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <source_import/cutout_mips.h>
+#include <source_import/reference_layout.h>
 #include <source_import/source_scene.h>
 #include <tiny_gltf.h>
 
@@ -645,58 +646,61 @@ size_t BuildFromMeshAsset(
 // node ids in doc.references order (level-1 refs only). Returns the
 // number of references applied (level-1 + nested).
 // ---------------------------------------------------------------------------
-size_t ApplySceneReferences(tour::WorldPage& cluster,
-                            const tour::Doc& doc,
-                            const std::string& ownerBaseDir,
-                            smvk::ResourceManager* ctx,
-                            tour::TextureStreamer* streamer,
-                            const smvk::OverlayVfs* vfs,
-                            const smvk::MeshOptConfig& meshOpt = smvk::MeshOptConfig{},
-                            const smvk::MeshletConfig& meshlets = smvk::MeshletConfig{},
-                            int coordFix = 0,
-                            std::vector<int>* outPlaceholderNodes = nullptr,
-                            // Every failure (unresolved source, parse error, skipped command in
-                            // a referenced .tour, cycle...) collected for the editor's reference
-                            // list; nullptr keeps the stderr-only behavior.
-                            std::vector<std::string>* outIssues = nullptr,
-                            // Canonical RESOLVED source per top-level reference (in doc.references
-                            // order; empty when the source did not resolve). Lets path-solver /
-                            // symlink users verify what actually bound versus what the tour says.
-                            std::vector<std::string>* outResolvedSources = nullptr,
-                            // KTX conversion: autoKtx gates in-process conversion of non-KTX
-                            // sources (default on); fileNodes carries cooked file-node records
-                            // for conversion intent (null = usage inference only). Appended last
-                            // so existing positional callers keep compiling. artifactCache: the
-                            // registry store hook (null = no acceleration).
-                            bool autoKtx = true,
-                            const std::vector<tour::FileNode>* fileNodes = nullptr,
-                            SourceArtifactCache* artifactCache = nullptr,
-                            // GUID resolver (see SourceGuidResolver): identity-first reference
-                            // resolution; null = path-only (cooker/baker/tests).
-                            SourceGuidResolver* guidResolver = nullptr,
-                            // Importer data out (see SourceImportImage): one row per referenced
-                            // image across EVERY import in the chain (root + nested references),
-                            // with the (material, slot) users. Null = no record. Appended last so
-                            // existing callers keep compiling.
-                            std::vector<SourceImportImage>* outImages = nullptr,
-                            // Content root (host-mode resolution): RELATIVE reference sources
-                            // resolve against this BEFORE the process CWD — the project owns the
-                            // content tree and tours record project-relative sources
-                            // ("content/models/..."). Empty = CWD-first (the old behavior, which
-                            // silently bound the TOOL'S OWN synced content/ copy — the build
-                            // dir carries one — instead of the project's cooked .geometry:
-                            // meshlets/LOD siblings went missing and every tour pak shipped a
-                            // stale scene). Absolute sources and the vfs mode are unaffected.
-                            const std::string& contentRoot = std::string(),
-                            // PARTITIONED-FAMILY OUTPUT (P1): a reference whose manifest is a
-                            // partitioned family (geometry.<part> rows) builds each part into
-                            // its OWN bounded cluster instead of the caller's cluster. Those
-                            // clusters are APPENDED here (parallel with outPartSceneNames) for
-                            // the caller to serialize/register beside the main cluster — the
-                            // authoring layer stays agnostic of the parts. Null = the legacy
-                            // single-cluster behavior (every reference lands in `cluster`).
-                            std::vector<std::unique_ptr<tour::WorldPage>>* outPartPages = nullptr,
-                            std::vector<std::string>* outPartSceneNames = nullptr);
+size_t ApplySceneReferences(
+    tour::WorldPage& cluster,
+    const tour::Doc& doc,
+    const std::string& ownerBaseDir,
+    smvk::ResourceManager* ctx,
+    tour::TextureStreamer* streamer,
+    const smvk::OverlayVfs* vfs,
+    const smvk::MeshOptConfig& meshOpt = smvk::MeshOptConfig{},
+    const smvk::MeshletConfig& meshlets = smvk::MeshletConfig{},
+    int coordFix = 0,
+    std::vector<int>* outPlaceholderNodes = nullptr,
+    // Every failure (unresolved source, parse error, skipped command in
+    // a referenced .tour, cycle...) collected for the editor's reference
+    // list; nullptr keeps the stderr-only behavior.
+    std::vector<std::string>* outIssues = nullptr,
+    // Canonical RESOLVED source per top-level reference (in doc.references
+    // order; empty when the source did not resolve). Lets path-solver /
+    // symlink users verify what actually bound versus what the tour says.
+    std::vector<std::string>* outResolvedSources = nullptr,
+    // KTX conversion: autoKtx gates in-process conversion of non-KTX
+    // sources (default on); fileNodes carries cooked file-node records
+    // for conversion intent (null = usage inference only). Appended last
+    // so existing positional callers keep compiling. artifactCache: the
+    // registry store hook (null = no acceleration).
+    bool autoKtx = true,
+    const std::vector<tour::FileNode>* fileNodes = nullptr,
+    SourceArtifactCache* artifactCache = nullptr,
+    // GUID resolver (see SourceGuidResolver): identity-first reference
+    // resolution; null = path-only (cooker/baker/tests).
+    SourceGuidResolver* guidResolver = nullptr,
+    // Importer data out (see SourceImportImage): one row per referenced
+    // image across EVERY import in the chain (root + nested references),
+    // with the (material, slot) users. Null = no record. Appended last so
+    // existing callers keep compiling.
+    std::vector<SourceImportImage>* outImages = nullptr,
+    // Content root (host-mode resolution): RELATIVE reference sources
+    // resolve against this BEFORE the process CWD — the project owns the
+    // content tree and tours record project-relative sources
+    // ("content/models/..."). Empty = CWD-first (the old behavior, which
+    // silently bound the TOOL'S OWN synced content/ copy — the build
+    // dir carries one — instead of the project's cooked .geometry:
+    // meshlets/LOD siblings went missing and every tour pak shipped a
+    // stale scene). Absolute sources and the vfs mode are unaffected.
+    const std::string& contentRoot = std::string(),
+    // PARTITIONED-FAMILY OUTPUT (P1): a reference whose manifest is a
+    // partitioned family (geometry.<part> rows) builds each part into
+    // its OWN bounded cluster instead of the caller's cluster. Those
+    // clusters are APPENDED here (parallel with outPartSceneNames) for
+    // the caller to serialize/register beside the main cluster — the
+    // authoring layer stays agnostic of the parts. Null = the legacy
+    // single-cluster behavior (every reference lands in `cluster`).
+    std::vector<std::unique_ptr<tour::WorldPage>>* outPartPages = nullptr,
+    std::vector<std::string>* outPartSceneNames = nullptr,
+    // Optional partial bind for an editor session. Cooks always bind in full.
+    tour::ReferenceLayout* layout = nullptr);
 
 inline void GltfToCluster(
     smvk::ResourceManager& ctx,

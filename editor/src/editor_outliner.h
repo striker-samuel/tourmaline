@@ -61,6 +61,11 @@ class OutlinerRows {
         const auto it = expanded.find(n);
         return it != expanded.end() && it->second == tour::NodeGenerationOf(scene, n);
     }
+    template <class Fn> void forEachOpen(const tour::TransformHierarchy& scene, Fn fn) const {
+        for (const auto& [node, generation] : expanded)
+            if (node < scene.hierarchy.size() && generation == tour::NodeGenerationOf(scene, node))
+                fn(node);
+    }
     void setOpen(const tour::TransformHierarchy& scene, uint32_t n, bool value) {
         if (value == open(scene, n))
             return;

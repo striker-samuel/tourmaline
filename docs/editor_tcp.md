@@ -834,6 +834,9 @@ stays the same.
 | `transform S N` | Read local translation, Euler angles in degrees and scale. |
 | `screen S [N]` | Project the selection or one node to a normalized viewport rectangle without changing selection. |
 | `matrix S N` | Inspect the live world affine transform. Columns `x`, `y`, `z` include scale and shear. `o` is the world origin in metres. |
+| `reference S` | Count top-level reference entries, including the root source when present. |
+| `reference S INDEX` | Inspect a zero-based occurrence. `anchor` is the current scene node or `none`. `visible` reports authored visibility independently of `loaded`. |
+| `reference S INDEX load\|unload\|reload` | Queue the Outliner action. The reply contains the old binding and `pending=1`. Poll `state` for the next scene token and query the occurrence again before using node IDs. The root source rejects these actions. |
 | `gizmo S` | Inspect the selection, mode, requested space, effective axes, pivot and world centre. |
 | `gizmo S pivot node\|bounds` | Choose primary origin or combined subtree bounds in the Q menu. |
 | `gizmo S space world\|local` | Choose handle orientation. Scale always uses local axes. |

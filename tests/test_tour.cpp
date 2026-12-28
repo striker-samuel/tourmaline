@@ -1401,6 +1401,81 @@ void TestTourReferences() {
           "tourref nested placeholder");
     Check(::tour::findNodeByName(cluster->m_hierarchy, "sub:gear:Gear") >= 0,
           "tourref nested namespaced chain");
+    {
+        auto pair = doc;
+        pair.references.push_back(r);
+        pair.references[1].name = "other";
+        pair.references[0].hasTranslate = true;
+        pair.references[0].translate.x = 7.f;
+        tour::ReferenceLayout layout;
+        std::vector<std::string> paths, issues;
+        std::vector<int> anchors;
+        auto bind = [&](const tour::Doc& definition, size_t count) {
+            auto page = freshCluster();
+            paths.clear();
+            issues.clear();
+            anchors.clear();
+            const auto imported = ApplySceneReferences(*page,
+                                                       definition,
+                                                       dir.generic_string(),
+                                                       nullptr,
+                                                       nullptr,
+                                                       nullptr,
+                                                       {},
+                                                       {},
+                                                       0,
+                                                       &anchors,
+                                                       &issues,
+                                                       &paths,
+                                                       false,
+                                                       nullptr,
+                                                       nullptr,
+                                                       nullptr,
+                                                       nullptr,
+                                                       {},
+                                                       nullptr,
+                                                       nullptr,
+                                                       &layout);
+            Check(imported == count && issues.empty(), "working set imports only loaded sources");
+            return page;
+        };
+        auto full = bind(pair, 4);
+        const auto sibling = ::tour::findNodeByName(full->m_hierarchy, "other:BoxRenamed");
+        const auto nested = ::tour::findNodeByName(full->m_hierarchy, "other:gear:Gear");
+        Check(anchors.size() == 2 && sibling > 4 && nested > sibling, "two nested occurrences");
+        const auto beforeCount = full->m_hierarchy.hierarchy.size();
+        const auto materialCount = full->materials.numObjects();
+        layout.unloaded.insert(0);
+        auto missing = pair;
+        missing.references[0].source = "not-on-disk.tour";
+        auto compact = bind(missing, 2);
+        Check(anchors == std::vector<int>{1, 2} && paths.size() == 2 && paths[0].empty() &&
+                  !paths[1].empty(),
+              "unloaded occurrence keeps index without resolution");
+        Check(compact->m_hierarchy.hierarchy.size() < beforeCount &&
+                  compact->m_hierarchy.localTransform[1][3].x == 7.f &&
+                  compact->m_hierarchy.hierarchy[1].firstChild < 0,
+              "unloaded placeholder retains authored placement only");
+        Check(layout.liveNode(1) == 1 && layout.missingNode(2) && layout.liveNode(sibling) == 3 &&
+                  layout.documentNode(3) == uint32_t(sibling) &&
+                  layout.liveNode(nested) ==
+                      uint32_t(::tour::findNodeByName(compact->m_hierarchy, "other:gear:Gear")),
+              "stable document slots through compaction");
+        Check(compact->materials.numObjects() == materialCount && layout.documentMaterial(0) == 0 &&
+                  layout.liveMaterial(0) == 0,
+              "remaining occurrence owns the shared materials");
+        layout.unloaded.insert(1);
+        auto empty = bind(missing, 0);
+        Check(empty->m_hierarchy.hierarchy.size() == 3 && empty->materials.numObjects() == 0 &&
+                  layout.missingNode(sibling) && layout.liveNode(0) == 0 &&
+                  layout.documentNode(3) == beforeCount,
+              "only anchors, no imported assets");
+        layout.unloaded.clear();
+        auto restored = bind(pair, 4);
+        Check(restored->m_hierarchy.hierarchy.size() == beforeCount &&
+                  layout.liveNode(sibling) == uint32_t(sibling) && !layout.partial(),
+              "reloading both occurrences restores full layout");
+    }
 
     // Multiple instances of the SAME .tour source must remain distinct:
     // each has an independent namespace and a different placement frame.
