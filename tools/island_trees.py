@@ -366,6 +366,7 @@ class Tree:
             raise ValueError("Canopy roundness must be in [0,1]")
         self.roundness = roundness
         self.parts = []
+        self.foliage = []
         self.reduced = reduced
         self.kind, self.height, self.width, self.live, self.radius = FORMS[species]
         self.scan = scan
@@ -390,6 +391,8 @@ class Tree:
         # The atlas remains the only source of needle coverage.
         if tile in (3, 5, 6):
             rgb[:, 2:] = np.array([17., 128.])/255.
+        if tile not in (0, 4):
+            self.foliage.append(len(self.parts))
         self.parts.append((p, n, st, rgb, np.asarray(indices).ravel()))
 
     def limb(self, spine, radii, sides, bark=False, *, broken=False):
@@ -830,6 +833,23 @@ class Tree:
                 self.limb([start, shaft, end], radius*np.array([.27,.15,.082]), 5, broken=True)
         return self
 
+    def crown_mesh(self):
+        parts = [self.parts[i] for i in self.foliage]
+        p, _, uv, _, faces = zip(*parts)
+        offsets = np.cumsum([0]+[len(q) for q in p[:-1]])
+        f = np.concatenate([a+i for a, i in zip(faces, offsets)])
+        return np.vstack(p), f.reshape(-1, 3), np.vstack(uv)
+
+    def shade_crown(self, surface, blend):
+        # Keep fitted card seams, snow tags, wind weights and draw order intact.
+        p, n = zip(*(self.parts[i][:2] for i in self.foliage))
+        shaded = surface.transfer(np.vstack(p), np.vstack(n), blend)
+        start = 0
+        for i in self.foliage:
+            pos, _, uv, rgba, faces = self.parts[i]
+            self.parts[i] = (pos, shaded[start:start+len(pos)], uv, rgba, faces)
+            start += len(pos)
+
     def append(self, model, name, material):
         p, n, uv, rgba, f = zip(*self.parts)
         base = np.cumsum([0]+[len(q) for q in p[:-1]])
@@ -839,17 +859,29 @@ class Tree:
                    indices, colors=np.vstack(rgba))
 
 
-def emit(folder, library, *, roundness=1.):
+def emit(folder, library, *, roundness=1., iso_blend=0., iso_folder=None):
     folder.mkdir(exist_ok=True, parents=True)
     scan = root_scan(library / "boughs/root.obj")
     alpha = atlas(library, folder, scan)
     model = Model(folder / "Trees.gltf", canopy=False)
     material = model.plant_material("Sprays")
+    references = {}
     for reduced in (False, True):
         fitter = CardFitter(alpha)
         for i, form in enumerate(FORMS):
             label = f"{form[0]}_{i}" + ("_reduced" if reduced else "")
-            Tree(i, reduced, scan, roundness, fitter).grow().append(model, label, material)
+            tree = Tree(i, reduced, scan, roundness, fitter).grow()
+            if iso_blend or iso_folder is not None:
+                from isosurface import bake
+                from touriso import export
+                if not reduced:
+                    p, f, uv = tree.crown_mesh()
+                    field = bake(p, f, resolution=24, uv=uv, alpha=alpha)
+                    references[i] = (export(field, iso_folder / label) if iso_folder is not None
+                                     else field.surface())
+                if iso_blend:
+                    tree.shade_crown(references[i], iso_blend)
+            tree.append(model, label, material)
         fitter.report("Reduced canopy" if reduced else "Canopy")
     model.save()
 
