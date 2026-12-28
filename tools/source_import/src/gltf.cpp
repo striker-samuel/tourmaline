@@ -3667,6 +3667,119 @@ size_t BuildFromMeshAsset(
     return asset.nodes.size() - 1;
 }
 
+std::string tour::PrefabNodeUuid(const std::string& scope, const std::string& local) {
+    if (scope.empty() || local.empty())
+        return local;
+    return smvk::assets::DerivedEntryGuidForName(
+        local, smvk::assets::AssetKind::Geometry, "prefab-node/" + scope, 0);
+}
+
+namespace {
+// A variant is an ordinary .tour whose root is another .tour. Follow only
+// the root chain here. Child references still use the normal level queue.
+// Layers replay base first. One geometry import serves the whole chain.
+bool loadPrefab(std::string& source,
+                std::string& directory,
+                const std::string& contentRoot,
+                const smvk::OverlayVfs* vfs,
+                SourceGuidResolver* resolver,
+                tour::Doc& doc,
+                tour::PrefabBinding& binding,
+                std::string& error) {
+    namespace fs = std::filesystem;
+    std::vector<tour::Doc> variants;
+    while (IsTourSource(source)) {
+        if (binding.layers.size() >= tour::PrefabBinding::maxLayers) {
+            error = "prefab base depth exceeded at '" + source + "'";
+            return false;
+        }
+        std::string path;
+        if (vfs) {
+            path = smvk::NormalizeAssetUri(smvk::StringViewT(source)).Str();
+            if (!vfs->Exists(path) && !directory.empty())
+                path = smvk::vfs::Join(directory, source);
+            if (!vfs->Exists(path))
+                path.clear();
+        } else {
+            const fs::path file = source;
+            const std::array<std::string, 3> search{contentRoot, directory, {}};
+            for (size_t i = 0; i < search.size(); ++i) {
+                const auto& owner = search[i];
+                if (owner.empty() && i + 1 < search.size())
+                    continue;
+                std::error_code ec;
+                const auto p = fs::path(owner) / file;
+                if (!fs::is_regular_file(p, ec))
+                    continue;
+                const auto canonical = fs::weakly_canonical(p, ec);
+                if (!ec)
+                    path = canonical.generic_string();
+                break;
+            }
+        }
+        if (path.empty()) {
+            error = "cannot resolve tour '" + source + "'";
+            return false;
+        }
+        if (std::any_of(binding.layers.begin(), binding.layers.end(), [&](const auto& layer) {
+                return layer.path == path;
+            })) {
+            error = "prefab base cycle at '" + path + "'";
+            return false;
+        }
+        std::string text;
+        if (!ReadTourTextAt(path, vfs, text)) {
+            error = "cannot read tour '" + path + "'";
+            return false;
+        }
+        uint64_t stamp = 14695981039346656037ull;
+        for (unsigned char c : text)
+            stamp = (stamp ^ c) * 1099511628211ull;
+        binding.layers.push_back({path, stamp});
+        directory = vfs ? smvk::vfs::BaseDir(path) : fs::path(path).parent_path().generic_string();
+        tour::Doc layer;
+        if (!tour::LoadTourFromString(text, layer, error)) {
+            error = "tour parse failed '" + path + "': " + error;
+            return false;
+        }
+        source = layer.source;
+        auto root = std::find_if(
+            layer.references.begin(), layer.references.end(), [](const auto& r) { return r.root; });
+        binding.firstLocalNode = root != layer.references.end() ? 1u : 0u;
+        if (root != layer.references.end()) {
+            source = root->source;
+            if (resolver && !root->guid.empty()) {
+                const auto current = resolver->PathForGuid(root->guid);
+                if (!current.empty())
+                    source = current;
+            }
+            layer.references.erase(root);
+        }
+        if (source.empty()) {
+            error = "tour '" + path + "' names no source scene";
+            return false;
+        }
+        if (IsTourSource(source)) {
+            variants.push_back(std::move(layer));
+            continue;
+        }
+        doc = std::move(layer);
+        doc.source = source;
+    }
+    for (auto it = variants.rbegin(); it != variants.rend(); ++it) {
+        auto append = [](auto& target, auto& rows) {
+            target.insert(target.end(),
+                          std::make_move_iterator(rows.begin()),
+                          std::make_move_iterator(rows.end()));
+        };
+        append(doc.commands, it->commands);
+        append(doc.overrides, it->overrides);
+        append(doc.references, it->references);
+    }
+    return true;
+}
+} // namespace
+
 size_t ApplySceneReferences(tour::WorldPage& cluster,
                             const tour::Doc& doc,
                             const std::string& ownerBaseDir,
@@ -3750,6 +3863,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
         std::vector<std::string> chain; // normalized sources up the chain
         std::string nsPrefix;           // reference-namespace chain ("a:b:")
                                         // applied to THIS level's inlines
+        std::string scope;
         tour::ReferenceLayout::Key key;
         int depth = 0;
         uint32_t nodeBase = 0; // owner-space offset of THIS level's scene
@@ -3770,6 +3884,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
     while (!queue.empty()) {
         Level cur = std::move(queue.front());
         queue.erase(queue.begin());
+        std::unordered_map<std::string, size_t> occurrences;
         for (size_t index = 0; index < cur.doc.references.size(); ++index) {
             const auto& r = cur.doc.references[index];
             tour::ReferenceLayout::Key key;
@@ -3848,6 +3963,16 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                     outPlaceholderNodes->back() = node;
                 return node;
             };
+            // Count before unload so a sibling retains its identity when
+            // an earlier occurrence is outside the editor working set.
+            std::string localName;
+            size_t ordinal = 0;
+            if (!isRoot && IsTourSource(r.source)) {
+                localName = !r.nameSpace.empty() ? r.nameSpace
+                            : !r.name.empty()    ? r.name
+                                                 : std::filesystem::path(r.source).stem().string();
+                ordinal = occurrences[localName]++;
+            }
             // Session unload keeps the authored transform and the document
             // entry, but does not open the asset or walk its nested references.
             if (layout && !cur.depth && !isRoot && layout->unloaded.contains(index)) {
@@ -3941,99 +4066,28 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                               << modelSource << "'\n";
                 }
             }
+            tour::PrefabBinding prefab;
             if (IsTourSource(modelSource)) {
-                std::string tourResolved;
-                if (vfs) {
-                    std::string p = smvk::NormalizeAssetUri(smvk::StringViewT(modelSource)).Str();
-                    if (!vfs->Exists(p) && !cur.baseDir.empty())
-                        p = smvk::vfs::Join(cur.baseDir, modelSource);
-                    if (vfs->Exists(p))
-                        tourResolved = p;
-                } else {
-                    // HOST resolution: RELATIVE sources try the CONTENT
-                    // ROOT first (the project owns the content tree;
-                    // tours record project-relative sources), then the
-                    // CWD, then owner-relative. The old as-is(CWD)-first
-                    // order silently bound the TOOL'S OWN synced
-                    // content/ copy (the build dir carries one) instead
-                    // of the project's tree.
-                    std::filesystem::path hp;
-                    std::error_code ec;
-                    if (!contentRoot.empty() && std::filesystem::path(modelSource).is_relative()) {
-                        const std::filesystem::path cr =
-                            std::filesystem::path(contentRoot) / modelSource;
-                        if (std::filesystem::exists(cr, ec)) {
-                            hp = cr;
-                        }
-                    }
-                    if (hp.empty()) {
-                        hp = std::filesystem::path(modelSource);
-                        if (!std::filesystem::exists(hp, ec) && !cur.baseDir.empty())
-                            hp = std::filesystem::path(cur.baseDir) / modelSource;
-                    }
-                    if (std::filesystem::exists(hp, ec))
-                        tourResolved = hp.generic_string();
-                }
-                if (tourResolved.empty()) {
-                    const std::string m =
-                        "[References] cannot resolve tour '" + modelSource + "' (skipped)";
-                    std::cerr << m << "\n";
-                    issue(m);
-                    ++warnings;
-                    continue;
-                }
-                std::string tourText;
-                if (!ReadTourTextAt(tourResolved, vfs, tourText)) {
-                    const std::string m =
-                        "[References] cannot read tour '" + tourResolved + "' (skipped)";
-                    std::cerr << m << "\n";
-                    issue(m);
-                    ++warnings;
-                    continue;
-                }
-                std::string tourErr;
-                if (!tour::LoadTourFromString(tourText, refTour, tourErr)) {
-                    const std::string m = "[References] tour parse failed '" + tourResolved +
-                                          "': " + tourErr + " (skipped)";
-                    std::cerr << m << "\n";
-                    issue(m);
-                    ++warnings;
-                    continue;
-                }
-                if (refTour.source.empty()) {
-                    // MODERN AUTHORED SCENES record their own source as a
-                    // `reference -root` line (SaveTour writes `reference
-                    // -root`; the `source -p` verb is the deprecated
-                    // spelling kept only when a session still carries
-                    // one). Consume the FIRST root entry as the nested
-                    // scene's model source AND strip it from the nested
-                    // doc: the geometry imports under the placeholder
-                    // below, and the nested level queued for further
-                    // inlining must never see it again — a nested
-                    // level's root reference anchors at the OWNER's
-                    // scene root (isRoot -> parent 0), which would
-                    // duplicate the subtree with no placement.
-                    for (size_t ri = 0; ri < refTour.references.size(); ++ri) {
-                        const tour::ReferenceCmd& rr = refTour.references[ri];
-                        if (rr.root && !rr.source.empty()) {
-                            refTour.source = rr.source;
-                            refTour.references.erase(refTour.references.begin() +
-                                                     std::ptrdiff_t(ri));
-                            break;
-                        }
-                    }
-                }
-                if (refTour.source.empty()) {
-                    const std::string m =
-                        "[References] tour '" + tourResolved + "' names no source scene (skipped)";
-                    std::cerr << m << "\n";
-                    issue(m);
+                refTourDir = cur.baseDir;
+                std::string error;
+                if (!loadPrefab(modelSource,
+                                refTourDir,
+                                contentRoot,
+                                vfs,
+                                guidResolver,
+                                refTour,
+                                prefab,
+                                error)) {
+                    const auto message = "[References] " + error + " (skipped)";
+                    std::cerr << message << "\n";
+                    issue(message);
                     ++warnings;
                     continue;
                 }
                 haveRefTour = true;
-                refTourDir = baseDirOf(tourResolved);
-                modelSource = refTour.source;
+                if (!isRoot)
+                    prefab.scope = cur.scope + std::to_string(localName.size()) + ":" + localName +
+                                   "#" + std::to_string(ordinal) + "/";
             }
             std::string resolved; // canonical path (host or vfs)
             std::string baseDir;  // source dir for ITS references
@@ -4056,7 +4110,10 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
             smvk::assets::MeshAsset parsedAsset;
             MeshAssetCacheEntry* cachedMesh = nullptr;
             bool meshLoaded = false;
-            const auto cachedAsset = meshAssetCache.find(modelSource);
+            // Leaf paths in two prefab directories need not denote the same artifact.
+            const auto& ownerDir = haveRefTour ? refTourDir : cur.baseDir;
+            const auto meshKey = ownerDir + '\0' + modelSource;
+            const auto cachedAsset = meshAssetCache.find(meshKey);
             if (cachedAsset != meshAssetCache.end()) {
                 ++geometryCacheHits;
                 cachedMesh = &cachedAsset->second;
@@ -4104,15 +4161,10 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                     if (vfs) {
                         std::string p =
                             smvk::NormalizeAssetUri(smvk::StringViewT(modelSource)).Str();
-                        if (!vfs->Exists(p) && !cur.baseDir.empty())
+                        if (!vfs->Exists(p) && !ownerDir.empty())
+                            p = smvk::vfs::Join(ownerDir, modelSource);
+                        if (!vfs->Exists(p) && ownerDir != cur.baseDir)
                             p = smvk::vfs::Join(cur.baseDir, modelSource);
-                        // A source lifted from a NESTED tour's root
-                        // reference is relative to THAT tour's dir —
-                        // the LAST candidate, after every existing one
-                        // fails (an additive fallback: nothing that
-                        // resolved before changes).
-                        if (!vfs->Exists(p) && !refTourDir.empty() && refTourDir != cur.baseDir)
-                            p = smvk::vfs::Join(refTourDir, modelSource);
                         if (vfs->Exists(p)) {
                             meshResolved = p;
                             meshBytes = vfs->TryRead(p);
@@ -4134,15 +4186,11 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                                 hp = cr;
                         }
                         if (hp.empty()) {
-                            hp = std::filesystem::path(modelSource);
-                            if (!std::filesystem::exists(hp, ec) && !cur.baseDir.empty())
+                            hp = std::filesystem::path(ownerDir) / modelSource;
+                            if (!std::filesystem::exists(hp, ec) && ownerDir != cur.baseDir)
                                 hp = std::filesystem::path(cur.baseDir) / modelSource;
-                            // NESTED-tour root source: relative to the
-                            // nested tour's OWN dir — the last candidate
-                            // (additive; nothing above changes).
-                            if (!std::filesystem::exists(hp, ec) && !refTourDir.empty() &&
-                                refTourDir != cur.baseDir)
-                                hp = std::filesystem::path(refTourDir) / modelSource;
+                            if (!std::filesystem::exists(hp, ec))
+                                hp = modelSource;
                         }
                         if (std::filesystem::exists(hp, ec)) {
                             meshResolved = hp.generic_string();
@@ -4158,7 +4206,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                             baseDir = baseDirOf(meshResolved);
                             ok = true;
                             auto inserted = meshAssetCache.emplace(
-                                modelSource,
+                                meshKey,
                                 MeshAssetCacheEntry{std::move(parsedAsset), {}, resolved, baseDir});
                             cachedMesh = &inserted.first->second;
                             ++geometryCacheMisses;
@@ -4584,19 +4632,33 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
             // import), so its cluster ids land at base + id; materials
             // append in first-use order the same way. The replay's
             // name verification warns if the bake ever drifts.
-            const uint32_t subtreeBase = uint32_t(ph) + 1u;
+            // A reference -root page reserves slot zero for the synthetic
+            // root. A source -p document addresses the first imported node as 0.
+            const uint32_t pageBase = uint32_t(ph) + 1 - prefab.firstLocalNode;
             const uint32_t matBase = matBaseBefore;
-            if (haveRefTour && !refTour.commands.empty()) {
+            if (haveRefTour && layout && !cur.depth && !partitioned && !skipSubtree) {
+                prefab.firstNode = uint32_t(ph) + 1;
+                prefab.nodeEnd = cursor().nodes;
+                layout->prefabs[index] = prefab;
+            }
+            if (haveRefTour && (!refTour.commands.empty() || !refTour.overrides.empty())) {
                 tour::Doc sub;
                 sub.commands.reserve(refTour.commands.size());
                 for (const auto& c : refTour.commands) {
                     tour::Command t = c;
-                    const bool refAddr = (t.verb == tour::Verb::SetLightAttr) &&
-                                         ((t.node & tour::kCreateLightRefBase) != 0);
-                    if (!refAddr)
-                        t.node += subtreeBase;
-                    if (t.verb == tour::Verb::Parent)
-                        t.node2 += subtreeBase;
+                    // A scene-local identity must never resolve to the first
+                    // instance in another subtree. Creation ordinals are
+                    // relative to this replay and are not page addresses.
+                    if (!t.uuid.empty())
+                        t.uuid = tour::PrefabNodeUuid(prefab.scope, t.uuid);
+                    if (t.parentRef.size() == 32 &&
+                        t.parentRef.find_first_not_of("0123456789abcdefABCDEF") ==
+                            std::string::npos)
+                        t.parentRef = tour::PrefabNodeUuid(prefab.scope, t.parentRef);
+                    if (!(t.node & tour::kCreateRefFamilyMask))
+                        t.node += pageBase;
+                    if (t.verb == tour::Verb::Parent && !(t.node2 & tour::kCreateRefFamilyMask))
+                        t.node2 += pageBase;
                     // NOTE: CreateLight.node2 is the shadow bit, not a
                     // node — only .node (the parent) shifts.
                     if (t.verb == tour::Verb::AssignMaterial || t.verb == tour::Verb::SetMatAttr)
@@ -4723,7 +4785,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                 if (nestedDoc && !nestedDoc->references.empty()) {
                     Level next{};
                     next.doc = *nestedDoc;
-                    next.baseDir = baseDir;
+                    next.baseDir = haveRefTour ? refTourDir : baseDir;
                     next.chain = cur.chain;
                     next.chain.push_back(norm);
                     // Root references never extend the namespace chain (the
@@ -4733,7 +4795,8 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                                : cur.nsPrefix + (r.nameSpace.empty() ? name : r.nameSpace) + ":";
                     next.key = key;
                     next.depth = cur.depth + 1;
-                    next.nodeBase = subtreeBase;
+                    next.nodeBase = pageBase;
+                    next.scope = prefab.scope.empty() ? cur.scope : prefab.scope;
                     queue.push_back(std::move(next));
                 }
             }

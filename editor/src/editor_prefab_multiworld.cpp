@@ -569,10 +569,8 @@ void EditorApp::SyncPrefabPreview() {
         const auto& ref = m_references[ri];
         if (ref.root || !ref.enabled)
             continue;
-        const std::string resolved = ri < m_refResolved.size() && !m_refResolved[ri].empty()
-                                         ? m_refResolved[ri]
-                                         : (fs::path(m_projectRoot) / ref.source).string();
-        if (!SameSource(resolved, m_prefab.path))
+        const auto* binding = m_referenceLayout.prefab(ri);
+        if (!binding || !SameSource(PrefabSource(ri), m_prefab.path))
             continue;
         const uint32_t placeholder = RefPlaceholderNode(ri);
         if (placeholder == UINT32_MAX)
@@ -588,13 +586,15 @@ void EditorApp::SyncPrefabPreview() {
             const auto& wanted = source.localTransform[n];
             const auto& saved = m_prefab.savedLocals[n];
             const std::string sourceName = ::tour::getNodeName(source, int(n));
-            const std::string& stableId = GetNodeUuid(source, n);
+            const auto& sourceId = GetNodeUuid(source, n);
+            const auto stableId = tour::PrefabNodeUuid(binding->scope, sourceId);
             // UUIDs survive node renames and are copied by World merge.
             // An ambiguous UUID within this occurrence MUST NOT fall back
             // to a name, which could silently update the wrong node.
-            if (!stableId.empty() && sourceUuidCounts[stableId] != 1)
+            if (!stableId.empty() && sourceUuidCounts[sourceId] != 1)
                 continue;
-            const std::string expected = ref.name + ":" + sourceName;
+            const std::string expected =
+                (ref.nameSpace.empty() ? ref.name : ref.nameSpace) + ":" + sourceName;
             if (stableId.empty() && (sourceCounts[sourceName] != 1 || parentCounts[expected] != 1))
                 continue; // legacy unique-name compatibility
             uint32_t target =

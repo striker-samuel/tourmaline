@@ -10,6 +10,25 @@
 #include <vector>
 
 namespace tour {
+// Source identity is separate from the resolved mesh artifact. Layers run
+// from the directly referenced file down to its geometry-owning base.
+struct PrefabBinding {
+    struct Layer {
+        std::string path;
+        uint64_t fingerprint{};
+    };
+    std::vector<Layer> layers;
+    std::string scope;
+    uint32_t firstNode{}, nodeEnd{};
+    // Only explicit root references reserve a synthetic document slot.
+    uint32_t firstLocalNode{};
+    static constexpr unsigned maxLayers = 16;
+};
+
+// Empty for the root layer. Repeated occurrences receive distinct scene
+// identities, while authored files always use the source-local UUID.
+std::string PrefabNodeUuid(const std::string& scope, const std::string& local);
+
 // Optional editor working set. A document always addresses the fully loaded
 // page. Omitting a reference compacts both the node and material pools, so
 // translate at the editor command boundary, never serialize compact ids.
@@ -21,10 +40,16 @@ class ReferenceLayout {
         uint32_t nodes, materials;
     };
     std::set<size_t> unloaded;
+    std::map<size_t, PrefabBinding> prefabs;
+    const PrefabBinding* prefab(size_t index) const {
+        const auto it = prefabs.find(index);
+        return it == prefabs.end() ? nullptr : &it->second;
+    }
     bool partial() const {
         return partial_;
     }
     void begin() {
+        prefabs.clear();
         partial_ = !unloaded.empty();
         nodes_ = {};
         materials_ = {};

@@ -5651,7 +5651,12 @@ bool EditorApp::BuildTourDoc(tour::Doc& doc, const SceneTerrain* terrainCopy) {
     // resolver expects POSIX separators.)
     doc.source.clear();
     doc.fingerprint.clear();
-    if (!m_gltfHostPath.empty()) {
+    // A variant owns only its edits. Saving it must never flatten the
+    // authored base .tour into the mesh artifact discovered on load.
+    const bool inherits = std::any_of(m_references.begin(), m_references.end(), [](const auto& r) {
+        return r.root && std::filesystem::path(r.source).extension() == ".tour";
+    });
+    if (!inherits && !m_gltfHostPath.empty()) {
         std::string posix = m_gltfHostPath;
         for (char& c : posix)
             if (c == '\\')

@@ -1014,6 +1014,103 @@ void TestNestedModernTourRoot() {
         Check(total > 0 && withUri == total,
               "shared-asset occurrences all reverse to their mesh uri");
     }
+    // A variant overrides only specified fields. Use the actual standalone
+    // slot (the synthetic root is zero). No name fallback on the base UUID.
+    if (ph.size() == 2 && ph[0] >= 0) {
+        const auto local =
+            uint32_t(::tour::findNodeByName(cluster->m_hierarchy, "cell:Modern") - ph[0]);
+        const std::string uuid = "11112222333344445555666677778888";
+        auto command = [&](tour::Verb verb, glm::vec3 value) {
+            tour::Command c;
+            c.verb = verb;
+            c.node = local;
+            c.uuid = uuid;
+            c.vec = value;
+            return c;
+        };
+        auto save = [&](const std::string& path,
+                        const std::string& source,
+                        std::vector<tour::Command> rows) {
+            tour::Doc d;
+            tour::ReferenceCmd base;
+            base.source = source;
+            base.name = "Base";
+            base.root = true;
+            d.references.push_back(base);
+            d.commands = std::move(rows);
+            std::string err;
+            Check(tour::SaveTour((dir / path).string(), d, err), "save prefab layer");
+        };
+        save("cell.tour",
+             "modern.geometry",
+             {command(tour::Verb::SetUuid, {}), command(tour::Verb::SetTranslate, {0, 4, 0})});
+        save("tall.tour", "cell.tour", {command(tour::Verb::SetScale, {1, 2, 1})});
+        save("raised.tour", "tall.tour", {command(tour::Verb::SetTranslate, {0, 9, 0})});
+        auto bind = [&](const tour::Doc& definition, tour::ReferenceLayout& layout) {
+            auto page = std::make_unique<tour::WorldPage>(nullptr);
+            page->SetOfflineMode(true);
+            addNode(page->m_hierarchy, -1, 0);
+            issues.clear();
+            ph.clear();
+            ApplySceneReferences(*page,
+                                 definition,
+                                 dir.string(),
+                                 nullptr,
+                                 nullptr,
+                                 nullptr,
+                                 {},
+                                 {},
+                                 0,
+                                 &ph,
+                                 &issues,
+                                 nullptr,
+                                 true,
+                                 nullptr,
+                                 nullptr,
+                                 nullptr,
+                                 nullptr,
+                                 {},
+                                 nullptr,
+                                 nullptr,
+                                 &layout);
+            return page;
+        };
+        tour::ReferenceLayout layout;
+        doc.references[1].source = "raised.tour";
+        auto layered = bind(doc, layout);
+        Check(issues.empty() && layout.prefabs.size() == 2 && layout.prefab(1) &&
+                  layout.prefab(1)->layers.size() == 3,
+              "flatten variant base chain once per occurrence");
+        if (ph.size() == 2 && ph[0] >= 0 && ph[1] >= 0 && layout.prefab(1)) {
+            const auto& scene = layered->m_hierarchy;
+            const auto a = uint32_t(ph[0]) + local, b = uint32_t(ph[1]) + local;
+            const auto scoped = tour::PrefabNodeUuid(layout.prefab(1)->scope, uuid);
+            Check(GetNodeUuid(scene, a) != GetNodeUuid(scene, b) && GetNodeUuid(scene, b) == scoped,
+                  "source UUIDs are scoped per occurrence");
+            Check(scene.localTransform[a][3].y == 4 && scene.localTransform[a][1].y == 1 &&
+                      scene.localTransform[b][3].y == 9 && scene.localTransform[b][1].y == 2,
+                  "variant inherits scale and overrides translation without writing to sibling");
+            layout.unloaded.insert(0);
+            auto partial = bind(doc, layout);
+            Check(issues.empty() && ph.size() == 2 && ph[1] >= 0 &&
+                      GetNodeUuid(partial->m_hierarchy, uint32_t(ph[1]) + local) == scoped,
+                  "unloading a sibling preserves identity");
+        }
+        layout.unloaded.clear();
+        tour::Doc own;
+        own.references.push_back(doc.references[1]);
+        own.references[0].root = true;
+        auto standalone = bind(own, layout);
+        Check(issues.empty() && GetNodeUuid(standalone->m_hierarchy, local) == uuid &&
+                  standalone->m_hierarchy.localTransform[local][3].y == 9,
+              "root variant preserves source UUID and local slot");
+        save("bad.tour", "bad.tour", {});
+        doc.references[1].source = "bad.tour";
+        auto cyclic = bind(doc, layout);
+        Check(!issues.empty() && issues.front().find("cycle") != std::string::npos &&
+                  !layout.prefab(1) && layout.prefab(0),
+              "reject inheritance cycle without dropping sibling");
+    }
     fs::remove_all(dir, ec);
 }
 

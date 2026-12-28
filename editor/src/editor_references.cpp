@@ -611,6 +611,16 @@ size_t EditorApp::ReferenceForNode(uint32_t node) const {
     return SIZE_MAX;
 }
 
+// A binding's resolved artifact is the underlying .geometry. Open the
+// outermost authored .tour so edits land on the selected layer.
+std::string EditorApp::PrefabSource(size_t index) const {
+    if (const auto* binding = m_referenceLayout.prefab(index); binding && !binding->layers.empty())
+        return binding->layers.front().path;
+    if (index >= m_references.size())
+        return {};
+    return (std::filesystem::path(m_projectRoot) / m_references[index].source).string();
+}
+
 bool EditorApp::QueueReference(size_t index, RefAction action) {
     if (!m_world || m_cookRunning || !m_pendingGltf.empty() || m_pendingReference ||
         (m_gltfPath.empty() && TourTarget().empty()))
@@ -748,8 +758,9 @@ void EditorApp::DrawReferencesPanel() {
             // Canonical RESOLVED source (bind-time): what the raw
             // tour string actually bound to — path-solver/symlink
             // users verify here. Empty = it did not resolve.
-            const std::string resolved =
-                (i < m_refResolved.size()) ? m_refResolved[i] : std::string();
+            const std::string resolved = isTour && m_referenceLayout.prefab(i) ? PrefabSource(i)
+                                         : (i < m_refResolved.size())          ? m_refResolved[i]
+                                                                               : std::string();
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             ImGui::PushID(int(i));
@@ -794,11 +805,7 @@ void EditorApp::DrawReferencesPanel() {
             ImGui::TableSetColumnIndex(5);
             if (!isRoot) {
                 if (isTour && fileOk && ImGui::SmallButton("Edit prefab")) {
-                    const std::string file =
-                        !resolved.empty()
-                            ? resolved
-                            : (std::filesystem::path(m_projectRoot) / r.source).string();
-                    RequestOpenPrefab(file);
+                    RequestOpenPrefab(PrefabSource(i));
                 }
                 if (isTour && fileOk)
                     ImGui::SameLine();
@@ -881,12 +888,8 @@ void EditorApp::DrawReferenceSection(uint32_t node) {
         ImGui::TextDisabled("source: %s", r.source.c_str());
         ImGui::TextDisabled("uuid: %s", r.guid.empty() ? "(none)" : r.guid.c_str());
         if (RefExt(r.source) == "tour" && !r.root) {
-            const std::string file =
-                idx < m_refResolved.size() && !m_refResolved[idx].empty()
-                    ? m_refResolved[idx]
-                    : (std::filesystem::path(m_projectRoot) / r.source).string();
             if (ImGui::Button("Open prefab world"))
-                RequestOpenPrefab(file);
+                RequestOpenPrefab(PrefabSource(idx));
         }
 
         ImGui::TextDisabled("[%s] %s",

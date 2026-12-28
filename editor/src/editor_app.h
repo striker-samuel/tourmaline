@@ -2409,6 +2409,7 @@ class EditorApp : public tour::App {
     tour::ReferenceLayout m_referenceLayout;
     std::optional<RefRequest> m_pendingReference;
     size_t ReferenceForNode(uint32_t node) const;
+    std::string PrefabSource(size_t index) const;
     bool QueueReference(size_t index = SIZE_MAX, RefAction action = RefAction::Rebind);
     void ProcessReferenceRequest();
     // Reference displacement placeholders (Maya unload stand-ins):
