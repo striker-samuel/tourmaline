@@ -247,8 +247,9 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
         return false;
     std::copy(args[3].begin(), args[3].end(), out.workspace.begin());
     if (n == 5) {
-        if (op == "dismiss")
-            return number(args[4], out.token) && out.token > 0 && set(Op::Dismiss, {});
+        if (op == "dismiss" || op == "preview")
+            return number(args[4], out.token) && out.token > 0 &&
+                   set(op == "preview" ? Op::Preview : Op::Dismiss, {});
         if (!projectGuid(args[4]))
             return false;
         if (op == "keep-local")

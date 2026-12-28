@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "../editor/src/editor_level_preview.h"
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <barrier>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <iostream>
 #include <limits>
@@ -302,6 +304,122 @@ void reservations(const std::string& path) {
               reopened.leases(B, B).empty(),
           "replayed acquisition cannot reacquire");
 }
+void registry(const fs::path& project) {
+    const auto dir = project / ".tourmaline";
+    fs::create_directory(dir);
+    std::ofstream(project / "project.tourproj") << "guid=" << level.project << "\n";
+    {
+        SQLite::Database index(dir / "assets.db", SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+        index.exec("CREATE TABLE assets(guid,path,kind,size,mtime);"
+                   "CREATE TABLE content_ids(guid,path,kind,active);"
+                   "INSERT INTO assets VALUES('" +
+                   id(7) +
+                   "','content/a.gltf','model',123,42);"
+                   "INSERT INTO content_ids VALUES('" +
+                   id(8) + "','content/b.gltf','model',0)");
+        SQLite::Database cache(dir / "cache.db", SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+        cache.exec("CREATE TABLE artifacts(uuid,klass,uri,hash);"
+                   "INSERT INTO artifacts VALUES('" +
+                   id(7) +
+                   "','mesh','b','old');"
+                   "INSERT INTO artifacts VALUES('" +
+                   id(7) + "','mesh','a','first')");
+        Ledger db((project / "registry").string(), level);
+        const auto inspect = [&] {
+            return ReadRegistryAssets(
+                project.string(), level.project, {id(9), id(7), id(8), id(7)});
+        };
+        auto rows = inspect();
+        check(rows.size() == 4 && rows[0].state.availability == Availability::Missing &&
+                  rows[1].state.availability == Availability::Available &&
+                  rows[1].path == "content/a.gltf" && rows[1].size == 123 && rows[1].mtime == 42 &&
+                  rows[1].kind == "model" && rows[2].state.availability == Availability::Retired &&
+                  rows[3] == rows[1],
+              "lookup preserves requested slots");
+        db.reconcile(project.string());
+        Interest filter{id(2), {}, {id(7), id(8)}};
+        auto baseline = db.watch(filter, {});
+        check(baseline.events.at(0).state == rows[1].state &&
+                  baseline.events.at(1).state == rows[2].state,
+              "preview and service share version tokens");
+        cache.exec("UPDATE artifacts SET hash='new' WHERE uri='b'");
+        auto next = inspect();
+        db.reconcile(project.string());
+        auto delta = db.watch(filter, baseline.cursor);
+        check(delta.events.size() == 1 && delta.events.front().state == next[1].state &&
+                  next[1].state.version != rows[1].state.version,
+              "artifact-only refresh");
+        namespace review = editor::level_review;
+        fs::create_directory(project / "content");
+        const auto model = project / "content" / "a.gltf";
+        auto save = [&](const std::string& data) {
+            std::ofstream(model, std::ios::binary) << data;
+            const auto time = std::chrono::duration_cast<std::chrono::seconds>(
+                                  fs::last_write_time(model).time_since_epoch())
+                                  .count();
+            index.exec("UPDATE assets SET mtime=" + std::to_string(time) +
+                       ",size=" + std::to_string(data.size()));
+            return inspect()[1].state;
+        };
+        auto state = save(R"({"asset":{"version":"2.0"},"meshes":[{},{}],"nodes":[{}]})");
+        Notice event{1, Policy::Notify, {state, {}, {{B, 1}}}};
+        auto prepare = [&](Notice n, const review::Inbox& last, int64_t click = 0) {
+            return review::Prepare(project.string(), level.project, {n}, last, click);
+        };
+        auto before = prepare(event, {});
+        check(!before.at(id(7)).preview && before.at(id(7)).issue.empty(),
+              "notify never reads a source");
+        auto manual = prepare(event, before, 1);
+        auto original = manual.at(id(7)).preview;
+        check(original && original->summary.starts_with("2 meshes"),
+              "explicit glTF header inspection");
+        event.policy = Policy::Refresh;
+        event.id = 2;
+        event.event.state = save("invalid JSON");
+        auto broken = prepare(event, manual);
+        check(!broken.at(id(7)).issue.empty() && broken.at(id(7)).preview == original,
+              "preserve previous valid preview");
+        event.id = 3;
+        event.event.state = save(R"({"asset":{"version":"2.0"},"meshes":[{}]})");
+        auto changed = prepare(event, broken);
+        auto updated = changed.at(id(7)).preview;
+        check(updated && updated != original && updated->summary.starts_with("1 mesh "),
+              "automatic read-only preview");
+        auto superseded = event;
+        superseded.id = 1;
+        superseded.event.state = state;
+        auto grouped =
+            review::Prepare(project.string(), level.project, {superseded, event}, changed, 1);
+        check(grouped.at(id(7)).newest == 3 && grouped.at(id(7)).preview == updated,
+              "stale manual selection cannot supersede a newer preview");
+        auto stale = prepare(superseded, changed);
+        check(!stale.at(id(7)).issue.empty() && stale.at(id(7)).preview == updated,
+              "cannot mix registry versions");
+        index.exec("UPDATE assets SET path='content/../project.tourproj'");
+        event.event.state = inspect()[1].state;
+        auto outside = prepare(event, changed);
+        check(outside.at(id(7)).issue == "Source is outside project content." &&
+                  outside.at(id(7)).preview == updated,
+              "reject escape outside content");
+        fs::remove(model);
+        fs::remove(project / "content");
+        reject([&] { ReadRegistryAssets(project.string(), id(2), {id(7)}); },
+               "foreign asset binding");
+        reject([&] { ReadRegistryAssets(project.string(), level.project, {"bad"}); },
+               "invalid asset binding");
+        reject(
+            [&] {
+                ReadRegistryAssets(
+                    project.string(), level.project, std::vector<std::string>(257, id(7)));
+            },
+            "bounded binding lookup");
+    }
+    fs::remove(dir / "assets.db");
+    fs::remove(dir / "cache.db");
+    fs::remove(dir);
+    fs::remove(project / "project.tourproj");
+    fs::remove(project / "registry");
+}
 void assets(const std::string& path, const std::string& home) {
     auto owner = id(61), user = id(62);
     Ledger db(path, level);
@@ -395,6 +513,7 @@ int main() {
         retry(path("concurrent"));
         reservations(path("locks"));
         assets(path("events"), path("notices"));
+        registry(dir);
         for (auto name : {"history",
                           "moves",
                           "offline",

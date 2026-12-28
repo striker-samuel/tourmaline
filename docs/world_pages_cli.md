@@ -144,6 +144,16 @@ from the local base. No live world nodes participate in these operations.
 * **Asset updates** shows the local inbox offline. When connected, watch
   the selected snapshot for direct references. Changing selection does
   not move this watch. Stop watching before changing the snapshot or policy.
+  The panel shows up to 256 recent notices. Preview the latest notice for
+  an asset manually, or choose **Refresh preview** when starting the watch.
+  The worker checks the local project identity, committed registry version,
+  artifact records, file size and timestamp. It only opens regular files
+  under project content. A failed check keeps the last good preview.
+  Text previews show at most 64 KiB. Small glTF manifests also show mesh,
+  node, material and texture counts. This isolated preview never loads
+  referenced buffers, replaces an edited document or hot-swaps scene meshes.
+  Metadata equality alone cannot detect an unregistered same-size source
+  edit within the same timestamp tick.
 
 See [editor TCP](editor_tcp.md#level-pages) for the corresponding controls.
 

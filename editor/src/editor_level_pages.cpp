@@ -6,6 +6,7 @@
 #include "editor_app.h"
 #include "editor_change_ui.h"
 #ifdef TOURMALINE_LEVEL_PAGES
+#include "editor_level_preview.h"
 #include <world_repository.h>
 #ifdef TOURMALINE_WORLD_SERVICE
 #include <world_repository_ipc.h>
@@ -60,7 +61,7 @@ struct View {
     pages::Page frozen;
     std::optional<pages::Record> incoming;
     std::shared_ptr<LocalDb> observer;
-    std::map<std::string, std::string> paths;
+    level_review::Inbox inbox;
     size_t conflicts{}, groupSize{}, skipped{};
     int64_t head{}, version{};
     bool member{}, dirty{}, canUndo{}, canRedo{};
@@ -288,11 +289,13 @@ View execute(const std::string& root,
              Focus f,
              Command cmd,
              const std::string& reason,
-             std::shared_ptr<const pages::Local> reviewed) {
+             std::shared_ptr<const pages::Local> reviewed,
+             const level_review::Inbox& previous) {
     View out;
     out.homes = discover(root, project, out.skipped);
     if (out.homes.empty()) {
-        require(!writes(cmd.op) && cmd.op != Op::Workspace && cmd.op != Op::Connect,
+        require(!writes(cmd.op) && cmd.op != Op::Workspace && cmd.op != Op::Connect &&
+                    cmd.op != Op::Preview,
                 "Workspace unavailable.");
         return out;
     }
@@ -321,7 +324,7 @@ View execute(const std::string& root,
         require(!f.attempt.empty() && f.attempt == cmd.target.data(),
                 "Select the pending change first.");
     }
-    if (writes(cmd.op) || cmd.op == Op::Page)
+    if (writes(cmd.op) || cmd.op == Op::Page || cmd.op == Op::Preview)
         require(f.id == cmd.workspace.data(), "Workspace selection changed.");
     out.focus = f;
     if (cmd.op == Op::Dismiss || cmd.op == Op::KeepLocal || cmd.op == Op::TakeIncoming ||
@@ -400,6 +403,22 @@ View execute(const std::string& root,
         require(!(cmd.op == Op::Watch || cmd.op == Op::Connect || cmd.op == Op::Shelve ||
                   leaseAction(cmd.op)),
                 "Connect to a local service first.");
+    out.inbox = level_review::Prepare(
+        root, project, out.notices, previous, cmd.op == Op::Preview ? cmd.token : 0);
+    if (cmd.op == Op::Preview) {
+        auto prepared = std::find_if(out.inbox.begin(), out.inbox.end(), [&](const auto& pair) {
+            return pair.second.newest == cmd.token;
+        });
+        require(prepared != out.inbox.end(), "A newer asset notice superseded this selection.");
+        auto& row = prepared->second;
+        if (row.preview && row.issue.empty()) {
+            out.message = "Read-only preview updated.";
+            out.outcome = "previewed";
+        } else {
+            out.message = row.issue;
+            out.outcome = "deferred";
+        }
+    }
     return out;
 }
 
@@ -490,9 +509,10 @@ struct EditorApp::LevelPanel {
             if (!l || l->fence != cmd.token)
                 return "stale_lease";
         }
-        if (cmd.op == Op::Dismiss && std::none_of(view.notices.begin(),
-                                                  view.notices.end(),
-                                                  [&](const auto& n) { return n.id == cmd.token; }))
+        if ((cmd.op == Op::Dismiss || cmd.op == Op::Preview) &&
+            std::none_of(view.notices.begin(), view.notices.end(), [&](const auto& n) {
+                return n.id == cmd.token;
+            }))
             return "stale_notice";
         if ((leaseAction(cmd.op) || cmd.op == Op::Watch || cmd.op == Op::Submit ||
              cmd.op == Op::Shelve || cmd.op == Op::Sync) &&
@@ -511,7 +531,8 @@ struct EditorApp::LevelPanel {
                           view.focus,
                           cmd,
                           std::string(cmd.op == Op::Commit ? description : reason),
-                          cmd.op == Op::Commit ? view.local : nullptr);
+                          cmd.op == Op::Commit ? view.local : nullptr,
+                          cmd.op == Op::Workspace ? level_review::Inbox{} : view.inbox);
         return nullptr;
     }
     void tick(EditorApp& app) {
@@ -531,16 +552,6 @@ struct EditorApp::LevelPanel {
                     message = next.message;
                     outcome = next.outcome;
                 }
-                // Resolve each distinct label once, never once per row per frame.
-                if (app.m_assetDb.IsOpen())
-                    for (auto& n : next.notices) {
-                        auto& id = n.event.state.guid;
-                        if (!next.paths.contains(id)) {
-                            smvk::cache::AssetRecord record;
-                            app.m_assetDb.FindGuid(id, record);
-                            next.paths.emplace(id, std::move(record.path));
-                        }
-                    }
                 view = std::move(next);
             } catch (const std::exception& e) {
                 message = e.what();
@@ -1001,7 +1012,8 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                 for (auto& notice : view.notices) {
                     const auto& state = notice.event.state;
                     ImGui::PushID(std::to_string(notice.id).c_str());
-                    const auto path = view.paths.find(state.guid);
+                    const auto& row = view.inbox.at(state.guid);
+                    bool newest = row.newest == notice.id;
                     const bool live = state.availability == pages::Availability::Available;
                     ImGui::TextColored(live ? ui::changeColors.pending : ui::changeColors.conflict,
                                        "%s",
@@ -1010,9 +1022,8 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                                            ? "Retired"
                                            : "Missing");
                     ImGui::SameLine();
-                    ImGui::TextUnformatted(path == view.paths.end() || path->second.empty()
-                                               ? state.guid.c_str()
-                                               : path->second.c_str());
+                    ImGui::TextUnformatted(row.path.empty() ? state.guid.c_str()
+                                                            : row.path.c_str());
                     ImGui::TextDisabled("%s    %zu affected page%s",
                                         shortId(state.guid).c_str(),
                                         notice.event.affected.size(),
@@ -1023,10 +1034,43 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                                           notice.event.previous.c_str(),
                                           state.version.c_str());
                     ImGui::SameLine();
+                    if (newest && live) {
+                        if (ImGui::SmallButton("Preview")) {
+                            auto c = command(Op::Preview);
+                            c.token = notice.id;
+                            invoke(c);
+                        }
+                        ImGui::SameLine();
+                    }
                     if (ImGui::SmallButton("Dismiss")) {
                         auto c = command(Op::Dismiss);
                         c.token = notice.id;
                         invoke(c);
+                    }
+                    if (!newest) {
+                        ImGui::TextDisabled("Superseded by a newer notice");
+                    } else {
+                        if (!row.issue.empty())
+                            ImGui::TextColored(ui::changeColors.conflict, "%s", row.issue.c_str());
+                        if (row.preview) {
+                            auto& preview = *row.preview;
+                            bool current = preview.version == state.version && row.issue.empty();
+                            ImGui::TextDisabled("%s    %s    %llu bytes",
+                                                current ? "Read-only preview" : "Last good preview",
+                                                preview.summary.c_str(),
+                                                (unsigned long long)preview.source.fileSize);
+                            if (preview.source.isText && ImGui::TreeNode("Source preview")) {
+                                if (preview.source.truncated)
+                                    ImGui::TextDisabled("First 64 KiB");
+                                ImGui::BeginChild("source",
+                                                  {0, 158},
+                                                  ImGuiChildFlags_Borders,
+                                                  ImGuiWindowFlags_HorizontalScrollbar);
+                                ImGui::TextUnformatted(preview.source.text.c_str());
+                                ImGui::EndChild();
+                                ImGui::TreePop();
+                            }
+                        }
                     }
                     ImGui::Separator();
                     ImGui::PopID();

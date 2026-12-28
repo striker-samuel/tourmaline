@@ -420,7 +420,7 @@ def main():
             cmd.add_argument("operation", nargs="*", help=(
                 "open | close | refresh | selection | service | workspace GUID | compare ATTEMPT | page WS X Z | "
                 "commit WS X Z | undo/redo WS | sync WS X Z REVISION | "
-                "keep-local/take-incoming/shelve/submit WS ATTEMPT | dismiss WS ID | "
+                "keep-local/take-incoming/shelve/submit WS ATTEMPT | preview/dismiss WS ID | "
                 "connect NAME | disconnect | watch WS X Z notify/refresh/ignore | unwatch | "
                 "reserve/exclusive WS X Z TTL | renew WS X Z FENCE TTL | release WS X Z FENCE"))
         elif name == "rayscene":

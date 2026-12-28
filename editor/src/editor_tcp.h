@@ -202,6 +202,7 @@ enum class LevelOp {
     Page,
     KeepLocal,
     TakeIncoming,
+    Preview,
     Dismiss,
     Connect,
     Disconnect,

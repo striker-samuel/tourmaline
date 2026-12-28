@@ -66,6 +66,9 @@ void protocol() {
     assert(!action("v2 brush 1 fit 1").action && !authorized);
     assert(!action("v2 auth invalid").action && !authorized);
     assert(action("v2 auth " + key).reply == "v2 ok authenticated\n" && authorized);
+    assert(action("v2 levelpages 1 preview 00000000000000000000000000000001 42").action->level.op ==
+           LevelOp::Preview);
+    assert(!action("v2 levelpages 1 preview 00000000000000000000000000000001 0").action);
     assert(action("v2 levelpages 1 selection").action->level.op == LevelOp::Selection);
     assert(action("v2 levelpages 1 service").action->level.op == LevelOp::Service);
     assert(

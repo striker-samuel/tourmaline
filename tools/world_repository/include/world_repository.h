@@ -131,6 +131,18 @@ struct AssetState {
     Availability availability{};
     bool operator==(const AssetState&) const = default;
 };
+// Local, read-only view of the same committed registry metadata and artifact
+// tokens used by reconcile(). Stored paths are untrusted metadata. Clients
+// must restrict previews to their own project content.
+struct RegistryAsset {
+    AssetState state;
+    std::string path, kind;
+    int64_t size{}, mtime{};
+    bool operator==(const RegistryAsset&) const = default;
+};
+std::vector<RegistryAsset> ReadRegistryAssets(const std::string& root,
+                                              const std::string& project,
+                                              const std::vector<std::string>& ids);
 struct Event {
     AssetState state;
     std::string previous;

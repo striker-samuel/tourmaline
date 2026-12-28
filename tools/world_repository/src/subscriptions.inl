@@ -52,7 +52,9 @@ void Ledger::observe(const std::vector<AssetState>& settled) {
     tx.commit();
 }
 
-void Ledger::reconcile(const std::string& root) {
+namespace {
+std::filesystem::path registryDirectory(const std::string& root, const std::string& projectId) {
+    require(guid(projectId), "Invalid project GUID");
     namespace fs = std::filesystem;
     const auto project = fs::u8path(root);
     std::ifstream marker(project / "project.tourproj");
@@ -62,12 +64,83 @@ void Ledger::reconcile(const std::string& root) {
         if (!row.empty() && row.back() == '\r')
             row.pop_back();
         if (row.starts_with("guid=")) {
-            matched = row.substr(5) == identity().project;
+            matched = row.substr(5) == projectId;
             break;
         }
     }
     require(matched, "Wrong project registry");
-    const auto dir = project / ".tourmaline";
+    return project / ".tourmaline";
+}
+
+std::string artifactRow(Query& q, int first) {
+    return json(Json::array({q.getColumn(first).getString(),
+                             q.getColumn(first + 1).getString(),
+                             q.getColumn(first + 2).getString()}));
+}
+RegistryAsset registryRow(Query& q, const std::string& artifacts) {
+    auto path = q.getColumn(1).getString(), kind = q.getColumn(2).getString();
+    auto size = q.getColumn(3).getInt64(), mtime = q.getColumn(4).getInt64();
+    auto token = hash(json(Json::array({path, kind, size, mtime, artifacts})));
+    return {{q.getColumn(0).getString(),
+             std::move(token),
+             q.getColumn(5).getInt() ? Availability::Available : Availability::Retired},
+            std::move(path),
+            std::move(kind),
+            size,
+            mtime};
+}
+} // namespace
+
+std::vector<RegistryAsset> ReadRegistryAssets(const std::string& root,
+                                              const std::string& project,
+                                              const std::vector<std::string>& ids) {
+    require(ids.size() <= 256, "Narrow the registry query");
+    for (auto& id : ids)
+        require(guid(id), "Invalid asset GUID");
+    const auto dir = registryDirectory(root, project);
+    SQLite::Database index(dir / "assets.db", SQLite::OPEN_READONLY, 300);
+    Tx snapshot(index);
+    Query lookup(index,
+                 "SELECT a.guid,a.path,a.kind,a.size,a.mtime,coalesce(c.active,1) "
+                 "FROM assets a LEFT JOIN content_ids c ON a.guid=c.guid WHERE a.guid=?1 "
+                 "UNION ALL SELECT c.guid,c.path,c.kind,0,0,0 FROM content_ids c "
+                 "WHERE c.guid=?1 AND c.active=0 AND NOT EXISTS(SELECT 1 FROM assets a WHERE "
+                 "a.guid=c.guid)");
+    std::unique_ptr<SQLite::Database> cache;
+    std::unique_ptr<Tx> cacheSnapshot;
+    std::unique_ptr<Query> artifacts;
+    if (std::filesystem::is_regular_file(dir / "cache.db")) {
+        cache = std::make_unique<SQLite::Database>(dir / "cache.db", SQLite::OPEN_READONLY, 300);
+        cacheSnapshot = std::make_unique<Tx>(*cache);
+        artifacts = std::make_unique<Query>(
+            *cache, "SELECT klass,uri,hash FROM artifacts WHERE uuid=? ORDER BY klass,uri");
+    }
+    std::vector<RegistryAsset> result;
+    result.reserve(ids.size());
+    for (const auto& id : ids) {
+        lookup.bind(1, id);
+        if (lookup.executeStep()) {
+            std::string chain;
+            if (artifacts) {
+                artifacts->bind(1, id);
+                while (artifacts->executeStep())
+                    chain += artifactRow(*artifacts, 0);
+                artifacts->reset();
+            }
+            result.push_back(registryRow(lookup, chain));
+        } else
+            result.push_back({{id, {}, Availability::Missing}, {}, {}, 0, 0});
+        lookup.reset();
+    }
+    if (cacheSnapshot)
+        cacheSnapshot->commit();
+    snapshot.commit();
+    return result;
+}
+
+void Ledger::reconcile(const std::string& root) {
+    namespace fs = std::filesystem;
+    const auto dir = registryDirectory(root, identity().project);
     auto& view = db->registry;
     const bool withCache = fs::is_regular_file(dir / "cache.db");
     if (view.root != root || !view.index || bool(view.cache) != withCache) {
@@ -97,9 +170,7 @@ void Ledger::reconcile(const std::string& root) {
             "SELECT uuid,klass,uri,hash FROM artifacts WHERE uuid<>'' ORDER BY uuid,klass,uri");
         while (data.executeStep()) {
             auto& chain = artifacts[data.getColumn(0).getString()];
-            chain += json(Json::array({data.getColumn(1).getString(),
-                                       data.getColumn(2).getString(),
-                                       data.getColumn(3).getString()}));
+            chain += artifactRow(data, 1);
         }
     }
     std::set<std::string> present;
@@ -114,13 +185,7 @@ void Ledger::reconcile(const std::string& root) {
         if (!guid(id))
             continue;
         present.insert(id);
-        const auto token = hash(json(Json::array({q.getColumn(1).getString(),
-                                                  q.getColumn(2).getString(),
-                                                  q.getColumn(3).getInt64(),
-                                                  q.getColumn(4).getInt64(),
-                                                  artifacts[id]})));
-        states.push_back(
-            {id, token, q.getColumn(5).getInt() ? Availability::Available : Availability::Retired});
+        states.push_back(registryRow(q, artifacts[id]).state);
     }
     snapshot.commit();
     Query old(db->conn, "SELECT guid FROM registry");
@@ -248,12 +313,13 @@ Batch Workspace::poll(const Repository& source, Interest interest, Policy policy
     return batch;
 }
 std::vector<Notice> Workspace::notices() const {
-    Query q(db->conn, "SELECT id,policy,event FROM notices ORDER BY id LIMIT 256");
+    Query q(db->conn, "SELECT id,policy,event FROM notices ORDER BY id DESC LIMIT 256");
     std::vector<Notice> result;
     while (q.executeStep())
         result.push_back({q.getColumn(0).getInt64(),
                           Policy(q.getColumn(1).getInt()),
                           Json::parse(q.getColumn(2).getString()).get<Event>()});
+    std::reverse(result.begin(), result.end());
     return result;
 }
 void Workspace::dismiss(int64_t id) {

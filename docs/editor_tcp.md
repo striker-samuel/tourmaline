@@ -1904,6 +1904,7 @@ paths, secret keys or a remote host.
 | `keep-local WS ATTEMPT`, `take-incoming WS ATTEMPT` | Resolve the entire selected group. Take incoming discards the reviewed local version. |
 | `reserve WS X Z TTL`, `exclusive WS X Z TTL` | Request a lease for the selected page, for 1 to 3600 seconds. |
 | `renew WS X Z FENCE TTL`, `release WS X Z FENCE` | Use the exact returned fence. |
+| `preview WS ID` | Read the latest matching inbox item into the isolated file preview. A stale registry or invalid file returns `outcome=deferred`. |
 | `watch WS X Z POLICY`, `unwatch`, `dismiss WS ID` | Watch the cached snapshot with `notify`, `refresh` or `ignore`, stop watching, or dismiss an inbox row. |
 
 The three queries are separate to fit bounded replies. Other operations

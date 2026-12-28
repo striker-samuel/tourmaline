@@ -786,7 +786,7 @@ add_test(NAME level_page_address_tests COMMAND LevelPageAddressTests)
 
 if(TARGET world_repository)
     add_executable(WorldRepositoryTests test_world_repository.cpp)
-    target_link_libraries(WorldRepositoryTests PRIVATE world_repository SQLiteCpp)
+    target_link_libraries(WorldRepositoryTests PRIVATE world_repository SQLiteCpp nlohmann_json::nlohmann_json)
     add_test(NAME world_repository_tests COMMAND WorldRepositoryTests)
 endif()
 
