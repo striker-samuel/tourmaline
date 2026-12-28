@@ -16,6 +16,7 @@
 #include "common.hlsli"
 #include "environment.hlsli"
 #include "gpu_platform.hlsli"
+#include "tonemap_gt7.hlsli"
 
 // Mirrors app::MatBallPush in ThumbnailGenerator.cpp.
 struct MatBallPush
@@ -67,21 +68,19 @@ static float G_Smith(float NdotV, float NdotL, float rough)
         * (NdotL / (NdotL * (1.0f - k) + k));
 }
 
-// Fixed filmic (Unreal-2-ish ACES approximation — the same family the
-// runtime tonemap uses): a self-contained
-// display path for the thumbnail bytes.
-static float3 TonemapFilmic(float3 x)
+// Match the default scene curve at unit exposure for the fixed studio lighting.
+// Keep the result linear for the sRGB target shared by live previews and PNGs.
+static float3 TonemapPreview(float3 hdr)
 {
-    const float3 a = x * (2.51f * x + 0.03f);
-    const float3 b = x * (2.43f * x + 0.59f) + 0.14f;
-    return saturate(a / b);
+    return TonemapGT7Sdr(SanitizeHdr(hdr));
 }
+
 float4 mainPS(VSOut IN) : SV_Target0
 {
     if (IN.flag < 0.5f) {
         // ---- The default-sky BACKGROUND ------------------------------
         const float3 dir = normalize(IN.normal); // the CPU-built ray
-        return float4(TonemapFilmic(
+        return float4(TonemapPreview(
             EvaluateSkyColor(dir, kDefaultEnv)), 1.0f);
     }
 
@@ -107,7 +106,7 @@ float4 mainPS(VSOut IN) : SV_Target0
         emissive *= textures[NonUniformResourceIndex((uint)m.tex2.x)]
             .SampleGrad(samplers[0], IN.uv, dx, dy).rgb;
     if (m.params.w == 1.0f)
-        return float4(TonemapFilmic(base.rgb + emissive), 1.0f);
+        return float4(TonemapPreview(base.rgb + emissive), 1.0f);
 
     float metal = m.params.y;
     float rough = m.params.z;
@@ -178,5 +177,5 @@ float4 mainPS(VSOut IN) : SV_Target0
         * (F0 + (1.0f - F0) * pow(1.0f - NdotV, 5.0f)) * 0.5f;
 
     const float3 hdr = diffuse + spec + (ambDiff + ambSpec) * ambient + emissive;
-    return float4(TonemapFilmic(hdr), 1.0f);
+    return float4(TonemapPreview(hdr), 1.0f);
 }
