@@ -6,6 +6,8 @@
 // Shared immediate-mode map for the viewer and editor. Hosts supply their
 // own terrain sampler, scene overlays and actions for Navigate / Sculpt.
 #include <Engine/App/world_map_view.h>
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <imgui.h>
 #include <type_traits>
@@ -343,6 +345,25 @@ struct Canvas {
     }
 };
 
+// Display colors only. Keep the same key in the viewer and channel editor.
+inline glm::vec3 ecotopeColor(float heath, float wet) {
+    const float total = std::max(1.f, heath + wet);
+    return (glm::vec3(57, 123, 115) * std::max(0.f, 1.f - heath - wet) +
+            glm::vec3(242, 188, 74) * heath + glm::vec3(66, 75, 157) * wet) /
+           total;
+}
+
+// X east, Z south. Compare the unit normal against northwest light at
+// 45 degrees. Flat terrain retains its palette value. Exaggerate gentle
+// slopes, but retain ambient fill on steep faces and limit highlights.
+inline float reliefLight(float dx, float dz) {
+    dx *= 2.f;
+    dz *= 2.f;
+    constexpr float up = .70710678f;
+    const float diffuse = (up + .5f * (dx + dz)) / std::sqrt(1.f + dx * dx + dz * dz);
+    return std::clamp(1.f + .75f * (diffuse - up), .60f, 1.20f);
+}
+
 enum class ReliefChange { Paint, Height };
 
 // Sample only the visible intersection. A shared vertex per sample bounds
@@ -443,16 +464,19 @@ float relief(const Canvas& c,
                     } else {
                         color =
                             t < .5f
-                                ? glm::mix(glm::vec3(43, 83, 74), glm::vec3(150, 160, 103), 2 * t)
-                                : glm::mix(glm::vec3(150, 160, 103),
-                                           glm::vec3(235, 220, 200),
+                                ? glm::mix(glm::vec3(37, 84, 91), glm::vec3(95, 155, 117), 2 * t)
+                                : glm::mix(glm::vec3(95, 155, 117),
+                                           glm::vec3(239, 191, 131),
                                            2 * t - 1);
                         if (c.state.ecotopes)
                             color = paint(p, color);
-                        const float dx = (h[i + (x < nx)] - h[i - (x > 0)]) / step.x;
-                        const float dz =
-                            (h[i + stride * (z < nz)] - h[i - stride * (z > 0)]) / step.y;
-                        color *= 1.f + .38f * std::clamp(dx + dz, -1.f, 1.f);
+                        // Central differences span two steps except at the boundary.
+                        const float dx = (h[i + (x < nx)] - h[i - (x > 0)]) /
+                                         (step.x * (x > 0 && x < nx ? 2.f : 1.f));
+                        const float dz = (h[i + stride * (z < nz)] - h[i - stride * (z > 0)]) /
+                                         (step.y * (z > 0 && z < nz ? 2.f : 1.f));
+                        const float peak = std::max({color.r, color.g, color.b, 1.f});
+                        color *= std::min(reliefLight(dx, dz), 255.f / peak);
                     }
                     color = glm::min(color, glm::vec3(255));
                     colors[i] = IM_COL32(int(color.r), int(color.g), int(color.b), 255);

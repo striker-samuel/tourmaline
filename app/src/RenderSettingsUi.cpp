@@ -3083,8 +3083,7 @@ void WorldRenderer::DrawWorldMapWindow() {
                 if (!paint)
                     return color;
                 const auto w = maskAt(p);
-                return glm::vec3(197, 134, 74) * w.r + glm::vec3(40, 125, 124) * w.b +
-                       glm::vec3(133, 167, 84) * std::max(0.f, 1.f - w.r - w.b);
+                return wm::ecotopeColor(w.r, w.b);
             },
             [&](glm::vec2 p, glm::vec3 base, float depth) {
                 using tour::worldchannels::PaletteBank;
