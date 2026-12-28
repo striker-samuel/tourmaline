@@ -1,0 +1,271 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+
+#include <SQLiteCpp/SQLiteCpp.h>
+#include <barrier>
+#include <chrono>
+#include <filesystem>
+#include <future>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <world_repository.h>
+
+namespace {
+using namespace tour::authoring;
+namespace fs = std::filesystem;
+int checks = 0;
+void check(bool value, const char* why) {
+    if (!value)
+        throw std::runtime_error(why);
+    ++checks;
+}
+template <class F> void reject(F fn, const char* why) {
+    try {
+        fn();
+    } catch (const std::exception&) {
+        ++checks;
+        return;
+    }
+    throw std::runtime_error(why);
+}
+std::string id(int n) {
+    auto s = std::to_string(n);
+    return std::string(32 - s.size(), '0') + s;
+}
+const Level level{id(21), id(22), 0xc000000000000012ULL};
+constexpr Scope A{-1, 0}, B{0, 0}, C{1, 0}, D{2, 0};
+Node root(int key, double x, std::string name) {
+    return {id(key), {}, id(7), std::move(name), {x, 0, 0}};
+}
+void format() {
+    Node child = root(4, 7257, "child");
+    child.parent = id(3);
+    auto n = root(3, -.25, "pine \xc3\xa9");
+    Page page{n, child};
+    auto raw = EncodePage(level, A, page);
+    check(raw.find("\\u00e9") != raw.npos && raw.back() == '\n',
+          "ASCII interchange with Unicode names");
+    n.position[1] = -0.;
+    check(EncodePage(level, A, {child, n}) == raw, "canonical order and signed zero");
+    check(DecodePage(level, A, raw) == page, "descendant inherits root ownership");
+    check(RootScope(level, n) == A && RootScope(level, root(8, 8192, "east")) == C,
+          "negative and positive boundaries");
+    reject([&] { DecodePage(level, B, raw); }, "foreign page");
+    reject([&] { DecodePage(level, A, raw.substr(0, raw.size() - 1)); }, "truncation");
+    reject([&] { DecodePage(level, A, "{}\n" + raw.substr(raw.find('\n') + 1)); }, "bad header");
+    reject([&] { EncodePage(level, A, {child}); }, "unresolved parent");
+    reject([&] { EncodePage(level, A, {n, n}); }, "duplicate ids");
+    n.parent = child.id;
+    reject([&] { EncodePage(level, A, {n, child}); }, "parent cycle");
+    n.parent.clear();
+    n.position[0] = std::numeric_limits<double>::quiet_NaN();
+    reject([&] { EncodePage(level, A, {n}); }, "NaN");
+}
+void history(const std::string& path) {
+    auto author = id(33);
+    auto page = root(2, 0, "ash");
+    Ledger db(path, level);
+    check(db.head() == 0 && db.read(B, 0).version.generation == 0, "never created");
+    reject([&] { db.scan(C, A, 0); }, "reversed region");
+    reject([&] { db.read(B, 1); }, "future snapshot");
+    for (int i = 1; i <= 5; ++i) {
+        auto v = db.read(B, i - 1).version;
+        auto desired = Page{page};
+        if (i == 2)
+            desired.front().name = "oak";
+        if (i == 4)
+            desired.clear();
+        Change c{level, author, id(i), "record", {{v, i - 1, desired}}, {}};
+        check(db.prepare(c).status == Status::Ready && db.head() == i - 1 &&
+                  !db.lookup(author, id(i)),
+              "prepare is read-only");
+        const auto result = db.submit(c);
+        check(result.revision == i && result.status == Status::Published &&
+                  result.versions.size() == 1,
+              "publication");
+        check(db.submit(c).revision == i && db.head() == i, "retry");
+        c.description = "different";
+        reject([&] { db.submit(c); }, "receipt reuse");
+    }
+    const auto now = db.read(B, 5);
+    check(now.version.generation == 5 && now.version.digest.size() == 64,
+          "generation advanced through recreation");
+    check(db.read(B, 1).version.digest == now.version.digest &&
+              db.read(B, 3).version.digest == now.version.digest,
+          "restored digest");
+    check(db.read(B, 2).nodes[0].name == "oak" && db.read(B, 4).nodes.empty(), "historical reads");
+    auto dead = db.scan(A, D, 4);
+    check(dead.size() == 1 && dead[0].generation == 4 && dead[0].digest.empty(),
+          "exact tombstones");
+    check(db.scan(A, D, 0).empty() && db.history(1, 5).size() == 4,
+          "empty pin and bounded history");
+    Change repeat{level, author, id(6), "same", {{db.read(B, 0).version, 0, now.nodes}}, {}};
+    check(db.submit(repeat).status == Status::Unchanged && db.head() == 5, "convergent no-op");
+    repeat.attempt = id(7);
+    repeat.guards = {db.read(B, 3).version};
+    check(db.submit(repeat).status == Status::Blocked && db.head() == 5, "strict history guard");
+    repeat.attempt = id(8);
+    repeat.edits[0].before = now.version;
+    reject([&] { db.submit(repeat); }, "forged historical base");
+    reject([&] { Ledger other(path, Level{level.project, id(999), level.world}); }, "wrong Level");
+    reject([&] { Workspace other(path, level, author); }, "wrong database role");
+    reject([&] { Ledger other(path, Level{level.project, level.level, 1}); },
+           "wrong project mapping");
+}
+void move(const std::string& path, const std::string& local) {
+    const auto who = id(31);
+    auto n = root(2, -.01, "west"), child = root(3, 10, "branch");
+    child.parent = n.id;
+    Workspace ws(local, level, who);
+    {
+        Ledger db(path, level);
+        ws.sync(db, {A, B}, 0);
+        ws.edit({{A, {n, child}}});
+        ws.freeze(id(1), "Plant a tree", {A});
+        check(ws.submit(db, id(1)).published(), "initial tree");
+    }
+    check(!ws.read(D), "cold pages absent");
+    reject([&] { ws.edit({{A, {}}, {D, {}}}); }, "cold offline write");
+    check(ws.read(A)->working.size() == 2, "partial operation rolled back");
+    n.position[0] = 0;
+    ws.edit({{A, {}}, {B, {n, child}}});
+    check(ws.undo() && ws.read(A)->working.size() == 2 && ws.read(B)->working.empty(),
+          "group undo");
+    {
+        Workspace offline(local, level, who);
+        check(offline.redo() && offline.read(A)->working.empty() &&
+                  offline.read(B)->working.size() == 2,
+              "redo after restart");
+        reject([&] { offline.freeze(id(2), "Split", {B}); }, "never split a move");
+        offline.freeze(id(2), "Move across origin", {A, B});
+    }
+    Ledger db(path, level);
+    check(db.head() == 1 && ws.pending().size() == 1, "no publication on reconnect");
+    const auto c = ws.frozen(id(2));
+    auto duplicate = c;
+    duplicate.attempt = id(4);
+    duplicate.edits.erase(duplicate.edits.begin());
+    check(db.submit(duplicate).status == Status::Blocked, "cross-page duplicate");
+    // Inject a fault between removal of old ownership and the new insert.
+    {
+        SQLite::Database fault(path, SQLite::OPEN_READWRITE);
+        fault.exec("CREATE TRIGGER interrupt BEFORE INSERT ON owners BEGIN SELECT "
+                   "RAISE(ABORT,'power loss'); END;");
+        reject([&] { ws.submit(db, id(2)); }, "injected fault ignored");
+        fault.exec("DROP TRIGGER interrupt;");
+    }
+    check(db.head() == 1 && !db.lookup(who, id(2)) && db.read(A, 1).nodes.size() == 2 &&
+              db.read(B, 1).nodes.empty(),
+          "rollback before receipt");
+    auto initial = db.submit(c);
+    // Drop the reply. A newer edit must survive receipt recovery.
+    n.name = "new local name";
+    ws.edit({{B, {n, child}}});
+    auto replay = ws.submit(db, id(2));
+    check(initial.revision == 2 && replay.revision == 2 &&
+              db.history(1, 2).front().versions.size() == 2,
+          "one durable move");
+    check(ws.read(B)->dirty() && ws.read(B)->working[0].name == n.name && ws.pending().empty(),
+          "ack preserves successor");
+    check(db.read(A, 2).nodes.empty() && db.read(B, 2).nodes.size() == 2 &&
+              db.read(A, 1).nodes.size() == 2 && db.read(B, 1).nodes.empty(),
+          "both snapshots self-consistent");
+    check(ws.undo() && !ws.read(B)->dirty() && ws.redo(), "successor undo survives ack");
+    ws.sync(db, {B}, 2);
+    check(ws.incoming(B).has_value() && ws.read(B)->dirty(), "selective sync retains dirty edits");
+    reject([&] { ws.sync(db, {A}, 1); }, "no implicit rewind");
+}
+void defer(const std::string& path, const std::string& alice, const std::string& bob) {
+    Ledger db(path, level);
+    Workspace a(alice, level, id(11));
+    a.sync(db, {A, B, C, D}, 0);
+    {
+        Workspace b(bob, level, id(12));
+        b.sync(db, {A, B, C, D}, 0);
+        a.edit({{A, {root(1, -1, "Ana")}}, {B, {root(2, 1, "Ana")}}});
+        a.freeze(id(1), "Ana AB", {A, B});
+        b.edit({{B, {root(2, 1, "Ben")}}, {C, {root(3, 8500, "Ben")}}});
+        b.freeze(id(1), "Ben BC", {B, C});
+        b.edit({{B, {root(2, 1, "Successor")}}});
+        check(a.submit(db, id(1)).published(), "first writer");
+        b.sync(db, {B}, 1);
+        check(b.incoming(B)->working[0].name == "Ana" && b.read(B)->working[0].name == "Successor",
+              "incoming comparison");
+        auto reply = b.submit(db, id(1));
+        check(reply.status == Status::Blocked && reply.issues.size() == 1 &&
+                  db.read(C, 1).version.generation == 0,
+              "blocked group is atomic");
+    }
+    Workspace b(bob, level, id(12));
+    auto issues = b.conflicts(id(1));
+    check(issues.size() == 2 && issues[0].base.nodes.empty() && issues[0].frozen[0].name == "Ben" &&
+              issues[0].incoming.nodes[0].name == "Ana" && issues[0].working[0].name == "Successor",
+          "deferred review survives restart");
+    b.edit({{D, {root(4, 16500, "Independent")}}});
+    b.freeze(id(2), "Ben D", {D});
+    check(b.submit(db, id(2)).revision == 2 && b.pending().size() == 1, "publish unrelated work");
+    a.edit({{B, {root(2, 1, "newer")}}});
+    a.freeze(id(2), "Ana B again", {B});
+    a.submit(db, id(2));
+    b.resolve(id(1), Resolution::KeepLocal);
+    b.freeze(id(3), "Ben after review", {B, C});
+    check(b.submit(db, id(3)).status == Status::Blocked && db.head() == 3,
+          "race against reviewed version");
+    reject([&] { b.resolve(id(3), Resolution::Manual, {{B, {}}}); }, "partial resolution");
+    b.resolve(
+        id(3), Resolution::Manual, {{B, {root(2, 1, "merged")}}, {C, {root(3, 8500, "Ben")}}});
+    b.freeze(id(4), "merge", {B, C});
+    check(b.submit(db, id(4)).revision == 4 && db.read(B, 4).nodes[0].name == "merged",
+          "resubmit review");
+    check(b.submit(db, id(1)).status == Status::Blocked && b.pending().empty() &&
+              !b.read(B)->dirty(),
+          "old retry cannot overwrite current workspace");
+    a.edit({{B, {root(2, 1, "discard me")}}});
+    a.freeze(id(3), "pending", {B});
+    check(!a.submit(db, id(3)).published(), "take theirs setup");
+    a.resolve(id(3), Resolution::TakeIncoming);
+    check(!a.read(B)->dirty() && a.read(B)->working[0].name == "merged" &&
+              a.conflicts(id(3)).size() == 1,
+          "take incoming retains comparison");
+}
+void retry(const std::string& path) {
+    Ledger db(path, level);
+    std::barrier gate(2);
+    Change c{level, id(11), id(20), "race", {{Version{B, 0, 0, {}}, 0, {root(1, 1, "new")}}}, {}};
+    auto send = [&] {
+        Ledger client(path, level);
+        gate.arrive_and_wait();
+        return client.submit(c);
+    };
+    auto r = std::async(std::launch::async, send);
+    auto s = send();
+    check(s.revision == 1 && r.get().revision == 1 && db.head() == 1,
+          "two concurrent retries yield one receipt");
+    SQLite::Database corrupt(path, SQLite::OPEN_READWRITE);
+    corrupt.exec("UPDATE objects SET payload='bad'");
+    reject([&] { db.read(B, 1); }, "read verifies content");
+}
+} // namespace
+int main() {
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("tour-pages-" +
+                      std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    try {
+        check(std::filesystem::create_directory(dir), "unique fixture");
+        auto path = [&](const char* name) { return (dir / name).string(); };
+        format();
+        history(path("history"));
+        move(path("moves"), path("offline"));
+        defer(path("store"), path("ana"), path("ben"));
+        retry(path("concurrent"));
+        for (auto name : {"history", "moves", "offline", "store", "ana", "ben", "concurrent"})
+            std::filesystem::remove(dir / name);
+        std::filesystem::remove(dir);
+        std::cout << checks << " repository checks passed\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "After " << checks << " checks: " << e.what() << " in " << dir << "\n";
+        return 1;
+    }
+}

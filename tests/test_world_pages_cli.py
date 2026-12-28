@@ -1,0 +1,82 @@
+# Copyright (c) 2026 Samuel Martin
+# SPDX-License-Identifier: MIT
+"""Two independent command line workspaces, with no editor or network."""
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+
+def identity(i):
+    return f"{i:032x}"
+
+
+def run(exe, base):
+    base = Path(base)
+    repo = base / "shared.db"
+    cells = [{"x": -1, "z": 0}, {"x": 0, "z": 0}]
+    name = "Larch \u00e9"
+
+    def send(user, *ops, offline=False, expect_error=False):
+        cmd = [exe, base / f"{user}.leveldb"]
+        if not offline:
+            cmd.append(repo)
+        p = subprocess.run(cmd, input="".join(json.dumps(op) + "\n" for op in ops),
+                           text=True, capture_output=True, timeout=30)
+        rows = [json.loads(s) for s in p.stdout.splitlines()]
+        assert p.returncode == int(expect_error), (cmd, p.stdout, p.stderr)
+        assert len(rows) == len(ops) and rows[-1]["ok"] != expect_error, rows
+        return rows if expect_error else [r["result"] for r in rows]
+
+    def init(user):
+        return dict(op="init", project=identity(1), level=identity(2),
+                    workspace=identity(user), world=2**63 + 8)
+
+    def sync(at):
+        return dict(op="sync", at=at, pages=cells)
+
+    def change(label):
+        obj = dict(id=identity(5), asset=identity(7), name=label, position=[-0.01, 1, 0])
+        return dict(op="edit", edits=[dict(scope=cells[0], nodes=[obj])])
+
+    def freeze(i):
+        return dict(op="commit", description="Edit western page", attempt=identity(i), pages=[cells[0]])
+
+    def submit(i):
+        return dict(op="submit", attempt=identity(i))
+
+    send(10, init(10), dict(op="create-ledger"), sync(0))
+    send(11, init(11), sync(0))
+    send(10, change(name), freeze(4), offline=True)
+    send(11, change("Ben"), dict(op="undo"), offline=True)
+    send(11, dict(op="redo"), freeze(5), offline=True)
+    result = send(10, dict(op="head"), dict(op="prepare", attempt=identity(4)), submit(4))
+    assert result[0] == 0 and result[1]["status"] == "ready" and result[2]["status"] == "published"
+    assert result[2] == send(10, submit(4))[0]
+    with sqlite3.connect(repo) as db:
+        raw = db.execute("SELECT payload FROM objects").fetchone()[0]
+        assert hashlib.sha256(raw.encode("ascii")).hexdigest() == result[2]["versions"][0]["digest"]
+    db.close()
+    assert send(11, submit(5))[0]["status"] == "blocked"
+    review = send(11, dict(op="conflicts", attempt=identity(5)), offline=True)[0][0]
+    assert review["incoming"]["nodes"][0]["name"] == name
+    send(11, dict(op="resolve", choice="local", attempt=identity(5)), freeze(6), offline=True)
+    assert send(11, submit(6))[0]["revision"] == 2
+    old, new = send(10, *[dict(op="fetch", scope=cells[0], at=i) for i in [1, 2]])
+    assert old["nodes"][0]["name"] == name and new["nodes"][0]["name"] == "Ben"
+    send(10, dict(op="read", scope={"x": 4, "z": 7}), expect_error=True)
+    send(10, dict(op="sync", at=-1, pages=cells), expect_error=True)
+    send(10, dict(op="edit", edits=[dict(scope=cells[0], nodes=[])]), expect_error=True)
+    send(10, dict(op="edit", edits=[dict(scope=cells[0], remove=False)]), expect_error=True)
+    send(10, dict(op="sync", at=2, pages=[{"x": 2**64-1, "z": 1}]), expect_error=True)
+    assert send(10, dict(op="history", after=0, at=2))[0][1]["workspace"] == identity(11)
+    assert send(10, dict(op="head")) == [2]
+    print("Independent offline edits, deferred conflict, history and SHA-256 verified.")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        run(sys.argv[1], directory)

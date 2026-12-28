@@ -784,6 +784,12 @@ target_include_directories(LevelPageAddressTests PRIVATE "${CMAKE_SOURCE_DIR}/en
 target_compile_features(LevelPageAddressTests PRIVATE cxx_std_20)
 add_test(NAME level_page_address_tests COMMAND LevelPageAddressTests)
 
+if(TARGET world_repository)
+    add_executable(WorldRepositoryTests test_world_repository.cpp)
+    target_link_libraries(WorldRepositoryTests PRIVATE world_repository SQLiteCpp)
+    add_test(NAME world_repository_tests COMMAND WorldRepositoryTests)
+endif()
+
 # Scene tile provider CPU-only residency contract.
 add_executable(SceneTileProviderTests test_scene_tile_provider.cpp)
 target_link_libraries(SceneTileProviderTests PRIVATE engine)
@@ -1660,6 +1666,10 @@ add_test(NAME gpu_scene_world_tests COMMAND GpuSceneWorldTests)
 # no Python3 interpreter exists (the C++ suite never depends on it).
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_FOUND)
+    if(TARGET WorldPages)
+        add_test(NAME world_pages_cli_tests COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_world_pages_cli.py" "$<TARGET_FILE:WorldPages>")
+    endif()
     add_test(NAME editor_tcp_loopback_tests COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/editor_tcp_loopback.py" "$<TARGET_FILE:EditorTcpTests>")
     set_tests_properties(editor_tcp_loopback_tests PROPERTIES TIMEOUT 30)

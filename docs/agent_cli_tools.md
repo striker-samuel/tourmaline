@@ -6,6 +6,9 @@ Commands are run from the **repository root**. Paths below are examples.
 
 For offline asset hulls, tree normals and placement stamps, see the [isosurface baker](isosurface_baker.md).
 
+For offline Level editing, local commits and sparse page history, see
+[WorldPages](world_pages_cli.md).
+
 ## Principles
 
 - Prefer headless queries. Do not launch the editor, GUI pak browser, or

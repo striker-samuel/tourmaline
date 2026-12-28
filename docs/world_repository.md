@@ -8,6 +8,12 @@ Another artist may publish in the meantime. On reconnect the first artist can pu
 independent work, shelve a conflict, or resolve it later. A third client can watch the
 assets in that same region without acquiring any rights over it.
 
+**Implementation status.** The opt-in [local Level page tool](world_pages_cli.md)
+implements a native ledger, exact snapshot reads, disconnected workspaces
+and deferred page conflict resolution for transform and placement records.
+The IPC schema and network service remain proposals. See the tool manual
+for the exact supported scope and tests.
+
 ## 1. Decisions and scope
 
 The following are acceptance requirements. Later sections propose a concrete implementation.
@@ -380,7 +386,7 @@ and upload quotas per principal.
    and Windows/Linux conformance. Measure workspace open time, exact versus summary
    bytes, changed scopes per commit, event fan-out and slow-reader memory.
 
-These are future implementation tests, not claims about the existing editor.
+These are acceptance targets. The local tool manual lists the exercised subset.
 
 | Test | Required observation |
 |---|---|
