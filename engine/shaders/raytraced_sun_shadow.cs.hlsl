@@ -52,6 +52,32 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     const uint2 pixel = min(((2u * tid.xy + 1u) * depthSize) /
                             (2u * uint2(sp.outWidth, sp.outHeight)), depthSize - 1u);
     const float2 uv = (float2(pixel) + 0.5f) * invDepth;
+    // Camera inspection must run over sky pixels too. Trace closest hit,
+    // preserving micromaps. The sun's early-out query would show BVH order.
+    if (sp.pad0 >= 2u)
+    {
+        float4 nearPoint = mul(frame.invViewProj, float4(uv * 2.0f - 1.0f, 1.0f, 1.0f));
+        RayDesc camera;
+        camera.Origin = frame.cameraPos;
+        camera.Direction = normalize(nearPoint.xyz / nearPoint.w - camera.Origin);
+        camera.TMin = max(frame.nearPlane, 0.001f);
+        camera.TMax = max(frame.farPlane, camera.TMin + 1.0f);
+        RayQuery<RAY_FLAG_NONE> hit;
+        hit.TraceRayInline(rayScene, RAY_FLAG_NONE, 0xff, camera);
+        while (hit.Proceed()) { }
+        float value = 0.0f;
+        if (hit.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        {
+            uint id = hit.CommittedInstanceIndex();
+            float band = id < sp.pad0 - 2u ? 1.0f : id < sp.steps ? 2.0f : 3.0f;
+            float2 b = hit.CommittedTriangleBarycentrics();
+            float edge = min(min(b.x, b.y), 1.0f - b.x - b.y);
+            float shade = 0.25f + 0.65f / (1.0f + hit.CommittedRayT() * 0.005f);
+            value = band + (edge < 0.025f ? 0.06f : shade);
+        }
+        contactStorage[sp.outImageIndex][tid.xy] = value;
+        return;
+    }
     Texture2D depthTex = textures[NonUniformResourceIndex(sp.depthTextureIndex)];
     const float depth = depthTex.Load(int3(pixel, 0)).r;
 

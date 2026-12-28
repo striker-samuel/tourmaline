@@ -1061,6 +1061,11 @@ set_target_properties(RunConfigTests PROPERTIES
 
 add_test(NAME runconfig_tests COMMAND RunConfigTests)
 
+add_executable(RayHullTests ray_hulls_cpu.cpp)
+target_compile_features(RayHullTests PRIVATE cxx_std_20)
+target_include_directories(RayHullTests PRIVATE ../engine/include)
+add_test(NAME ray_hull_tests COMMAND RayHullTests)
+
 # Frame-renderer contracts (overlay-scratch discipline, mesh eligibility,
 # GPU-driven defaults). GPU-less; headless goldens via tools/golden_capture.py.
 add_executable(RendergraphContractTests test_rendergraph_contract.cpp)

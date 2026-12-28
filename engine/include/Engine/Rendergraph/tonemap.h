@@ -49,7 +49,7 @@ struct TonemapPush {
     uint32_t tonemapMode = 1;                // 0=Reinhard, 1=ACES, 2=Uncharted2, 3=GT7
     uint32_t bloomTextureIndex = UINT32_MAX; // UINT32_MAX = disabled
     float bloomIntensity = 0.0f;
-    uint32_t debugView = 0;                   // 0=scene, 1=motion, 2..4=clipping, 5=linear, 6=depth
+    uint32_t debugView = 0;                   // 0=scene, 1=motion, 2..4=clipping, 5=linear, 6=depth, 7=ray world
     uint32_t debugTextureIndex = UINT32_MAX; // UINT32_MAX = disabled
     float motionDebugScale = 16.0f;           // velocity amplification for debugView 1
     uint32_t gammaEncode =
@@ -315,7 +315,7 @@ struct Tonemapper {
         const bool bloomOn =
             !bloomView.empty() && bloomBindlessIndex != UINT32_MAX && bloomIntensity > 0.0f;
         // Motion and depth share one slot. Clipping and linear capture need no extra image.
-        const bool needsDebugTexture = debugView == 1u || debugView == 6u;
+        const bool needsDebugTexture = debugView == 1u || debugView == 6u || debugView == 7u;
         const bool hasDebugTexture =
             needsDebugTexture && !debugTextureView.empty() && debugBindlessIndex != UINT32_MAX;
         const bool aoOn = !aoView.empty() && aoBindlessIndex != UINT32_MAX && aoIntensity > 0.0f;

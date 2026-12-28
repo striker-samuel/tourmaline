@@ -813,6 +813,31 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     const bool raySupported = m_context && m_context->SupportsRayQueries();
                     if (!raySupported)
                         ImGui::BeginDisabled();
+                    ImGui::Checkbox("RT placement hulls (experimental)", &m_hullsEnabled);
+                    if (m_hullsEnabled) {
+                        const char* lods[] = {"Auto", "2 m", "4 m", "8 m"};
+                        ImGui::Combo("RT hull cell", &m_hullLod, lods, 4);
+                        ImGui::SliderInt("Upper crown openings", &m_hullBreach, 0, 100, "%d%%");
+                        const auto& s = m_hullBake.stats;
+                        ImGui::Text("%u stamps | %u tiles (%u split) | %u triangles",
+                                    s.stamps, s.tiles, s.splitTiles, s.triangles);
+                        ImGui::Text("Cells: %u lower, %u upper, %u open",
+                                    s.lower, s.upper, s.holes);
+                        if (!m_passes.proceduralPlacement)
+                            ImGui::TextDisabled("Procedural canopy disabled. Cooked instances only.");
+                        if (m_hullsFailed)
+                            ImGui::TextDisabled("Hull budget or upload failed. Using base TLAS.");
+                    }
+                    bool rayCamera = RayCamera();
+                    if (ImGui::Checkbox("RT world (camera rays)", &rayCamera)) {
+                        SetDebugView(rayCamera ? ViewMode::ContactShadows : ViewMode::Lit);
+                        m_rayCamera = rayCamera;
+                    }
+                    if (rayCamera) {
+                        ImGui::TextDisabled("Grey: scene | Orange: lower | Green: upper | Black: miss");
+                        if (!m_passes.contactShadows || !RayTracedSunShadowsActive())
+                            ImGui::TextDisabled("Requires contact pass, ray shader and a built TLAS.");
+                    }
                     ImGui::Checkbox("Hardware ray-traced sun shadows (KHR ray query)",
                                     &m_rayTracedSunShadowsEnabled);
                     if (!raySupported) {

@@ -93,6 +93,7 @@
 #include <Engine/Profile/profile.h>
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Rendergraph/placement_pass.h>
+#include "ray_hull_upload.inl"
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Scene/exposure_profile.h>
 #include <Engine/Utils/shader_hot_reload.h> // the frame-tick consume (the hot-reload seam)
@@ -4290,6 +4291,12 @@ void WorldRenderer::onDetach() {
     if (m_context && !m_rayTracingCachedInstances.empty() &&
         m_rayTracingInputs.acceleration == m_context->RayTracingWorldRevision())
         m_context->ClearRayTracingWorld();
+    smvk::FreeStaticMeshRangesNow(m_hullAllocation.vertexAllocation,
+                                  m_hullAllocation.indexAllocation, 0);
+    m_hullAllocation = {};
+    m_hullInstances.clear();
+    m_hullMaterials.clear();
+    m_hullBake.Reset();
     m_rayTracingCachedInstances.clear();
     m_rayTracingDebugSummary = {};
     m_rayTracingInputs = {};
@@ -18351,7 +18358,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             const smvk::ContactShadowDesc frameCsDesc = SunShadowTraceDesc();
             m_viewportResources.contactShadows.Ensure(
                 *m_context, *m_rendergraph, renderExtent, frameCsDesc);
-            if (m_rayTracedSunShadowsEnabled && m_context->SupportsRayQueries())
+            if ((m_rayTracedSunShadowsEnabled || RayCamera()) && m_context->SupportsRayQueries())
                 m_viewportResources.contactShadows.EnsureRayShaders(*m_context);
         }
         smvk::UiDesc frameUiDesc{};
@@ -18927,7 +18934,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // (dynamic diffuse GI) shares the SAME TLAS for its probe ray
     // queries, so the build also runs when DDGI is enabled even without
     // ray-traced sun shadows.
-    const bool needRayScene = (m_rayTracedSunShadowsEnabled || LiveDdgiRequested() || BakeBusy()) &&
+    const bool needRayScene = (m_rayTracedSunShadowsEnabled || RayCamera() || LiveDdgiRequested() || BakeBusy()) &&
                               m_context->SupportsRayQueries() && m_world;
     static const bool s_impostorEnabled = [] {
         const char* e = std::getenv("TOURMALINE_IMPOSTOR");
@@ -18960,6 +18967,32 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // Test the inputs BEFORE walking casters or allocating instance records.
     // The global transform and material journals have other consumers, so
     // observing their lengths here would miss edits after a drain.
+    HullInputs hull{};
+    if (needRayScene && m_hullsEnabled && !BakeBusy()) {
+        hull.lod = m_hullLod;
+        hull.breach = m_hullBreach;
+        if (!hull.lod) {
+            const auto eye = m_cameraPositioner.cameraPosition_;
+            hull.x = int(std::floor(eye.x / ray_hulls::Bake::Width));
+            hull.z = int(std::floor(eye.z / ray_hulls::Bake::Width));
+        }
+        // Only published tenancies contribute. A generation changes on
+        // slot reuse, even if a streamed tile returns at the same address.
+        auto mix = [&](uint64_t v) { hull.residency = (hull.residency ^ v) * 1099511628211ull; };
+        for (const auto& layer : PlacementLayers()) {
+            const auto* rt = layer.runtime;
+            if (!m_passes.proceduralPlacement || !rt || !rt->canopy || !rt->layer)
+                continue;
+            mix(layer.material);
+            for (const auto& t : rt->active) {
+                if (!t.published)
+                    continue;
+                mix(t.generation);
+                mix(uint32_t(t.key.tile.x));
+                mix(uint32_t(t.key.tile.z));
+            }
+        }
+    }
     const RaySceneInputs rayInputs =
         needRayScene ? RaySceneInputs{m_world,
                                       m_world->gpuSceneTopologyRevision,
@@ -18971,7 +19004,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                       m_context->RayTracingTextureRevision(),
                                       m_opacityMicromapsEnabled,
                                       m_context->RayTracingWorldRevision(),
-                                      region}
+                                      region,
+                                      hull}
                      : RaySceneInputs{};
     const bool raySceneHit =
         m_rayTracingCacheValid && m_rayTracingInputs == rayInputs && !s_impostorEnabled &&
@@ -19205,6 +19239,42 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                          "six-view depth proxy (threshold %.4f rad)\n",
                          impostorSwapCount,
                          s_impostorRadius);
+        }
+        const auto& prev = m_rayTracingInputs;
+        const bool rebuildHulls = prev.hull != hull || prev.world != m_world ||
+            prev.topology != rayInputs.topology || prev.geometry != rayInputs.geometry ||
+            prev.materialTopology != rayInputs.materialTopology;
+        if (rebuildHulls) {
+            const auto old = m_hullAllocation;
+            m_hullAllocation = {};
+            m_hullInstances.clear();
+            m_hullMaterials.clear();
+            m_hullLowerCount = 0;
+            m_hullBake.Reset();
+            m_hullsFailed = false;
+            if (hull.lod >= 0) {
+                ray_hulls::CollectPlaced(m_hullBake, *m_world);
+                std::vector<TreeCylinder> trees;
+                for (const auto& layer : PlacementLayers()) {
+                    const auto* rt = layer.runtime;
+                    if (m_passes.proceduralPlacement && rt && rt->canopy && rt->layer)
+                        ray_hulls::CollectCanopy(m_hullBake, *rt, layer.material, trees);
+                }
+                m_hullsFailed = !m_hullBake.Build(hull.lod, hull.breach, hull.x, hull.z) ||
+                    !ray_hulls::Publish(m_hullBake, *m_context, m_hullAllocation,
+                                        m_hullInstances, m_hullMaterials, m_hullLowerCount);
+            }
+            if (old.vertexAllocation)
+                smvk::DeferFreeStaticMeshRanges(m_context, old.vertexAllocation,
+                                                old.indexAllocation, 0);
+        }
+        m_hullFirst = uint32_t(rtInstances.size());
+        // Material pool/descriptor changes do not invalidate immutable triangles.
+        for (size_t i = 0; i < m_hullInstances.size(); ++i) {
+            auto inst = m_hullInstances[i];
+            if (m_hullMaterials[i] != UINT32_MAX)
+                packMaterial(inst, static_cast<const tour::World&>(*m_world).GetMaterial(m_hullMaterials[i]));
+            rtInstances.push_back(inst);
         }
         // StaticVertexFmt describes storage, not mobility. Use actual
         // transforms; topology revisions invalidate byte-identical candidates
@@ -24508,6 +24578,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const bool hardwareRay = RayTracedSunShadowsActive();
         smvk::ContactShadowDesc csDesc = SunShadowTraceDesc();
         csDesc.continuousSurface = terrainContacts;
+        if (hardwareRay && RayCamera()) {
+            csDesc.cameraFirstHull = m_hullFirst;
+            csDesc.cameraFirstUpper = m_hullFirst + m_hullLowerCount;
+        }
         m_viewportResources.contactShadows.AddPass(*m_rendergraph,
                                                    m_viewportResources.renderDepth.logicalView,
                                                    m_viewportResources.renderDepth.bindlessIndex,
@@ -28484,7 +28558,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         }
         smvk::LogicalImageViewHandle debugTextureView{};
         uint32_t debugBindless = UINT32_MAX;
-        if (m_debugView == ViewMode::Depth) {
+        const bool rayCamera = RayCamera() && contactShadowsOn && RayTracedSunShadowsActive();
+        if (rayCamera) {
+            debugTextureView = m_viewportResources.contactShadows.OutputLogical();
+            debugBindless = m_viewportResources.contactShadows.OutputIndex();
+        } else if (m_debugView == ViewMode::Depth) {
             debugTextureView = m_viewportResources.renderDepth.logicalView;
             debugBindless = m_viewportResources.renderDepth.bindlessIndex;
         } else if (m_passes.motionVectors && m_viewportResources.motionVectors.Valid()) {
@@ -28559,7 +28637,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // harmless zeros for every other mode).
         tonemapDesc.shadowClipThreshold = m_shadowClipThreshold;
         tonemapDesc.highlightClipThreshold = m_highlightClipThreshold;
-        const uint32_t tonemapDebugView = TonemapDebugViewId(m_debugView);
+        const uint32_t tonemapDebugView = rayCamera ? 7u : TonemapDebugViewId(m_debugView);
         // Layer write: confined to the element's rect (Load preserves
         // sibling layers for sub-rects; full-swap keeps Clear).
         auto& tonemapPass = m_viewportResources.tonemap.AddTonemapPass(

@@ -23,7 +23,7 @@ struct TonemapPush
     uint tonemapMode; // 0=Reinhard, 1=ACES, 2=Uncharted2, 3=GT7
     uint bloomTextureIndex; // 0xffffffff = disabled
     float bloomIntensity;
-    uint debugView; // 0=scene, 1=motion, 2..4=clipping, 5=linear, 6=depth
+    uint debugView; // 0=scene, 1=motion, 2..4=clipping, 5=linear, 6=depth, 7=ray world
     uint debugTextureIndex; // 0xffffffff = disabled
     float motionDebugScale;
     uint gammaEncode; // 1 = write encoded bytes (UNORM LDR target), 0 = linear into the sRGB swapchain
@@ -309,6 +309,17 @@ PSOut mainPS(PSIn IN)
     // The window carries texel centers, so linear taps never bleed the
     // content just outside the rect. Full-image layers pass (0,0,1,1).
     const float2 uv = lerp(tp.srcUvWindow.xy, tp.srcUvWindow.zw, IN.uv);
+
+    if (tp.debugView == 7u && tp.debugTextureIndex < 100000u)
+    {
+        float v = textures[NonUniformResourceIndex(tp.debugTextureIndex)]
+            .Sample(samplers[NonUniformResourceIndex(tp.pointSamplerIndex)], IN.uv).r;
+        float3 tint = v >= 3.0f ? float3(0.18f, 1.0f, 0.42f) :
+                      v >= 2.0f ? float3(1.0f, 0.42f, 0.08f) : float3(0.6f, 0.7f, 0.85f);
+        float3 color = tint * frac(v);
+        OUT.outColor = float4(tp.gammaEncode ? SrgbEncode(color) : color, 1.0f);
+        return OUT;
+    }
 
     // Reverse-Z stores near / distance. Spread 16 stops across grayscale
     // while preserving clear depth (0) and the near plane (1) exactly.

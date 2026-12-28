@@ -94,6 +94,8 @@ struct ContactShadowDesc {
     uint32_t steps = 12;            // 4..32
     uint32_t resolutionDivisor = 2; // 1 = full, 2 = half (benchmark both)
     bool continuousSurface = false;
+    uint32_t cameraFirstHull = UINT32_MAX;
+    uint32_t cameraFirstUpper = UINT32_MAX;
 };
 
 inline constexpr const char* kContactShadowCsPath = "content/shaders/contact_shadow.cs.hlsl.spv";
@@ -388,6 +390,12 @@ struct SunContactShadows {
         push.steps = std::clamp(d.steps, 4u, 32u);
         push.samplerIndex = pointSamplerIndex;
         push.continuousSurface = d.continuousSurface ? 1u : 0u;
+        // The hardware shader needs neither march count nor continuity.
+        // Reuse both words for diagnostic range boundaries without ABI drift.
+        if (rayTraced && d.cameraFirstHull != UINT32_MAX) {
+            push.continuousSurface = 2u + d.cameraFirstHull;
+            push.steps = d.cameraFirstUpper;
+        }
 
         RenderPass& pass = rg.AddComputePass(name ? name : "SunContactShadows");
         {
