@@ -64,6 +64,8 @@ class Client:
             job = dict(item.split("=", 1) for item in reply.split()[2:])
             if job.get("mode") != mode or job.get("scene") != str(scene):
                 raise ValueError("unexpected work session")
+            if "name" in job:
+                job["name"] = unquote(job["name"])
             yield job
         except BaseException:
             try:

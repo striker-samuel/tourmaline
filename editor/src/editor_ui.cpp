@@ -20,6 +20,7 @@
 #include "editor_map_path.h"
 #include "editor_sculpt_preview.h"
 #include "editor_secondary_view.h"
+#include "editor_tcp_names.h"
 #include "modal_bindings.h"
 #include "ui/commands.h"
 #include "ui/dialogs/system_modal.h"
@@ -1092,14 +1093,15 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         char message[128];
         std::snprintf(message,
                       sizeof(message),
-                      "TCP session %llu controls the editor    Esc to take control",
+                      "%s controls the editor    TCP #%llu    Esc to take control",
+                      tcp::sessionName(m_tcpOwner).c_str(),
                       static_cast<unsigned long long>(m_tcpOwner));
         const auto size = ImGui::CalcTextSize(message);
         const ImVec2 p(vp->Pos.x + std::max(10.f, (vp->Size.x - size.x) * .5f),
                        vp->Pos.y + vp->Size.y - size.y - 14);
         dl->AddRectFilled(
             {p.x - 8, p.y - 5}, {p.x + size.x + 8, p.y + size.y + 5}, IM_COL32(23, 37, 48, 248), 5);
-        dl->AddText(p, IM_COL32(255, 209, 111, 255), message);
+        dl->AddText(p, ImGui::GetColorU32(ImGuiCol_Text), message);
     }
     (void)targetExtent;
     // The pinned Vulkan backend waits for the graphics queue on every dirty

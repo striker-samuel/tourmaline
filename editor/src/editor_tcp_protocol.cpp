@@ -2,14 +2,32 @@
 // SPDX-License-Identifier: MIT
 #include "editor_tcp_protocol.h"
 #include "editor_presentation.h"
+#include "editor_tcp_names.h"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <numeric>
+#include <random>
 
 namespace editor::tcp {
 using namespace std::chrono_literals;
+std::string sessionName(uint64_t session) {
+    if (!session)
+        return "none";
+    // Shuffle once per editor process. The socket owns a monotonic session
+    // number, so work blocks on the same connection always show the same name.
+    static const auto order = [] {
+        std::array<uint16_t, givenNames.size()> ids{};
+        std::iota(ids.begin(), ids.end(), uint16_t{});
+        std::mt19937 random(static_cast<uint32_t>(Clock::now().time_since_epoch().count()));
+        std::shuffle(ids.begin(), ids.end(), random);
+        return ids;
+    }();
+    return std::string(givenNames[order[(session - 1) % order.size()]]) + " Bot";
+}
+
 namespace {
 using Text = std::string_view;
 
@@ -1257,6 +1275,11 @@ std::string field(Text text, size_t limit, bool& truncated) {
     return result;
 }
 } // namespace
+static std::string displayName(uint64_t id) {
+    bool truncated = false;
+    return field(sessionName(id), 48, truncated);
+}
+
 std::string format(const Result& r) {
     if (r.error)
         return std::string("v2 error ") + r.error + "\n";
@@ -1266,7 +1289,8 @@ std::string format(const Result& r) {
                           : w->mode == WorkMode::Background ? "background"
                                                             : "none";
         return prefix + " mode=" + mode + " session=" + decimal(w->session) +
-               " project=" + decimal(w->project) + " cursor=" + decimal(w->cursor) + "\n";
+               " project=" + decimal(w->project) + " cursor=" + decimal(w->cursor) +
+               " name=" + displayName(w->session) + "\n";
     }
     if (auto* c = std::get_if<ChangeInfo>(&r.data))
         return prefix + " next=" + decimal(c->next) + " latest=" + decimal(c->latest) +
@@ -2196,7 +2220,8 @@ bool Client::parse(Bridge& bridge, Text token, Time now, unsigned& lines) {
                                    : session == owner           ? "active"
                                                                 : "lost";
                 append(std::string("v2 ok mode=") + scope + " session=" + decimal(session) +
-                           " owner=" + decimal(owner) + "\n",
+                           " owner=" + decimal(owner) + " name=" + displayName(session) +
+                           " owner_name=" + displayName(owner) + "\n",
                        now);
             } else if (const auto* error = prepare(*request.action, owner))
                 append(std::string("v2 error ") + error + "\n", now);

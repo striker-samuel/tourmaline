@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
+#include "editor_tcp_names.h"
 #include "editor_tcp_pixels.h"
 #include "editor_tcp_protocol.h"
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <cassert>
 #include <cstring>
 #include <iostream>
+#include <set>
 #include <thread>
 #ifdef _WIN32
 #include <windows.h>
@@ -1437,6 +1439,16 @@ void actions() {
 }
 
 void workSessions() {
+    std::set<std::string> seen;
+    assert(sessionName(0) == "none");
+    for (uint64_t session = 1; session <= 1024; ++session) {
+        const auto label = sessionName(session);
+        assert(label == sessionName(session) && label.ends_with(" Bot"));
+        assert(label.size() > 4 && label.size() < 16 && seen.insert(label).second);
+    }
+    assert(seen.contains("Raul Bot") && seen.contains("Anne Bot") && seen.contains("Paul Bot"));
+    assert(sessionName(1025) == sessionName(1));
+
     Bridge b;
     auto acquire = [&](uint64_t who, Time now, bool busy = false) {
         Action job;

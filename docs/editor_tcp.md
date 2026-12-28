@@ -56,6 +56,13 @@ After authenticating, keep one connection open for the entire block. Use
 connection's mode and session number plus the current active owner. The
 server assigns these numbers. They do not grant access.
 
+The editor also assigns a display name to each connection. The `work`
+reply includes `name` and `owner_name` (or `none`). Start and end replies
+include `name`. The wire uses percent encoding, such as `Anne%20Bot`.
+The Python work context decodes the name. The editor shuffles 1,024
+first names and appends Bot. Names repeat after one pass and have no
+role in authentication. Use the session number to distinguish owners.
+
 | Request | Scope |
 | --- | --- |
 | `v2 start S active` | Acquire the live editor if the user is idle. Omitting the mode also selects active. Workspace, selection, brush, preview and undo commands act on the visible editor. |
