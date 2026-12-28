@@ -43,6 +43,7 @@
 #endif
 #endif
 
+#include "detail/device_state.h"
 #include "detail/loader_enumeration.h"
 #include "volk.h"
 #include <SDL3/SDL.h>
@@ -100,7 +101,8 @@ bool enableValidationLayers = true;
 //
 // Startup and teardown are host-thread operations. Reject overlapping owners.
 static std::atomic<tour::App*> g_platformOwner{nullptr};
-static std::atomic_bool g_coreActive{false};
+static smvk::detail::vulkan::DeviceState g_deviceState;
+static_assert(sizeof(g_deviceState.caps.activeDeviceName) == VK_MAX_PHYSICAL_DEVICE_NAME_SIZE);
 
 static bool ValidateGlobalDispatch() {
     return vkGetInstanceProcAddr && vkCreateInstance && vkEnumerateInstanceExtensionProperties &&
@@ -123,45 +125,6 @@ static VkQueue graphicsQueue_ = VK_NULL_HANDLE;
 static VkQueue presentQueue_ = VK_NULL_HANDLE;
 static VkQueue transferQueue_ = VK_NULL_HANDLE;
 static VkQueue computeQueue_ = VK_NULL_HANDLE;
-// Set at device creation (see VulkanCore init): true when the device
-// supports VK multiDrawIndirect (drawCount > 1 in a single indirect call).
-static bool g_multiDrawIndirect = false;
-// True when the device supports non-zero firstInstance in indirect draws
-// (the gfx filter packs cluster ids there). Without it the filter's
-// commands are invalid — see the feature gate in VulkanCore init.
-static bool g_multiDrawIndirectFirstInstance = false;
-static uint32_t g_maxDrawIndirectCount = 0;
-static bool g_drawIndirectCount = false;
-// True when the device supports shaderDemoteToHelperInvocation (the MASK
-// alpha-test shaders compile clip/discard to OpDemoteToHelperInvocation).
-static bool g_shaderDemoteToHelperInvocation = false;
-// True when the device was created with fillModeNonSolid enabled
-// (PolygonMode::Line/Point in graphics pipelines). BuildGraphicsPipeline
-// clamps non-solid modes back to Fill when this is false.
-static bool g_fillModeNonSolid = false;
-// True when VK_EXT_device_fault was enabled at device creation (probed,
-// never required). Gates DumpDeviceFaultInfo below.
-static bool g_deviceFaultSupported = false;
-// True when VK_EXT_mesh_shader was enabled at device creation (probed,
-// never required): taskShader + meshShader features. Gates the
-// mesh-shader gfx filter path (DrawMeshTasks); the compute+indexed CPU
-// fallback stays otherwise.
-static bool g_meshShaderSupported = false;
-static bool g_meshQueriesEnabled = false;
-static bool g_primitiveQueriesEnabled = false;
-// VK_EXT_mesh_shader device limits (VkPhysicalDeviceMeshShaderPropertiesEXT),
-// captured at device creation. The task-dispatch X/Y grid is sized from
-// maxTaskWorkGroupCount; the old hardcoded 1024x1024 silently zeroed the
-// dispatch (y > maxY) on scenes exceeding 1M task groups.
-static smvk::ComputeCapabilities g_computeCapabilities{};
-static smvk::MeshShaderLimits g_meshShaderLimits{};
-static bool g_rayQueriesSupported = false;
-static bool g_opacityMicromapsSupported = false;
-// The ACTIVE physical device's name (captured at the device pick from
-// the real VkPhysicalDeviceProperties — never guessed, never hardcoded;
-// the single-device engine makes the process-global the honest scope).
-// Serves smvk::ActiveDeviceName() (the stats HUD's GPU line).
-static char g_activeDeviceName[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE] = "unknown";
 struct QueueMutex {
     VkQueue queue = VK_NULL_HANDLE;
     std::mutex mutex;
@@ -1753,9 +1716,9 @@ VkPipelineStageFlags2 smvk::ToVkStage(smvk::PipelineStage stage) {
     // Broad RHI masks include optional stages. Device creation enables
     // neither tessellation nor geometry shaders. Inline ray queries run in
     // their calling shader stage and do not enable ray-tracing pipelines.
-    if (g_meshShaderSupported && (stage & smvk::PipelineStageBit_Task))
+    if (g_deviceState.caps.meshShaderSupported && (stage & smvk::PipelineStageBit_Task))
         out |= VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT;
-    if (g_meshShaderSupported && (stage & smvk::PipelineStageBit_Mesh))
+    if (g_deviceState.caps.meshShaderSupported && (stage & smvk::PipelineStageBit_Mesh))
         out |= VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT;
     if (stage & smvk::PipelineStageBit_Transfer)
         out |= VK_PIPELINE_STAGE_2_TRANSFER_BIT;
@@ -2469,7 +2432,7 @@ void static CreateSampler(const smvk::SamplerCreateInfo& samplerCreateInfo, VkSa
 }
 
 int smvk::VulkanCore::CreateInstance() {
-    if (ownsDispatch_ || g_coreActive.exchange(true))
+    if (ownsDispatch_ || !g_deviceState.TryAcquire())
         throw std::runtime_error("Tourmaline supports only one active Vulkan core");
     ownsDispatch_ = true;
     if (!ValidateGlobalDispatch() || volkGetInstanceVersion() < VK_API_VERSION_1_3)
@@ -2606,7 +2569,7 @@ bool smvk::VulkanCore::Init() {
                 continue;
             selected = std::move(candidate);
             physicalDevice_ = device;
-            g_maxDrawIndirectCount = props.limits.maxDrawIndirectCount;
+            g_deviceState.caps.maxDrawIndirectCount = props.limits.maxDrawIndirectCount;
             bestScore = score;
             if (bestScore == 2)
                 break;
@@ -2625,7 +2588,7 @@ bool smvk::VulkanCore::Init() {
             const auto& limits = vkPhysicalDeviceProperties2_.properties.limits;
             const auto& subgroups = vkPhysicalDeviceVulkan11Properties_;
             const auto ops = subgroups.subgroupSupportedOperations;
-            g_computeCapabilities = {
+            g_deviceState.caps.computeCapabilities = {
                 .maxThreads = limits.maxComputeWorkGroupInvocations,
                 .maxWidth = limits.maxComputeWorkGroupSize[0],
                 .sharedBytes = limits.maxComputeSharedMemorySize,
@@ -2641,8 +2604,8 @@ bool smvk::VulkanCore::Init() {
         // Capture the selected device's name for smvk::ActiveDeviceName()
         // (the stats HUD's GPU line) — straight off the properties query
         // above, the ACTUAL picked device.
-        std::snprintf(g_activeDeviceName,
-                      sizeof(g_activeDeviceName),
+        std::snprintf(g_deviceState.caps.activeDeviceName,
+                      sizeof(g_deviceState.caps.activeDeviceName),
                       "%s",
                       vkPhysicalDeviceProperties2_.properties.deviceName);
 
@@ -2718,18 +2681,21 @@ bool smvk::VulkanCore::Init() {
                 VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
                                                    &meshProps};
                 vkGetPhysicalDeviceProperties2(physicalDevice_, &props2);
-                g_meshShaderLimits.maxTaskWorkGroupCount[0] = meshProps.maxTaskWorkGroupCount[0];
-                g_meshShaderLimits.maxTaskWorkGroupCount[1] = meshProps.maxTaskWorkGroupCount[1];
-                g_meshShaderLimits.maxTaskWorkGroupCount[2] = meshProps.maxTaskWorkGroupCount[2];
-                g_meshShaderLimits.maxTaskWorkGroupTotalCount =
+                g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupCount[0] =
+                    meshProps.maxTaskWorkGroupCount[0];
+                g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupCount[1] =
+                    meshProps.maxTaskWorkGroupCount[1];
+                g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupCount[2] =
+                    meshProps.maxTaskWorkGroupCount[2];
+                g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupTotalCount =
                     meshProps.maxTaskWorkGroupTotalCount;
                 std::fprintf(stderr,
                              "[Vulkan] mesh shader limits: taskWorkGroupCount=(%u,%u,%u) "
                              "taskWorkGroupTotal=%u\n",
-                             g_meshShaderLimits.maxTaskWorkGroupCount[0],
-                             g_meshShaderLimits.maxTaskWorkGroupCount[1],
-                             g_meshShaderLimits.maxTaskWorkGroupCount[2],
-                             g_meshShaderLimits.maxTaskWorkGroupTotalCount);
+                             g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupCount[0],
+                             g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupCount[1],
+                             g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupCount[2],
+                             g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupTotalCount);
             }
             if (meshExtPresent && meshKilled)
                 printf("[Vulkan] VK_EXT_mesh_shader disabled (TOURMALINE_MESH=0)\n");
@@ -2803,7 +2769,7 @@ bool smvk::VulkanCore::Init() {
                                                     &available12};
             vkGetPhysicalDeviceFeatures2(physicalDevice_, &countFeatures);
             deviceFeatures12.drawIndirectCount = available12.drawIndirectCount;
-            g_drawIndirectCount = available12.drawIndirectCount != VK_FALSE;
+            g_deviceState.caps.drawIndirectCount = available12.drawIndirectCount != VK_FALSE;
             deviceFeatures12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
             deviceFeatures12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
             deviceFeatures12.descriptorBindingStorageImageUpdateAfterBind = VK_TRUE;
@@ -2914,8 +2880,9 @@ bool smvk::VulkanCore::Init() {
             {
                 VkPhysicalDeviceFeatures supported{};
                 vkGetPhysicalDeviceFeatures(physicalDevice_, &supported);
-                g_multiDrawIndirect = (supported.multiDrawIndirect == VK_TRUE);
-                feats2.features.multiDrawIndirect = g_multiDrawIndirect ? VK_TRUE : VK_FALSE;
+                g_deviceState.caps.multiDrawIndirect = (supported.multiDrawIndirect == VK_TRUE);
+                feats2.features.multiDrawIndirect =
+                    g_deviceState.caps.multiDrawIndirect ? VK_TRUE : VK_FALSE;
                 // Transparent color can blend while the auxiliary AO and
                 // specular MRTs overwrite. Different attachment states
                 // require independentBlend even on drivers that tolerate it.
@@ -2943,15 +2910,17 @@ bool smvk::VulkanCore::Init() {
                 // view). Core-optional since 1.0, universal on desktop; when
                 // absent BuildGraphicsPipeline clamps pipelines back to Fill so
                 // the app never rasterizes with an unsupported mode.
-                g_fillModeNonSolid = (supported.fillModeNonSolid == VK_TRUE);
-                feats2.features.fillModeNonSolid = g_fillModeNonSolid ? VK_TRUE : VK_FALSE;
+                g_deviceState.caps.fillModeNonSolid = (supported.fillModeNonSolid == VK_TRUE);
+                feats2.features.fillModeNonSolid =
+                    g_deviceState.caps.fillModeNonSolid ? VK_TRUE : VK_FALSE;
                 // The gfx filter packs a cluster id into firstInstance of every
                 // indirect draw — that needs the core-optional
                 // drawIndirectFirstInstance, or validation (and possibly the
                 // driver) rejects the non-zero values the filter emits.
-                g_multiDrawIndirectFirstInstance = (supported.drawIndirectFirstInstance == VK_TRUE);
+                g_deviceState.caps.multiDrawIndirectFirstInstance =
+                    (supported.drawIndirectFirstInstance == VK_TRUE);
                 feats2.features.drawIndirectFirstInstance =
-                    g_multiDrawIndirectFirstInstance ? VK_TRUE : VK_FALSE;
+                    g_deviceState.caps.multiDrawIndirectFirstInstance ? VK_TRUE : VK_FALSE;
                 // shaderDemoteToHelperInvocation (clip/discard in the MASK
                 // alpha-test shaders compiles to OpDemoteToHelperInvocation):
                 // without the feature, the modules fail validation and pipeline
@@ -2962,10 +2931,10 @@ bool smvk::VulkanCore::Init() {
                     VkPhysicalDeviceFeatures2 supported2{
                         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &supported13};
                     vkGetPhysicalDeviceFeatures2(physicalDevice_, &supported2);
-                    g_shaderDemoteToHelperInvocation =
+                    g_deviceState.caps.shaderDemoteToHelperInvocation =
                         (supported13.shaderDemoteToHelperInvocation == VK_TRUE);
                     deviceFeatures13.shaderDemoteToHelperInvocation =
-                        g_shaderDemoteToHelperInvocation ? VK_TRUE : VK_FALSE;
+                        g_deviceState.caps.shaderDemoteToHelperInvocation ? VK_TRUE : VK_FALSE;
                 }
             }
 
@@ -3034,7 +3003,7 @@ bool smvk::VulkanCore::Init() {
                         feats2.pNext = &faultFeatures;
                     }
                 }
-                g_deviceFaultSupported = enableDeviceFault;
+                g_deviceState.caps.deviceFaultSupported = enableDeviceFault;
                 std::fprintf(stderr,
                              "[Vulkan] VK_EXT_device_fault %s\n",
                              enableDeviceFault ? "supported - enabling (loss diagnostics)"
@@ -3181,11 +3150,12 @@ bool smvk::VulkanCore::Init() {
             if (!vkDestroyDevice || !vkDeviceWaitIdle || !vkGetDeviceQueue || !vkQueueSubmit2 ||
                 !vkCmdPipelineBarrier2 || !vkCmdBeginRendering || !vkCmdEndRendering)
                 throw std::runtime_error("Vulkan 1.3 device dispatch is incomplete");
-            g_meshShaderSupported = enableMeshShader;
-            g_meshQueriesEnabled = enableMeshShader && deviceMeshFeatures.meshShaderQueries;
-            g_primitiveQueriesEnabled = enablePrimitivesGenQuery;
-            g_rayQueriesSupported = enableRayQueries;
-            g_opacityMicromapsSupported = enableOpacityMicromaps;
+            g_deviceState.caps.meshShaderSupported = enableMeshShader;
+            g_deviceState.caps.meshQueriesEnabled =
+                enableMeshShader && deviceMeshFeatures.meshShaderQueries;
+            g_deviceState.caps.primitiveQueriesEnabled = enablePrimitivesGenQuery;
+            g_deviceState.caps.rayQueriesSupported = enableRayQueries;
+            g_deviceState.caps.opacityMicromapsSupported = enableOpacityMicromaps;
             std::fprintf(stderr,
                          "[Vulkan] opacity micromaps %s\n",
                          enableOpacityMicromaps ? "enabled (masked ray shadows)"
@@ -3235,13 +3205,13 @@ bool smvk::VulkanCore::Init() {
                                              "(the GI volumes' cooked format). No fallback exists "
                                              "by design.");
             }
-            if (!g_multiDrawIndirect) {
+            if (!g_deviceState.caps.multiDrawIndirect) {
                 fprintf(stderr,
                         "[Vulkan Warning] multiDrawIndirect not supported by this device; "
                         "vkCmdDrawIndexedIndirect with drawCount > 1 will be emulated "
                         "one draw at a time (slow path, expect lower throughput)\n");
             }
-            if (!g_fillModeNonSolid) {
+            if (!g_deviceState.caps.fillModeNonSolid) {
                 fprintf(stderr,
                         "[Vulkan Warning] fillModeNonSolid not supported by this device; "
                         "wireframe (PolygonMode::Line) pipelines clamp to Fill\n");
@@ -3342,23 +3312,8 @@ inline smvk::VulkanCore::~VulkanCore() {
     computeQueue_ = VK_NULL_HANDLE;
     g_fnVkCmdSetCheckpointNV = nullptr;
     g_fnVkGetQueueCheckpointDataNV = nullptr;
-    g_deviceFaultSupported = false;
-    g_meshShaderSupported = false;
-    g_meshQueriesEnabled = false;
-    g_primitiveQueriesEnabled = false;
-    g_computeCapabilities = {};
-    g_meshShaderLimits = {};
-    g_rayQueriesSupported = false;
-    g_opacityMicromapsSupported = false;
-    g_multiDrawIndirect = false;
-    g_multiDrawIndirectFirstInstance = false;
-    g_maxDrawIndirectCount = 0;
-    g_drawIndirectCount = false;
-    g_shaderDemoteToHelperInvocation = false;
-    g_fillModeNonSolid = false;
-    std::strcpy(g_activeDeviceName, "unknown");
     // ::tour::App owns loader finalization. Direct RHI callers own their own Volk.
-    g_coreActive.store(false);
+    g_deviceState.Release();
 }
 tour::LinearPtr<smvk::VulkanCore> smvk::CreateVulkanCoreWithWindow(
     smvk::VulkanCore::CoreConfiguration config,
@@ -3616,7 +3571,7 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
     // The declaration contract is also the source of the Vulkan layout.
     // The ray slot remains reserved on devices without ray queries.
     VkDescriptorSetLayoutBinding bindings[kBinding_NumBindings]{};
-    for (const auto& slot : smvk::EngineBindingSlots(g_rayQueriesSupported)) {
+    for (const auto& slot : smvk::EngineBindingSlots(g_deviceState.caps.rayQueriesSupported)) {
         bindings[slot.binding] = getDSLBinding(slot.binding,
                                                DescriptorTypeFor(slot.kind),
                                                slot.capacity,
@@ -3701,7 +3656,7 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
          (2 * smvk::limits::MaxFramesInFlight + 1) *
              smvk::limits::MaxFramesInFlight}, // globals + feedback + lightmap
     }};
-    if (g_rayQueriesSupported)
+    if (g_deviceState.caps.rayQueriesSupported)
         poolSizes.push_back(
             {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, smvk::limits::MaxFramesInFlight});
     // Device limits for update-after-bind sets: the plain per-set limits
@@ -9057,7 +9012,7 @@ smvk::ImageHandle smvk::VulkanResourceManager::RecreateImage(ImageHandle handle,
     VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     ci.size = size;
     ci.usage = bufferTypeToUsageFlags[static_cast<size_t>(bufferType)];
-    if (g_rayQueriesSupported &&
+    if (g_deviceState.caps.rayQueriesSupported &&
         (bufferType == BufferType_Vertex || bufferType == BufferType_Index ||
          bufferType == BufferType_Storage))
         ci.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
@@ -11491,7 +11446,7 @@ void smvk::detail::vulkan::VulkanSwapchain::DestroyTimestampPools() {
 }
 void smvk::detail::vulkan::VulkanSwapchain::CreatePrimitiveCountPools() {
     DestroyPrimitiveCountPools();
-    if (!g_meshQueriesEnabled)
+    if (!g_deviceState.caps.meshQueriesEnabled)
         return;
     VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     info.queryType = VK_QUERY_TYPE_MESH_PRIMITIVES_GENERATED_EXT;
@@ -11522,7 +11477,7 @@ void smvk::detail::vulkan::VulkanSwapchain::DestroyPrimitiveCountPools() {
 }
 void smvk::detail::vulkan::VulkanSwapchain::CreatePrimitiveCountRegularPools() {
     DestroyPrimitiveCountRegularPools();
-    if (!g_primitiveQueriesEnabled)
+    if (!g_deviceState.caps.primitiveQueriesEnabled)
         return;
     VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     info.queryType = VK_QUERY_TYPE_PRIMITIVES_GENERATED_EXT;
@@ -11786,7 +11741,7 @@ const char* DeviceFaultAddressTypeName(VkDeviceFaultAddressTypeEXT type) {
 // mirror (GUI runs have no visible console — stderr alone is blind).
 void DumpDeviceFaultInfo() {
     FatalPrintf("[DeviceFault] enter (supported=%d device=%p fn=%p)\n",
-                g_deviceFaultSupported ? 1 : 0,
+                g_deviceState.caps.deviceFaultSupported ? 1 : 0,
                 (void*)device_,
 #ifdef VK_EXT_device_fault
                 (void*)vkGetDeviceFaultInfoEXT);
@@ -11794,7 +11749,7 @@ void DumpDeviceFaultInfo() {
                 (void*)nullptr);
 #endif
     FatalFlush();
-    if (!g_deviceFaultSupported || device_ == VK_NULL_HANDLE)
+    if (!g_deviceState.caps.deviceFaultSupported || device_ == VK_NULL_HANDLE)
         return;
 #ifdef VK_EXT_device_fault
     if (!vkGetDeviceFaultInfoEXT)
@@ -12576,7 +12531,8 @@ smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::BuildGraphicsPip
         auto shaderModule = ctx_->shaderModules_.get(shader.module);
         if (!shaderModule)
             throw std::runtime_error("Missing graphics shader module");
-        shaderModule->CheckStage(shader.stage, shader.entryPoint, g_rayQueriesSupported);
+        shaderModule->CheckStage(
+            shader.stage, shader.entryPoint, g_deviceState.caps.rayQueriesSupported);
 
         VkPipelineShaderStageCreateInfo stageInfo{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -12741,7 +12697,7 @@ smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::BuildGraphicsPip
             // Line/Point need the fillModeNonSolid feature at device
             // creation; clamp to Fill when it is unavailable instead of
             // rasterizing with an unsupported mode.
-        (key.raster.polygonMode != PolygonMode::Fill && !g_fillModeNonSolid)
+        (key.raster.polygonMode != PolygonMode::Fill && !g_deviceState.caps.fillModeNonSolid)
             ? VK_POLYGON_MODE_FILL
             : toVkPolygonMode(key.raster.polygonMode),
 
@@ -13088,7 +13044,8 @@ smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::BuildComputePipe
     auto shaderModule = ctx_->shaderModules_.get(shader.module);
     if (!shaderModule || shaderModule->module == VK_NULL_HANDLE)
         throw std::runtime_error("Missing compute shader module");
-    shaderModule->CheckStage(ShaderStage::Compute, shader.entryPoint, g_rayQueriesSupported);
+    shaderModule->CheckStage(
+        ShaderStage::Compute, shader.entryPoint, g_deviceState.caps.rayQueriesSupported);
 
     std::vector<VkSpecializationMapEntry> specEntries;
     VkSpecializationInfo specInfo{};
@@ -13292,7 +13249,7 @@ bool tour::App::Initialize() {
 
 bool tour::App::InitializePlatform() {
     tour::App* expected = nullptr;
-    if (g_coreActive.load() || !g_platformOwner.compare_exchange_strong(expected, this)) {
+    if (g_deviceState.Active() || !g_platformOwner.compare_exchange_strong(expected, this)) {
         std::cerr << "Tourmaline already has an active Vulkan platform or core\n";
         return false;
     }
@@ -16413,7 +16370,7 @@ void smvk::CommandBuffer::DrawIndexedIndirect(BufferHandle buffer,
            "DrawIndexedIndirect with no index buffer bound (stale binding across passes?)");
 #endif
     VkCommandBuffer cmd = reinterpret_cast<VkCommandBuffer>(cmdOpaque_);
-    if (g_multiDrawIndirect) {
+    if (g_deviceState.caps.multiDrawIndirect) {
         vkCmdDrawIndexedIndirect(
             cmd, desc->vkBuffer, static_cast<VkDeviceSize>(offset), drawCount, stride);
     } else {
@@ -16577,25 +16534,29 @@ VkDevice smvk::GetVkDevice() {
     return device_;
 }
 bool smvk::SupportsMultiDrawIndirect() {
-    return g_multiDrawIndirect;
+    return g_deviceState.caps.multiDrawIndirect;
 }
 uint32_t smvk::IndirectFirstInstanceLimit() {
-    return g_multiDrawIndirectFirstInstance ? g_maxDrawIndirectCount : 0u;
+    return g_deviceState.caps.multiDrawIndirectFirstInstance
+               ? g_deviceState.caps.maxDrawIndirectCount
+               : 0u;
 }
 uint32_t smvk::CountedIndirectLimit() {
-    return g_drawIndirectCount && g_multiDrawIndirect ? IndirectFirstInstanceLimit() : 0u;
+    return g_deviceState.caps.drawIndirectCount && g_deviceState.caps.multiDrawIndirect
+               ? IndirectFirstInstanceLimit()
+               : 0u;
 }
 bool smvk::SupportsMeshShaders() {
-    return g_meshShaderSupported;
+    return g_deviceState.caps.meshShaderSupported;
 }
 const smvk::ComputeCapabilities& smvk::GetComputeCapabilities() {
-    return g_computeCapabilities;
+    return g_deviceState.caps.computeCapabilities;
 }
 const smvk::MeshShaderLimits& smvk::GetMeshShaderLimits() {
-    return g_meshShaderLimits;
+    return g_deviceState.caps.meshShaderLimits;
 }
 const char* smvk::ActiveDeviceName() {
-    return g_activeDeviceName;
+    return g_deviceState.caps.activeDeviceName;
 }
 VkPhysicalDevice smvk::GetVkPhysicalDevice() {
     return physicalDevice_;

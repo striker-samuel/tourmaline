@@ -44,7 +44,7 @@ void PublishRayWorld(VkDevice device, VkDescriptorSet set, VkAccelerationStructu
 } // namespace
 
 bool smvk::VulkanResourceManager::SupportsRayQueries() const {
-    return g_rayQueriesSupported && vkCmdBuildAccelerationStructuresKHR &&
+    return g_deviceState.caps.rayQueriesSupported && vkCmdBuildAccelerationStructuresKHR &&
            vkGetAccelerationStructureBuildSizesKHR && vkCreateAccelerationStructureKHR &&
            vkDestroyAccelerationStructureKHR && vkGetAccelerationStructureDeviceAddressKHR;
 }

@@ -43,6 +43,13 @@ target_include_directories(VulkanLoaderEnumerationTests PRIVATE
 target_link_libraries(VulkanLoaderEnumerationTests PRIVATE volk)
 add_test(NAME vulkan_loader_enumeration_tests COMMAND VulkanLoaderEnumerationTests)
 
+# Exercise device ownership and failed probes without initializing Vulkan.
+add_executable(VulkanDeviceStateTests test_vulkan_device_state.cpp)
+target_include_directories(VulkanDeviceStateTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/engine/src/Vulkan/detail)
+target_link_libraries(VulkanDeviceStateTests PRIVATE engine)
+add_test(NAME vulkan_device_state_tests COMMAND VulkanDeviceStateTests)
+
 # Engine-only Catmull-Rom spline asset and runtime sampler.
 add_executable(SplineTests test_spline.cpp)
 target_include_directories(SplineTests PRIVATE

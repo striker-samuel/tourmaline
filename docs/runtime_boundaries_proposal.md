@@ -116,8 +116,15 @@ experiment in #519 independent.
 - [x] An otherwise unreferenced nested header reports its exact offending edge for
   quoted, angle-bracket and relative includes. A second fixture checks indirect
   leaks through a shared dependency, comments and clean cycles. All 20 checks pass.
-- [ ] For the capability change, test sequential initialization with different mocked feature sets and teardown after partial initialization. Confirm no stale flags.
-- [ ] On hardware, compare selected rendering paths and run rhi_upload_barriers_gpu_tests and retirement_fuzz_tests. Record device and driver.
+- [x] [DeviceState](../engine/src/Vulkan/detail/device_state.h) owns the dispatch
+  claim and capability record. The owning core clears the record before releasing
+  dispatch, including on partial startup. A rejected second core cannot reset it.
+  The CPU test exercises full, interrupted and limited device selection in order.
+- [x] On an RTX 5070 Ti with driver 621.47, both 48-frame runs selected task/mesh,
+  ray queries and opacity micromaps. The hidden three-page scene used 2880x1620
+  internal resolution, 3840x2160 output and the shared pipeline cache. The GPU
+  upload suite passed 38 checks and retirement fuzz passed 400 iterations with seed
+  2058743505. Both captures had the same separate AO shader-output warning.
 
 ## 6. Let the game handle Play and Replay
 

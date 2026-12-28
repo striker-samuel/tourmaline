@@ -8,7 +8,7 @@
 #include <Engine/platform.h>
 
 bool smvk::VulkanResourceManager::SupportsOpacityMicromaps() const {
-    return SupportsRayQueries() && g_opacityMicromapsSupported
+    return SupportsRayQueries() && g_deviceState.caps.opacityMicromapsSupported
         && vkCreateMicromapEXT && vkDestroyMicromapEXT
         && vkCmdBuildMicromapsEXT && vkGetMicromapBuildSizesEXT;
 }
