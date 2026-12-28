@@ -3,6 +3,7 @@
 #pragma once
 
 #include "editor_brush_presets.h"
+#include "editor_stroke.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -126,6 +127,99 @@ inline void Value(const char* label,
     ImGui::PopID();
 }
 
+inline void DrawStrokePicker(Stroke& mode, float& spacing) {
+    constexpr const char* names[] = {
+        "Freehand", "Dot", "Drag dot", "Line", "Drag size", "Drag force"};
+    constexpr const char* help[] = {"Follow the pointer with regularly spaced dabs.",
+                                    "Stamp once at the press point on release.",
+                                    "Move a single stamp to the release point.",
+                                    "Connect press and release using the current spacing.",
+                                    "Drag from the center to set a stamp radius (0.5 to 256 m).",
+                                    "Drag one radius from the center for full strength."};
+    ImGui::PushID(&mode);
+    char label[64];
+    std::snprintf(label, sizeof(label), "Stroke   %s###stroke", names[int(mode)]);
+    if (ImGui::Button(label, {-1, 0}))
+        ImGui::OpenPopup("Strokes");
+    ImGui::SetItemTooltip("%s", help[int(mode)]);
+    if (ImGui::BeginPopup("Strokes")) {
+        const float u = ImGui::GetFontSize();
+        for (int i = 0; i < IM_ARRAYSIZE(names); ++i) {
+            if (i % 3)
+                ImGui::SameLine();
+            const auto p = ImGui::GetCursorScreenPos();
+            const auto kind = Stroke(i);
+            if (ImGui::Selectable(names[i],
+                                  kind == mode,
+                                  ImGuiSelectableFlags_NoAutoClosePopups,
+                                  {6.f * u, 3.2f * u}))
+                mode = kind;
+            auto* dl = ImGui::GetWindowDrawList();
+            const auto ink = ImGui::GetColorU32(ImGuiCol_Text);
+            const ImVec2 center(p.x + 3 * u, p.y + 2.1f * u);
+            if (kind == Stroke::Freehand || kind == Stroke::Line) {
+                for (int n = -4; n <= 4; ++n) {
+                    const float y = kind == Stroke::Line ? -.16f * n : .55f * std::sin(.8f * n);
+                    dl->AddCircleFilled({center.x + .5f * n * u, center.y + y * u}, .15f * u, ink);
+                }
+            } else if (kind == Stroke::DragSize) {
+                dl->AddCircle(center, .8f * u, ink);
+                dl->AddLine(center, {center.x + .8f * u, center.y}, ink);
+            } else if (kind == Stroke::DragForce) {
+                for (int n = -1; n <= 1; ++n)
+                    dl->AddCircleFilled(
+                        {center.x + n * 1.4f * u, center.y}, (.4f + .2f * n) * u, ink);
+            } else {
+                if (kind == Stroke::DragDot)
+                    dl->AddLine({center.x - 2 * u, center.y}, center, ink);
+                dl->AddCircleFilled(center, .48f * u, ink);
+            }
+        }
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 18.f * u);
+        ImGui::TextUnformatted(help[int(mode)]);
+        ImGui::PopTextWrapPos();
+        if (mode == Stroke::Freehand || mode == Stroke::Line)
+            ImGui::SliderFloat(
+                "Spacing", &spacing, .05f, 2.f, "%.2f radii", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::Button("Done"))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+}
+
+// Y increases down the widget, as does positive Imbed. Show the real
+// height mask at the right edge, including the sampler's feathered ends.
+inline void DrawDepthPlacement(tour::brush::Tip& tip) {
+    const float size = 7.f * ImGui::GetFontSize();
+    const auto p = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("Depth placement", {size, size});
+    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) {
+        const float scale = std::max(.01f, tip.depth + std::abs(tip.imbed));
+        tip.imbed = std::clamp(
+            tip.imbed + ImGui::GetIO().MouseDelta.y * scale / (.44f * size), -4096.f, 4096.f);
+    }
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
+        tip.imbed = 0;
+    ImGui::SetItemTooltip("Drag vertically to shift the band. Double-click to center.");
+    const float mid = p.y + size * .5f;
+    const float scale = .44f * size / std::max(.01f, tip.depth + std::abs(tip.imbed));
+    const ImVec2 center(p.x + size * .46f, mid + tip.imbed * scale);
+    auto* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, {p.x + size, mid}, IM_COL32(179, 97, 24, 255));
+    dl->AddRectFilled({p.x, mid}, {p.x + size, p.y + size}, IM_COL32(106, 57, 21, 255));
+    dl->AddLine({p.x, mid}, {p.x + size, mid}, IM_COL32(32, 22, 16, 255), 2);
+    dl->AddCircle(center, std::max(1.f, tip.depth * scale), IM_COL32_WHITE, 48, 2);
+    dl->AddCircleFilled(center, 3.f, IM_COL32_WHITE);
+    const tour::brush::TipSampler sampler(tip);
+    for (int i = 0; i < 64; ++i) {
+        const float y = p.y + size * i / 64;
+        const int v = int(255 * sampler.depthMask((mid - y) / scale));
+        dl->AddRectFilled(
+            {p.x + size * .93f, y}, {p.x + size, y + size / 64 + 1}, IM_COL32(v, v, v, 255));
+    }
+}
+
 inline void DrawTipControls(tour::brush::Tip& tip,
                             bool rake,
                             float radius,
@@ -194,6 +288,15 @@ inline void DrawTipControls(tour::brush::Tip& tip,
             ImGui::SetItemTooltip(
                 "Protect slopes beyond this height band relative to each dab's center.");
             if (enabled) {
+                DrawDepthPlacement(tip);
+                ImGui::SameLine();
+                ImGui::BeginGroup();
+                ImGui::TextUnformatted("Height band");
+                ImGui::Text("Top     %+.2f m", tip.depth - tip.imbed);
+                ImGui::Text("Bottom  %+.2f m", -tip.depth - tip.imbed);
+                if (ImGui::SmallButton("Center"))
+                    tip.imbed = 0;
+                ImGui::EndGroup();
                 ImGui::DragFloat("Half depth", &tip.depth, .1f, .01f, 4096, "%.2f m", clamp);
                 ImGui::DragFloat("Imbed", &tip.imbed, .1f, -4096, 4096, "%.2f m", clamp);
                 ImGui::SetItemTooltip("Positive values move the band down into the surface.");

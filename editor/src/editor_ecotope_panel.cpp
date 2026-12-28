@@ -1180,8 +1180,7 @@ bool Panel::draw(glm::vec3& target,
             if (t.a < 128)
                 return glm::vec3(23, 24, 28);
             const float heath = t.r / 255.f, wet = t.b / 255.f;
-            const auto rgb = glm::vec3(132, 182, 68) * std::max(0.f, 1 - heath - wet) +
-                             glm::vec3(215, 125, 61) * heath + glm::vec3(36, 161, 165) * wet;
+            const auto rgb = wm::ecotopeColor(heath, wet);
             return glm::mix(base, rgb, overlay);
         },
         [&](glm::vec2 point, glm::vec3 base, float depth) {

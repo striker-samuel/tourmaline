@@ -24,6 +24,30 @@ it separately. Check the source name in the Inspector before saving.
 To change grid spacing and the number of cells, open **Options** and
 select **Workspace**.
 
+## Stroke and depth controls
+
+Choose **Stroke** under the sculpt or scatter preset in the Inspector.
+The viewport and World Map use the same choice for each tool. Preset files still store spacing and the tip independently.
+
+- **Freehand** paints continuously with the current spacing.
+- **Dot** stamps the press point. **Drag dot** stamps the release point.
+- **Line** connects the endpoints using the target's spacing and dab limit.
+- **Drag size** sets the radius from horizontal world distance (0.5–256 m).
+  A click keeps the pressure-adjusted radius.
+- **Drag force** scales strength from 1% to 100% over one brush radius.
+
+Only Freehand edits during the drag. Other modes apply on release. Leaving
+the editable surface clears the pending points. Re-entering starts a new
+segment. Cancel to discard the gesture.
+
+For sculpt or World Channels, open **Profile** and enable **Depth mask**.
+The horizontal line represents the sampled terrain height. Drag the orange
+diagram vertically to move the band, or double-click to center it. Positive
+**Imbed** moves down. **Half depth** sets the distance to either boundary.
+The scale adapts to show both limits in metres. The strip on the right
+shows how strongly heights contribute, from black (protected) to white
+(full weight). The separate profile graph controls radial falloff.
+
 ## Inspect the terrain
 
 Press **F5** over the primary viewport to see the selected terrain geometry

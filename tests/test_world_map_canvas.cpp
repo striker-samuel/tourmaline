@@ -15,6 +15,19 @@ void check(bool pass, const char* message) {
     }
 }
 
+void shading() {
+    check(wm::reliefLight(0, 0) == 1.f, "flat land keeps its color");
+    check(wm::reliefLight(.2f, .2f) > 1.f && wm::reliefLight(-.2f, -.2f) < 1.f,
+          "northwest light separates opposing slopes");
+    check(wm::reliefLight(1, -1) < 1.f, "cross-light slopes still show relief");
+    check(wm::reliefLight(-80, -80) >= .6f, "cliffs retain ambient light");
+    const auto base = wm::ecotopeColor(0, 0);
+    const auto heath = wm::ecotopeColor(1, 0);
+    const auto wet = wm::ecotopeColor(0, 1);
+    check(base.g > base.r && heath.r > heath.b && wet.b > wet.g, "distinct ecotope hues");
+    check(wm::ecotopeColor(1, 1) == (heath + wet) * .5f, "normalize overlapping channels");
+}
+
 void navigation() {
     wm::View v;
     const wm::Bounds valley{{-20000, -20000}, {20000, 20000}};
@@ -292,6 +305,7 @@ void gestures() {
 } // namespace
 
 int main() {
+    shading();
     navigation();
     gestures();
     return failures ? 1 : 0;
