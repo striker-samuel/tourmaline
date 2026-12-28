@@ -2521,13 +2521,18 @@ tcp::Result EditorApp::TcpPanel(const tcp::Action& a) {
             panelsVisible && window && window->Active && !window->Hidden && !window->Collapsed;
         tcp::Result result;
         result.scene = m_tcpScene;
-        result.data =
-            tcp::PanelInfo{channels ? "channels" : panel.key,
-                           panel.open && (!channels || ChannelHistory()),
-                           visible && (!channels || ChannelHistory()),
-                           m_requestedPanel == panel.title || m_panelWindows.pending(panel.title) ||
-                               (!panel.open && visible),
-                           visible && window->Viewport != ImGui::GetMainViewport()};
+        // The channel Inspector opens immediately. Its document may arrive
+        // later, so report loading separately from the panel's visibility.
+        const bool active =
+            !channels ||
+            (m_worldMapVisible && m_showWorldMapPanel ? MapChannels() : m_tool == Tool::Channels);
+        result.data = tcp::PanelInfo{
+            channels ? "channels" : panel.key,
+            panel.open && active,
+            visible && active,
+            m_requestedPanel == panel.title || m_panelWindows.pending(panel.title) ||
+                (channels && active && m_ecotopes.loadingSource()) || (!panel.open && visible),
+            visible && active && window->Viewport != ImGui::GetMainViewport()};
         return result;
     }
     return {"unknown_panel"};

@@ -8,6 +8,7 @@
 #include <Engine/Rendergraph/terrain_rivers.h>
 #include <Engine/Rendergraph/terrain_surfaces.h>
 
+#include <SDL3/SDL_filesystem.h>
 #include <filesystem>
 #include <fstream>
 
@@ -28,21 +29,113 @@ struct TerrainStage {
         fs::remove_all(root, ec);
     }
 };
+bool inside(const fs::path& project, const fs::path& path) {
+    const auto rel = fs::weakly_canonical(path).lexically_relative(project);
+    return !rel.empty() && *rel.begin() != "..";
+}
 } // namespace
 
-bool EditorApp::StartTerrainCopy() {
+bool EditorApp::StartExchange(bool exporting, bool metres, bool masks, bool flipZ) {
+    auto& ex = m_terrainExchange;
+    if (m_terrainCopy.worker.valid() || ex.worker.valid() || !m_world || !m_landscape.loaded() ||
+        !m_assetDb.IsOpen() || m_projectRoot.empty() || !m_landscape.before.empty())
+        return false;
+    auto* doc = m_ecotopes.bound(m_landscape.directory);
+    if (!doc || doc->drawing() || m_ecotopes.dirty() || doc->grid.width() != doc->sourceWidth())
+        return false;
+    if (!exporting &&
+        (!ex.current(m_projectGeneration, m_landscape.guid) || ex.request.folder.empty()))
+        return false;
+    if (exporting)
+        ex = {};
+    if (m_terrainCopy.exchange)
+        m_terrainCopy = {};
+    ex.exporting = exporting;
+    ex.error.clear();
+    ex.report = {};
+    ex.project = m_projectGeneration;
+    ex.source = m_landscape.guid;
+    try {
+        const auto project = fs::canonical(m_projectRoot);
+        const auto cache = project / ".tourmaline";
+        const auto root = cache / "terrain-exchange";
+        std::string source, guid, error;
+        if (!m_assetDb.PathForGuid(ex.source, source) ||
+            !smvk::cache::ReadAssetMeta(source, guid, error) || guid != ex.source ||
+            fs::path(source).extension() != ".terrain" ||
+            fs::path(source).parent_path() != doc->root || !inside(project, source) ||
+            !inside(project, doc->root) || !inside(project, root))
+            throw std::runtime_error("Select a terrain registered in the current project.");
+        fs::create_directories(cache);
+        if (exporting) {
+            ex.folderId = tour::GenerateUuid();
+            ex.request.folder = root / ex.folderId;
+            ex.request.metres = metres;
+            ex.request.masks = masks;
+            ex.request.flipZ = flipZ;
+        }
+        if (!ex.folderId.empty() &&
+            (!inside(project, ex.request.folder) || ex.request.folder != root / ex.folderId ||
+             fs::is_symlink(ex.request.folder)))
+            throw std::runtime_error("Invalid terrain exchange folder.");
+        const char* base = SDL_GetBasePath();
+        if (!base)
+            throw std::runtime_error("Cannot locate editor tools.");
+        ex.request.script = fs::u8path(base) / "tools" / "terrain_bridge.py";
+        if (!fs::is_regular_file(ex.request.script))
+            throw std::runtime_error("Missing tools/terrain_bridge.py beside the editor.");
+        auto stage = std::make_shared<TerrainStage>(cache / ("exchange-" + tour::GenerateUuid()));
+        ex.worker = std::async(std::launch::async,
+                               [stage, sourceRoot = doc->root, request = ex.request, exporting] {
+                                   return request.run(sourceRoot, stage->root, exporting);
+                               });
+        return true;
+    } catch (const std::exception& e) {
+        ex.error = e.what();
+        Log("Terrain exchange failed: " + ex.error);
+        return false;
+    }
+}
+
+void EditorApp::PollTerrainExchange() {
+    auto& ex = m_terrainExchange;
+    if (!ex.worker.valid() ||
+        ex.worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+    try {
+        ex.report = ex.worker.get();
+        if (ex.project != m_projectGeneration) {
+            ex = {};
+            return;
+        }
+        Log(ex.exporting
+                ? "Terrain exported to " + ex.request.folder.generic_string()
+                : "Terrain review found " + std::to_string(ex.report.tiles) + " modified tiles.");
+    } catch (const std::exception& e) {
+        ex.error = e.what();
+        Log("Terrain exchange: " + ex.error);
+    }
+}
+
+bool EditorApp::StartTerrainCopy(bool exchange) {
     auto& job = m_terrainCopy;
-    if (job.worker.valid() || !m_world || !m_landscape.loaded() || !m_assetDb.IsOpen() ||
-        m_projectRoot.empty() || !m_landscape.before.empty())
+    auto& ex = m_terrainExchange;
+    if (job.worker.valid() || ex.worker.valid() || !m_world || !m_landscape.loaded() ||
+        !m_assetDb.IsOpen() || m_projectRoot.empty() || !m_landscape.before.empty())
         return false;
     auto* document = m_ecotopes.bound(m_landscape.directory);
-    if (!document || document->grid.width() == document->sourceWidth())
+    if (!document || (document->grid.width() == document->sourceWidth()) != exchange)
+        return false;
+    if (exchange && (!ex.current(m_projectGeneration, m_landscape.guid) || !ex.report.tiles ||
+                     ex.report.review.empty()))
         return false;
     job = {};
+    job.exchange = exchange;
     job.project = m_projectGeneration;
     job.source = m_landscape.guid;
     try {
-        auto copy = document->snapshotGrid(m_landscape.edited, m_landscape.width);
+        auto copy = exchange ? document->snapshotGrid({}, 0)
+                             : document->snapshotGrid(m_landscape.edited, m_landscape.width);
         std::string source, guid, error;
         if (!m_assetDb.PathForGuid(job.source, source) ||
             !smvk::cache::ReadAssetMeta(source, guid, error) || guid != job.source ||
@@ -50,28 +143,28 @@ bool EditorApp::StartTerrainCopy() {
             fs::path(source).extension() != ".terrain")
             throw std::runtime_error("Cannot resolve terrain source in this project");
         const auto project = fs::canonical(m_projectRoot);
-        auto inside = [&](const fs::path& dir) {
-            const auto rel = fs::weakly_canonical(dir).lexically_relative(project);
-            return !rel.empty() && *rel.begin() != "..";
-        };
         const auto cache = project / ".tourmaline";
         const auto parent = copy.root.parent_path();
-        if (!inside(cache) || !inside(parent) || !inside(source) || !inside(copy.root))
+        if (!inside(project, cache) || !inside(project, parent) || !inside(project, source) ||
+            !inside(project, copy.root))
             throw std::runtime_error("Terrain must be inside the open project");
         fs::create_directories(cache);
         job.terrainGuid = tour::GenerateUuid();
         job.sceneGuid = tour::GenerateUuid();
-        const auto name = m_landscape.name + "_" + std::to_string(copy.target.width()) + "_" +
+        const auto name = m_landscape.name + "_" +
+                          (exchange ? "DCC" : std::to_string(copy.target.width())) + "_" +
                           job.terrainGuid.substr(0, 8);
         const auto destination = parent / name;
         job.terrain = destination / (name + ".terrain");
         job.scene = destination / (name + ".tour");
         auto stage = std::make_shared<TerrainStage>(cache / ("grid-" + job.terrainGuid));
-        // Current sculpt edits are baked into the new height PNGs. The
-        // companion scene must never replay those old-grid indices again.
+        // A resize bakes edits into new height samples. An exchange keeps
+        // the scene sculpt layer on top of the replacement source tiles.
         SceneTerrain layer;
         layer.guid = job.terrainGuid;
-        layer.width = copy.target.width();
+        layer.width = exchange ? m_landscape.width : copy.target.width();
+        if (exchange)
+            layer.edited = m_landscape.edited;
         const auto snapshot = stage->root / job.scene.filename();
         if (!SaveTourTo(snapshot.generic_string(), false, true, tour::HeightEncoding::Runs, &layer))
             throw std::runtime_error("Cannot snapshot this scene");
@@ -88,9 +181,14 @@ bool EditorApp::StartTerrainCopy() {
              terrain,
              scene,
              snapshot,
+             exchange,
+             request = ex.request,
+             accepted = ex.report,
              terrainId = job.terrainGuid,
              sceneId = job.sceneGuid] {
                 copy.write(directory);
+                if (exchange)
+                    request.patch(directory, stage->root, accepted);
                 fs::rename(stage->root / terrain.filename(), terrain);
                 fs::rename(snapshot, scene);
                 std::string err;
@@ -111,6 +209,7 @@ bool EditorApp::StartTerrainCopy() {
 }
 
 void EditorApp::PollTerrainCopy() {
+    PollTerrainExchange();
     auto& job = m_terrainCopy;
     if (!job.worker.valid() ||
         job.worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
@@ -135,8 +234,76 @@ void EditorApp::PollTerrainCopy() {
         Log("Created terrain and scene copy: " + ProjectRelativePath(job.scene.generic_string()));
     } catch (const std::exception& e) {
         job.error = e.what();
+        if (job.exchange)
+            m_terrainExchange.report = {};
         Log("Terrain copy: " + job.error);
     }
+}
+
+tcp::Result EditorApp::TcpExchange(const tcp::Action& a) {
+    using Op = tcp::ExchangeOp;
+    auto& ex = m_terrainExchange;
+    const auto& copy = m_terrainCopy;
+    if (!m_landscape.loaded())
+        return {"not_ready"};
+    if (a.exchange != Op::Query) {
+        if (a.mode != tcp::WorkMode::Active)
+            return {"active_required"};
+        if (!m_tcpConfig.projectWrites)
+            return {"project_read_only"};
+        if (ex.worker.valid() || copy.worker.valid())
+            return {"busy"};
+        auto* doc = m_ecotopes.bound(m_landscape.directory);
+        if (!doc)
+            return {"not_ready"};
+        if (m_ecotopes.dirty() || doc->drawing() || !m_landscape.before.empty())
+            return {"dirty_source"};
+        if (doc->grid.width() != doc->sourceWidth())
+            return {"pending_grid"};
+        // A locally chosen DCC folder stays local. The remote action
+        // surface operates only on exchanges created by this editor.
+        if (a.exchange != Op::Export &&
+            (!ex.current(m_projectGeneration, m_landscape.guid) || ex.folderId.empty()))
+            return {"export_required"};
+        if (a.exchange == Op::Copy) {
+            if (ex.report.review.empty() || !ex.report.tiles)
+                return {"review_required"};
+            if (!StartTerrainCopy(true))
+                return {"copy_failed"};
+        } else if (!StartExchange(
+                       a.exchange == Op::Export, a.exchangeMetres, a.exchangeMasks, a.exchangeFlip))
+            return {"exchange_failed"};
+    }
+    tcp::Result result;
+    result.scene = m_tcpScene;
+    auto& info = result.data.emplace<tcp::ExchangeInfo>();
+    if (!ex.current(m_projectGeneration, m_landscape.guid))
+        return result;
+    info.folderId = ex.folderId;
+    info.tiles = ex.report.tiles;
+    info.height = ex.report.samples[0];
+    for (size_t i = 1; i < ex.report.samples.size(); ++i)
+        info.masks += ex.report.samples[i];
+    if (ex.worker.valid())
+        info.job = ex.exporting ? "exporting" : "reviewing";
+    else if (!ex.error.empty())
+        info.job = "error";
+    else if (copy.exchange && copy.project == m_projectGeneration &&
+             copy.source == m_landscape.guid) {
+        if (copy.worker.valid())
+            info.job = "copying";
+        else if (!copy.error.empty())
+            info.job = "error";
+        else {
+            info.job = "copied";
+            info.asset = copy.terrainGuid;
+            info.sceneAsset = copy.sceneGuid;
+        }
+    } else if (!ex.report.review.empty())
+        info.job = "reviewed";
+    else if (!ex.request.folder.empty())
+        info.job = "exported";
+    return result;
 }
 
 tcp::Result EditorApp::TcpResolution(const tcp::Action& a) {
@@ -172,7 +339,7 @@ tcp::Result EditorApp::TcpResolution(const tcp::Action& a) {
             return {"project_read_only"};
         if (m_ecotopes.dirty())
             return {"dirty_source"};
-        if (m_terrainCopy.worker.valid())
+        if (m_terrainCopy.worker.valid() || m_terrainExchange.worker.valid())
             return {"busy"};
         if (grid.width() == doc->sourceWidth())
             return {"unchanged_grid"};

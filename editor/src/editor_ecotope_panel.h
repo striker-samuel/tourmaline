@@ -25,6 +25,9 @@ class Panel {
               const std::filesystem::path& scene = {},
               const smvk::terrain::TerrainHField* surface = nullptr,
               uint64_t heightRevision = 0);
+    bool loadingSource() const {
+        return loading.valid();
+    }
     bool dirty() const {
         return doc && (doc->dirtyCount() || doc->profileChanged());
     }

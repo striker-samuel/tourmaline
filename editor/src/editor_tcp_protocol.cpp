@@ -879,6 +879,25 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = cmd == "clip" ? Verb::Clip : Verb::Machine;
         if (!animationAction(args, n, a))
             return {bad, {}};
+    } else if (cmd == "exchange" && n >= 2 && n <= 6) {
+        a.verb = Verb::Exchange;
+        if (n == 3 && args[2] == "review")
+            a.exchange = ExchangeOp::Review;
+        else if (n == 3 && args[2] == "copy")
+            a.exchange = ExchangeOp::Copy;
+        else if (n >= 4 && args[2] == "export" && (args[3] == "png" || args[3] == "tiff")) {
+            a.exchange = ExchangeOp::Export;
+            a.exchangeMetres = args[3] == "tiff";
+            for (size_t i = 4; i < n; ++i) {
+                if (args[i] == "all" && !a.exchangeMasks)
+                    a.exchangeMasks = true;
+                else if (args[i] == "flip" && !a.exchangeFlip)
+                    a.exchangeFlip = true;
+                else
+                    return {bad, {}};
+            }
+        } else if (n != 2)
+            return {bad, {}};
     } else if (cmd == "resolution" && n >= 2 && n <= 4) {
         a.verb = Verb::Resolution;
         if (n == 3 && args[2] == "saved")
@@ -1791,6 +1810,13 @@ std::string format(const Result& r) {
                " follow=" + std::to_string(anim->follow) + " rate=" + decimal(anim->rate) +
                " morphs=" + std::to_string(anim->morphs) + " track=" + std::to_string(anim->track) +
                " begin=" + decimal(anim->begin) + " end=" + decimal(anim->end) + "\n";
+    }
+    if (auto* v = std::get_if<ExchangeInfo>(&r.data)) {
+        auto line = prefix + " job=" + v->job + " id=" + (v->folderId.empty() ? "-" : v->folderId);
+        if (!v->asset.empty())
+            return line + " asset=" + v->asset + " scene_asset=" + v->sceneAsset + "\n";
+        return line + " tiles=" + std::to_string(v->tiles) +
+               " height=" + std::to_string(v->height) + " masks=" + std::to_string(v->masks) + "\n";
     }
     if (auto* v = std::get_if<ResolutionInfo>(&r.data)) {
         auto line = prefix + " source=" + decimal(v->source) +

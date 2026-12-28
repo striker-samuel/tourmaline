@@ -476,6 +476,10 @@ void EditorApp::OpenScratchScene() {
 
 void EditorApp::Shutdown() {
     m_tcp.stop();
+    if (m_terrainExchange.worker.valid()) {
+        m_terrainExchange.worker.wait();
+        PollTerrainExchange();
+    }
     if (m_terrainCopy.worker.valid()) {
         m_terrainCopy.worker.wait();
         PollTerrainCopy();

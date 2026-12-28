@@ -212,7 +212,21 @@ def publish(source, folder, stage, changed, data, original):
     return str(backup)
 
 
-def import_maps(source, folder, layers=None, dry_run=False):
+def import_maps(source, folder, layers=None, dry_run=False, *, patch_out=None, review=None):
+    """Review, publish in place or produce a verified set of replacement tiles.
+
+    The editor only requests patches. Its asset pipeline creates the new
+    scene and keeps the open terrain and the exchange baseline untouched.
+    """
+    if patch_out is not None:
+        if dry_run or not review:
+            raise ValueError("A tile patch requires a previous dry-run review")
+        if patch_out.exists() or patch_out.is_symlink():
+            raise ValueError("Patch directory must be new")
+        if source.resolve() in patch_out.resolve().parents:
+            raise ValueError("Keep the patch outside the source directory")
+    elif review is not None:
+        raise ValueError("Use --review with --patch-out")
     original = (folder / MANIFEST).read_bytes()
     data = json.loads(original)
     current = layout(source)
@@ -224,17 +238,26 @@ def import_maps(source, folder, layers=None, dry_run=False):
         raise ValueError("Select layers present in this export")
     changed = {}
     counts = dict.fromkeys(layers, 0)
-    with tempfile.TemporaryDirectory(dir=source if not dry_run else None) as tmp:
-        stage = Path(tmp)
+    check = hashlib.sha256(original)
+    # Bind approval to the selected layers, decoded DCC samples and current
+    # source tiles. A second edit between review and publication needs review.
+    check.update(json.dumps(sorted(layers)).encode("utf-8"))
+    parent = patch_out.parent if patch_out is not None else (None if dry_run else source)
+    with tempfile.TemporaryDirectory(dir=parent) as tmp:
+        stage = Path(tmp) / "tiles"
+        stage.mkdir()
         for prefix, side, names, tx, tz, count in grids(current["world"], layers, data["region"]):
             maps = {n: read_map(folder, n, count * side, data)
                     for n in names}
             for file, rect in tiles(prefix, side, tx, tz, count):
                 baseline = data["baseline"][file]
                 raw, pixels = read_tile(source / file, side)
+                source_hash = digest(raw)
+                check.update(source_hash.encode("ascii"))
                 for name, atlas in maps.items():
                     patch = atlas[rect]
                     new = fingerprint(patch)
+                    check.update(new.encode("ascii"))
                     if new == baseline[name]:
                         continue  # Preserve independent edits on the source side.
                     old = plane(pixels, name)
@@ -247,15 +270,22 @@ def import_maps(source, folder, layers=None, dry_run=False):
                     else:
                         pixels[..., MASKS.index(name)] = patch
                     baseline[name] = new
-                    changed[file] = digest(raw)
+                    changed[file] = source_hash
                 if file in changed and not dry_run:
                     Image.fromarray(pixels).save(stage / file)
                     if not np.array_equal(read_tile(stage / file, side)[1], pixels):
                         raise ValueError(f"Failed to verify {file}")
         backup = None
-        if changed and not dry_run:
+        if patch_out is not None:
+            if check.hexdigest() != review or (folder / MANIFEST).read_bytes() != original:
+                raise ValueError("Exchange or terrain changed since review. Review again")
+            if not changed:
+                raise ValueError("The exchange has no changed tiles")
+            stage.rename(patch_out)
+        elif changed and not dry_run:
             backup = publish(source, folder, stage, changed, data, original)
-    return dict(dry_run=dry_run, changed_pixels=counts, tiles=list(changed), backup=backup)
+    return dict(dry_run=dry_run, changed_pixels=counts, tiles=list(changed), backup=backup,
+                review=check.hexdigest())
 
 
 def main():
@@ -266,6 +296,7 @@ def main():
         cmd.add_argument("source", type=Path, help="directory containing terrain.meta")
         cmd.add_argument("folder", type=Path, help="external exchange directory")
         cmd.add_argument("--layers", nargs="+", choices=LAYERS, help="default: all available")
+        cmd.add_argument("--report", type=Path, help="write JSON to a new file instead of stdout")
         if action == "export":
             cmd.add_argument("--region", type=float, nargs=3, metavar=("X", "Z", "SIZE"),
                              help="tile-aligned offsets and square size in metres")
@@ -273,7 +304,10 @@ def main():
             cmd.add_argument("--flip-z", action="store_true", help="top row at high Z")
         else:
             cmd.add_argument("--dry-run", action="store_true", help="validate and count changes")
+            cmd.add_argument("--patch-out", type=Path, help="emit changed tiles in a new directory without publishing")
+            cmd.add_argument("--review", help="review id from the preceding dry run")
     args = parser.parse_args()
+    report = args.report.open("x", encoding="utf-8") if args.report else None
     try:
         source, folder = args.source.resolve(), args.folder.resolve()
         if source == folder or source in folder.parents:
@@ -281,10 +315,16 @@ def main():
         if args.command == "export":
             result = export_maps(source, folder, args.layers or LAYERS, args.region, args.flip_z, args.metres)
         else:
-            result = import_maps(source, folder, args.layers, args.dry_run)
-        print(json.dumps(result, indent=2))
+            result = import_maps(source, folder, args.layers, args.dry_run,
+                                 patch_out=args.patch_out, review=args.review)
+        print(json.dumps(result, indent=2), file=report)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, Image.DecompressionBombError) as e:
+        if report:
+            print(json.dumps({"error": str(e)}), file=report)
         parser.exit(1, f"terrain bridge: {e}\n")
+    finally:
+        if report:
+            report.close()
 
 
 if __name__ == "__main__":

@@ -490,6 +490,72 @@ def check_sculpt_session(expect, scene, recovery_root, name):
           timing_summary(times[:32]), "late", timing_summary(times[32:]), flush=True)
 
 
+def check_exchange(client, expect, scene, project):
+    """Edit two samples on a seam, reject drift, publish a reviewed terrain copy."""
+    from concurrent.futures import ThreadPoolExecutor
+    from PIL import Image
+
+    key = f"exchange {scene}"
+
+    def wait(job):
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            result = expect(key)
+            if result["job"] == job:
+                return result
+            if result["job"] == "error":
+                raise RuntimeError(f"Terrain exchange failed waiting for {job}, see editor log")
+            time.sleep(.05)
+        raise TimeoutError(job)
+
+    assert client.request(f"v2 {key} export png") == "v2 error active_required"
+    with client.work(scene):
+        expect(key + " export png", job="exporting")
+        result = wait("exported")
+        assert re.fullmatch(r"[a-f0-9]{32}", result["id"])
+        root = project.resolve() / ".tourmaline" / "terrain-exchange"
+        tile = (root / result["id"] / "height.png").resolve()
+        assert tile.is_relative_to(project.resolve())
+        assert client.request(f"v2 {key} copy") == "v2 error review_required"
+        # The hidden replay has a short idle timeout measured in frames.
+        # Keep polling during file IO, including on slower project volumes.
+        def io(fn):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                job = pool.submit(fn)
+                while not job.done():
+                    expect(key)
+                    time.sleep(.05)
+                return job.result()
+
+        def read_tile():
+            with Image.open(tile) as height:
+                return height.copy()
+
+        values = io(read_tile)
+        for x in (1023, 1024):
+            if x < values.width:
+                values.putpixel((x, 0), values.getpixel((x, 0)) ^ 1)
+        io(lambda: values.save(tile, compress_level=0))
+        expect(key + " review", job="reviewing")
+        review = wait("reviewed")
+        count = "2" if values.width > 1024 else "1"
+        assert review["tiles"] == review["height"] == count and review["masks"] == "0", review
+        values.putpixel((0, 0), values.getpixel((0, 0)) ^ 1)
+        io(lambda: values.save(tile, compress_level=0))
+        expect(key + " copy", job="copying")
+        wait("error")
+        assert client.request(f"v2 {key} copy") == "v2 error review_required"
+        expect(key + " review", job="reviewing")
+        assert int(wait("reviewed")["height"]) == int(count) + 1
+        expect(key + " copy", job="copying")
+        result = wait("copied")
+        assert result["asset"] != result["scene_asset"]
+        for field in ("asset", "scene_asset"):
+            expect(f"resolve {scene} {result[field]}", guid=result[field])
+        expect("state", scene=scene)
+        print("Reviewed exchange, rejected drift and published", result, flush=True)
+
+
 def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs):
     drag_markers = []
 
@@ -530,6 +596,10 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
         startup = expect(f"pacing {scene}", requested=args.present, pending=0, benchmark=1)
         print("Startup presentation", startup, flush=True)
 
+    memory = expect(f"memory {scene}")
+    assert memory["profile"] in ("editor", "runtime")
+    assert 0 < int(memory["working_set"]) <= int(memory["textures"])
+    assert int(memory["geometry"]) > 0
     if args.check_resolution or args.copy_resolution:
         resolution = f"resolution {scene}"
         assert client.request(f"v2 {resolution} spacing 8") == "v2 error active_required"
@@ -571,6 +641,9 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
             else:
                 assert client.request(f"v2 {resolution} copy") == "v2 error project_read_only"
         print("World grid and cook presets restored", original, flush=True)
+
+    if args.copy_exchange:
+        check_exchange(client, expect, scene, args.project_copy)
 
     def registry(term, *, encoded=False):
         cursor = "0"
@@ -2131,7 +2204,7 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                     time.sleep(.025)
                 raise TimeoutError(f"Page did not publish: {state}, keys {seen}")
             complete()
-            if args.export_pages or args.copy_resolution:
+            if args.export_pages or args.copy_resolution or args.copy_exchange:
                 saved = expect(f"{pages} export", published=1)
                 assert re.fullmatch(r"bakes/ddgi-[0-9]+", saved["folder"])
                 output = args.project_copy / saved["folder"]
@@ -2412,7 +2485,7 @@ def run(args, prefs):
     exe = args.exe.resolve()
     cmd = [exe, "--project", args.project_copy.resolve(), "--scene", args.scene.resolve(),
            "--editor-tcp", "0", "--editor-tcp-actions", "--matcap=clay"]
-    if args.copy_resolution or args.export_pages:
+    if args.copy_resolution or args.export_pages or args.copy_exchange:
         cmd.append("--editor-tcp-project")
     if args.present:
         cmd.extend(["--present", args.present])
@@ -2511,6 +2584,9 @@ if __name__ == "__main__":
                         help="request a presentation mode and report the active mode on startup")
     parser.add_argument("--check-resolution", action="store_true",
                         help="exercise grid, spacing and channel presets without saving")
+    parser.add_argument("--copy-exchange", action="store_true",
+                        help="exercise reviewed DCC import into a new terrain and scene in the "
+                             "disposable project (needs NumPy and Pillow)")
     parser.add_argument("--copy-resolution", action="store_true",
                         help="also create a new terrain and scene in the disposable project")
     parser.add_argument("--export-pages", action="store_true",
@@ -2597,8 +2673,9 @@ if __name__ == "__main__":
         options.check_operations = options.profile = True
     if options.check_operations and (not options.paint or options.paint[:2] != [-415, -8801]):
         parser.error("--check-operations requires the Highlands --paint start at -415 -8801")
-    if options.export_pages and options.check_resolution and not options.copy_resolution:
-        parser.error("--export-pages enables writes and cannot test read-only resolution copies")
+    if ((options.export_pages or options.copy_exchange) and options.check_resolution
+            and not options.copy_resolution):
+        parser.error("project writes cannot be combined with read-only resolution testing")
     if options.check_windows:
         options.check_path = True
         if options.check_box:

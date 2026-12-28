@@ -104,6 +104,7 @@ enum class Verb {
     Probe,
     Lighting,
     Pages,
+    Exchange,
     Resolution,
     Panel,
     Map,
@@ -163,6 +164,7 @@ enum class BrushSetting {
     ResetTip,
     Gesture
 };
+enum class ExchangeOp { Query, Export, Review, Copy };
 enum class ResolutionOp { Query, Assets, Grid, Spacing, Preset, Saved, Copy };
 enum class PageOp { Status, Plan, Start, Pause, Resume, Refresh, Hour, Export };
 enum class PageArea { Pivot, Terrain, Pins };
@@ -336,6 +338,8 @@ struct Action {
     PagePlan plan{};
     Layout layout = Layout::Current;
     MapAction map = MapAction::Status;
+    ExchangeOp exchange = ExchangeOp::Query;
+    bool exchangeMetres{}, exchangeMasks{}, exchangeFlip{};
     ResolutionOp resolution = ResolutionOp::Query;
     uint32_t gridWidth{};
     float gridSpacing{};
@@ -686,6 +690,11 @@ struct CueInfo {
     bool sound{}, truncated{};
     double time{};
 };
+struct ExchangeInfo {
+    const char* job = "idle";
+    std::string folderId, asset, sceneAsset;
+    uint64_t tiles{}, height{}, masks{};
+};
 struct ResolutionInfo {
     unsigned source{}, width{}, cooked{};
     float world{}, sourcePitch{}, pitch{};
@@ -848,6 +857,7 @@ struct Result {
                  LightingInfo,
                  PageInfo,
                  LayoutInfo,
+                 ExchangeInfo,
                  ResolutionInfo,
                  PanelInfo,
                  MapInfo,

@@ -328,6 +328,15 @@ void sourceResolution(const fs::path& dir) {
     check(preview.hfield.meta.hRes == 512 &&
               refuses([&] { LoadTerrainPreview(dir, preview, {}, warning, "art", 567); }),
           "only exact existing edit grids are preserved");
+    const auto exactDir = dir / "exact";
+    d.snapshotGrid({}, 0).write(exactDir);
+    Document exact;
+    exact.load(exactDir);
+    const auto a = d.snapshotGrid({}, 0);
+    const auto b = exact.snapshotGrid({}, 0);
+    check(a.metaStamp == b.metaStamp && a.heightStamps == b.heightStamps &&
+              a.maskStamps == b.maskStamps && a.paintStamp == b.paintStamp,
+          "unsculpted same-grid copy preserves every source byte");
     const std::pair<uint32_t, uint16_t> sculpt[] = {{0, 64000}};
     check(d.grid.setWidth(2048) && refuses([&] { d.snapshotGrid(sculpt, 567); }),
           "incompatible sculpt grid rejected");

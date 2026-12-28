@@ -616,72 +616,85 @@ void GridCopy::write(const fs::path& output) const {
     const auto blocks = t::BlocksPerAxis(meta);
     if (t::TilesPerAxis(meta) != original.tiles || maskStamps.size() != size_t(blocks) * blocks)
         throw std::runtime_error("The source grid changed");
-    const unsigned from = original.width() / editStep, to = target.width(),
-                   sideIn = hSide / editStep;
-    std::vector<Pixel> samples(size_t(from) * from);
-    loadGrid(original.tiles, heightReaders, [&](unsigned i, unsigned tx, unsigned tz) {
-        uint64_t stamp;
-        auto pixels = decode(sourceFile(t::HTileName(tx, tz) + ".png"), hSide, &stamp);
-        if (stamp != heightStamps[i])
-            throw std::runtime_error("A height tile changed outside the editor");
-        if (editStep > 1) {
-            // Reconstruct exactly the grid the older scene was sculpted on
-            // before applying overrides. A new cook preset must not affect it.
-            tour::worldchannels::ResolutionProfile reduced;
-            reduced.world = tour::worldchannels::Resolution(editStep);
-            const auto bytes = terraincook::CookHeights(
-                {reinterpret_cast<const uint8_t*>(pixels.data()), pixels.size() * sizeof(Pixel)},
-                hSide,
-                reduced);
-            std::memcpy(pixels.data(), bytes.data(), bytes.size());
-        }
-        for (unsigned z = 0; z < sideIn; ++z)
-            std::copy_n(
-                &pixels[z * sideIn], sideIn, &samples[(tz * sideIn + z) * from + tx * sideIn]);
-    });
-    for (const auto& [index, value] : sculpt) {
-        auto& sample = samples.at(index);
-        sample.r = uint8_t(value >> 8);
-        sample.g = uint8_t(value);
-    }
-    const auto nearest = [from, to](unsigned i) { return (2 * i + 1) * from / (2 * to); };
-    std::vector<GridFilter> axis;
-    axis.reserve(to);
-    for (unsigned i = 0; i < to; ++i)
-        axis.emplace_back(i, from, to);
-    loadGrid(target.tiles, heightReaders, [&](unsigned, unsigned tx, unsigned tz) {
-        std::vector<Pixel> tile(size_t(hSide) * hSide);
-        for (int z = 0; z < hSide; ++z) {
-            const auto& row = axis[tz * hSide + z];
-            for (int x = 0; x < hSide; ++x) {
-                const auto& col = axis[tx * hSide + x];
-                uint64_t total = 0;
-                for (unsigned j = 0; j < row.count; ++j) {
-                    const auto [v, wz] = row.taps[j];
-                    for (unsigned k = 0; k < col.count; ++k) {
-                        const auto [u, wx] = col.taps[k];
-                        const auto p = samples[v * from + u];
-                        total += uint64_t(p.r * 256u + p.g) * wz * wx;
-                    }
-                }
-                const auto area = col.sum * row.sum;
-                const auto height = (total + area / 2) / area;
-                // Keep the reserved B/A lanes from the nearest source sample.
-                const auto p = samples[nearest(tz * hSide + z) * from + nearest(tx * hSide + x)];
-                tile[z * hSide + x] = Pixel(uint8_t(height >> 8), uint8_t(height), p.b, p.a);
+    if (target.tiles == original.tiles && editStep == 1 && sculpt.empty()) {
+        // Keep the exact PNG and metadata bytes against which an external
+        // terrain edit was reviewed. No resampling buffers on this path.
+        loadGrid(original.tiles, heightReaders, [&](unsigned i, unsigned x, unsigned z) {
+            const auto name = t::HTileName(x, z) + ".png";
+            fs::copy_file(sourceFile(name), output / name);
+            if (fingerprint(readFile(output / name)) != heightStamps[i])
+                throw std::runtime_error("A height tile changed outside the editor");
+        });
+    } else {
+        const unsigned from = original.width() / editStep, to = target.width(),
+                       sideIn = hSide / editStep;
+        std::vector<Pixel> samples(size_t(from) * from);
+        loadGrid(original.tiles, heightReaders, [&](unsigned i, unsigned tx, unsigned tz) {
+            uint64_t stamp;
+            auto pixels = decode(sourceFile(t::HTileName(tx, tz) + ".png"), hSide, &stamp);
+            if (stamp != heightStamps[i])
+                throw std::runtime_error("A height tile changed outside the editor");
+            if (editStep > 1) {
+                // Reconstruct exactly the grid the older scene was sculpted on
+                // before applying overrides. A new cook preset must not affect it.
+                tour::worldchannels::ResolutionProfile reduced;
+                reduced.world = tour::worldchannels::Resolution(editStep);
+                const auto bytes =
+                    terraincook::CookHeights({reinterpret_cast<const uint8_t*>(pixels.data()),
+                                              pixels.size() * sizeof(Pixel)},
+                                             hSide,
+                                             reduced);
+                std::memcpy(pixels.data(), bytes.data(), bytes.size());
             }
+            for (unsigned z = 0; z < sideIn; ++z)
+                std::copy_n(
+                    &pixels[z * sideIn], sideIn, &samples[(tz * sideIn + z) * from + tx * sideIn]);
+        });
+        for (const auto& [index, value] : sculpt) {
+            auto& sample = samples.at(index);
+            sample.r = uint8_t(value >> 8);
+            sample.g = uint8_t(value);
         }
-        const auto path = output / (t::HTileName(tx, tz) + ".png");
-        auto write = [](void* context, void* data, int n) {
-            static_cast<std::ofstream*>(context)->write(static_cast<char*>(data), n);
-        };
-        std::ofstream out(path, std::ios::binary);
-        const auto encoded =
-            stbi_write_png_to_func(write, &out, hSide, hSide, 4, tile.data(), hSide * 4);
-        out.close();
-        if (!encoded || !out || decode(path, hSide) != tile)
-            throw std::runtime_error("Cannot verify " + path.filename().string());
-    });
+        const auto nearest = [from, to](unsigned i) { return (2 * i + 1) * from / (2 * to); };
+        std::vector<GridFilter> axis;
+        axis.reserve(to);
+        for (unsigned i = 0; i < to; ++i)
+            axis.emplace_back(i, from, to);
+        loadGrid(target.tiles, heightReaders, [&](unsigned, unsigned tx, unsigned tz) {
+            std::vector<Pixel> tile(size_t(hSide) * hSide);
+            for (int z = 0; z < hSide; ++z) {
+                const auto& row = axis[tz * hSide + z];
+                for (int x = 0; x < hSide; ++x) {
+                    const auto& col = axis[tx * hSide + x];
+                    uint64_t total = 0;
+                    for (unsigned j = 0; j < row.count; ++j) {
+                        const auto [v, wz] = row.taps[j];
+                        for (unsigned k = 0; k < col.count; ++k) {
+                            const auto [u, wx] = col.taps[k];
+                            const auto p = samples[v * from + u];
+                            total += uint64_t(p.r * 256u + p.g) * wz * wx;
+                        }
+                    }
+                    const auto area = col.sum * row.sum;
+                    const auto height = (total + area / 2) / area;
+                    // Keep the reserved B/A lanes from the nearest source sample.
+                    const auto p =
+                        samples[nearest(tz * hSide + z) * from + nearest(tx * hSide + x)];
+                    tile[z * hSide + x] = Pixel(uint8_t(height >> 8), uint8_t(height), p.b, p.a);
+                }
+            }
+            const auto path = output / (t::HTileName(tx, tz) + ".png");
+            auto write = [](void* context, void* data, int n) {
+                static_cast<std::ofstream*>(context)->write(static_cast<char*>(data), n);
+            };
+            std::ofstream out(path, std::ios::binary);
+            const auto encoded =
+                stbi_write_png_to_func(write, &out, hSide, hSide, 4, tile.data(), hSide * 4);
+            out.close();
+            if (!encoded || !out || decode(path, hSide) != tile)
+                throw std::runtime_error("Cannot verify " + path.filename().string());
+        });
+    }
     loadGrid(blocks, maskReaders, [&](unsigned i, unsigned x, unsigned z) {
         const auto file = t::STileName(x, z) + ".png";
         fs::copy_file(sourceFile(file), output / file);
@@ -702,7 +715,10 @@ void GridCopy::write(const fs::path& output) const {
     if (fingerprint(EcotopeTable::Read(output)) != paintStamp)
         throw std::runtime_error("The ecotope table changed outside the editor");
     std::ofstream out(output / "terrain.meta", std::ios::binary);
-    out.write(updated.data(), std::streamsize(updated.size()));
+    if (target.tiles == original.tiles)
+        out.write(reinterpret_cast<const char*>(text.data()), std::streamsize(text.size()));
+    else
+        out.write(updated.data(), std::streamsize(updated.size()));
     out.close();
     if (!out)
         throw std::runtime_error("Cannot write terrain metadata");

@@ -380,5 +380,9 @@ void EditorApp::DrawBrushSettings() {
     const auto stroke = scatter ? m_scatterStroke : m_sculptStroke;
     if (stroke == brush::Stroke::Freehand || stroke == brush::Stroke::Line)
         brush::Value("Spacing", scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing, .05f, 2.f);
+    if (terrain) {
+        DrawTerrainExchange();
+        DrawTerrainCopyStatus();
+    }
 }
 } // namespace editor

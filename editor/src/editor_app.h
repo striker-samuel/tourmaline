@@ -110,6 +110,7 @@
 #include "editor_placement.h"
 #include "editor_state_machine.h"
 #include "editor_surface_brush.h"
+#include "editor_terrain_exchange.h"
 #include "ui/panel_windows.h"
 
 namespace editor {
@@ -2103,7 +2104,25 @@ class EditorApp : public tour::App {
                        const tour::brush::Tip& tip);
     void ReplayTerrainStroke(const EditCmd& cmd, bool forward);
     SceneTerrain m_landscape;
+    struct ExchangeJob {
+        uint64_t project{};
+        std::string source, folderId, error;
+        TerrainExchange request;
+        TerrainExchangeReport report;
+        std::future<TerrainExchangeReport> worker;
+        bool exporting{};
+        bool current(uint64_t generation, const std::string& guid) const {
+            return generation == project && source == guid && !source.empty();
+        }
+    } m_terrainExchange;
+    bool m_exchangeMetres{}, m_exchangeMasks{}, m_exchangeFlip{};
+    void DrawTerrainExchange();
+    void DrawTerrainCopyStatus();
+    bool StartExchange(bool exporting, bool metres, bool masks, bool flipZ);
+    void PollTerrainExchange();
+    tcp::Result TcpExchange(const tcp::Action& action);
     struct TerrainCopy {
+        bool exchange{};
         uint64_t project{};
         std::string source, terrainGuid, sceneGuid, error;
         std::filesystem::path terrain, scene;
@@ -2116,7 +2135,7 @@ class EditorApp : public tour::App {
             return terrain.empty() ? "idle" : "ready";
         }
     } m_terrainCopy;
-    bool StartTerrainCopy();
+    bool StartTerrainCopy(bool exchange = false);
     void PollTerrainCopy();
     tcp::Result TcpResolution(const tcp::Action& action);
     bool m_terrainRefreshPending = false;

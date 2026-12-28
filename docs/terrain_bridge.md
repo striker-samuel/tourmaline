@@ -1,11 +1,33 @@
 # Terrain bridge for Gaea, Houdini and bitmap editors
 
-Use `tools/terrain_bridge.py` to stitch Tourmaline's source tiles into continuous
-images, sculpt or paint across seams, then write the changes back to the same
-source asset. The bridge runs outside the editor and needs Python 3.10+,
-NumPy and Pillow. No DCC plug-in or engine build is required.
+Use the terrain bridge to sculpt or paint across source tile boundaries.
+It needs Python 3.10+, NumPy and Pillow. Set `TOURMALINE_PYTHON` to the
+interpreter executable if the default interpreter lacks these packages.
 
-## First round trip
+## Editor workflow
+
+1. Open a scene with registered terrain. In the **Sculpt** or **World channels**
+   Inspector, expand **Terrain exchange**. Save channel edits and reset any
+   pending grid resize first.
+2. Export 16-bit PNG or select **Float TIFF in metres**. Choose **Include
+   four masks** for the material and coverage planes and **Flip Z** for a
+   high-Z first row. The editor exports the entire saved grid asynchronously.
+3. Use **Copy path** to locate the new folder in
+   `.tourmaline/terrain-exchange/<id>` under the project. Keep the manifest
+   and map dimensions intact while editing. For an existing exchange, use
+   **Choose folder** to select its directory.
+4. Click **Review changes** and check the tile and sample counts. After
+   further DCC edits, review again. **Create scene copy** verifies the
+   reviewed samples before publishing new terrain and scene assets.
+5. Save any pending scene edits, then use **Open scene copy** to inspect
+   the result. The copied scene has the sculpt overrides from the moment
+   you requested the copy. These still take precedence over edited heights.
+
+The original scene, original terrain and exchange baseline stay intact.
+Keep a separate backup of work in progress outside the project cache.
+Large maps beyond the atlas limit can use the CLI region option.
+
+## Command line with in-place updates
 
 Save your work, close the terrain in the editor and commit or back up your
 source. Use the directory containing **terrain.meta**, **h_XX_ZZ.png** and

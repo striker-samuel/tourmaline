@@ -352,6 +352,15 @@ bool RunDccPublish(const DccAsset& asset, const std::string& publishScript, std:
             return false;
         }
     }
+    return RunDccPython(
+        publishScript,
+        {"--runner", runner, "--source", asset.document, "--output", asset.published},
+        err);
+}
+
+bool RunDccPython(const std::string& script,
+                  const std::vector<std::string>& arguments,
+                  std::string& err) {
     const char* configured = std::getenv("TOURMALINE_PYTHON");
     const std::string python = (configured && *configured) ? configured
                                                            : (
@@ -361,15 +370,9 @@ bool RunDccPublish(const DccAsset& asset, const std::string& publishScript, std:
                                                                  "python3"
 #endif
                                                              );
-    return RunProcess({python,
-                       publishScript,
-                       "--runner",
-                       runner,
-                       "--source",
-                       asset.document,
-                       "--output",
-                       asset.published},
-                      err);
+    std::vector<std::string> argv{python, script};
+    argv.insert(argv.end(), arguments.begin(), arguments.end());
+    return RunProcess(argv, err);
 }
 
 } // namespace editor

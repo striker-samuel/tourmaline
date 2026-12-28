@@ -163,6 +163,31 @@ until `job=ready`, then query `resolution S assets` for the new terrain
 block ends. It leaves the active scene and save target in place. See
 [terrain grid and channel settings](editor_brush_interactions.md#world-resolution).
 
+### Terrain exchange
+
+Open World Channels and wait for `resolution S` to report a source. Query
+`exchange S` for progress. Commands that start jobs require
+`--editor-tcp-project` and an active session. Use one job at a time.
+
+1. `exchange S export png` starts a height export. Replace `png` with `tiff`
+   for float metres. Append `all` for the four masks and `flip` for reversed Z.
+2. Poll until `job=exported`. The output is in
+   `.tourmaline/terrain-exchange/<id>` under the project. Edit the maps.
+3. `exchange S review` starts a dry run. Wait for `job=reviewed`. Check
+   `tiles`, changed height samples in `height` and changed mask channel
+   samples in `masks`.
+4. `exchange S copy` requires a review with changes. Poll for `job=copied`
+   to read `asset` and `scene_asset`. Open the new scene in the editor.
+
+Jobs continue after the work block ends. The console reports details on
+`job=error`. Repeat the review after changes. TCP accepts no paths and
+cannot import from a folder picked locally. The editor never writes
+imported changes to the opened terrain. See [terrain exchange](terrain_bridge.md).
+
+The optional `tests/editor_tcp_replay.py --copy-exchange` check uses a
+disposable project. It edits an exported height grid, verifies stale review
+rejection and resolves both newly published assets by GUID.
+
 ### Viewport layout
 
 In the world workspace, `layout S` reports `layout=single|quad|light`,

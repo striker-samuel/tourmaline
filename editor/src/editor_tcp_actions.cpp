@@ -360,6 +360,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     }
     if (a.verb == Verb::Lighting)
         return TcpLighting(a);
+    if (a.verb == Verb::Exchange)
+        return TcpExchange(a);
     if (a.verb == Verb::Resolution)
         return TcpResolution(a);
     if (a.verb == Verb::Layout) {

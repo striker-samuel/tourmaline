@@ -80,6 +80,38 @@ class TerrainBridgeTests(unittest.TestCase):
         self.edit("height", (1023, 1024), 256)
         self.assertEqual(bridge.import_maps(self.root, self.folder)["tiles"], ["h_01_01.png"])
 
+    def test_reviewed_editor_patch_preserves_source_and_exchange(self):
+        before = self.snapshot()
+        bridge.export_maps(self.root, self.folder, layers=["height", "coverage"])
+        manifest = (self.folder / bridge.MANIFEST).read_bytes()
+        dest = self.folder.parent / "patch"
+        self.edit("height", (1000, 1024), 40001)
+        self.edit("coverage", (0, 441), 15)
+        result = bridge.import_maps(self.root, self.folder, dry_run=True)
+        args = dict(review=result["review"], patch_out=dest)
+        bridge.import_maps(self.root, self.folder, **args)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), sorted(result["tiles"]))
+        self.assertEqual(pixels(dest / "h_01_00.png")[1000, 0].tolist(), [156, 65, 17, 0])
+        self.assertEqual(pixels(dest / "m_01_00.png")[0, 185].tolist(), [1, 0, 29, 15])
+        with self.assertRaises(ValueError):
+            bridge.import_maps(self.root, self.folder, **args)
+        self.assertEqual(before, self.snapshot())
+        self.assertEqual(manifest, (self.folder / bridge.MANIFEST).read_bytes())
+
+    def test_reject_stale_review_and_unsigned_patch(self):
+        bridge.export_maps(self.root, self.folder, layers=["height"])
+        dest = self.folder.parent / "patch"
+        self.edit("height", (0, 1), 35100)
+        before = self.snapshot()
+        with self.assertRaises(ValueError):
+            bridge.import_maps(self.root, self.folder, patch_out=dest)
+        review = bridge.import_maps(self.root, self.folder, dry_run=True)["review"]
+        self.edit("height", (0, 1), 35101)
+        with self.assertRaisesRegex(ValueError, "changed since review"):
+            bridge.import_maps(self.root, self.folder, patch_out=dest, review=review)
+        self.assertFalse(dest.exists())
+        self.assertEqual(before, self.snapshot())
+
     def test_region_selective_import_and_source_conflict(self):
         layers = bridge.export_maps(self.root, self.folder, region=[1024, 0, 1024])
         self.assertEqual(layers["blend"]["min_x"], 512)

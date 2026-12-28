@@ -185,6 +185,15 @@ add_custom_command(TARGET Editor POST_BUILD
     COMMENT "Staging DCC glTF export runners"
 )
 
+# Refresh a script-only change even when no C++ file needs relinking.
+add_custom_target(EditorTerrainBridge
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Editor>/tools"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/tools/terrain_bridge.py"
+        "$<TARGET_FILE_DIR:Editor>/tools/terrain_bridge.py"
+    VERBATIM)
+add_dependencies(Editor EditorTerrainBridge)
+
 tourmaline_stage_sdl3(Editor)
 
 # ---------------------------------------------------------------------------

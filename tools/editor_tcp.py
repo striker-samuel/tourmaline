@@ -316,7 +316,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "reference", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "memory", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "reference", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "memory", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -342,6 +342,10 @@ def main():
                 "motion ID [continuous|wall|surface|fracture|FIELD VALUE] | "
                 "stage [status ID|solo ID|graph|off|pause|play|step|restart|camera YAW PITCH DISTANCE|pixels]. "
                 "Edit the graph using an active block."))
+        elif name == "exchange":
+            cmd.add_argument("operation", nargs="*", help=(
+                "export png|tiff [all] [flip] | review | copy. Requires --editor-tcp-project. "
+                "Omit the operation to poll progress."))
         elif name == "resolution":
             cmd.add_argument("operation", nargs="*", help=(
                 "grid SAMPLES | spacing METRES | preset full|balanced|half|quarter | saved | copy | assets. "
@@ -800,7 +804,7 @@ def main():
                     fields.append(str(args.cursor))
                 if args.command == "asset":
                     fields = search.split()
-                if args.command in ("machine", "clip", "resolution", "particle", "effect", "probe", "pages"):
+                if args.command in ("machine", "clip", "exchange", "resolution", "particle", "effect", "probe", "pages"):
                     fields.extend(args.operation)
                 if args.command in ("resolve", "openasset", "openprefab"):
                     fields.append(args.guid)

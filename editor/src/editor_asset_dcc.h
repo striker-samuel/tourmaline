@@ -7,8 +7,14 @@
 // importer input. The DCC publishes a supported .obj/.gltf/.glb (or an
 // image); the content server watches that published file as usual.
 #include <string>
+#include <vector>
 
 namespace editor {
+
+// Use a trusted, installed editor script. Arguments are passed without a shell.
+bool RunDccPython(const std::string& script,
+                  const std::vector<std::string>& arguments,
+                  std::string& error);
 
 struct DccAsset {
     std::string published; // in-project file the content server watches

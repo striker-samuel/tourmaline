@@ -430,6 +430,35 @@ void protocol() {
     assert(action("v2 view 1").action->view == View::Current);
     assert(action("v2 view 1 matcap").action->view == View::MatCap);
     const std::string guid = "0123456789abcdef0123456789abcdef";
+    assert(action("v2 exchange 1").action->exchange == ExchangeOp::Query);
+    assert(action("v2 exchange 1 review").action->exchange == ExchangeOp::Review);
+    assert(action("v2 exchange 1 copy").action->exchange == ExchangeOp::Copy);
+    {
+        const auto ex = action("v2 exchange 1 export tiff all flip").action;
+        assert(ex && ex->exchange == ExchangeOp::Export && ex->exchangeMetres &&
+               ex->exchangeMasks && ex->exchangeFlip);
+        const auto png = action("v2 exchange 1 export png").action;
+        assert(png && !png->exchangeMetres && !png->exchangeMasks && !png->exchangeFlip);
+        for (auto line : {"v2 exchange 1 open",
+                          "v2 exchange 1 copy ../scene",
+                          "v2 exchange 1 export",
+                          "v2 exchange 1 export raw",
+                          "v2 exchange 1 export tiff all all",
+                          "v2 exchange 1 export png ../folder",
+                          "v2 exchange 1 review folder"})
+            assert(!action(line).action);
+        Result r;
+        r.scene = UINT64_MAX;
+        auto& info = r.data.emplace<ExchangeInfo>();
+        info.job = "reviewed";
+        info.folderId = guid;
+        info.tiles = info.height = info.masks = UINT64_MAX;
+        assert(format(r).size() <= maxReply);
+        info.job = "copied";
+        info.asset = info.sceneAsset = guid;
+        assert(format(r).size() <= maxReply &&
+               format(r).find("scene_asset=" + guid) != std::string::npos);
+    }
     assert(action("v2 resolution 1").action->resolution == ResolutionOp::Query);
     assert(action("v2 resolution 1 preset balanced").action->resolution == ResolutionOp::Preset);
     assert(action("v2 resolution 1 spacing 4.5").action->gridSpacing == 4.5f);
