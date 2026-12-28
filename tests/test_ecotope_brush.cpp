@@ -1999,7 +1999,12 @@ void interruptedSave(const fs::path& dir) {
         };
         Document racing;
         racing.load(dir);
-        racing.resolution.world = tour::worldchannels::Resolution::Half;
+        // The Windows-only reader test above persists Quarter. Other
+        // platforms still have Half. Force a real edit on either path.
+        using Resolution = tour::worldchannels::Resolution;
+        racing.resolution.world =
+            racing.resolution.world == Resolution::Half ? Resolution::Quarter : Resolution::Half;
+        check(racing.profileChanged(), "late writer fixture has an edit to install");
         bool refused = false;
         try {
             racing.save();
