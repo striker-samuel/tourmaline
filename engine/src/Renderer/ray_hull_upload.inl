@@ -6,6 +6,7 @@
 #include <Engine/Renderer/geometry_upload.h>
 #include <Engine/Renderer/ray_ground_asset.h>
 #include <Engine/Renderer/vertex_pack.h>
+#include <Engine/Rendergraph/terrain_blocks.h>
 #include <cfloat>
 
 namespace tour::ray_hulls {

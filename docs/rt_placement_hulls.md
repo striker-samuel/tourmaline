@@ -324,6 +324,40 @@ repeat rebuilds. The 8 m files matched byte for byte. Failed bakes kept
 the previous publication. A moving 4K performance run, a full tree
 geometry reference and peak heap measurement remain separate checks.
 
+### Connected canopy and ground measurements, 28 December 2026
+
+A second run used the same Highlands camera, renderer settings and
+sampling windows described above. All four cases ran on the same
+Release executable with seed 42. Each case ran five times in rotating
+order. First is the first launch with the shared cache. Repeat is the
+median of the next four per-run results. DDGI trace sums both cascades
+per frame. All 20 launches loaded the cache, rendered 2880×1620 into
+3840×2160 and built the initial ray scene once.
+
+| Package and enabled proxies | First loop / GPU p95 (ms) | Repeat loop p50 / p95 / p99 (ms) | Repeat GPU p50 / p95 (ms) | RT sun / DDGI trace p50 (µs) | Initial AS build (ms, repeat) |
+| --- | --- | --- | --- | --- | --- |
+| Previous, both off | 26.35 / 21.14 | 25.25 / 26.46 / 27.00 | 20.64 / 21.23 | 43.3 / 9.3 | 43.43 |
+| Previous, 4 m cells | 26.51 / 21.08 | 25.24 / 26.45 / 27.19 | 20.62 / 21.21 | 86.6 / 12.1 | 43.60 |
+| New, ground only | 26.62 / 21.33 | 25.31 / 26.49 / 27.12 | 20.71 / 21.32 | 143.9 / 13.4 | 45.98 |
+| New, ground and 4 m surface | 27.05 / 21.20 | 25.26 / 26.63 / 27.29 | 20.67 / 21.24 | 122.0 / 15.8 | 44.27 |
+
+The new package contains 524,288 terrain triangles in 9,449,504 bytes
+and three material ranges. The 4 m canopy shrank from 113,556 triangles
+to 58,348 and from 2,271,563 to 1,032,515 bytes. All seven canopy
+ranges found their materials. The two packages have different shadow
+coverage. These stationary results do not establish visual parity or
+a frame-rate improvement. The full view still exceeds 16.67 ms.
+
+In a separate editor run with Vulkan validation requested, the first
+explicit ground build took 13.74 ms plus 4.42 ms to install. This
+excludes the subsequent acceleration build. A TCP rebuild produced the
+same counts. The inspector loaded a v1 bake, rebuilt the same region
+at Auto and 2, 4 and 8 m, and produced byte-identical repeated 8 m
+files. A sculpt stroke changed 368 samples. Both that stroke and a
+separate ecotope repaint hid the ground without advancing its generation.
+Undo restored the sampled source values. An explicit rebuild brought
+the mesh back.
+
 ### Required hardware checks before promotion
 
 - Build App, EngineScene_shaders and RendergraphContractTests. Run the

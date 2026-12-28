@@ -137,6 +137,16 @@ bool RayGroundAgreement(bool packed) {
             tile.resize(m.resolution.MaskBytes(t::kMaskTileRes));
             for (size_t i = 0; i < tile.size(); ++i)
                 tile[i] = uint8_t((i * 97u) ^ (i >> 8) ^ (53 * x + 91 * z));
+            // Guarantee all three palette rows and a hole at cell centres.
+            // A periodic byte pattern alone can alias the quarter-res plane.
+            constexpr unsigned step = t::kMaskTileRes / t::kBlockLods[2];
+            for (unsigned k = 0; k < 4; ++k) {
+                const auto o =
+                    m.resolution.MaskOffsets(step / 2 + k * step, step / 2, t::kMaskTileRes);
+                tile[o[0]] = k == 1 ? 255 : 0;
+                tile[o[2]] = k == 2 ? 255 : 0;
+                tile[o[3]] = k == 3 ? 0 : 255;
+            }
             if (!samples.Mask(x, z, tile))
                 return false;
         }
@@ -160,7 +170,8 @@ bool RayGroundAgreement(bool packed) {
             n,
             [&](float x, float z) { return t::SampleHeight(field, x, z); },
             cell) ||
-        slots.size() != 3 || !WriteGround(ref, slots, n, expected))
+        slots.size() != 3 || ref.indices.size() >= 6 * n * n ||
+        !WriteGround(ref, slots, n, expected))
         return false;
     return result == expected && !samples.Finish(result, true) && !samples.Mask(0, 0, masks[0]);
 }
