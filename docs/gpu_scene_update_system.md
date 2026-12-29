@@ -157,6 +157,34 @@ the first request separately, including the enqueue tick, peak pending
 tick, publication and final upload drain. It checks the hit count. These are service
 latencies, independent of the renderer's frame time.
 
+### District uploads and frame submission
+
+**Known synchronization gap** (29 December 2026). A district worker can
+keep recording after the main thread returns from `ScenePageStreamer::Tick`.
+It uses a leased shard and calls `FlushUploadsLocal` before publishing a
+completed page. Frame submission and the graphics/compute split call
+`FlushUploads`, which visits **all** shards and requires idle producers.
+Checking the debug recording flag cannot stop a producer starting after
+the check. Pending destinations, pending copies and resource state tables
+need CPU synchronization even with coherent timeline points. A GPU fence
+only covers work already submitted.
+
+Run `RetirementFuzzTests --probe-page-overlap` on a Vulkan device. The
+default retirement test also runs this case. A district's external texture
+resolver records a four-byte buffer upload and pauses on a promise. With
+the worker safely parked, the test checks that the district is still
+unpublished, a local flush leaves the marker pending and an all-shard
+flush drains it. It then resumes the worker, admits the page and checks
+the bytes. A host-mapped buffer or an immediate submission can bypass
+the pending stage. Look for `worker_pending=1` to confirm staged coverage.
+
+This exercises the shared access path without inducing a data race.
+It does not prove that an arbitrary frame can safely drain a live
+worker. The ownership change is deferred. Revisit this test when
+frames can submit their own work independently of unaccepted pages.
+Use a scene with deferred districts for that validation. Fully preloaded
+island flights do not exercise this path.
+
 ### Bulk uploads
 
 Each producer has two independent, lazily allocated staging rings for

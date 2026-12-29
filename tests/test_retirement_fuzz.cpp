@@ -789,7 +789,7 @@ void BenchmarkBulkBursts(smvk::ResourceManager& rm) {
 
 // A real in-memory multi-scene cook, including the production worker shard,
 // static vertex/index heaps, merge and camera admission. No asset files.
-void TestDistrictStandby(smvk::ResourceManager& rm, bool benchmark) {
+void TestDistrictStandby(smvk::ResourceManager& rm, bool benchmark, bool probe = false) {
     using Clock = std::chrono::steady_clock;
     const auto check = [](bool ok, const char* message) {
         if (!ok)
@@ -818,16 +818,25 @@ void TestDistrictStandby(smvk::ResourceManager& rm, bool benchmark) {
         return page;
     };
     std::string err;
+    const std::string dependency = "textures/district.ktx2";
     auto image = [&]() {
         auto entry = make("mesh#entry", 0);
         auto west = make("mesh#west", -100);
         auto east = make("mesh#east", 100);
+        if (probe) {
+            tour::MaterialCreateInfo info{};
+            info.baseColorTexture = smvk::TextureHandle::Mint(west->AllocOfflineTextureId());
+            check(west->RegisterTextureUri(dependency, info.baseColorTexture), "dependency");
+            check(west->RegisterMaterialUri("west#mat", west->CreateMaterial(info)), "material");
+        }
         tour::PakWriter writer;
         if (!smvk::SerializeClusters({entry.get(), west.get(), east.get()},
                                      {"entry", "west", "east"},
                                      writer,
                                      nullptr,
-                                     &err))
+                                     &err,
+                                     &dependency,
+                                     probe ? 1 : 0))
             Fail("cook", 0, "standby", err.c_str());
         return tour::PakImage::FromMemory(
             std::make_shared<const std::vector<uint8_t>>(writer.Finalize()));
@@ -847,6 +856,29 @@ void TestDistrictStandby(smvk::ResourceManager& rm, bool benchmark) {
     smvk::ExternalTextureResolver external = [session](tour::WorldPage&, const std::string&) {
         return smvk::TextureHandle{};
     };
+    // Pause a real district worker inside its dependency resolver. Both
+    // handshakes are required: inspecting a live producer's plain pending
+    // fields without them would itself be undefined behavior.
+    std::promise<uint32_t> recorded;
+    std::promise<void> resume;
+    constexpr uint32_t marker = 0xc3acfe11u;
+    smvk::Holder<smvk::BufferHandle> dst;
+    if (probe) {
+        dst = rm.CreateBuffer(sizeof(marker), smvk::BufferType_Storage, "district upload probe");
+        check(dst.valid(), "probe buffer");
+        external = [&, session](tour::WorldPage&, const std::string& uri) {
+            if (uri == dependency) {
+                rm.UploadDataToBuffer(dst,
+                                      &marker,
+                                      sizeof(marker),
+                                      smvk::PipelineStageBit_Transfer,
+                                      smvk::AccessFlags::TransferRead);
+                recorded.set_value(smvk::CurrentPoolShard());
+                resume.get_future().wait();
+            }
+            return smvk::TextureHandle{};
+        };
+    }
     tour::ScenePageStreamer stream(*world, backend, rm, &textures, image, &external, *manifest, 0);
     session.reset();
     external = {};
@@ -894,6 +926,39 @@ void TestDistrictStandby(smvk::ResourceManager& rm, bool benchmark) {
         first = false;
         return us;
     };
+    if (probe) {
+        stream.Tick(west);
+        auto ready = recorded.get_future();
+        check(ready.wait_for(std::chrono::seconds(10)) == std::future_status::ready &&
+                  ready.get() != smvk::CurrentPoolShard(),
+              "resolver ran on a worker");
+        auto* ctx = static_cast<smvk::VulkanResourceManager*>(rm.GetVulkanOpaque());
+        auto* uploads = ctx->GetStreamer();
+        const auto* buffer = ctx->buffers_.get(dst);
+        const auto pending = [&] { return uploads->hasAnyPending(buffer->vkBuffer); };
+        const bool staged = pending();
+        if (!buffer->isMappable() && tour::config::Runtime().uploadFlushThreshold > sizeof(marker))
+            check(staged, "worker copy missing before flush");
+        check(stream.SceneDispatched(1) && !stream.SceneLoaded(1) && world->pages.size() == 1,
+              "unpublished district");
+        rm.FlushUploadsLocal();
+        check(pending() == staged, "local drain changed another producer");
+        // This is the same all-producer drain as frame submission, but
+        // here the worker is known to be quiescent until resume.
+        rm.FlushUploads();
+        check(!pending() && !stream.SceneLoaded(1), "global drain before page publication");
+        resume.set_value();
+        visit(west, 1);
+        uint32_t observed{};
+        check(rm.DownloadDataFromBuffer(dst, &observed, sizeof(observed)) && observed == marker,
+              "district marker readback");
+        std::printf("[district-overlap] worker_pending=%d local_preserved=%d global_drained=%d "
+                    "published_before_resume=0 readback=ok\n",
+                    int(staged),
+                    int(staged),
+                    int(staged));
+        return;
+    }
     const auto firstUs = visit(west, 1);
     auto* original = world->pages.back().get();
     const auto verts = [] { return smvk::staticVertexFmtHeap.m_staticVertexBlock.Used(); };
@@ -1075,6 +1140,11 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--bench-tables") == 0) {
         TestBulkTables(rm, true);
         return 0;
+    }
+    if (argc <= 1 || std::strcmp(argv[1], "--probe-page-overlap") == 0) {
+        TestDistrictStandby(rm, false, true);
+        if (argc > 1)
+            return 0;
     }
     TestDistrictStandby(rm, argc > 1 && std::strcmp(argv[1], "--bench-pages") == 0);
 
