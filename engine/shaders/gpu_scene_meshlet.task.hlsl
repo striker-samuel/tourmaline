@@ -38,6 +38,14 @@ bool SphereVisible(float4 sphere, GpuSceneInstance inst, GsView view) {
     return true;
 }
 
+// Only the frozen depth permutation needs an independent projection.
+// Keep the original direct push-constant load in every live shader.
+#ifdef GPU_SCENE_FROZEN_SELECTION
+#define GS_SELECTION_VIEW pc.params.Get().rasterView
+#else
+#define GS_SELECTION_VIEW pc.rasterView
+#endif
+
 // Single-sample fill can only cover a pixel at its center. At island
 // overview scale even whole meshlets often lie between samples. Project
 // the same wind-expanded sphere as the frustum test, using the *raster*
@@ -47,7 +55,7 @@ bool SphereVisible(float4 sphere, GpuSceneInstance inst, GsView view) {
 bool MissesPixelCenters(float4 bound, GpuSceneInstance inst, float2 extent) {
     if (!(bound.w > 0.0f) || !all(isfinite(bound)))
         return false;
-    const GsRasterView rv = pc.rasterView.Get();
+    const GsRasterView rv = GS_SELECTION_VIEW.Get();
     const float3 a = inst.basisX.xyz, b = inst.basisY.xyz, c = inst.basisZ.xyz;
     const float3 origin = DoubleFloatRelative(inst.worldPosition, rv.origin);
     const float3 center = origin + a * bound.x + b * bound.y + c * bound.z;
@@ -86,7 +94,7 @@ bool MeshletOccluded(float4 bound, GpuSceneInstance inst, GsTaskMeshParams p) {
     if (!all(isfinite(bound)) || bound.w <= 0.0f || p.hizMips == 0u ||
         p.hizWidth == 0u || p.hizHeight == 0u)
         return false;
-    const GsRasterView rv = pc.rasterView.Get();
+    const GsRasterView rv = GS_SELECTION_VIEW.Get();
     const float3 originRelative =
         DoubleFloatRelative(inst.worldPosition, rv.origin);
     const float3 x = inst.basisX.xyz;

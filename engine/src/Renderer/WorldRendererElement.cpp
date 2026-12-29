@@ -528,8 +528,7 @@ void WorldRendererElement::HandleShortcuts() {
     if (m_input.isKeyPressed(keybind::TERRAIN_TOGGLE)) {
         m_renderer.m_terrainEnabled = !m_renderer.m_terrainEnabled;
     }
-    // Ctrl+F holds the selection frustum and LOD eye. Live depth is
-    // invalid for that view, so occlusion is suspended while inspecting.
+    // Ctrl+F holds the selection frustum, LOD eye and matching depth pyramids.
     // Bare F stays the particle toggle in both FPS and UI modes.
     if (m_input.isKeyPressed(keybind::CULLING_FREEZE_TOGGLE)) {
         m_renderer.m_freezeCullingView = !m_renderer.m_freezeCullingView;

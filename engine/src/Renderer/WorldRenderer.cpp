@@ -4326,6 +4326,12 @@ void WorldRenderer::onDetach() {
         m_terrain.DestroyShaders();
         m_terrainGeometry = {};
     }
+    if (!m_frozenTerrainHiz.logical.empty())
+        m_rendergraph->FreeBuffer(m_frozenTerrainHiz.logical);
+    m_frozenTerrainHiz = {};
+    m_frozenTerrainValid = false;
+    m_frozenHizFlight = UINT32_MAX;
+    m_frozenRasterView = {};
     for (auto& hz : m_mirrorHiz) {
         if (!hz.logical.empty())
             m_rendergraph->FreeBuffer(hz.logical);
@@ -13816,7 +13822,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         const smvk::MeshParticlesVsPush tail{mp.VisibleAddress(*self->m_context),
                                              mp.ParticlesAddress(*self->m_context),
                                              f.renderViewsAddress,
-                                             f.mainRenderView,
+                                             f.pc.mainRenderView,
                                              self->m_renderTiming.particleInterpolationAlpha};
         cmd.PushConstants(
             smvk::kMeshParticlesVsPushOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
@@ -20681,20 +20687,31 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_frozenEye = m_cameraPositioner.cameraPosition_;
         m_frozenExtent = renderExtent;
         std::fprintf(stderr,
-                     "[Cull] Frozen at %.2f %.2f %.2f (live depth rejection off)\n",
+                     "[Cull] Frozen at %.2f %.2f %.2f (capturing selection depth)\n",
                      m_frozenEye.x,
                      m_frozenEye.y,
                      m_frozenEye.z);
     }
     const auto requestedCullView =
         m_freezeCullingView
-            ? m_renderViews.AllocateCustomView(m_frozenViewProj,
-                                               glm::vec2(renderExtent.width, renderExtent.height),
-                                               kMainViewCullGuardPx)
+            ? m_renderViews.AllocateMainView(m_frozenViewProj,
+                                             glm::vec2(renderExtent.width, renderExtent.height),
+                                             kMainViewCullGuardPx)
             : mainRenderView;
     const bool cullingFrozen =
         m_freezeCullingView && requestedCullView != smvk::RenderViewSet::kInvalidIndex;
     const auto cullViewIndex = cullingFrozen ? requestedCullView : mainRenderView;
+    const bool holdCulling = cullingFrozen && m_frozenViewValid;
+    const bool captureCulling = cullingFrozen && !holdCulling;
+    if (m_frozenViewValid && !holdCulling) {
+        // Release debug storage on resume, including an extent change.
+        if (!m_frozenTerrainHiz.logical.empty())
+            m_rendergraph->FreeBuffer(m_frozenTerrainHiz.logical);
+        m_frozenTerrainHiz = {};
+        m_frozenRasterView = {};
+        m_frozenHizFlight = UINT32_MAX;
+        m_frozenTerrainValid = false;
+    }
     m_frozenViewValid = m_freezeCullingView = cullingFrozen;
     const auto cullEye = cullingFrozen ? m_frozenEye : m_cameraPositioner.cameraPosition_;
     const auto cullOrigin = cullingFrozen ? tour::SplitDoubleFloat(cullEye) : cameraRaster.origin;
@@ -21960,10 +21977,36 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                      placementCount);
     m_hierarchyFallbackWarned = hierarchyFallback;
 
-    // Bind exactly one pyramid for this flight before uploading any BDA
-    // consumers. The graph orders builds and reads via the matching logical.
-    const bool hizOcclusion = !cullingFrozen && (uint32_t(m_gfxRenderer.config.cullFlags) &
-                                                 uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u;
+    // Task and indexed culling use the same camera-relative projection as
+    // their pyramid. Mesh, motion and shading still use the live camera.
+    if (captureCulling && m_gpuSceneDatabaseReady) {
+        if (!m_frozenRasterView.Publish(*m_context, fb.frameIndex, cameraRaster))
+            std::fprintf(stderr,
+                         "[Cull] Frozen projection unavailable, skipping scene occlusion\n");
+        if (!m_gpuSceneTaskAsModule.empty() && m_frozenTaskModule.empty()) {
+            try {
+                m_frozenTaskModule = m_context->CreateShaderModule(
+                    tour::Read("content/shaders/gpu_scene_meshlet_frozen.task.hlsl.spv"),
+                    "GpuSceneFrozenTaskAS");
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "[Cull] Frozen task shader unavailable: %s\n", e.what());
+            }
+        }
+        if (!m_frozenTaskModule.empty()) {
+            m_frozenDepthPrograms = {m_gpuSceneTaskDepthProgram,
+                                     m_gpuSceneTaskGbufferProgram,
+                                     m_gpuSceneTaskMaskedDepthProgram,
+                                     m_gpuSceneTaskMaskedGbufferProgram};
+            for (auto& program : m_frozenDepthPrograms)
+                program.shaders[0].module = m_frozenTaskModule;
+        }
+    }
+    const auto selectionViewAddress = [&]() {
+        return holdCulling ? m_frozenRasterView.DeviceAddress(*m_context, m_frozenHizFlight)
+                           : m_gpuSceneRasterView.DeviceAddress(*m_context, fb.frameIndex);
+    };
+    const bool hizOcclusion =
+        (uint32_t(m_gfxRenderer.config.cullFlags) & uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u;
     const bool seedDepthAvailable = !m_viewportResources.hizDepth.logicalView.empty() &&
                                     m_viewportResources.hizDepth.bindlessIndex != UINT32_MAX;
     const bool sharedSeedAvailable = m_passes.forwardPlusPrepass &&
@@ -21974,12 +22017,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const auto prepareHiz = [&]() {
         if (!hizAttempted) {
             hizAttempted = true;
-            if (hizOcclusion && mainRenderView != smvk::RenderViewSet::kInvalidIndex &&
+            // Holding a flight only pins the Hi-Z slice. All commands, history
+            // and dynamic data still use this frame's regular flight.
+            if (hizOcclusion && cullViewIndex != smvk::RenderViewSet::kInvalidIndex &&
+                (!holdCulling || (m_frozenHizFlight != UINT32_MAX && selectionViewAddress())) &&
                 m_gfxRenderer.PrepareGpuSceneHiz(*m_context,
                                                  *m_rendergraph,
-                                                 m_renderViews.Get(mainRenderView),
+                                                 m_renderViews.Get(cullViewIndex),
                                                  cullEye,
-                                                 fb.frameIndex,
+                                                 holdCulling ? m_frozenHizFlight : fb.frameIndex,
                                                  renderExtent.width,
                                                  renderExtent.height))
                 hizSlot = m_gfxRenderer.LastSlot();
@@ -22520,7 +22566,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     inputs.totalGroups = m_gpuSceneTaskTotalGroups;
                                 }
                                 inputs.debugMode = paletteMode;
-                                if (!cullingFrozen && m_passes.TestMeshletSamples(m_wireframe)) {
+                                if (m_passes.TestMeshletSamples(m_wireframe)) {
                                     inputs.sampleWidth = renderExtent.width;
                                     inputs.sampleHeight = renderExtent.height;
                                 }
@@ -22724,6 +22770,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     return !env || std::strcmp(env, "0") != 0;
                                 }();
                                 if (s_taskTemporal && !s_taskNoHiz && inputs.viewValid &&
+                                    (!holdCulling || !m_frozenTaskModule.empty()) &&
                                     sharedSeedAvailable &&
                                     m_gpuSceneTaskTemporalClearProgram.shaderCount == 1 &&
                                     prepareHiz() &&
@@ -22741,7 +22788,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     inputs.historyPrevious = temporalTaskPlan.previous;
                                     inputs.historyCurrent = temporalTaskPlan.current;
                                     inputs.historyCapacity = temporalTaskPlan.capacity;
-                                    inputs.historyValid = temporalTaskPlan.previousValid;
+                                    inputs.historyValid =
+                                        !holdCulling && temporalTaskPlan.previousValid;
                                 }
                                 if (m_frameCounter == 30u)
                                     std::fprintf(stderr,
@@ -22770,8 +22818,20 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                         inputs.prevSlots = m_prevGpuSceneTransformCount;
                                     }
                                 }
+                                // The frozen task permutation reads the projection from
+                                // its parameter buffer. Keep the push prefix live for
+                                // mesh and motion. Main replays phase two's masks.
+                                const auto liveRasterView = inputs.rasterView;
+                                if (holdCulling) {
+                                    if (temporalTaskPrepared)
+                                        inputs.rasterView = selectionViewAddress();
+                                    else
+                                        inputs.sampleWidth = inputs.sampleHeight = 0;
+                                }
                                 taskReady = m_gpuSceneTaskMeshRuntime.Prepare(
                                     *m_context, *m_rendergraph, fb.frameIndex, inputs, taskPlan);
+                                if (holdCulling)
+                                    taskPlan.graphics.prefix.rasterView = liveRasterView;
                                 rfTPreA2 = bench_clk::now();
                                 if (!taskReady) {
                                     // Prepare's worst-case group bound failed:
@@ -22983,13 +23043,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     meshletPlan.candidateCapacity,
                                     revision,
                                     temporal)) {
-                                scatterParams.rasterView =
-                                    m_gpuSceneRasterView.DeviceAddress(*m_context, fb.frameIndex);
+                                scatterParams.rasterView = selectionViewAddress();
                                 bindMeshletHiz(scatterParams);
                                 scatterParams.historyPrevious = temporal.previous;
                                 scatterParams.historyCurrent = temporal.current;
                                 scatterParams.historyCapacity = temporal.capacity;
-                                scatterParams.historyValid = temporal.previousValid;
+                                scatterParams.historyValid = !holdCulling && temporal.previousValid;
                                 meshletCompactReady = m_gpuSceneValidator.PrepareMeshletCompact(
                                     *m_context,
                                     fb.frameIndex,
@@ -24046,6 +24105,30 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // Build the mirror's own current-frame depth before testing its canopy.
     // The main and sun matrices cannot query this pyramid. Keep the original
     // single capture on unsupported configurations or allocation failure.
+    const auto appendPrivateHiz = [&](const tour::HizResources& hz,
+                                      uint64_t address,
+                                      smvk::LogicalImageViewHandle depth,
+                                      uint32_t bindless,
+                                      const char* name) {
+        for (uint32_t m = 0; m < hz.mipCount; ++m) {
+            auto& pass = tour::AddHizMipPass(*m_rendergraph, hz, m, depth, name);
+            auto& push = m_rendergraph->PassFrameData<tour::HzbPush>(pass);
+            if (!tour::MakeHizMipPush(hz, address, m, bindless, push))
+                throw std::runtime_error("invalid Hi-Z layout");
+            pass.SetRecordFn(
+                [](smvk::CommandBuffer& cmd,
+                   const smvk::FrameContext& frame,
+                   const smvk::PassData& data) {
+                    const auto& params = frame.rg->FrameData().Get<tour::HzbPush>(data.frameSlot);
+                    auto* renderer =
+                        const_cast<WorldRenderer*>(static_cast<const WorldRenderer*>(data.config));
+                    cmd.BindComputePipeline(renderer->m_gfxRenderer.gfx.hizProgram);
+                    cmd.PushConstants(0, sizeof(params), &params, smvk::ShaderStage::Compute);
+                    cmd.Dispatch((params.dstWidth + 7) / 8, (params.dstHeight + 7) / 8, 1);
+                },
+                this);
+        }
+    };
     auto& mirrorHz = m_mirrorHiz[fb.frameIndex];
     const auto& mirrorDepth = m_viewportResources.planarReflections.internalDepth;
     uint32_t mirrorInfo = 0;
@@ -24067,27 +24150,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             mirrorInfo = tour::PlacementHizInfo(w, h, mirrorHz.mipCount);
         if (mirrorInfo) {
             recordPlanar(true, false);
-            for (uint32_t m = 0; m < mirrorHz.mipCount; ++m) {
-                auto& pass = tour::AddHizMipPass(
-                    *m_rendergraph, mirrorHz, m, mirrorDepth.logicalView, "MirrorHiz");
-                auto& push = m_rendergraph->PassFrameData<tour::HzbPush>(pass);
-                if (!tour::MakeHizMipPush(
-                        mirrorHz, mirrorAddress, m, mirrorDepth.bindlessIndex, push))
-                    throw std::runtime_error("invalid mirror Hi-Z layout");
-                pass.SetRecordFn(
-                    [](smvk::CommandBuffer& cmd,
-                       const smvk::FrameContext& frame,
-                       const smvk::PassData& data) {
-                        const auto& params =
-                            frame.rg->FrameData().Get<tour::HzbPush>(data.frameSlot);
-                        auto* renderer = const_cast<WorldRenderer*>(
-                            static_cast<const WorldRenderer*>(data.config));
-                        cmd.BindComputePipeline(renderer->m_gfxRenderer.gfx.hizProgram);
-                        cmd.PushConstants(0, sizeof(params), &params, smvk::ShaderStage::Compute);
-                        cmd.Dispatch((params.dstWidth + 7) / 8, (params.dstHeight + 7) / 8, 1);
-                    },
-                    this);
-            }
+            appendPrivateHiz(mirrorHz,
+                             mirrorAddress,
+                             mirrorDepth.logicalView,
+                             mirrorDepth.bindlessIndex,
+                             "MirrorHiz");
         }
     }
     bool placementCasters = false;
@@ -24662,7 +24729,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         (m_passes.forwardPlusPrepass ? sharedSeedAvailable : seedDepthAvailable) && prepareHiz()) {
         const uint32_t previousFlight = m_gpuSceneRasterLastHistoryFlight;
         gpuHistoryValid =
-            previousFlight < smvk::limits::MaxFramesInFlight &&
+            !holdCulling && previousFlight < smvk::limits::MaxFramesInFlight &&
             m_gpuSceneRasterHistoryWorld == m_world &&
             m_gpuSceneRasterHistoryTopologyRevision == m_world->gpuSceneTopologyRevision &&
             m_gpuSceneRasterHistoryGeometryRevision == m_gpuSceneGeometryRevision &&
@@ -24750,11 +24817,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const bool gfxFilterOn = false;
     // Camera placements may consume terrain depth first. Graph dependencies
     // order any subsequent GPU Scene build after those placement reads.
-    const bool terrainHizWanted = terrainDepth && m_gpuPlacementReady && !cullingFrozen &&
+    const bool terrainHizWanted = terrainDepth && m_gpuPlacementReady && hizOcclusion &&
                                   m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
-                                  prepareHiz();
-    if (cullingFrozen)
-        gpuTemporalReady = false;
+                                  (holdCulling ? m_frozenTerrainValid : prepareHiz());
     if (gpuTemporalReady) {
         const uint64_t rawBda = m_context->GetBufferDeviceAddress(m_gpuSceneRasterIndirect);
         const uint64_t seedBda = m_context->GetBufferDeviceAddress(gpuSeedCommands);
@@ -24947,18 +25012,37 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             uint64_t address = 0;
             uint32_t info = 0;
             if (terrainHizWanted) {
-                const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
+                // In live mode the scene seed overwrites terrain after placement
+                // finishes. Only on freeze do we need both pyramids to survive.
+                auto& snapshot = m_frozenTerrainHiz;
+                if (captureCulling &&
+                    (snapshot.width != renderExtent.width ||
+                     snapshot.height != renderExtent.height || snapshot.logical.empty()))
+                    (void)tour::RebuildHizSlice(*m_context,
+                                                *m_rendergraph,
+                                                snapshot,
+                                                renderExtent.width,
+                                                renderExtent.height,
+                                                "frozen terrain hiz");
+                const auto& hz = cullingFrozen ? snapshot : tour::Hiz(m_gfxRenderer.gfx, hizSlot);
                 logical = hz.logical;
-                address = tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot);
-                info = tour::PlacementHizInfo(hz.width, hz.height, hz.mipCount);
-                if (info && address && !logical.empty())
-                    m_gfxRenderer.AppendHizPasses(fc,
-                                                  fc.depthView,
-                                                  m_viewportResources.renderDepth.bindlessIndex,
-                                                  "TerrainHiz");
+                address = tour::HizAddress(hz, *m_context);
+                if (address && !logical.empty())
+                    info = tour::PlacementHizInfo(hz.width, hz.height, hz.mipCount);
+                if (info && !holdCulling) {
+                    const auto depthIndex = m_viewportResources.renderDepth.bindlessIndex;
+                    if (captureCulling) {
+                        // Pass names identify persistent frame slots. This one
+                        // stores HzbPush, not the live builder's GfxHizFrame.
+                        appendPrivateHiz(
+                            hz, address, fc.depthView, depthIndex, "TerrainHizSnapshot");
+                        m_frozenTerrainValid = true;
+                    } else {
+                        m_gfxRenderer.AppendHizPasses(fc, fc.depthView, depthIndex, "TerrainHiz");
+                    }
+                }
             }
-            // Only reuse an existing current-frame pyramid. Depth always
-            // draws every selected patch, including on a camera cut.
+            // Terrain depth itself is always rasterized from the live view.
             m_terrain.CullPatches(*m_context,
                                   *m_rendergraph,
                                   m_terrainGeometry,
@@ -25001,6 +25085,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     auto& frame = m_rendergraph->PassFrameData<PlacementDepthFrame>(pass);
                     frame = {binding.runtime, &program, pc, prepassed};
                     frame.pc.materialId = binding.material;
+                    frame.pc.mainRenderView = cullViewIndex;
                     pass.SetRecordFn(&RecordPlacementDepth);
                 };
                 if (prime)
@@ -25103,7 +25188,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         gpuTemporalReady = false;
         m_gpuSceneRasterLastHistoryFlight = UINT32_MAX;
     }
-    if (!cullingFrozen && !gpuTemporalReady &&
+    if (!holdCulling && !gpuTemporalReady &&
         (!m_gpuSceneRasterDrawActive || m_gpuSceneRasterLegacyCount != 0))
         m_fpRenderer.AppendOccluderPrepass(fc);
 
@@ -25175,6 +25260,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // Compact and prepass-disabled paths use a separate depth target. Add terrain
     // without clearing the seed or introducing any remainder geometry.
     auto appendHizPasses = [&]() {
+        if (holdCulling)
+            return;
+        if (captureCulling)
+            m_frozenHizFlight = fb.frameIndex;
         if (terrainDepth)
             addTerrainDepth("TerrainOccluder", fc.hizDepthView, smvk::AttachmentLoadOp::Load);
         m_gfxRenderer.AppendHizPasses(fc,
@@ -25214,7 +25303,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     bool nativeSuffixDepthReady = !m_gpuSceneNativeSuffixPresent;
     bool taskTemporalActive = m_gpuSceneTaskMeshActive && m_gpuSceneTaskTemporalReady &&
-                              !depthSplit && !gfxFilterOn && !cullingFrozen &&
+                              !depthSplit && !gfxFilterOn &&
                               m_gpuSceneTaskTemporalClearProgram.shaderCount == 1;
     const auto submitTaskDepth = [&](uint32_t phase) {
         const auto& temporal = m_gpuSceneTaskTemporalFrame;
@@ -25222,10 +25311,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         push.temporalPhase = phase;
         return m_fpRenderer.AppendGpuSceneTaskPrepass(
             fc,
-            m_gpuSceneTaskDepthProgram,
-            m_gpuSceneTaskGbufferProgram,
-            m_gpuSceneTaskMaskedDepthProgram,
-            m_gpuSceneTaskMaskedGbufferProgram,
+            holdCulling ? m_frozenDepthPrograms[0] : m_gpuSceneTaskDepthProgram,
+            holdCulling ? m_frozenDepthPrograms[1] : m_gpuSceneTaskGbufferProgram,
+            holdCulling ? m_frozenDepthPrograms[2] : m_gpuSceneTaskMaskedDepthProgram,
+            holdCulling ? m_frozenDepthPrograms[3] : m_gpuSceneTaskMaskedGbufferProgram,
             m_gpuSceneTaskMeshPlan.indirectHandle,
             m_gpuSceneTaskMeshPlan.indirectLogical,
             m_gpuSceneTaskMeshPlan.groupLogical,
@@ -25253,13 +25342,19 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         clearFrame.program = &m_gpuSceneTaskTemporalClearProgram;
         clearFrame.temporal = temporal;
         clear.SetRecordFn(&RecordTaskTemporalClear);
-        taskTemporalActive = submitTaskDepth(1u);
-        if (taskTemporalActive)
-            fc.gpuSceneDepthPrimed = true;
-        else
-            m_gpuSceneTaskMeshRuntime.InvalidateTemporal();
+        // On replay there is no seed. Phase two tests every candidate
+        // against the held pyramid and supplies all surviving depth.
+        if (!holdCulling) {
+            taskTemporalActive = submitTaskDepth(1u);
+            if (taskTemporalActive)
+                fc.gpuSceneDepthPrimed = true;
+            else
+                m_gpuSceneTaskMeshRuntime.InvalidateTemporal();
+        }
     }
-    if (taskTemporalActive || gpuTemporalReady) {
+    if (!holdCulling && (taskTemporalActive || gpuTemporalReady)) {
+        if (captureCulling)
+            m_frozenHizFlight = fb.frameIndex;
         if (sharedSeedAvailable)
             m_gfxRenderer.AppendHizPasses(
                 fc, fc.depthView, m_viewportResources.renderDepth.bindlessIndex);
@@ -25268,9 +25363,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     if (taskTemporalActive) {
         taskTemporalActive = submitTaskDepth(2u);
-        if (taskTemporalActive)
+        if (taskTemporalActive) {
+            fc.gpuSceneDepthPrimed = true;
             m_gpuSceneTaskMeshRuntime.CommitTemporal(fb.frameIndex);
-        else
+        } else
             m_gpuSceneTaskMeshRuntime.InvalidateTemporal();
     }
     if (m_frameCounter == 30u)
@@ -25290,7 +25386,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_fpRenderer.AppendPrepass(fc, /*fallbackOnly=*/true);
     } else {
         if (gpuTemporalReady) {
-            const auto& hz = tour::Temporal(m_gfxRenderer.gfx, hizSlot).hiz[temporalFlight];
+            const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
             // One-shot ENGAGEMENT WITNESS for the capture-based parity
             // gate (tools/gpu_scene_temporal_parity.py): the temporal
             // A/B contract is PIXEL IDENTITY between the chain on and
@@ -25319,7 +25415,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_gpuSceneRasterWorkBda,
                 m_gpuSceneUploader.DeviceAddresses(*m_context, temporalFlight).instances,
                 m_gpuSceneUploader.DeviceAddresses(*m_context, temporalFlight).meshes,
-                m_gpuSceneRasterView.DeviceAddress(*m_context, temporalFlight),
+                selectionViewAddress(),
                 tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot),
                 prevBda,
                 temporalCommands,
@@ -25468,7 +25564,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         m_gpuSceneRasterWorkBda,
                         m_gpuSceneUploader.DeviceAddresses(*m_context, flight).instances,
                         m_gpuSceneUploader.DeviceAddresses(*m_context, flight).meshes,
-                        m_gpuSceneRasterView.DeviceAddress(*m_context, flight),
+                        selectionViewAddress(),
                         tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot),
                         0u, // previous (no temporal)
                         m_gpuSceneRasterDrawCapacity,
@@ -26753,7 +26849,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     mainFrame.sceneTransparentMaxCount = sceneTransparentMaxCount;
     mainFrame.sceneTransparentVsPush = sceneTransparentVsPush;
     mainFrame.renderViewsAddress = renderViewsAddress;
-    mainFrame.mainRenderView = mainRenderView;
+    // Placements use this view for task culling. Their main-view vertices
+    // use the live camera-relative frame uniforms for rasterization.
+    mainFrame.mainRenderView = cullViewIndex;
     mainFrame.selectionLineVerts = selectionLineVerts;
     mainFrame.frameViewProj = frameViewProj;
     mainFrame.debugGain = frameExposure > 1e-9f ? 1.f / frameExposure : 1.f;

@@ -223,8 +223,15 @@ from `tourinfo`.
 **Freeze culling** in App with **Tab → Freeze culling** or **Ctrl+F**.
 For a moving benchmark set `TOURMALINE_FREEZE_CULL=1`. The selection
 frustum and LOD eye stay at the start while the raster camera moves.
-Frozen selection skips live depth occlusion and subpixel rejection.
-Shadows keep updating. A render extent change releases the freeze.
+With Hi-Z enabled, the capture frame retains terrain-only depth for
+placements and the scene seed for meshlets. Moving the camera reuses
+those pyramids with their original projections and sample grid. Geometry
+hidden at capture can stay missing when you fly around a ridge. Streaming,
+animation, lighting and shadow views continue to update. The snapshot stores
+visibility inputs. A render extent change or
+world teardown releases the snapshot. Capturing can hitch on the first
+use of the debug shader and allocation of a terrain pyramid (~24 MiB at
+2880x1620). Live frames never build this extra snapshot.
 Use this to inspect selection boundaries and return to live culling
 before measuring normal frame cost. **Ctrl+T** splits scene, terrain
 and placement depth costs from motion vectors.

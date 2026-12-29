@@ -5264,6 +5264,14 @@ class WorldRenderer : public IRenderer {
     // shading and shadow receivers. Its depth cannot reject frozen geometry.
     bool m_freezeCullingView = false;
     bool m_frozenViewValid = false;
+    // Keep the captured scene flight read-only. Terrain-only depth would
+    // otherwise be overwritten by the same frame's scene seed.
+    uint32_t m_frozenHizFlight = UINT32_MAX;
+    tour::HizResources m_frozenTerrainHiz;
+    bool m_frozenTerrainValid = false;
+    tour::gpu_scene::RasterViewPublisher m_frozenRasterView;
+    smvk::Holder<smvk::ShaderModuleHandle> m_frozenTaskModule{};
+    std::array<smvk::ShaderProgram, 4> m_frozenDepthPrograms{};
     glm::mat4 m_frozenViewProj{1.0f};
     glm::mat4 m_frozenRelativeViewProj{1.0f};
     glm::dvec3 m_frozenEye{0.0};

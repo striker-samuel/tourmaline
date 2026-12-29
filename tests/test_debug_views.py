@@ -65,8 +65,36 @@ class DebugViewTests(unittest.TestCase):
         self.assertIn("m_freezeCullingView = !m_freezeCullingView", UI)
         self.assertIn("cullingFrozen ? m_frozenEye", renderer)
         self.assertIn("cullingFrozen ? m_frozenRelativeViewProj", renderer)
-        self.assertIn("const bool hizOcclusion = !cullingFrozen", renderer)
-        self.assertRegex(renderer, r"const bool terrainHizWanted = [^;]*!cullingFrozen")
+        self.assertNotIn("const bool hizOcclusion = !cullingFrozen", renderer)
+        self.assertIn("holdCulling ? m_frozenHizFlight : fb.frameIndex", renderer)
+        self.assertIn("!holdCulling && (taskTemporalActive || gpuTemporalReady)", renderer)
+        self.assertIn("if (holdCulling)\n            return;", renderer.split(
+            "auto appendHizPasses =", 1)[1].split("};", 1)[0])
+        self.assertIn("holdCulling ? m_frozenTerrainValid : prepareHiz()", renderer)
+        self.assertIn("cullingFrozen ? snapshot : tour::Hiz", renderer)
+        self.assertIn("if (info && !holdCulling)", renderer)
+        # Reused graph slots must never alias HzbPush and GfxHizFrame.
+        self.assertRegex(renderer, r'appendPrivateHiz\([^;]*"TerrainHizSnapshot"')
+        self.assertNotRegex(renderer, r'appendPrivateHiz\([^;]*"TerrainHiz"')
+        self.assertIn("m_rendergraph->FreeBuffer(m_frozenTerrainHiz.logical)", renderer)
+        self.assertIn("m_renderViews.AllocateMainView(m_frozenViewProj", renderer)
+        self.assertIn("mainFrame.mainRenderView = cullViewIndex", renderer)
+        self.assertIn("frame.pc.mainRenderView = cullViewIndex", renderer)
+
+    def test_freeze_keeps_live_projection_out_of_occlusion_only(self):
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        task = (SHADERS / "gpu_scene_meshlet.task.hlsl").read_text(encoding="utf-8")
+        frozen = (SHADERS / "gpu_scene_meshlet_frozen.task.hlsl").read_text(encoding="utf-8")
+        self.assertIn("#define GPU_SCENE_FROZEN_SELECTION", frozen)
+        self.assertIn('#include "gpu_scene_meshlet.task.hlsl"', frozen)
+        self.assertIn("#else\n#define GS_SELECTION_VIEW pc.rasterView", task)
+        self.assertIn("#define GS_SELECTION_VIEW pc.params.Get().rasterView", task)
+        self.assertEqual(task.count("rv = GS_SELECTION_VIEW.Get();"), 2)
+        self.assertIn("inputs.rasterView = selectionViewAddress();", renderer)
+        self.assertIn("taskPlan.graphics.prefix.rasterView = liveRasterView;", renderer)
+        self.assertIn("!holdCulling && temporalTaskPlan.previousValid", renderer)
+        self.assertIn("!holdCulling && temporal.previousValid", renderer)
+        self.assertIn("scatterParams.rasterView = selectionViewAddress()", renderer)
 
     def test_quality_fog_controls_select_one_mode(self):
         quality = UI.split('BeginTabItem("Quality")', 1)[1].split("BeginTabItem(", 1)[0]
