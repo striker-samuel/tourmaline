@@ -62,7 +62,7 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         PlacementIndirectCmd draw = GPU_PTR_READ(BatchCommands)(src).Get().c[group.y * PLACEMENT_BATCH_BINS + bin];
         GPU_PTR_WRITE(DrawStream)(dst).Get().cmds[cursor] = draw;
         // The extra stream shares the compact count and DrawIndex with
-        // solid indexed commands. Cards keep their original commands.
+        // the corresponding indexed commands in each material group.
         if (pc.geometry && !group.x) {
             PlacementMeshRange r = GPU_PTR_READ(PlacementMeshTable)(pc.geometry).Get().ranges[bin];
             uint tier = draw.indexCount <= r.permanent ? 0u :
@@ -74,6 +74,16 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
                 draw.firstInstance, r.first, clusters, tier | (r.bareEnd << 2u), group.y };
             uint64_t stream = base + 16u + PLACEMENT_BATCH_BINS * pc.capacity * 20u;
             GPU_PTR_WRITE(PlacementTaskCommand)(stream + 32u * cursor).Get() = dispatch;
+        } else if (pc.geometry && group.x) {
+            PlacementMeshTable table = GPU_PTR_READ(PlacementMeshTable)(pc.geometry).Get();
+            if (bin - solid < table.cardCount) {
+                // In the card group x counts blocks of instances, not meshlets.
+                PlacementTaskCommand dispatch = { (draw.instanceCount + 31u) / 32u, 1u, 1u,
+                    draw.firstInstance, table.cardClusters[bin - solid], draw.instanceCount, 0u, group.y };
+                uint64_t stream = base + 16u + PLACEMENT_BATCH_BINS * pc.capacity * 20u
+                                + 16u * pc.capacity * 32u;
+                GPU_PTR_WRITE(PlacementTaskCommand)(stream + 32u * cursor).Get() = dispatch;
+            }
         }
         ++cursor;
         mask &= mask - 1u;

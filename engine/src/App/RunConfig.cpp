@@ -877,6 +877,7 @@ RunConfig RunConfig::Parse() {
     c.canopyBatch = ToInt(Get("TOURMALINE_CANOPY_BATCH"), 1) != 0;
     c.canopyDepthPrepass = EnvBoolAtoi(Get("TOURMALINE_CANOPY_DEPTH_PREPASS"));
     c.placementOpaqueMesh = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_OPAQUE_MESH"));
+    c.placementCardMesh = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_CARD_MESH"));
     c.placementMesh = ToInt(Get("TOURMALINE_PLACEMENT_MESH"), 1) != 0;
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
     if ((v = Get("TOURMALINE_PLACEMENT_FIELDS"))) {
@@ -1081,6 +1082,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " CANOPY_DEPTH_PREPASS=1");
     if (placementOpaqueMesh)
         std::fprintf(stderr, " PLACEMENT_OPAQUE_MESH=1");
+    if (placementCardMesh)
+        std::fprintf(stderr, " PLACEMENT_CARD_MESH=1");
     if (!placementMesh)
         std::fprintf(stderr, " PLACEMENT_MESH=0");
     if (placementFields)
@@ -1311,6 +1314,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_BISTRO_LIVE_DETAIL",
         "TOURMALINE_PLACEMENT_DIAG",
         "TOURMALINE_PLACEMENT_OPAQUE_MESH",
+        "TOURMALINE_PLACEMENT_CARD_MESH",
         "TOURMALINE_PLACEMENT_MESH",
         "TOURMALINE_PLACEMENT_FIELDS",
         "TOURMALINE_BISTRO_TERRAIN",

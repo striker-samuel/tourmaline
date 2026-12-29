@@ -30,8 +30,9 @@ struct PlacementMeshTable {
     float3 eye;
     uint cascades;
     uint64_t hiz;
-    uint hizInfo, reserved;
+    uint hizInfo, cardCount;
     PlacementMeshRange ranges[16];
+    uint cardClusters[8];
 };
 struct PlacementTaskCommand {
     uint x, y, z; // DrawMeshTasksIndirect
@@ -43,3 +44,11 @@ struct PlacementTaskPayload {
     uint slot, tier;
     uint clusters[32];
 };
+
+#ifdef PLACEMENT_CARD_MESH
+struct PlacementCardPayload {
+    PlacementRenderInstance instances[32];
+    uint slots[32];
+    uint cluster, count, width;
+};
+#endif

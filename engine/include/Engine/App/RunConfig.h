@@ -262,6 +262,7 @@ struct RunConfig {
     bool canopyBatch = true;                           // resident culling and draw batching
     bool canopyDepthPrepass = false;                   // separate alpha mask from G-buffer shading
     bool placementOpaqueMesh = false;                  // opt in to counted static placement batches
+    bool placementCardMesh = false;                    // opt in to octahedral canopy mesh batches
     bool placementMesh = true;                         // task/mesh for batched procedural canopies
     bool placementDiag = false;       // sampled camera bin readback, diagnostic only
     bool bistroTerrain = false;       // GPU scatter over the 40 km test scene

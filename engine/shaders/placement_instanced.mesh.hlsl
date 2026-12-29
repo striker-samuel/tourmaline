@@ -19,17 +19,7 @@ void mainMS(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex,
     uint triangleBase = vk::RawBufferLoad<uint>(cluster + 64u);
     SetMeshOutputCounts(header.w, header.y);
     for (uint i = lane; i < header.w; i += 32u) {
-        uint v = vk::RawBufferLoad<uint>(table.vertices + 4ull * (header.z + i));
-        uint4 packed = vk::RawBufferLoad<uint4>(table.shading + 16ull * v);
-        uint color = packed.x;
-        VSIn input;
-        input.position = vk::RawBufferLoad<float3>(table.positions + 12ull * v);
-        input.color = float4(color & 255u, (color >> 8u) & 255u,
-                             (color >> 16u) & 255u, color >> 24u) * (1.f / 255.f);
-        input.uv = f16tof32(uint2(packed.y & 65535u, packed.y >> 16u));
-        input.normalPacked = packed.z;
-        input.tangentPacked = packed.w;
-        input.instanceID = 0;
+        VSIn input = PlacementMeshVertex(table, header.z + i);
         // Meshlet order is unrelated to the index prefix. ReadRanges
         // validates that every triangle is homogeneous before enabling it.
         bool litter = CrownLitter(input.color.b, input.color.a);

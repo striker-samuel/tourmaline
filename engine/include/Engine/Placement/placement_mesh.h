@@ -22,13 +22,15 @@ struct PlacementMeshRange {
     uint32_t winter = 0;
     std::array<uint32_t, 3> meshletEnds{};
 };
+inline constexpr uint32_t kPlacementCardBins = kPlacementCrownBins / 2;
 struct PlacementMeshTable {
     uint64_t positions = 0, shading = 0, clusters = 0, vertices = 0, triangles = 0, receivers = 0;
     glm::vec3 eye{};
     uint32_t cascades = 0;
     uint64_t hiz = 0;
-    uint32_t hizInfo = 0, reserved = 0;
+    uint32_t hizInfo = 0, cardCount = 0;
     PlacementMeshRange ranges[kPlacementCrownBins]{};
+    uint32_t cardClusters[kPlacementCardBins]{};
 };
 struct PlacementTaskCommand {
     uint32_t x, y, z, firstInstance;
@@ -38,7 +40,9 @@ struct PlacementTaskCommand {
     uint32_t firstCluster, count, tierAndPermanent, slice;
 };
 static_assert(kPlacementCrownBins == 16 && sizeof(PlacementMeshRange) == 32);
-static_assert(offsetof(PlacementMeshTable, ranges) == 80 && sizeof(PlacementMeshTable) == 592);
+static_assert(offsetof(PlacementMeshTable, ranges) == 80 &&
+              offsetof(PlacementMeshTable, cardClusters) == 592 &&
+              sizeof(PlacementMeshTable) == 624);
 static_assert(sizeof(PlacementTaskCommand) == 32 &&
               offsetof(PlacementTaskCommand, firstInstance) == 12);
 static_assert(sizeof(ClusterConstants) == 80 && offsetof(ClusterConstants, triangleOffset) == 64);
@@ -109,6 +113,29 @@ inline bool ResolvePlacementMeshRange(const StaticGeometry& geometry,
     if (seasonal.x && ends[0] && ends[0] <= (UINT32_MAX >> 2u) && ends[0] <= ends[1] &&
         ends[1] <= ends[2] && ends[2] <= m.clusterCount)
         range.meshletEnds = ends;
+    return true;
+}
+
+// Fitted cards reuse the cooked strip, including its atlas UVs. A task
+// spans 32 instances of a single meshlet, unlike the solid bins where
+// the same 32 lanes process clusters of just one instance.
+inline bool ResolvePlacementCardCluster(const StaticGeometry& geometry,
+                                        PlacementMeshSource source,
+                                        const PlacementIndirectCmd& seed,
+                                        const smvk::MeshShaderLimits& limits,
+                                        uint32_t capacity,
+                                        uint32_t& cluster) {
+    PlacementMeshRange range{};
+    const auto tasks = (uint64_t(capacity) + 31) / 32;
+    if (source.clusterCount != 1 || tasks > limits.maxTaskWorkGroupCount[0] ||
+        tasks > limits.maxTaskWorkGroupTotalCount ||
+        !ResolvePlacementMeshRange(geometry, source, seed, {}, limits, capacity, range))
+        return false;
+    const auto& c = geometry.clusters[range.first];
+    if (!c.vertexCount || c.vertexCount > 64 || !c.triCount || c.triCount > 128 ||
+        c.triCount * 3u != seed.indexCount)
+        return false;
+    cluster = range.first;
     return true;
 }
 

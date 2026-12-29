@@ -4807,6 +4807,7 @@ int main(int argc, char** argv) {
             rt->octahedralMaterial = 1;
             rt->batchCanopy = true;
             rt->requestMesh = true;
+            rt->requestCardMesh = true;
             tour::PlacementIndirectCmd lods[9]{};
             for (size_t i = 0; i < 9; ++i) {
                 lods[i] = seeds2[i % 3];
@@ -4961,6 +4962,28 @@ int main(int argc, char** argv) {
             meshGeometry.indexedRanges[0].indexCount += 3;
             Check(!admitted(1), "gpu.canopy-mesh-incomplete-topology");
 
+            meshGeometry.meshes[0] = {1, 1};
+            meshGeometry.indexedRanges[0].indexCount = 6;
+            auto& card = meshGeometry.clusters[1];
+            card.vertexCount = 4;
+            card.triCount = 2;
+            auto cardSeed = lods[0];
+            cardSeed.indexCount = 6;
+            uint32_t cardId = UINT32_MAX;
+            auto fitted = [&](uint32_t capacity, uint32_t clusters = 1u) {
+                return tour::ResolvePlacementCardCluster(
+                    meshGeometry, {0, 4, {}, clusters}, cardSeed, limits, capacity, cardId);
+            };
+            Check(fitted(64) && cardId == 1 && !fitted(65) && !fitted(1, 2),
+                  "gpu.card-task-block-and-registration-limits");
+            card.vertexCount = 0;
+            Check(!fitted(1), "gpu.card-task-empty-vertices");
+            card.vertexCount = 65;
+            Check(!fitted(1), "gpu.card-task-oversize");
+            card.vertexCount = 4;
+            card.triCount = 1;
+            Check(!fitted(1), "gpu.card-task-incomplete-strip");
+
             tour::PlacementDrawPrograms testPrograms;
             const auto writeMask = testPrograms.OpaqueDepth();
             const auto shadeVisible = testPrograms.PrepassedDepth();
@@ -5013,7 +5036,15 @@ int main(int argc, char** argv) {
             };
             Check(checkPrefix(), "gpu.canopy-task-snow-preserves-permanent-prefix");
             Check(checkBatch(0, eye + glm::vec3(1000, 0, 0), true), "gpu.canopy-batch-far");
+            rt->meshTable.cardCount = 3;
+            for (uint32_t i = 0; i < 3; ++i)
+                rt->meshTable.cardClusters[i] = 123u + 17u * i;
+            Check(rt->MeshCards() && checkBatch(0, eye + glm::vec3(1000, 0, 0), true),
+                  "gpu.card-task-stream-camera-cascades-mirror");
             Check(checkBatch(1, eye, false), "gpu.canopy-batch-empty-rewrites-count");
+            rt->meshTable.cardCount = 0;
+            Check(!rt->MeshCards() && checkBatch(0, eye + glm::vec3(1000, 0, 0), true),
+                  "gpu.card-indexed-fallback-with-solid-tasks");
 
             // Auxiliary culling reuses the swept receiver planes only for the
             // specified cascade. Close slice 0, keep a populated mirror and

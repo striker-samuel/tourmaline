@@ -93,6 +93,24 @@ struct VSIn
     // PlacementGpuTests' bin-range identity checks).
     uint instanceID : SV_InstanceID;
 };
+#ifdef PLACEMENT_MESH
+VSIn PlacementMeshVertex(PlacementMeshTable table, uint index)
+{
+    uint v = vk::RawBufferLoad<uint>(table.vertices + 4ull * index);
+    uint4 packed = vk::RawBufferLoad<uint4>(table.shading + 16ull * v);
+    uint color = packed.x;
+    VSIn input;
+    input.position = vk::RawBufferLoad<float3>(table.positions + 12ull * v);
+    input.color = float4(color & 255u, (color >> 8u) & 255u,
+                         (color >> 16u) & 255u, color >> 24u) * (1.f / 255.f);
+    input.uv = f16tof32(uint2(packed.y & 65535u, packed.y >> 16u));
+    input.normalPacked = packed.z;
+    input.tangentPacked = packed.w;
+    input.instanceID = 0;
+    return input;
+}
+#endif
+
 struct VSOut
 {
     float4 pos : SV_Position;
@@ -274,8 +292,11 @@ VSOut PlacementVertex(VSIn IN)
     float season = float((inst.customB & 0x1ffffu) | ((inst.prototypeId & 7u) << 17u));
     RenderView view = pcPV.renderViews.Get().views[pcPV.renderViewIndex];
     bool mainView = (view.m_renderViewFlags & RENDERVIEW_FLAG_MAIN_VIEW) != 0u;
-#ifndef PLACEMENT_MESH
-    [branch] if ((pcPV.cullFlags & 0x40000000u) != 0u) {
+#if !defined(PLACEMENT_MESH) || defined(PLACEMENT_CARD_MESH)
+#ifndef PLACEMENT_CARD_MESH
+    [branch] if ((pcPV.cullFlags & 0x40000000u) != 0u)
+#endif
+    {
         // UV magnitudes are radius and layout. Red gives the reference
         // width. Green packs the row and three polar insets. BA stores
         // the row's left and right extents (see FitCard in the importer).

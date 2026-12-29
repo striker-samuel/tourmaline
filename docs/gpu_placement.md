@@ -210,9 +210,22 @@ The two solid canopy LODs default to task/mesh when counted mesh draws
 and the complete prototype data are available. Look for
 `[PlacementMesh] solid=task/mesh cards=indexed`. The same selection applies
 to the camera depth and color passes, the sun cascades and the mirror.
-Octahedral cards stay indexed. Other procedural layers are unchanged.
+Octahedral cards default to indexed. See the separate controls for ground
+scatter and opaque batches.
 The solid fragment pipelines specialize away the alternate atlas lookups.
 See the [coverage measurements](rt_placement_hulls.md#solid-tree-coverage-29-december-2026).
+
+For a separate card experiment, set `TOURMALINE_PLACEMENT_CARD_MESH=1`
+and check for `[PlacementMesh] solid=task/mesh cards=task/mesh`. It
+requires counted solid draws and one complete meshlet per card prototype.
+If any card fails the check, the entire card group stays indexed while
+solids can still use mesh shaders. The card buffer is allocated only on
+request. The pack shader retains the indexed commands and writes a parallel
+task stream with the same compact count and ordering. One task group
+gathers up to 32 grounded trees of the same species. A mesh group repeats
+the cooked strip, bounded by 64 vertices and 128 triangles, including
+the final partial group. Both paths use the same fitted vertices,
+seasonal coverage, atlas selection, material and transition.
 
 The pack dispatch writes one 32-byte task command for each counted solid
 draw. Each task group shares one grounded transform across at most 32
@@ -247,7 +260,7 @@ nonempty mesh layer every 60 frames, rotating between eligible layers.
 Match `[PlacementMesh] mainGeneratedTriangles` to `[CanopyBatch] camera=0`
 by `retired` frame and `layer`. The difference from `taskTriangles`
 measures triangles rejected in the task shader. Both counts exclude
-indexed cards, depth replay, shadows and reflection draws. Generated
+cards on either path, depth replay, shadows and reflection draws. Generated
 triangles can still be clipped or fail pixel coverage. A missing query
 means no measurement.
 
@@ -256,7 +269,7 @@ shadows. It samples cascades 0, 1, 2 and 3 on frames 60, 120, 180 and
 240 respectively, then advances to the next eligible casting layer.
 Join `shadowGeneratedTriangles` and `taskTriangles` by `retired`, `layer`
 and `cascade=N` / `aux=N`. Only the final batch of a cascade draws the
-procedural stream. Mirrors and indexed cards are excluded. Compare
+procedural stream. Mirrors and all cards are excluded. Compare
 individual samples against the same frame on a repeat run. Adding up
 these four counts would combine four different view positions. Disable
 diagnostics and validation for timing.
@@ -276,6 +289,41 @@ disables this path. When counted mesh draws are unavailable, the
 renderer skips the extra per-view task command allocation entirely.
 The [terrain scatter switch](#terrain-scatter-on-task-and-mesh-shaders)
 is independent and remains off by default.
+
+#### Fitted card measurements, 29 December 2026
+
+The [Highlands routes](rt_placement_hulls.md#production-defaults-across-three-routes-29-december-2026)
+used a single Release build and the same eight species. Six cards had four
+vertices and two had six. Only `TOURMALINE_PLACEMENT_CARD_MESH` changed.
+The RTX 5070 Ti rendered 2880 × 1620 with linear scaling to 3840 × 2160,
+DLSS and AA off, live DDGI, RT sun, SSR, fog and immediate presentation.
+The shared pipeline cache stayed enabled. Each route ran in the order
+I M M I I M M I I M, where I means indexed cards and M means mesh cards.
+The first launch for each mode is separate. Repeat columns are medians
+of four runs per mode, each with ten warmup frames, 356 measured frames
+and 354 retired GPU measurements. No pass tracing or diagnostics ran
+during timing.
+
+| Route | Cards | First p95 (ms) | Repeat p50 / p95 / p99 (ms) | Repeat GPU p50 / p95 (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Flight | Indexed | 16.25 | 15.51 / 16.42 / 16.87 | 13.12 / 13.78 |
+| Flight | Mesh | 16.35 | 15.56 / 16.41 / 16.76 | 13.15 / 13.79 |
+| Walk | Indexed | 18.39 | 17.38 / 18.48 / 18.95 | 14.99 / 15.54 |
+| Walk | Mesh | 18.58 | 17.45 / 18.53 / 19.14 | 15.07 / 15.57 |
+| Snow | Indexed | 17.86 | 16.79 / 17.77 / 18.16 | 14.39 / 15.12 |
+| Snow | Mesh | 17.99 | 16.88 / 17.84 / 18.32 | 14.48 / 15.26 |
+
+Mesh cards did not improve median GPU time on any route. Indexed cards
+remain the default. Solid trees still benefit from task culling. In a
+separate validation walk, frame 60 submitted 8,217,368 solid triangles
+to camera task groups and emitted 1,411,815. The nearest shadow cascade
+submitted 7,514,031 and emitted 4,716,186.
+
+Nine independent 4K capture pairs compared the default and opt-in
+paths. The peak absolute RGB difference on the walk (frames 32, 191
+and 344) and snow route (75, 210 and 340) was 1/255. The flight
+(75, 210 and 340) peaked at 5/255. In every pair the 99.9th percentile
+was at most 1/255. Temporal stability between samples remains unmeasured.
 
 ### Opaque procedural meshes
 

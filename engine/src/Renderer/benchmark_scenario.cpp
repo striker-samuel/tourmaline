@@ -288,6 +288,7 @@ void WorldRenderer::ExportBenchmarkScenario() {
     // controls separately so an indexed-scene comparison remains valid.
     pin("TOURMALINE_PLACEMENT_MESH", m_headlessPins.placementMesh);
     pin("TOURMALINE_PLACEMENT_OPAQUE_MESH", m_headlessPins.placementOpaqueMesh);
+    pin("TOURMALINE_PLACEMENT_CARD_MESH", m_headlessPins.placementCardMesh);
     pin("TOURMALINE_CANOPY_BATCH", m_headlessPins.canopyBatch);
     pin("TOURMALINE_CANOPY_DEPTH_PREPASS", m_headlessPins.canopyDepthPrepass);
     pin("TOURMALINE_TERRAIN_SCATTER_MESH", m_terrain.scatterMesh);

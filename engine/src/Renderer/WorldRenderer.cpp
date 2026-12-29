@@ -1029,6 +1029,9 @@ void WorldRenderer::LoadTerrainPlacement() {
                         tour::PlacementMeshSource::FromMesh(item.mesh, *mesh, ranges.meshletEnds);
                     rt.seasonal[i] = {
                         ranges.permanent, ranges.sheltered, ranges.winter, surface.indexCount};
+                } else {
+                    rt.cardSources[i - 2 * count] =
+                        tour::PlacementMeshSource::FromMesh(item.mesh, *mesh);
                 }
                 if (i >= count) {
                     found = true;
@@ -1088,6 +1091,7 @@ void WorldRenderer::LoadTerrainPlacement() {
         rt.requestMesh =
             rt.batchCanopy && m_headlessPins.placementMesh &&
             smvk::CountedMeshIndirectLimit() >= rt.slotBudget * tour::kPlacementCrownBins;
+        rt.requestCardMesh = rt.requestMesh && m_headlessPins.placementCardMesh;
         if (rt.batchCanopy && m_headlessPins.placementMesh && !rt.requestMesh)
             std::fprintf(stderr,
                          "[PlacementMesh] solid=indexed-fallback cards=indexed reason=device\n");
@@ -23341,6 +23345,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (rt.requestMesh) {
                 rt.diagnosticLayer = uint32_t(&binding - PlacementLayers().data());
                 const bool wasMesh = rt.meshPrograms != nullptr;
+                const bool wasCardMesh = rt.MeshCards();
                 rt.PrepareMesh(*m_context,
                                m_gfxRenderer.State(),
                                m_placementSurfaceDraw,
@@ -23348,11 +23353,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                    smvk::staticVertexFmtHeap.m_staticVertexPosBuffer),
                                m_context->GetBufferDeviceAddress(
                                    smvk::staticVertexFmtHeap.m_staticVertexShadingBuffer));
-                if (!rt.meshReported || wasMesh != (rt.meshPrograms != nullptr)) {
+                if (!rt.meshReported || wasMesh != (rt.meshPrograms != nullptr) ||
+                    wasCardMesh != rt.MeshCards()) {
                     std::fprintf(stderr,
                                  "[PlacementMesh] solid=%s cards=%s bins=%u layer=%u\n",
                                  rt.meshPrograms ? "task/mesh" : "indexed-fallback",
-                                 rt.CanopyLodFlag() ? "indexed" : "none",
+                                 rt.MeshCards()       ? "task/mesh"
+                                 : rt.CanopyLodFlag() ? "indexed"
+                                                      : "none",
                                  rt.SolidBins(),
                                  rt.diagnosticLayer);
                     rt.meshReported = true;
