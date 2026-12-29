@@ -1083,7 +1083,14 @@ void WorldRenderer::LoadTerrainPlacement() {
         rt.slotBudget = rt.fullCanopy ? rt.BatchRows : std::min(64u, side * side);
         rt.batchCanopy = lods && m_headlessPins.canopyBatch &&
                          smvk::CountedIndirectLimit() >= rt.slotBudget * 16;
-        rt.requestMesh = rt.batchCanopy && m_headlessPins.placementMesh;
+        // The extra command stream is allocated once per flight and view.
+        // Leave it out entirely when counted mesh draws cannot cover a batch.
+        rt.requestMesh =
+            rt.batchCanopy && m_headlessPins.placementMesh &&
+            smvk::CountedMeshIndirectLimit() >= rt.slotBudget * tour::kPlacementCrownBins;
+        if (rt.batchCanopy && m_headlessPins.placementMesh && !rt.requestMesh)
+            std::fprintf(stderr,
+                         "[PlacementMesh] solid=indexed-fallback cards=indexed reason=device\n");
         if (rt.fullCanopy && !rt.batchCanopy)
             throw std::runtime_error("full canopy requires counted indirect LOD batching");
         if (rt.fullCanopy && rt.stampCrowns)

@@ -261,7 +261,7 @@ struct RunConfig {
     bool canopyCpuCull = true;                         // broad phase before resolving roots
     bool canopyBatch = true;                           // resident culling and draw batching
     bool canopyDepthPrepass = false;                   // separate alpha mask from G-buffer shading
-    bool placementMesh = false;                        // task/mesh for batched procedural canopies
+    bool placementMesh = true;                         // task/mesh for batched procedural canopies
     bool placementDiag = false;       // sampled camera bin readback, diagnostic only
     bool bistroTerrain = false;       // GPU scatter over the 40 km test scene
     std::string probeSweep;           // offline capture plan for a rendered static world

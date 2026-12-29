@@ -441,7 +441,8 @@ diagnostic at retired frame 360, seasonal selection scheduled 116,440
 of 210,540 camera meshlets before spatial culling. Distant cards kept
 their indexed draw. A single additional pair using the original mixed
 meshlets gave 16.94 ms GPU for task/mesh and 16.89 ms for indexed.
-Keep indexed as the default. Use the
+Indexed remained the default at this checkpoint. The later tests below
+include the optimized mixed layout. Use the
 [placement switch and counters](gpu_placement.md#task-and-mesh-shaders-for-procedural-trees)
 to compare on other content.
 
@@ -687,6 +688,27 @@ frame 60 drew the same 170 visible instances. Of 2,075,798 scheduled
 solid triangles, the main pass generated 1,489,102 after culling,
 down from 2,075,798. Across captures at 32, 191 and 344 the largest
 absolute RGB channel differences were 2, 5 and 2 out of 255.
+
+#### Mixed meshlet layout and default selection
+
+A follow-up used the older mixed meshlets on the same Highlands walk
+and flight. For each route only `TOURMALINE_PLACEMENT_MESH` changed
+between arms. Both flight arms used the split coverage pass. The walk
+used a single pass. Each arm ran five times with the configuration
+above, with 356 measured frames per run and pass timers enabled.
+
+| Route | Solid path | First loop p50 / p95 (ms) | First GPU p50 / p95 (ms) | Repeat loop p50 / p95 / p99 (ms) | Repeat GPU p50 / p95 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Walk | Indexed | 22.07 / 23.32 | 19.17 / 19.68 | 22.17 / 23.03 / 23.54 | 19.24 / 19.80 |
+| Walk | Task and mesh | 20.44 / 21.53 | 17.58 / 18.22 | 20.51 / 21.74 / 22.18 | 17.67 / 18.14 |
+| Flight | Indexed | 16.21 / 17.06 | 13.43 / 14.22 | 16.12 / 17.16 / 17.57 | 13.44 / 14.27 |
+| Flight | Task and mesh | 15.53 / 16.33 | 12.76 / 13.51 | 15.50 / 16.49 / 16.83 | 12.81 / 13.65 |
+
+On this GPU task and mesh shaders won on both layouts. The current
+[tree default](gpu_placement.md#task-and-mesh-shaders-for-procedural-trees)
+uses them for supported solid draws. Distant cards stay indexed.
+No runtime timing heuristic switches paths. Use the indexed override
+when comparing devices.
 
 ### Required hardware checks before promotion
 

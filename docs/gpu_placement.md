@@ -164,8 +164,8 @@ frames. The meadow starts at `1757,573.4,-9628` facing
 
 ### Task and mesh shaders for procedural trees
 
-Set `TOURMALINE_PLACEMENT_MESH=1` to try task/mesh for the two solid
-canopy LODs. Indexed remains the default. Look for
+The two solid canopy LODs default to task/mesh when counted mesh draws
+and the complete prototype data are available. Look for
 `[PlacementMesh] solid=task/mesh cards=indexed`. The same selection applies
 to the camera depth and color passes, the sun cascades and the mirror.
 Octahedral cards stay indexed. Other procedural layers are unchanged.
@@ -209,7 +209,11 @@ dispatches, unavailable mesh programs or missing device features select
 `indexed-fallback`. The device must support task and mesh shaders,
 shader draw parameters and counted multi-draw. Use
 `TOURMALINE_PLACEMENT_MESH=0` for the indexed comparison so the GPU
-Scene backend stays fixed.
+Scene backend stays fixed. The global `TOURMALINE_MESH=0` switch also
+disables this path. When counted mesh draws are unavailable, the
+renderer skips the extra per-view task command allocation entirely.
+The [terrain scatter switch](#terrain-scatter-on-task-and-mesh-shaders)
+is independent and remains off by default.
 
 ### Reimporting trees for the live editor
 

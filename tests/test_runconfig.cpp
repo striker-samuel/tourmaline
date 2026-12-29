@@ -210,8 +210,11 @@ int main() {
         Check(!tour::RunConfig::Parse().canopyDepthPrepass, "settings.canopy-depth-single-default");
         SetVar("TOURMALINE_PLACEMENT_MESH", "1");
         Check(tour::RunConfig::Parse().placementMesh, "settings.placement-mesh");
+        SetVar("TOURMALINE_PLACEMENT_MESH", "0");
+        Check(!tour::RunConfig::Parse().placementMesh, "settings.placement-mesh-opt-out");
         UnsetVar("TOURMALINE_PLACEMENT_MESH");
-        Check(!tour::RunConfig::Parse().placementMesh, "settings.placement-mesh-opt-in");
+        Check(tour::RunConfig{}.placementMesh && tour::RunConfig::Parse().placementMesh,
+              "settings.placement-mesh-default");
         using Mode = tour::PlacementFieldMode;
         for (const auto& [name, mode] : {std::pair{"baseline", Mode::Baseline},
                                          std::pair{"Schedule", Mode::Schedule},
