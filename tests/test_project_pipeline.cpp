@@ -720,6 +720,21 @@ void TestFingerprint() {
           "fingerprint.derive-ok");
     Check(!smvk::assets::MeshArtifactStale(src.gltf, a), "fingerprint.same-settings-current");
     Check(smvk::assets::MeshArtifactStale(src.gltf, b), "fingerprint.changed-settings-stale");
+
+    // Default meshlet settings before the canopy builder separated permanent
+    // triangles from snow and litter. The source digest and asset IDs match.
+    const auto current = man;
+    man.importFingerprint = "aa17df2e3426416aea96875b576d1a10";
+    Check(smvk::assets::SaveAssetManifest(src.gltf, man, err) &&
+              smvk::assets::MeshArtifactStale(src.gltf, a),
+          "fingerprint.unpartitioned-meshlets-stale");
+    Check(smvk::assets::ImportMeshSource(src.gltf, "", nullptr, a, man, nullptr, &err) &&
+              man.guid == current.guid && man.sourceDigest == current.sourceDigest &&
+              !man.entries.empty() && man.entries.size() == current.entries.size() &&
+              man.entries.front().guid == current.entries.front().guid &&
+              man.importFingerprint == current.importFingerprint &&
+              !smvk::assets::MeshArtifactStale(src.gltf, a),
+          "fingerprint.partition-upgrade-once");
 }
 
 // The SUBASSET IDENTITY contract (the identity ledger): logical

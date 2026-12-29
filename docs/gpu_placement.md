@@ -210,6 +210,45 @@ shader draw parameters and counted multi-draw. Use
 `TOURMALINE_PLACEMENT_MESH=0` for the indexed comparison so the GPU
 Scene backend stays fixed.
 
+### Reimporting trees for the live editor
+
+The meshlet import fingerprint now records the seasonal partition. The
+next source freshness check treats previous meshlet builds as stale.
+The fingerprint is shared by all sources using those import settings,
+so non-tree models with meshlets enabled also get a one-time rebuild.
+Imports with meshlets off keep the previous fingerprint. Opening an
+already derived scene by reference does not itself run a source import.
+Select the tree glTF and use Reimport, or run the Import tool with
+`--meshlets on`. Rebuild the package separately for the game.
+
+In an isolated Highlands project the reimport changed only the tree
+geometry and its manifest. At editor frame 60 the same 5,274 instances
+scheduled 211,715 meshlets instead of 334,808. Triangle input to the
+task stage fell from 13,717,101 to 7,317,693. No tree, material or
+scene IDs changed.
+
+On 29 December 2026 a hidden Release editor ran the same static forest
+view on the RTX 5070 Ti with immediate presentation, no cap and the
+shared Vulkan cache. The editor window was 1920 × 1080 with a
+1147 × 860 viewport. Unlit editing used 75% scale. These measurements
+are separate from the 4K renderer routes. Each configuration ran three
+times, changing preview modes with the mouse. Each interval below
+contains 299 settled frames. Times are milliseconds. Repeats show the
+median of the two remaining runs. Ground scatter used task/mesh throughout.
+
+| Tree geometry | View | First loop p50 / p95 | Repeat loop p50 / p95 | Repeat GPU p50 / p95 |
+| --- | --- | --- | --- | --- |
+| Indexed, rebuilt | Lit | 15.47 / 16.46 | 15.55 / 16.58 | 9.77 / 10.31 |
+| Task/mesh, mixed | Lit | 13.79 / 14.70 | 13.75 / 14.69 | 8.01 / 8.63 |
+| Task/mesh, rebuilt | Lit | 13.12 / 14.19 | 12.92 / 13.94 | 7.19 / 7.85 |
+| Indexed, rebuilt | Unlit with detail | 5.83 / 6.73 | 5.69 / 6.52 | 3.96 / 4.37 |
+| Task/mesh, mixed | Unlit with detail | 5.89 / 6.76 | 5.85 / 6.78 | 4.15 / 4.54 |
+| Task/mesh, rebuilt | Unlit with detail | 5.45 / 6.31 | 5.55 / 6.47 | 3.79 / 4.11 |
+
+Unlit editing with detail met the 8 ms target in this view. In Lit,
+the rebuilt meshlets met that target for GPU p95 alone. The total
+frame still included significant CPU recording and presentation time.
+
 ## Run and verify
 
 For a standalone baseline without a pak, follow [05_grass](../samples/05_grass/README.md).

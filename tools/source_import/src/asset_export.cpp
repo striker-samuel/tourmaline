@@ -2689,6 +2689,11 @@ std::string ImportFingerprintFor(const DeriveConfig& config) {
     // canon (an engine canon change re-derives every meshlet set).
     s << ";rev=" << kImportPipelineRevision << ";meshletCanon=" << smvk::kMeshletMaxVertices << "v"
       << smvk::kMeshletMaxTriangles << "t";
+    // Meshlets now preserve the four seasonal index ranges. Older mixed
+    // clusters are valid but force every draw to process the entire tree.
+    // Imports that skip meshlets still produce identical artifacts.
+    if (config.meshlets)
+        s << ";canopyPartition=1";
     const std::string text = s.str();
     return GuidHexFromBytes(text.data(), text.size());
 }
