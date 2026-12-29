@@ -71,7 +71,30 @@ draw-budget tests.
 Procedural canopy uses a separate visibility stream for the reflected
 view. Its solid draws can use task and mesh shaders when enabled and
 eligible. Distant octahedral cards stay indexed. These draws bypass the
-static CPU list. See [GPU placement](gpu_placement.md#task-and-mesh-shaders-for-procedural-trees).
+static CPU list. Both use the single-output `placement_surface.frag.hlsl.planar.spv`
+variant for the mirror's HDR attachment. The camera retains its three
+outputs and owns the cascade maps and screen-space light lists. If the
+mirror shader is missing, the renderer logs the failure once, skips
+reflected placement and retries on shader reload. See
+[GPU placement](gpu_placement.md#task-and-mesh-shaders-for-procedural-trees).
+
+In the Highlands lake test (eye 8262.05, 390, -2034.04 facing
+-0.009, -0.05, -1), both routes produced 82 draws and 75,528 reflected
+instances at retired frame 60. The task path scheduled 24,855 of 47,498
+meshlets. Vulkan synchronization validation on the RTX 5070 Ti found no
+hazards or unused shader outputs on either route. With the shared pipeline
+cache, 3840 × 2160 output, 2880 × 1620 internal and linear scaling, the
+largest RGB difference against the original three-output mirror shader
+was 2/255 at each of frames 32, 191 and 344.
+
+Five paired runs used the same task/mesh path, 356 moving frames each,
+single-pass canopy coverage, AA off, live DDGI, RT sun, SSR and fog.
+With per-pass timing enabled the first run's frame p95 changed from
+16.24 to 15.81 ms. Over the four repeats, median frame p95 went from
+16.11 to 15.87 ms and median GPU p95 from 12.89 to 12.77 ms. Median
+`PlanarCanopy` fell from 0.870 to 0.747 ms over the last 300 retired
+frames per repeat. These figures apply to the tree-lined shore. An empty
+reflected draw list does not have this fragment cost.
 
 The dedicated capture shader uses base color and emissive textures, directional sun and constant material ambient. Layered materials choose their dominant layer. Opaque static geometry is the default; masked geometry is optional. Terrain is captured using the L3 far grid (L2 fallback), with the same cropped frustum and distance limit, cheap sun/sky shading, holes preserved, reversed culling and no heightfield raymarch/shadows. Terrain blocks count against the shared draw cap before mesh draws. Transparent, skinned, particles, GPU-only instances without direct render items and nonresident geometry are not captured. Uncovered pixels retain the existing SSR/IBL/main HDR result using coverage alpha. No independent sky draw is needed for that fallback. The fullscreen composite is still full resolution and the CPU traversal is O(resident items), even after the draw cap. The cap uses traversal order, not a nearest-object priority queue. The simplified radiance will differ from full PBR. No temporal reuse is implemented; a visible receiver updates each frame.
 

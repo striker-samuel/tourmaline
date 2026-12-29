@@ -792,9 +792,14 @@ struct PlacementGpuTiles {
 struct PlacementDrawPrograms {
     static constexpr const char* kGbufferPs = "content/shaders/placement_gbuffer.frag.hlsl.spv";
     static constexpr const char* kSurfacePs = "content/shaders/placement_surface.frag.hlsl.spv";
+    static constexpr const char* kPlanarPs =
+        "content/shaders/placement_surface.frag.hlsl.planar.spv";
     static constexpr const char* kCutoutPs = "content/shaders/placement_cutout.frag.hlsl.spv";
     smvk::Holder<smvk::ShaderModuleHandle> cutoutModule;
     smvk::ShaderProgram cutoutDepth{};
+    smvk::Holder<smvk::ShaderModuleHandle> planarModule;
+    smvk::ShaderProgram planar{};
+    bool planarMissing = false;
     static constexpr const char* kTaskPath = "content/shaders/placement_instanced.task.hlsl.spv";
     static constexpr const char* kMeshPath = "content/shaders/placement_instanced.mesh.hlsl.spv";
     smvk::Holder<smvk::ShaderModuleHandle> taskModule, meshModule;
@@ -825,13 +830,14 @@ struct PlacementDrawPrograms {
     smvk::ShaderProgram depthOnly{};
     smvk::ShaderProgram gbuffer{};
 
-    // Only the three surface passes include CrownSelect. The same indexed
+    // Only the surface passes include CrownSelect. The same indexed
     // program still draws the card bin after the solid mesh dispatch.
     [[nodiscard]] smvk::Shader SolidFragment(smvk::Shader fragment) const {
-        if (fragment.specialization || fragment.stage != smvk::ShaderStage::Fragment ||
-            cutoutModule.empty() ||
+        if (fragment.specialization || fragment.module.empty() ||
+            fragment.stage != smvk::ShaderStage::Fragment || cutoutModule.empty() ||
             (fragment.module != smvk::ShaderModuleHandle(cutoutModule) &&
              fragment.module != smvk::ShaderModuleHandle(psModule) &&
+             fragment.module != smvk::ShaderModuleHandle(planarModule) &&
              fragment.module != smvk::ShaderModuleHandle(gbufferModule)))
             return fragment;
         static const auto solid = [] {
@@ -864,6 +870,32 @@ struct PlacementDrawPrograms {
     [[nodiscard]] bool Valid() const {
         return program.shaderCount == 2 && !vsModule.empty() && !psModule.empty();
     }
+    // Mirrors share the camera's vertex and mesh stages. The single color
+    // attachment needs a matching fragment interface for both draw paths.
+    bool EnsurePlanar(smvk::ResourceManager& ctx) {
+        if (planar.shaderCount == 2)
+            return true;
+        if (planarMissing || !Valid() || cutoutModule.empty())
+            return false;
+        if (planarModule.empty()) {
+            try {
+                planarModule = ctx.CreateShaderModule(readFile(kPlanarPs), "placementPlanarPS");
+            } catch (...) {
+                planarModule = {};
+            }
+            if (planarModule.empty()) {
+                // Retry on shader reload, never perform file I/O every frame.
+                planarMissing = true;
+                std::fprintf(
+                    stderr, "[Placement] missing %s, skipping reflected layers\n", kPlanarPs);
+                return false;
+            }
+        }
+        planar = program;
+        planar.shaders[1].module = planarModule;
+        return true;
+    }
+
     bool Ensure(smvk::ResourceManager& ctx,
                 const char* vsPath = kPlacementInstancedVsPath,
                 const char* psPath = kPlacementUnlitPsPath) {
@@ -920,6 +952,9 @@ struct PlacementDrawPrograms {
         gbufferModule = {};
         cutoutDepth = smvk::ShaderProgram();
         cutoutModule = {};
+        planar = smvk::ShaderProgram();
+        planarModule = {};
+        planarMissing = false;
         taskModule = {};
         meshModule = {};
         meshAttempted = false;
@@ -945,12 +980,17 @@ struct PlacementDrawPrograms {
         }
         if (!cutoutModule.empty())
             any |= SwapShaderModule(ctx, kCutoutPs, "placementCutout", cutoutModule, retired);
+        planarMissing = false;
+        if (!planarModule.empty())
+            any |= SwapShaderModule(ctx, kPlanarPs, "placementPlanarPS", planarModule, retired);
         if (!any)
             return false;
         program = smvk::ShaderProgram();
         depthOnly = smvk::ShaderProgram();
         gbuffer = smvk::ShaderProgram();
-        Ensure(ctx, kPlacementInstancedVsPath, psPath);
+        planar = smvk::ShaderProgram();
+        if (Ensure(ctx, kPlacementInstancedVsPath, psPath) && !planarModule.empty())
+            EnsurePlanar(ctx);
         return true;
     }
 };

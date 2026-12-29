@@ -13239,7 +13239,7 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
         // The mirrored camera flips winding. Use its own indirect lists,
         // omit shadow-map reads and leave the geometry above the clip plane.
         const tour::PlacementRaster raster{
-            self->m_placementSurfaceDraw.program,
+            self->m_placementSurfaceDraw.planar,
             tour::PlacementDrawPrograms::OpaqueDepth(),
             smvk::StencilSettings{},
             smvk::BlendSettings::Opaque(),
@@ -23879,7 +23879,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             continue;
         const uint32_t cascades =
             cascadeViewsValid && rt.castDirectionalShadows ? NUM_CASCADES : 0u;
-        const bool mirror = waterMirror && internalPlanarCapture && rt.reflectWater;
+        const bool mirror = waterMirror && internalPlanarCapture && rt.reflectWater &&
+                            m_placementSurfaceDraw.EnsurePlanar(*m_context);
         if ((cascades || mirror) &&
             rt.RecordAuxiliaryCulls(*m_context,
                                     *m_rendergraph,

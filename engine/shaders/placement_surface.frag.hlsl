@@ -27,10 +27,16 @@ struct PSIn {
     [[vk::location(11)]] nointerpolation float2 split : TEXCOORD10;
 };
 
+// Water mirrors have one HDR target. The camera has two additional
+// outputs and owns the cascade maps and screen-space light lists.
+#ifdef PLACEMENT_PLANAR
+float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
+#else
 float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
               out float4 aoTerm : SV_Target1, out float4 envSpec : SV_Target2) : SV_Target0 {
     // Vegetation replaces the ground. Keep tree contact darkening off.
     aoTerm = envSpec = float4(0,0,0,1);
+#endif
     FrameUniforms frame = pc.frameUniforms.Get();
     EnvironmentFrameData env = frame.env;
     MaterialValues mat = pc.bMats.Get().mats[pc.materialId];
@@ -85,6 +91,7 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         return float4(debugColor, 1.f);
     float nl = dot(n, l);
     float visibility = 1.f;
+#ifndef PLACEMENT_PLANAR
     if (pc.numCascades > 0 && (nl > 0.f || transmission > 0.f || footing)) {
         Light light = pc.bLights.Get().lights[0];
         if (light.shadow_map_index >= 0) {
@@ -103,6 +110,7 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
                 : GetShadowFactorCascadedFromPC(pc.comparisonSamplerId, receiver, crown, light);
         }
     }
+#endif
     // A front layer can shadow several cards representing the same crown.
     // Approximate light scattered through intervening leaves, weighted by
     // both the local leaf thickness and the illuminated side of the crown.
@@ -136,8 +144,12 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         sky += min(indirect, dot(sky, float3(.3f, .6f, .1f)) * 8.f) * env.fogEndAndFlags.w;
     }
     float wet = frame.clouds.rain * saturate(.32f + .68f * n.y);
+#ifdef PLACEMENT_PLANAR
+    float3 localE = 0.f;
+#else
     float3 localE = LocalDiffuseIrradiance(frame, pc.fpLights, pc.fpLightCount,
         (uint2)input.pos.xy, input.worldPos, n, transmission);
+#endif
     float3 color = albedo * (1.f - .26f * wet) * ((sun + localE) * 0.318309886f + sky * occlusion);
     if (wet > 0.f) {
         float3 V = normalize(frame.cameraPos.xyz - input.worldPos);
@@ -146,7 +158,9 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
     }
     float depth = length(input.worldPos - frame.cameraPos.xyz);
     float fog = ComputeFogFactorDensity(depth, input.worldPos.y, env, fogDensity);
+#ifndef PLACEMENT_PLANAR
     if (footing)
         aoTerm.rgb = albedo * (1.f - .26f * wet) * sky * occlusion * (1.f - fog);
+#endif
     return float4(lerp(color, fogHdr, fog), 1.0f);
 }

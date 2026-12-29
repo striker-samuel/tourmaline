@@ -4201,8 +4201,16 @@ int main(int argc, char** argv) {
             rm, tour::kPlacementInstancedVsPath, tour::PlacementDrawPrograms::kSurfacePs);
         Check(prepared, "gpu.draw-surface-programs");
         if (prepared) {
+            Check(!drawProgs.EnsurePlanar(rm), "gpu.draw-skip-unlit-mirror");
+            Check(surfacePrograms.EnsurePlanar(rm) &&
+                      surfacePrograms.planar.shaders[0].module ==
+                          surfacePrograms.program.shaders[0].module &&
+                      surfacePrograms.planar.shaders[1].module !=
+                          surfacePrograms.program.shaders[1].module,
+                  "gpu.draw-mirror-shares-vertex-only");
             for (const auto& [pass, path] :
                  {std::pair{&surfacePrograms.program, surfacePrograms.kSurfacePs},
+                  std::pair{&surfacePrograms.planar, surfacePrograms.kPlanarPs},
                   std::pair{&surfacePrograms.cutoutDepth, surfacePrograms.kCutoutPs},
                   std::pair{&surfacePrograms.gbuffer, surfacePrograms.kGbufferPs}}) {
                 const auto reflection = smvk::ReflectSpirvBytes(readFile(path));
@@ -4239,6 +4247,8 @@ int main(int argc, char** argv) {
                   "gpu.draw-solid-skips-unrelated-shaders");
         }
         surfacePrograms.Destroy();
+        Check(surfacePrograms.planar.shaderCount == 0 && surfacePrograms.planarModule.empty(),
+              "gpu.draw-mirror-retired");
 
         // ---- a REAL camera: a perspective + look-at over the tile ----
         // (the tile lives at y ~ -33..-28 on [0,8]^2; the eye hovers 14m
