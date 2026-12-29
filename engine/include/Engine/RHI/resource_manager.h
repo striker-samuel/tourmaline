@@ -242,8 +242,8 @@ class ResourceManager {
                             size_t dest_offset = 0);
     // Bulk table-driven staged copy (the load-time batched counterpart of
     // UploadDataToBuffer): ONE content blob + a table of {srcOffset,
-    // dstOffset, size} entries (BufferBulkCopy, smvk.h). The backend stages
-    // 512 MB blobs — one memcpy pass, one command buffer, one submit and one
+    // dstOffset, size} entries (BufferBulkCopy, smvk.h). The backend groups
+    // by aligned batch size, with one command buffer, one submit and one
     // barrier set per blob — instead of one ring allocation + barrier per
     // entry. Bytes are staged during the call, so `content` only has to stay
     // valid until it returns. The table itself is caller-trusted (bounds

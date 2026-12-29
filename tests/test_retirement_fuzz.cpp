@@ -67,6 +67,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <memory>
 #include <random>
 #include <vector>
@@ -365,6 +366,305 @@ void TestStreamedPageRetirement(smvk::ResourceManager& rm) {
     std::printf("[fuzz] streamed page cancellation, replacement and teardown passed\n");
 }
 
+// Bulk copies on both sides of the 16 MiB boundary. A large batch of
+// small entries and a single large entry both use the large ring. Round
+// trips verify the consumer bytes after wrapping and switching banks.
+void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
+    using Clock = std::chrono::steady_clock;
+    const auto check = [](bool ok, const char* message) {
+        if (!ok)
+            Fail("bulk", 0, "tiers", message);
+        ++g_checks;
+    };
+    constexpr size_t mib = 1024u * 1024u;
+    constexpr size_t boundary = 16 * mib;
+    using Upload = smvk::UploadStreamer;
+    static_assert(Upload::kSmallBulkBytes == boundary);
+    constexpr smvk::BufferBulkCopy edge[] = {{0, 0, boundary - 4}, {0, 0, 4}};
+    static_assert(Upload::BulkCapacity(edge, 512 * mib) == 32 * mib); // second start needs padding
+    constexpr smvk::BufferBulkCopy exact[] = {{0, 0, boundary}, {0, 0, 0}};
+    static_assert(Upload::BulkCapacity(exact, 512 * mib) == boundary);
+    constexpr smvk::BufferBulkCopy huge[] = {{0, 0, SIZE_MAX}};
+    static_assert(Upload::BulkCapacity(huge, 512 * mib) == 512 * mib);
+    const size_t maxBytes = benchmark ? 64 * mib : 3 * boundary + mib + 8;
+    auto buffer = rm.CreateBuffer(maxBytes, smvk::BufferType_Storage, "bulk boundary");
+    check(buffer.valid(), "device allocation");
+    std::vector<uint32_t> payload(maxBytes / 4);
+    for (size_t i = 0; i < payload.size(); ++i)
+        payload[i] = uint32_t(i * 127u + (i >> 7));
+    std::vector<uint32_t> result(payload.size());
+    static_assert(Upload::BulkCapacity(edge, 21 * mib) == 21 * mib);
+    static_assert(Upload::BulkCapacity(exact, 8 * mib) == 8 * mib);
+    static_assert(Upload::BulkCapacity({}, 512 * mib) == 0);
+    auto* vctx = static_cast<smvk::VulkanResourceManager*>(rm.GetVulkanOpaque());
+    auto* uploads = vctx->GetStreamer();
+    check(uploads != nullptr, "streamer");
+    const bool direct = vctx->buffers_.get(buffer)->isMappable();
+    const auto initial = uploads->bulkRingBytes();
+    const auto largeCapacity = tour::config::Runtime().bulkRingCapacity;
+    const bool twoBanks = largeCapacity > boundary;
+    const auto expectedLarge = [&](size_t request) {
+        return std::max<VkDeviceSize>(
+            initial[1],
+            std::clamp(request, tour::config::Runtime().bulkRingInitial, largeCapacity));
+    };
+    const smvk::BufferBulkCopy noData[] = {{0, 0, 0}};
+    check(rm.BulkCopyBuffer(buffer,
+                            payload.data(),
+                            noData,
+                            smvk::PipelineStageBit_Transfer,
+                            smvk::AccessFlags::TransferRead) &&
+              uploads->bulkRingBytes() == initial,
+          "empty upload allocated a bank");
+    auto upload = [&](size_t bytes, bool split) {
+        std::vector<smvk::BufferBulkCopy> copies;
+        for (size_t offset = 0; offset < bytes;) {
+            const size_t step = std::min(bytes - offset, split ? 256u * 1024u : bytes);
+            copies.push_back({offset, offset, step});
+            offset += step;
+        }
+        // Every call has distinct end markers, even on the same destination.
+        ++payload.front();
+        ++payload[bytes / 4 - 1];
+        const auto start = Clock::now();
+        check(rm.BulkCopyBuffer(buffer,
+                                payload.data(),
+                                copies,
+                                smvk::PipelineStageBit_Transfer,
+                                smvk::AccessFlags::TransferRead),
+              "record");
+        const auto submitted = Clock::now();
+        rm.FlushUploadsLocal();
+        rm.WaitForUploads();
+        const auto ready = Clock::now();
+        check(rm.DownloadDataFromBuffer(buffer, result.data(), bytes) &&
+                  std::memcmp(result.data(), payload.data(), bytes) == 0,
+              "readback");
+        if (benchmark)
+            std::printf("[bulk] bytes=%zu entries=%zu record_us=%.2f ready_us=%.2f\n",
+                        bytes,
+                        copies.size(),
+                        std::chrono::duration<double, std::micro>(submitted - start).count(),
+                        std::chrono::duration<double, std::micro>(ready - start).count());
+    };
+    upload(1024 * 1024, true);
+    upload(boundary, true);
+    const auto exactUsage = uploads->bulkRingBytes();
+    if (!direct) {
+        check(exactUsage[0] == (twoBanks ? boundary : 0), "compact bank size");
+        check(exactUsage[1] == (twoBanks ? initial[1] : largeCapacity),
+              "unexpected large bank allocation");
+    }
+    upload(boundary + 4, true);
+    const auto largeUsage = uploads->bulkRingBytes();
+    check(largeUsage[0] == exactUsage[0] &&
+              largeUsage[1] == (direct ? initial[1] : expectedLarge(32 * mib)),
+          "large batch routing");
+    std::printf("[bulk-rings] direct=%d initial=%llu/%llu exact=%llu/%llu over=%llu/%llu MiB\n",
+                int(direct),
+                (unsigned long long)(initial[0] / mib),
+                (unsigned long long)(initial[1] / mib),
+                (unsigned long long)(exactUsage[0] / mib),
+                (unsigned long long)(exactUsage[1] / mib),
+                (unsigned long long)(largeUsage[0] / mib),
+                (unsigned long long)(largeUsage[1] / mib));
+    upload(boundary - 4, false);
+    upload(boundary + 4, false);
+    if (benchmark) {
+        for (int i = 0; i < 10; ++i) {
+            upload(1 * mib, true);
+            upload(64 * mib, true);
+            upload(8 * mib, false);
+            upload(32 * mib, false);
+        }
+    }
+
+    const auto beforeWrap = uploads->bulkRingBytes();
+    if (!direct && benchmark)
+        check(beforeWrap[1] == expectedLarge(64 * mib), "large backing for repeated uploads");
+    // Alternate banks and wrap the compact one before a single drain.
+    // Use disjoint destinations. Waiting per call would hide staging reuse.
+    size_t cursor = 0;
+    for (size_t bytes : {boundary / 2, boundary + 4, boundary / 2, size_t(16)}) {
+        const smvk::BufferBulkCopy region[] = {{cursor, cursor, bytes}};
+        ++payload[cursor / 4];
+        check(rm.BulkCopyBuffer(buffer,
+                                payload.data(),
+                                region,
+                                smvk::PipelineStageBit_Transfer,
+                                smvk::AccessFlags::TransferRead),
+              "alternate");
+        cursor += bytes;
+    }
+    rm.FlushUploadsLocal();
+    rm.WaitForUploads();
+    check(rm.DownloadDataFromBuffer(buffer, result.data(), cursor) &&
+              std::memcmp(result.data(), payload.data(), cursor) == 0,
+          "alternating readback");
+    check(uploads->bulkRingBytes() == beforeWrap, "unexpected reallocation");
+    if (!benchmark) {
+        // Submit a large copy, then grow the same producer's backing
+        // before any drain. The old backing is live until its transfer
+        // retires. With a 64 MiB limit both versions cannot fit together.
+        // Hold the GPU behind a known graphics dependency while the CPU
+        // records both generations. A watchdog releases it even if a
+        // regression introduces a wait in the recording path.
+        const bool gate = !direct && beforeWrap[1] == 32 * mib && largeCapacity >= 96 * mib &&
+                          vctx->GetTransferSubmitter() != vctx->GetGraphicsSubmitter();
+        const auto device = vctx->VkDeviceHandle();
+        VkSemaphore hold = VK_NULL_HANDLE;
+        std::promise<void> recorded;
+        std::future<bool> signal;
+        if (gate) {
+            VkSemaphoreTypeCreateInfo typeInfo{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
+                                               nullptr,
+                                               VK_SEMAPHORE_TYPE_TIMELINE,
+                                               0};
+            VkSemaphoreCreateInfo createInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &typeInfo, 0};
+            check(vkCreateSemaphore(device, &createInfo, nullptr, &hold) == VK_SUCCESS,
+                  "test timeline creation");
+            signal = std::async(std::launch::async, [device, hold, done = recorded.get_future()] {
+                const bool onTime =
+                    done.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+                VkSemaphoreSignalInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, nullptr, hold, 1};
+                return vkSignalSemaphore(device, &si) == VK_SUCCESS && onTime;
+            });
+            vctx->NotifyGraphicsSubmit(hold, 1);
+        }
+        cursor = 0;
+        // With the GPU held, two 16 MiB + 4 byte tables overlap.
+        // Otherwise force growth with a table too large for 32 MiB.
+        const size_t second = gate ? boundary + 4 : 2 * boundary + 4;
+        for (size_t bytes : {boundary + 4, mib, second}) {
+            ++payload[cursor / 4];
+            const smvk::BufferBulkCopy region[] = {{cursor, cursor, bytes}};
+            check(rm.BulkCopyBuffer(buffer,
+                                    payload.data(),
+                                    region,
+                                    smvk::PipelineStageBit_Transfer,
+                                    smvk::AccessFlags::TransferRead),
+                  "grow");
+            cursor += bytes;
+        }
+        rm.FlushUploadsLocal();
+        if (gate) {
+            const auto last = uploads->lastTransferPoint();
+            uint64_t counter = 0;
+            const bool waiting =
+                last.valid() &&
+                vkGetSemaphoreCounterValue(device, last.semaphore, &counter) == VK_SUCCESS &&
+                counter < last.value;
+            recorded.set_value();
+            check(signal.get() && waiting, "expected outstanding, non-blocking transfer");
+            check(uploads->bulkRingBytes()[1] == 64 * mib, "overlap growth");
+            vctx->NotifyGraphicsSubmit(VK_NULL_HANDLE, 0);
+        }
+        rm.WaitForUploads();
+        if (gate) {
+            vkDestroySemaphore(device, hold, nullptr);
+            std::puts("[bulk-rings] recorded across growth with transfers held");
+        }
+        check(rm.DownloadDataFromBuffer(buffer, result.data(), cursor) &&
+                  std::memcmp(result.data(), payload.data(), cursor) == 0,
+              "grow with outstanding large copy");
+    }
+}
+
+// Opt-in queue-pressure test. One wait per burst, never between tables.
+// Every table has a distinct first word to expose early staging reuse.
+void BenchmarkBulkBursts(smvk::ResourceManager& rm) {
+    using Clock = std::chrono::steady_clock;
+    const auto require = [](bool ok) {
+        if (!ok)
+            Fail("bulk", 0, "burst", "staging or readback");
+    };
+    constexpr size_t mib = 1024u * 1024u;
+    auto buffer = rm.CreateBuffer(512 * mib, smvk::BufferType_Storage, "bulk burst");
+    require(buffer.valid());
+    auto* vctx = static_cast<smvk::VulkanResourceManager*>(rm.GetVulkanOpaque());
+    auto* uploads = vctx->GetStreamer();
+    require(uploads != nullptr);
+    std::vector<uint32_t> payload(64 * mib / 4);
+    for (size_t i = 0; i < payload.size(); ++i)
+        payload[i] = uint32_t(i * 193u + (i >> 7));
+    std::vector<uint32_t> result(payload.size());
+    const auto us = [](auto duration) {
+        return std::chrono::duration<double, std::micro>(duration).count();
+    };
+    uint32_t serial = 0;
+    for (size_t width : {32u, 64u, 512u}) {
+        for (int rep = 0; rep < (width == 512 ? 3 : 6); ++rep) {
+            double peak = 0, peakCompact = 0;
+            size_t cursor = 0;
+            const auto before = serial;
+            smvk::BufferBulkCopy entries[8]{};
+            const auto send = [&](size_t bytes, size_t count) {
+                for (size_t i = 0; i < count; ++i) {
+                    entries[i] = {0, cursor, bytes};
+                    cursor += bytes;
+                }
+                payload[0] = ++serial;
+                const auto t = Clock::now();
+                require(rm.BulkCopyBuffer(buffer,
+                                          payload.data(),
+                                          {entries, count},
+                                          smvk::PipelineStageBit_Transfer,
+                                          smvk::AccessFlags::TransferRead));
+                auto& worst = bytes == mib ? peakCompact : peak;
+                worst = std::max(worst, us(Clock::now() - t));
+            };
+            const auto t0 = Clock::now();
+            if (width == 512) {
+                send(64 * mib, 8);
+            } else {
+                for (int i = 0; i < 8; ++i) {
+                    send(width * mib, 1);
+                    if (width == 32)
+                        send(mib, 1);
+                }
+            }
+            const auto submitted = Clock::now();
+            rm.FlushUploadsLocal();
+            rm.WaitForUploads();
+            const auto ready = Clock::now();
+            const auto sizes = uploads->bulkRingBytes();
+            std::printf("[burst] width=%zu rep=%d total=%zu compact=%llu large=%llu record_us=%.2f "
+                        "ready_us=%.2f peak_us=%.2f compact_peak_us=%.2f\n",
+                        width,
+                        rep,
+                        cursor / mib,
+                        (unsigned long long)(sizes[0] / mib),
+                        (unsigned long long)(sizes[1] / mib),
+                        us(submitted - t0),
+                        us(ready - t0),
+                        peak,
+                        peakCompact);
+            // Verify every byte after stopping both clocks, including
+            // different markers in each table of a back-to-back burst.
+            size_t offset = 0;
+            uint32_t expected = before;
+            const auto verify = [&](size_t bytes, size_t count) {
+                payload[0] = ++expected;
+                for (size_t i = 0; i < count; ++i) {
+                    require(rm.DownloadDataFromBuffer(buffer, result.data(), bytes, offset));
+                    require(std::memcmp(result.data(), payload.data(), bytes) == 0);
+                    offset += bytes;
+                }
+            };
+            if (width == 512) {
+                verify(64 * mib, 8);
+            } else {
+                for (int i = 0; i < 8; ++i) {
+                    verify(width * mib, 1);
+                    if (width == 32)
+                        verify(mib, 1);
+                }
+            }
+            require(offset == cursor && expected == serial);
+        }
+    }
+}
+
 // A real in-memory multi-scene cook, including the production worker shard,
 // static vertex/index heaps, merge and camera admission. No asset files.
 void TestDistrictStandby(smvk::ResourceManager& rm, bool benchmark) {
@@ -642,7 +942,17 @@ int main(int argc, char** argv) {
     const VkDevice dev = vctx->VkDeviceHandle();
 
     TestStreamedPageRetirement(rm);
+    if (argc > 1 && std::strcmp(argv[1], "--bench-rings") == 0) {
+        TestBulkTiers(rm, true);
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "--bench-bursts") == 0) {
+        BenchmarkBulkBursts(rm);
+        return 0;
+    }
     TestDistrictStandby(rm, argc > 1 && std::strcmp(argv[1], "--bench-pages") == 0);
+
+    TestBulkTiers(rm, false);
 
     // Resize stress can fill the image-view shard before the image or
     // bindless shard. A failed view must not leak a parent reference or

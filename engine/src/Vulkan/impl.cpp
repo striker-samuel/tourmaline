@@ -4030,6 +4030,12 @@ bool smvk::UploadStreamer::ensureRing(ThreadUploadState& ust,
         std::fflush(stderr);
         std::abort();
     }
+    if (std::getenv("TOURMALINE_TEXSTREAM_TRACE"))
+        std::fprintf(stderr,
+                     "[UploadRing] shard=%u %s capacity=%llu MiB\n",
+                     unsigned(CurrentPoolShard()),
+                     debugName,
+                     (unsigned long long)(capacity / (1024 * 1024)));
     ust.ring.mapped = info.pMappedData;
     ust.ring.capacity = capacity;
     ust.ring.offset = 0;
@@ -4062,6 +4068,11 @@ void smvk::UploadStreamer::destroy() {
         m_transfer->waitAll();
     if (m_graphics && m_graphics != m_transfer)
         m_graphics->waitAll();
+    for (auto& retiring : retiringBulk_) {
+        for (auto& old : retiring)
+            vmaDestroyBuffer(m_rm->m_allocator, old.ring.buffer, old.ring.allocation);
+        retiring.clear();
+    }
     for (auto& ust : bulk_) {
         if (ust.ring.buffer != VK_NULL_HANDLE) {
             vmaDestroyBuffer(m_rm->m_allocator, ust.ring.buffer, ust.ring.allocation);
@@ -4124,10 +4135,9 @@ VkDeviceSize smvk::UploadStreamer::allocFromRing(ThreadUploadState& ust,
         const bool ringTrace = std::getenv("TOURMALINE_TEXSTREAM_TRACE") != nullptr;
         const auto ringT0 = std::chrono::steady_clock::now();
         double waitMs = 0.0;
-        // FrameScratch: scope-local filter temp (dies before return —
-        // safe under the DrawFrame rewind; must NOT be UploadInFlight).
-        auto live = MakeFrameScratchVec<InFlightRingRange>();
-        live.reserve(ust.pendingRanges.size());
+        // Worker uploads can overlap a render-frame scratch reset. Compact
+        // this shard's own persistent ranges in place, retaining capacity.
+        size_t live = 0;
         for (const InFlightRingRange& r : ust.pendingRanges) {
             const bool overlaps = (r.start < aligned + size) && (r.end > aligned);
             const bool ready = m_transfer->isReady(r.handle);
@@ -4138,8 +4148,8 @@ VkDeviceSize smvk::UploadStreamer::allocFromRing(ThreadUploadState& ust,
                               std::chrono::steady_clock::now() - waitT0)
                               .count();
             }
-            if (!ready)
-                live.push_back(r);
+            if (!ready && !overlaps)
+                ust.pendingRanges[live++] = r;
         }
         if (ringTrace &&
             (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ringT0)
@@ -4155,9 +4165,7 @@ VkDeviceSize smvk::UploadStreamer::allocFromRing(ThreadUploadState& ust,
                 waitMs);
             std::fflush(stderr);
         }
-        ust.pendingRanges.clear();
-        for (const auto& r : live)
-            ust.pendingRanges.push_back(r);
+        ust.pendingRanges.resize(live);
     }
     if (ust.batchRingStart == VK_WHOLE_SIZE)
         ust.batchRingStart = aligned;
@@ -4537,6 +4545,46 @@ bool smvk::UploadStreamer::uploadBuffer(BufferHandle dst,
     // if we are batching many small uploads, don't submit yet – caller will flush
     return true;
 }
+void smvk::UploadStreamer::growBulk(uint32_t shard, VkDeviceSize requested) {
+    auto& ust = bulk_[shard];
+    auto& retiring = retiringBulk_[shard];
+    if (ust.ring.capacity < requested && ust.ring.buffer) {
+        // A texture replacement can still be recording on this bank.
+        if (ust.hasPending)
+            submitState(ust, true);
+        // submitTransfer serializes the timeline, so the latest range
+        // covers all earlier reads of this backing. Never wait on another
+        // producer, a later upload or the whole device here.
+        if (ust.pendingRanges.empty()) {
+            vmaDestroyBuffer(m_rm->m_allocator, ust.ring.buffer, ust.ring.allocation);
+        } else {
+            retiring.push_back({ust.ring, ust.pendingRanges.back().handle});
+            ust.pendingRanges.clear();
+        }
+        ust.ring = {};
+    }
+
+    if (retiring.empty())
+        return;
+    const auto spare = bulkRingCapacity_ - std::max(requested, ust.ring.capacity);
+    VkDeviceSize used = 0;
+    for (const auto& old : retiring)
+        used += old.ring.capacity;
+    // Transfer completions are ordered. Drop the retired prefix, waiting
+    // only when the new backing would otherwise exceed the large budget.
+    auto first = retiring.begin();
+    while (first != retiring.end()) {
+        if (!m_transfer->isReady(first->lastRead)) {
+            if (used <= spare)
+                break;
+            m_transfer->wait(first->lastRead);
+        }
+        used -= first->ring.capacity;
+        vmaDestroyBuffer(m_rm->m_allocator, first->ring.buffer, first->ring.allocation);
+        ++first;
+    }
+    retiring.erase(retiring.begin(), first);
+}
 void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
                                             const void* content,
                                             std::span<const BufferBulkCopy> copies,
@@ -4558,10 +4606,33 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
                              dstAccess);
         return;
     }
-    if (!ensureBulkRing())
+    // Keep the frame/ticket ring separate. Classify by total aligned bytes
+    // of the table, so thousands of small copies can still stream as one
+    // large batch. A custom maximum <= 16 MiB needs only one bank.
+    VkDeviceSize capacity = BulkCapacity(copies, bulkRingCapacity_);
+    if (!capacity)
         return;
-    ThreadUploadState& ust = bulk_[CurrentPoolShard()];
+    const bool useCompact = bulkRingCapacity_ > kSmallBulkBytes && capacity == kSmallBulkBytes;
+    const auto shard = CurrentPoolShard();
+    ThreadUploadState& ust = bulk_[shard + (useCompact ? kSmallBulkBase : 0)];
     UploadShardActiveGuard shardGuard{ust.active};
+    if (!useCompact) {
+        // Only grow for overlap when a second batch would wrap into an
+        // outstanding transfer. One-off uploads keep their original size.
+        // Leave room for both versions under the configured budget.
+        const VkDeviceSize active = ust.ring.capacity;
+        if (capacity <= active && capacity > active / 2 && active <= bulkRingCapacity_ / 3 &&
+            ust.ring.offset > active / 2 && !ust.pendingRanges.empty() &&
+            !m_transfer->isReady(ust.pendingRanges.back().handle))
+            capacity = active * 2;
+        capacity = std::max<VkDeviceSize>(capacity, ::tour::config::Runtime().bulkRingInitial);
+        growBulk(shard, capacity);
+    }
+    if (!ensureRing(ust,
+                    capacity,
+                    useCompact ? "UploadStreamer Ring (small bulk)"
+                               : "UploadStreamer Ring (large bulk)"))
+        return;
     VkDeviceSize chunkBytes = 0; // staged bytes in the current blob
     VkDeviceSize chunkDstMin = std::numeric_limits<VkDeviceSize>::max();
     VkDeviceSize chunkDstMax = 0; // exclusive end of the chunk's dst span
@@ -4600,21 +4671,21 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
     for (const BufferBulkCopy& c : copies) {
         if (c.size == 0)
             continue;
-        // Blob boundary: when the chunk is full (512 MB) or the next entry
+        // Blob boundary: when the selected ring is full or the next entry
         // would not fit the remaining ring space, close it FIRST — the
         // barrier must be recorded before whatever submits this batch, and
         // closing here keeps chunk boundary == submit boundary (allocFromRing's
         // wrap then finds hasPending == false and only rewinds).
         const VkDeviceSize aligned = (ust.ring.offset + 15) & ~VkDeviceSize(15);
         if (ust.hasPending &&
-            (chunkBytes >= bulkRingCapacity_ || aligned + c.size > ust.ring.capacity))
+            (chunkBytes >= ust.ring.capacity || aligned + c.size > ust.ring.capacity))
             closeChunk();
         const VkDeviceSize ringOff = allocFromRing(ust, c.size, 16);
         if (ringOff == VK_WHOLE_SIZE) {
             // Entry bigger than the whole ring: per-entry temp staging
             // (self-contained barrier + deferred destroy; mirrors
-            // uploadBuffer's fallback). Rare — a single mesh payload over
-            // 512 MB.
+            // uploadBuffer's fallback). Only for a single entry larger
+            // than the configured large ring.
             VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
             ci.size = c.size;
             ci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -5598,17 +5669,12 @@ void smvk::UploadStreamer::flush() {
 }
 void smvk::UploadStreamer::flushLocal() {
     SMVK_PROFILE_STREAM("UploadFlushLocal");
-    // Same-thread shard only: the producer's own sequential drain (the
-    // caller IS the shard's owner - no quiescence needed). Drains BOTH the
-    // per-thread ring AND the per-shard bulk ring (a page deserializer's
-    // mesh geometry stages through bulk_[shard], its textures through
-    // states_[shard]) so a bin thread publishes its whole page locally.
-    ThreadUploadState& ust = states_[CurrentPoolShard()];
-    if (ust.hasPending)
-        submitState(ust, true);
-    ThreadUploadState& bulk = bulk_[CurrentPoolShard()];
-    if (bulk.hasPending)
-        submitState(bulk, true);
+    // Only the calling producer's rings. Every bank owns its own timeline
+    // ranges, barriers and pending cleanups.
+    const auto shard = CurrentPoolShard();
+    for (auto* st : {&states_[shard], &bulk_[shard], &bulk_[kSmallBulkBase + shard]})
+        if (st->hasPending)
+            submitState(*st, true);
     if (m_transfer)
         m_transfer->purge();
 }

@@ -796,8 +796,8 @@ std::vector<tour::WorldPageStaticMeshHandle> tour::WorldPage::UploadMeshes(
     }
 
     // =========================================================================
-    // 4. Four table-driven bulk uploads (one per heap; the RHI stages 512MB
-    //    blobs — one memcpy pass + one submit + one barrier set per blob)
+    // 4. Four table-driven bulk uploads, one per heap. Each staging
+    //    chunk gets one memcpy pass, one submit and one barrier set.
     // =========================================================================
 
     ctx_->BulkCopyBuffer(staticVertexFmtHeap.m_staticVertexPosBuffer,

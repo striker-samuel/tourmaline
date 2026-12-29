@@ -94,6 +94,7 @@ inline constexpr size_t kTargetHeapBlock = 64 * kMiB;
 // live here so CPU and GPU budgets resize in one place.
 inline constexpr size_t kStreamerTotalBudget = 256 * kMiB;
 inline constexpr size_t kStagingRingPerThread = 32 * kMiB;
+inline constexpr size_t kCompactBulkRing = 16 * kMiB;
 inline constexpr size_t kBulkRingCapacity = 512 * kMiB;
 // Batch submit threshold: a shard submits its transfer batch once staged
 // bytes since flush exceed this.
@@ -167,6 +168,7 @@ inline constexpr size_t kDefaultAlign = 16;
 //   TOURMALINE_MEM_STREAMER_MB          streamerTotalBudget (GPU staging)
 //   TOURMALINE_MEM_STAGING_RING_MB      stagingRingPerThread (GPU staging)
 //   TOURMALINE_MEM_BULK_RING_MB         bulkRingCapacity (GPU staging)
+//   TOURMALINE_MEM_BULK_INITIAL_MB      bulkRingInitial (minimum large backing)
 //   TOURMALINE_MEM_FLUSH_MB             uploadFlushThreshold
 //   TOURMALINE_MEM_READBACK_MIN_KB      readbackStagingMin (GPU readback)
 //   TOURMALINE_MEM_READBACK_MAX_MB      readbackStagingMax (GPU readback)
@@ -189,6 +191,7 @@ struct RuntimeConfig {
     size_t streamerTotalBudget = kStreamerTotalBudget;
     size_t stagingRingPerThread = kStagingRingPerThread;
     size_t bulkRingCapacity = kBulkRingCapacity;
+    size_t bulkRingInitial = kCompactBulkRing;
     size_t uploadFlushThreshold = kUploadFlushThreshold;
     size_t readbackStagingMin = kReadbackStagingMin;
     size_t readbackStagingMax = kReadbackStagingMax;

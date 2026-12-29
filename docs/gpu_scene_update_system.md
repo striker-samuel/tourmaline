@@ -157,6 +157,79 @@ the first request separately, including the enqueue tick, peak pending
 tick, publication and final upload drain. It checks the hit count. These are service
 latencies, independent of the renderer's frame time.
 
+### Bulk uploads
+
+Each producer has two independent, lazily allocated staging rings for
+device-local buffer tables. The compact ring takes a whole table up to
+and including 16 MiB. Count the 16-byte alignment of each nonempty entry
+when sizing the table. The other ring has a 512 MiB default **limit**.
+By default its backing grows to fit in powers of two, clamped to the
+configured limit. A table four bytes over the boundary starts at 32 MiB.
+A second overlapping batch can double the backing if both allocations
+fit within the limit. This keeps the CPU copying while the GPU reads
+the earlier batch. Subsequent tables reuse that high-water allocation.
+Empty tables allocate nothing. Host-mappable targets use direct writes.
+
+Both allocations are staging memory. They are separate from the resident
+geometry and texture pools and from the 32 MiB frame and upload-ticket
+ring. The 16 and 512 MiB limits are per producer, so a busy producer can
+hold up to 528 MiB of bulk rings. Set `TOURMALINE_MEM_BULK_RING_MB` to
+change the large limit. A limit at or below 16 MiB uses just one ring of
+that size. Set `TOURMALINE_MEM_BULK_INITIAL_MB` to choose a minimum
+backing for the first large request. Matching it to the large limit
+selects a fixed large ring, still allocated lazily. Values above the
+large limit clamp to that limit. The compact tier remains independent.
+An individual copy larger than the limit can still require
+a temporary allocation outside the rings. Tables with many entries split
+at chunk boundaries.
+
+When growing, the producer tracks the last transfer reading each old
+backing. The next large request reclaims finished backings. Until then
+they count against the large limit. If the replacement would exceed
+that limit the producer waits for the oldest necessary read. A wrap
+only checks in-flight ranges from its own ring. The transfer timeline
+and graphics dependencies remain shared. Independent allocation does
+not imply independent execution on the GPU. Large texture replacements
+can borrow existing large staging space without forcing growth.
+
+`RetirementFuzzTests --bench-rings` measures CPU recording and total
+time through an explicit upload drain. Readback and byte comparison are
+outside both timers. It exercises split tables and single copies on each
+side of the boundary, then repeats 1, 64, 8 and 32 MiB copies ten times.
+Report first use and growth separately from warmed copies. The default
+test holds a transfer on a timeline semaphore on dedicated transfer
+queues with sufficient headroom. It verifies that the CPU can record
+both tiers and grow the large backing before releasing the semaphore.
+
+`RetirementFuzzTests --bench-bursts` measures back-to-back tables with
+one drain per burst. Compare the default with
+`TOURMALINE_MEM_BULK_INITIAL_MB=512` on the same build. The sequence
+alternates 32 and 1 MiB eight times, sends eight 64 MiB tables, then
+a single eight-entry 512 MiB table. It reports the active backing,
+time to record and time through completion. Each burst is read back
+in full outside the measurement. Set `TOURMALINE_TEXSTREAM_TRACE=1`
+in a separate diagnostic run to see per-producer ring allocations.
+
+#### Transfer measurements, 29 December 2026
+
+Ninja Release, RTX 5070 Ti, shared pipeline cache. Five launches of
+each policy alternated in the same executable. Each row gives the
+median time in ms from recording through the drain. Repeats use the
+median of the per-launch medians. These bursts run in order, so only
+the first row starts with both bulk rings empty.
+
+| Burst | Growing first / repeat | Fixed first / repeat | Growing large backing |
+| --- | ---: | ---: | ---: |
+| 8 × (32 + 1 MiB) | 20.84 / 11.00 | 57.79 / 11.03 | 64 MiB |
+| 8 × 64 MiB | 30.28 / 21.96 | 21.58 / 21.90 | 128 MiB |
+| 1 × 512 MiB | 60.61 / 27.78 | 27.79 / 27.77 | 512 MiB |
+
+Growth saves memory on smaller requests and shifts some initial cost
+to the first wider burst. A producer that immediately needs the whole
+ring may prefer a fixed backing. Compare on representative workloads
+before changing the default. These timings include a blocking wait
+for measurement and do not predict frame time.
+
 ---
 
 ## 5. Degenerate mesh tolerance

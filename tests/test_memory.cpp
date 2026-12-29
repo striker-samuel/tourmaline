@@ -114,6 +114,7 @@ void TestConfig() {
     Check(rt.commitQuantum >= 4096 && (rt.commitQuantum & (rt.commitQuantum - 1)) == 0,
           "memory.config.runtime-quantum-power-of-two");
     Check(rt.stagingRingPerThread > 0 && rt.streamerTotalBudget >= rt.stagingRingPerThread &&
+              rt.bulkRingInitial > 0 && rt.bulkRingInitial <= rt.bulkRingCapacity &&
               rt.uploadFlushThreshold <= rt.bulkRingCapacity,
           "memory.config.runtime-staging-ordered");
     Check(rt.readbackStagingMin > 0 && rt.readbackStagingMin <= rt.readbackStagingMax,

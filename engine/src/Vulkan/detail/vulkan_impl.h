@@ -584,17 +584,39 @@ struct UploadStreamer {
                       VkPipelineStageFlags2 dstStages,
                       VkAccessFlags2 dstAccess,
                       TimelinePoint* immediatePoint = nullptr);
-    // Table-driven bulk staged copy (the load-time counterpart of
-    // uploadBuffer): `content` is one packed blob, `copies` indexes into
-    // it. Drives the per-shard bulk_ context (512 MB ring per shard,
-    // lazily created on first use) through the same
-    // allocFromRing/ensureCmd/submitState machinery: one memcpy pass, one
-    // command buffer, one vmaFlush, ONE barrier set and one submit per
-    // 512 MB blob. Shard-local like uploadBuffer — concurrent page
-    // deserializers (async streaming bins) each stage into their own bulk
-    // ring, and flushLocal() drains the producer's bulk on its own
-    // thread. Entries larger than the ring fall back to the per-entry
-    // temp staging (mirrors uploadBuffer).
+    // A copy table stays in one staging tier. Each producer lazily creates
+    // its own compact and large rings. Entries larger than the configured
+    // maximum still use temporary staging.
+    static constexpr VkDeviceSize kSmallBulkBytes = ::tour::config::kCompactBulkRing;
+    // Each copy starts on the same 16-byte boundary as allocFromRing.
+    // Count padding, skip empty entries and saturate before adding an
+    // untrusted size. A non-power-of-two budget still caps the last step.
+    static constexpr VkDeviceSize BulkCapacity(std::span<const BufferBulkCopy> copies,
+                                               VkDeviceSize limit) noexcept {
+        VkDeviceSize end = 0;
+        for (const auto& c : copies) {
+            if (!c.size)
+                continue;
+            const auto padding = (16 - (end & 15)) & VkDeviceSize(15);
+            if (padding >= limit - end || c.size >= limit - end - padding)
+                return limit;
+            end += padding + c.size;
+        }
+        if (!end)
+            return 0;
+        VkDeviceSize capacity = kSmallBulkBytes;
+        while (capacity < end) {
+            if (capacity > limit / 2)
+                return limit;
+            capacity *= 2;
+        }
+        return capacity < limit ? capacity : limit;
+    }
+    // Diagnostic for this shard only. Zero denotes an unallocated tier.
+    std::array<VkDeviceSize, 2> bulkRingBytes() const noexcept {
+        const auto shard = CurrentPoolShard();
+        return {bulk_[kSmallBulkBase + shard].ring.capacity, bulk_[shard].ring.capacity};
+    }
     void uploadBufferBulk(BufferHandle dst,
                           const void* content,
                           std::span<const BufferBulkCopy> copies,
@@ -660,7 +682,9 @@ struct UploadStreamer {
     // in-flight transfer, not just its own) — the rare error path only.
     void waitLocal();
     bool hasPending() const {
-        return states_[CurrentPoolShard()].hasPending;
+        const auto shard = CurrentPoolShard();
+        return states_[shard].hasPending || bulk_[shard].hasPending ||
+               bulk_[kSmallBulkBase + shard].hasPending;
     }
     // A null filter includes all uploads. Query only with producers quiescent, like flush().
     bool hasAnyPending(VkBuffer destination = VK_NULL_HANDLE) const noexcept;
@@ -761,20 +785,21 @@ struct UploadStreamer {
     };
     ThreadUploadState states_[::tour::config::kNumPoolShards];
     VkDeviceSize ringCapacityPerThread_ = ::tour::config::Runtime().stagingRingPerThread;
-    // Dedicated per-shard bulk contexts (512 MB ring each, lazily created
-    // on the first uploadBufferBulk call so non-bulk users never pay the
-    // host memory): the shard rings stay 32 MB for steady-state frame
-    // uploads. Sharded like states_ so concurrent page deserializers
-    // (async streaming bins) stage mesh geometry into their own bulk ring
-    // — BulkCopyBuffer records into CurrentPoolShard()'s bulk, and
-    // flushLocal() drains it on the producer's own thread.
-    ThreadUploadState bulk_[::tour::config::kNumPoolShards];
+    // Large then small banks. Flat storage lets the existing global drain,
+    // lifetime and pending-destination walks visit every tier. The frame
+    // ring and its upload-ticket sequence remain independent.
+    static constexpr uint32_t kSmallBulkBase = ::tour::config::kNumPoolShards;
+    ThreadUploadState bulk_[2 * ::tour::config::kNumPoolShards];
     const VkDeviceSize bulkRingCapacity_ = ::tour::config::Runtime().bulkRingCapacity;
+    // The large bank can grow while a transfer still reads the old
+    // backing. Both count against this producer's large-bank limit.
+    struct RetiringBulk {
+        StagingRing ring;
+        CommandSubmitHandle lastRead;
+    };
+    std::vector<RetiringBulk> retiringBulk_[::tour::config::kNumPoolShards];
+    void growBulk(uint32_t shard, VkDeviceSize requested);
     bool ensureRing(ThreadUploadState& st, VkDeviceSize capacity, const char* debugName);
-    bool ensureBulkRing() {
-        return ensureRing(
-            bulk_[CurrentPoolShard()], bulkRingCapacity_, "UploadStreamer Ring (bulk)");
-    }
     bool ensureShardRing(ThreadUploadState& st);
     VkDeviceSize allocFromRing(ThreadUploadState& st, VkDeviceSize size, VkDeviceSize alignment);
     void ensureCmd(ThreadUploadState& st);

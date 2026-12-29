@@ -1804,7 +1804,7 @@ struct TextureInfo {
 // One CPU->GPU staged copy for the bulk table-driven upload (see
 // ResourceManager::BulkCopyBuffer): the caller supplies ONE content
 // blob plus a table of {srcOffset, dstOffset, size} entries; the RHI
-// stages them in 512 MB blobs — one memcpy pass, one command buffer,
+// stages them in size-selected batches with one command buffer,
 // one submit and one barrier set per blob — instead of one ring alloc
 // + barrier per copy. Bytes are staged during the call, so `content`
 // only has to stay valid until it returns.
