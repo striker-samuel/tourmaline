@@ -40,6 +40,9 @@ struct TerrainPushBlock
     // WaterHeader at bytes 8..15. Swash reads draws only in the vertex stage.
     float mirrorLevel;
     uint mirrorWeightAndOcean;
+#elif defined(TERRAIN_SCATTER_MESH)
+    // Scatter has no terrain draw list. Reuse bytes 8..15 for dispatch bounds.
+    uint siteCount, vertexCount;
 #else
     GPU_PTR_READ(TerrainDraws) draws;
 #endif

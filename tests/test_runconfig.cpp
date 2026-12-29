@@ -385,6 +385,12 @@ int main() {
     SetVar("TOURMALINE_TERRAIN_RELIEF", "99");
     Check(tour::RunConfig::Parse().terrainRelief == 3, "terrain.relief-max");
     UnsetVar("TOURMALINE_TERRAIN_RELIEF");
+    SetVar("TOURMALINE_TERRAIN_SCATTER_MESH", "1");
+    Check(tour::RunConfig::Parse().terrainScatterMesh, "terrain.scatter-mesh");
+    SetVar("TOURMALINE_TERRAIN_SCATTER_MESH", "0");
+    Check(!tour::RunConfig::Parse().terrainScatterMesh, "terrain.scatter-vertex");
+    UnsetVar("TOURMALINE_TERRAIN_SCATTER_MESH");
+    Check(!tour::RunConfig::Parse().terrainScatterMesh, "terrain.scatter-mesh-opt-in");
     Check(tour::RunConfig::Parse().terrainGrass, "terrain.grass-default");
     SetVar("TOURMALINE_TERRAIN_GRASS", "0");
     Check(!tour::RunConfig::Parse().terrainGrass, "terrain.grass-off");

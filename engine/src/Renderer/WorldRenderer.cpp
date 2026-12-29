@@ -833,6 +833,7 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
     // Solid-color terrain diagnostic (TOURMALINE_TERRAIN_SOLID=1): uniform
     // gray, same displacement, no shading — reveals culling holes.
     m_terrain.solid = std::getenv("TOURMALINE_TERRAIN_SOLID") != nullptr;
+    m_terrain.scatterMesh = run.terrainScatterMesh;
     m_terrain.grass = run.terrainGrass;
     m_terrain.grassAlphaSize = run.terrainGrassAlphaSize;
     m_terrain.ecotopes = (run.bistroTerrain && run.bistroTerrainZones) || run.forestDescent;
@@ -24713,7 +24714,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (!m_terrainGeometry.input.empty()) {
             smvk::BufferSyncRequest read{};
             read.barrierMasks.stageMask =
-                smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_Fragment;
+                m_terrain.GroundStages() | smvk::PipelineStageBit_Fragment;
             read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
             pass.AddBufferHint(m_terrainGeometry.input, read);
         }
@@ -26343,8 +26344,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     if (terrainActive && !m_terrainGeometry.input.empty()) {
         smvk::BufferSyncRequest read{};
-        read.barrierMasks.stageMask =
-            smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_Fragment;
+        read.barrierMasks.stageMask = m_terrain.GroundStages() | smvk::PipelineStageBit_Fragment;
         read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
         mainPass.AddBufferHint(m_terrainGeometry.input, read);
         if (!m_terrainGeometry.output.empty()) {

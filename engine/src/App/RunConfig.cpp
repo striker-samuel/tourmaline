@@ -244,6 +244,7 @@ RunConfig RunConfig::Parse() {
         c.terrain = std::atoi(v) != 0;
     }
     c.terrainRelief = std::clamp(ToInt(Get("TOURMALINE_TERRAIN_RELIEF"), 3), 0, 3);
+    c.terrainScatterMesh = EnvBoolAtoi(Get("TOURMALINE_TERRAIN_SCATTER_MESH"));
     c.terrainGrass = ToInt(Get("TOURMALINE_TERRAIN_GRASS"), 1) != 0;
     if ((v = Get("TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE")) != nullptr) {
         const auto raw = Trimmed(v);
@@ -1088,6 +1089,8 @@ void RunConfig::Log() const {
             stderr, " BISTRO_TERRAIN=1 BISTRO_TERRAIN_SHADOWS=%d", int(bistroTerrainShadows));
     if (bistroTerrainZones)
         std::fprintf(stderr, " BISTRO_TERRAIN_ZONES=1");
+    if (terrainScatterMesh)
+        std::fprintf(stderr, " TERRAIN_SCATTER_MESH=1");
     if (bistroTerrainZones || !terrainGrass || terrainGrassAlphaSize)
         std::fprintf(stderr,
                      " TERRAIN_GRASS=%d TERRAIN_GRASS_ALPHA_SIZE=%u",
@@ -1232,6 +1235,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_CANOPY_DEPTH_PREPASS",
         "TOURMALINE_CANOPY_CPU_CULL",
         "TOURMALINE_TERRAIN_RELIEF",
+        "TOURMALINE_TERRAIN_SCATTER_MESH",
         "TOURMALINE_TERRAIN_GRASS",
         "TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE",
         "TOURMALINE_TERRAIN_SOLID",

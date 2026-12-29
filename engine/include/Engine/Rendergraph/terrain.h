@@ -90,6 +90,17 @@ struct TerrainGeometry {
         uint32_t surfaceTexture = UINT32_MAX;
         uint32_t siteSeed = 0;
         uint32_t batches = 0;
+
+        [[nodiscard]] uint32_t Sites() const {
+            return batches * candidates;
+        }
+        [[nodiscard]] uint32_t TaskGroups() const {
+            return (Sites() + 31u) / 32u;
+        }
+        [[nodiscard]] bool Fits(const smvk::MeshShaderLimits& limits) const {
+            return TaskGroups() <= limits.maxTaskWorkGroupCount[0] &&
+                   TaskGroups() <= limits.maxTaskWorkGroupTotalCount;
+        }
     };
     std::array<MeshDraw, ProceduralSurfaces::MaxMeshes> meshDraws{};
     std::array<uint64_t, ProceduralSurfaces::MaxFoam> foamDraws{};
@@ -295,7 +306,16 @@ struct TerrainField {
     tour::CanopyProjection canopyProjection{};
     bool grass = true;
     uint32_t grassAlphaSize = 0;
-    Holder<ShaderModuleHandle> grassVs;
+    bool scatterMesh = false;
+    Holder<ShaderModuleHandle> grassVs, grassTask, grassMesh;
+    [[nodiscard]] bool ScatterMeshReady() const {
+        return scatterMesh && !grassTask.empty() && !grassMesh.empty();
+    }
+    [[nodiscard]] PipelineStage GroundStages() const {
+        return ScatterMeshReady()
+                   ? PipelineStageBit_Vertex | PipelineStageBit_Task | PipelineStageBit_Mesh
+                   : PipelineStage{PipelineStageBit_Vertex};
+    }
     bool spatialWater = false; // interpolate existing root mask samples across water
     tour::TerrainChannelView channelView = tour::TerrainChannelView::Material;
     tour::TerrainMatCap matCap;

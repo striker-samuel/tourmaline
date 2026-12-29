@@ -15,6 +15,7 @@
 #include <Engine/WorldPartition/EcotopeCollections.h>
 #include <bit>
 #include <condition_variable>
+#include <span>
 #include <thread>
 
 #include <algorithm>
@@ -487,6 +488,38 @@ void RecordCull(smvk::CommandBuffer& cmd, const smvk::FrameContext& fc, const sm
 namespace smvk::terrain {
 
 static constexpr const char* kGrassVs = "content/shaders/terrain_grass.vert.hlsl.spv";
+static constexpr const char* kGrassTask = "content/shaders/terrain_grass.task.hlsl.spv";
+static constexpr const char* kGrassMesh = "content/shaders/terrain_grass.mesh.hlsl.spv";
+
+// Task and mesh exchange one payload. Only publish a complete pair. A
+// reload failure keeps the last working pair, or the vertex fallback.
+static bool LoadScatterPair(ResourceManager& ctx,
+                            TerrainField& terrain,
+                            std::vector<ShaderModuleHandle>* retired = nullptr) {
+    if (!SupportsMeshShaders()) {
+        std::fprintf(stderr, "[terrain] scatter=vertex-fallback (mesh shaders unavailable)\n");
+        return false;
+    }
+    try {
+        auto task = ctx.CreateShaderModule(tour::Read(kGrassTask), "terrainGrassTask");
+        auto mesh = ctx.CreateShaderModule(tour::Read(kGrassMesh), "terrainGrassMesh");
+        if (task.empty() || mesh.empty())
+            return false;
+        if (retired && terrain.ScatterMeshReady()) {
+            retired->reserve(retired->size() + 2);
+            retired->push_back(terrain.grassTask.release());
+            retired->push_back(terrain.grassMesh.release());
+        }
+        terrain.grassTask = std::move(task);
+        terrain.grassMesh = std::move(mesh);
+        std::fprintf(stderr, "[terrain] scatter=task/mesh\n");
+        return true;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[terrain] scatter pair unavailable: %s\n", e.what());
+        return false;
+    }
+}
+
 static constexpr const char* kTerrainCull = "content/shaders/terrain_cull.cs.hlsl.spv";
 
 static constexpr const char* kTerrainDepthPs = "content/shaders/terrain_depth.frag.hlsl.spv";
@@ -544,6 +577,8 @@ bool TerrainField::EnsureShaders(ResourceManager& ctx,
             std::fprintf(stderr, "[terrain] grass unavailable: %s\n", e.what());
         }
     }
+    if (ecotopes && grass && scatterMesh && !grassVs.empty() && !ScatterMeshReady())
+        LoadScatterPair(ctx, *this);
     // A missing optional variant leaves the lit programs available.
     const auto ensurePair = [&](const char* path,
                                 const char* name,
@@ -598,6 +633,8 @@ bool TerrainField::EnsureWaterShaders(ResourceManager& ctx) {
 
 void TerrainField::DestroyShaders() {
     grassVs = {};
+    grassTask = {};
+    grassMesh = {};
     cullModule = {};
     cullProgram = ShaderProgram();
     waterProgram = smvk::ShaderProgram();
@@ -623,8 +660,11 @@ void TerrainField::DestroyShaders() {
 
 bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleHandle>& retired) {
     bool any = false;
-    if (ecotopes && grass)
+    if (ecotopes && grass) {
         any |= SwapShaderModule(ctx, kGrassVs, "terrainGrass", grassVs, retired);
+        if (ScatterMeshReady())
+            any |= LoadScatterPair(ctx, *this, &retired);
+    }
     any |= SwapShaderModule(ctx, kTerrainCull, "terrainCull", cullModule, retired);
     any |= SwapShaderModule(ctx, kTerrainVsPath, "terrainVert", vsModule, retired);
     any |= SwapShaderModule(ctx, kTerrainPsPath, "terrainFrag", psModule, retired);
@@ -1971,7 +2011,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         ctx.UploadDataToBuffer(dst.patches,
                                data,
                                bytes,
-                               PipelineStageBit_Vertex | PipelineStageBit_Compute,
+                               GroundStages() | PipelineStageBit_Compute,
                                AccessFlags::ShaderRead,
                                0,
                                cursor);
@@ -2163,14 +2203,14 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         ctx.UploadDataToBuffer(dst.patches,
                                &ground,
                                sizeof(ground),
-                               PipelineStageBit_Vertex,
+                               GroundStages(),
                                AccessFlags::ShaderRead,
                                0,
                                offset);
         ctx.UploadDataToBuffer(dst.patches,
                                grassBatches.data(),
                                grassBatches.size() * sizeof(GrassBatch),
-                               PipelineStageBit_Vertex,
+                               GroundStages(),
                                AccessFlags::ShaderRead,
                                0,
                                offset + sizeof(ground));
@@ -2457,8 +2497,26 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                 });
         }
         if (!reflection && geometry.grassCount && geometry.meshCount && !grassVs.empty()) {
-            Shader vs{.module = grassVs, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
-            ShaderProgram blades{.shaders = {vs, shader.shaders[1]}, .shaderCount = 2};
+            // Bind once across all layers. Either the complete stream fits
+            // the device or both camera passes use the vertex path.
+            const auto layers = std::span(geometry.meshDraws).first(geometry.meshCount);
+            const bool tasks =
+                ScatterMeshReady() && std::ranges::all_of(layers, [](const auto& layer) {
+                    return layer.Fits(GetMeshShaderLimits());
+                });
+            ShaderProgram blades{};
+            if (tasks) {
+                blades.shaders[0] = {
+                    .module = grassTask, .entryPoint = "mainAS", .stage = ShaderStage::Task};
+                blades.shaders[1] = {
+                    .module = grassMesh, .entryPoint = "mainMS", .stage = ShaderStage::Mesh};
+                blades.shaderCount = 2;
+            } else {
+                blades.shaders[0] = {
+                    .module = grassVs, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
+                blades.shaderCount = 1;
+            }
+            blades.shaders[blades.shaderCount++] = shader.shaders[1];
             cmd.BindRenderPipeline(blades,
                                    ::tour::Empty,
                                    groundDepth,
@@ -2469,15 +2527,29 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             pushPcTail(false);
             const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
             cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
-            for (uint32_t i = 0; i < geometry.meshCount; ++i) {
-                const auto& mesh = geometry.meshDraws[i];
-                cmd.PushConstants(offsetof(Header, firstVisible),
-                                  sizeof(mesh.surfaceTexture),
-                                  &mesh.surfaceTexture,
-                                  ShaderStage::All);
+            for (const auto& mesh : layers) {
+                if (!mesh.Sites())
+                    continue;
+                if (tasks) {
+                    // The terrain draw pointer is unused for scatter. Pass
+                    // exact tail bounds beside the unchanged texture slot.
+                    const uint32_t stream[] = {mesh.Sites(), mesh.vertices, mesh.surfaceTexture};
+                    static_assert(offsetof(Header, draws) == 8 &&
+                                  offsetof(Header, firstVisible) == 16);
+                    cmd.PushConstants(
+                        offsetof(Header, draws), sizeof(stream), stream, ShaderStage::All);
+                } else {
+                    cmd.PushConstants(offsetof(Header, firstVisible),
+                                      sizeof(mesh.surfaceTexture),
+                                      &mesh.surfaceTexture,
+                                      ShaderStage::All);
+                }
                 // At most 64 lanes. The upper 24 bits hold the graph seed.
                 pushLayer(mesh.address, mesh.candidates | (mesh.siteSeed << 8u));
-                cmd.Draw(mesh.vertices, mesh.batches * mesh.candidates, 0, 0);
+                if (tasks)
+                    cmd.DrawMeshTasks(mesh.TaskGroups(), 1, 1);
+                else
+                    cmd.Draw(mesh.vertices, mesh.Sites(), 0, 0);
                 ++drawn;
             }
         }

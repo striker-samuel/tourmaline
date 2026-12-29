@@ -43,12 +43,31 @@ bool ShingleCrossing(float3 heights, float level, float t, out float2 uv)
     return true;
 }
 
+// Only accepted sites cross the task/mesh boundary. Leave the layer, wind
+// and vertex table in their original per-draw storage. The vertex fallback
+// evaluates the same two functions without materializing a GPU work list.
+struct GrassSite
+{
+    uint lane, seed, flags;
+    float3 root, normal;
+    float4 paint;
+    float fade, variation, heath, marsh, meadow;
+    float tidalGrass, dune, stand, shade, pasture, crownSize;
+    float drift, hillside, fescue, dryRim, glade, raised, vergeHeight, wornGrass;
+    float deposit, rapid, damp, strand, ridge, sandLag, roadChip;
+    float3 tideBands;
+};
+
+static const uint SiteMixed = 1u;
+static const uint SiteSheltered = 2u;
+static const uint SiteLowFan = 4u;
+
 // One draw per stream, up to 64 stable sites per batch. Scatter directly on the selected
 // triangle, including stitched edges and the current parent morph. No
 // separate collision or height texture lookup can lift roots off the mesh.
-VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
+bool GrassRoot(uint instance, SurfaceLayer layer, out GrassSite site)
 {
-    SurfaceLayer layer = vk::RawBufferLoad<SurfaceLayer>(pcT.surfaceAddress);
+    site = (GrassSite)0;
     uint candidates = pcT.reliefSettings.x & 255u;
     uint lane = instance % candidates;
     uint4 batch = pcT.grass.Get().batches[instance / candidates];
@@ -185,8 +204,6 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     // A site gets the same dissolve on approach and retreat. Stagger the
     // endpoints per seed so neighboring clumps do not vanish in rings.
     // The full-size geometry and wind stay independent of distance.
-    VSOut o = (VSOut)0;
-    o.pos = float4(0, 0, -1, 1);
     float3 eye = pcT.frameUniforms.Get().cameraPos.xyz;
     float radius = pcT.frameUniforms.Get().terrainScatterRadius;
     if (folded)
@@ -195,8 +212,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float fade = 1.f - smoothstep(.65f * fadeEnd, fadeEnd, length(root - eye));
     fade *= growth*growth*(3.f-2.f*growth);
     [branch] if (paint.a < .5f || fade <= 0.f)
-        return o;
-    o.crownArea.x = fade;
+        return false;
     float3 normal = cross(ac, ab);
     normal *= rsqrt(max(dot(normal, normal), 1e-10f));
     // The displaced terrain surface is not the flat triangle the corners
@@ -505,23 +521,96 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         // Only recover unused fine-gravel sites. Never change accepted
         // roots or depend on extra lanes budgeted near river mouths.
         if (!custom || pockets <= 0.f || lane >= 2u || siteCover <= 0.f)
-            return o;
+            return false;
         float grass = smoothstep(.47f,.72f,meadow) * (1.f-smoothstep(.06f,.18f,marsh))
                     * (1.f-smoothstep(.12f,.37f,paint.g)) * smoothstep(.85f,.96f,normal.y)
                     * smoothstep(160.f,230.f,shore) * (1.f-smoothstep(780.f,935.f,root.y));
         if (grass <= 0.f)
-            return o;
+            return false;
         // The small band of MeadowHummock describes the root mat. Fill
         // only shallow hollows between cushions and away from the bank.
         float mat = TerrainGrain(root.xz,0.f,1.31f,float2(.96f,-.28f)).x;
         float pocket = smoothstep(.17f,.35f,-mat-.39f*variation);
         float limit = sites * siteCover * 2.1f * grass * pockets * pocket;
         if (ticket >= limit)
-            return o;
+            return false;
         float2 bankUV = (root.xz - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
         if (ticket >= limit * smoothstep(6.f,10.f,RiverClearance(bankUV,root.y)))
-            return o;
+            return false;
     }
+
+    site.flags = (mixed ? SiteMixed : 0u) | (sheltered ? SiteSheltered : 0u)
+               | (lowFan ? SiteLowFan : 0u);
+    site.lane = lane;
+    site.seed = seed;
+    site.root = root;
+    site.normal = normal;
+    site.paint = paint;
+    site.fade = fade;
+    site.variation = variation;
+    site.heath = heath;
+    site.marsh = marsh;
+    site.meadow = meadow;
+    site.tidalGrass = tidalGrass;
+    site.dune = dune;
+    site.stand = stand;
+    site.shade = shade;
+    site.pasture = pasture;
+    site.crownSize = crownSize;
+    site.drift = drift;
+    site.hillside = hillside;
+    site.fescue = fescue;
+    site.dryRim = dryRim;
+    site.glade = glade;
+    site.raised = raised;
+    site.vergeHeight = vergeHeight;
+    site.wornGrass = wornGrass;
+    site.deposit = deposit;
+    site.rapid = rapid;
+    site.damp = damp;
+    site.strand = strand;
+    site.ridge = ridge;
+    site.sandLag = sandLag;
+    site.roadChip = roadChip;
+    site.tideBands = tideBands;
+    return true;
+}
+
+VSOut GrassVertex(uint vertex, SurfaceLayer layer, GrassSite site)
+{
+    bool descent = pcT.reliefSettings.y != 0;
+    bool folded = layer.tint.w < 0.f;
+    bool custom = layer.tint.w > 0.f;
+    bool cards = layer.tint.w == 0.f && pcT.firstVisible != 0xffffffffu;
+    float pockets = float(uint(layer.channels.w) >> 11u) / 15.f;
+    bool mixed = (site.flags & SiteMixed) != 0u;
+    bool sheltered = (site.flags & SiteSheltered) != 0u;
+    bool lowFan = (site.flags & SiteLowFan) != 0u;
+    VSOut o = (VSOut)0;
+    o.crownArea.x = site.fade;
+    uint seed = site.seed;
+    float3 root = site.root;
+    float3 normal = site.normal;
+    float4 paint = site.paint;
+    float variation = site.variation;
+    float heath = site.heath;
+    float marsh = site.marsh;
+    float meadow = site.meadow;
+    float tidalGrass = site.tidalGrass;
+    float dune = site.dune;
+    float stand = site.stand;
+    float pasture = site.pasture;
+    float crownSize = site.crownSize;
+    float drift = site.drift;
+    float hillside = site.hillside;
+    float fescue = site.fescue;
+    float dryRim = site.dryRim;
+    float wornGrass = site.wornGrass;
+    float deposit = site.deposit;
+    float damp = site.damp;
+    float strand = site.strand;
+    float ridge = site.ridge;
+    float3 tideBands = site.tideBands;
 
     // Values below 1.5 still select cutouts. Carry the site's canopy
     // fraction to the same diffuse transmission model used for the soil.
@@ -587,14 +676,14 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         v.xz *= layer.shape.y;
         n.xz /= layer.shape.y;
         float scale = layer.shape.x * lerp(.75f,1.25f,Random01(seed+3u));
-        scale *= (1.f-.34f*roadChip) * (1.f-.24f*rapid*deposit);
+        scale *= (1.f-.34f*site.roadChip) * (1.f-.24f*site.rapid*deposit);
         // The large stones stand separately. These small sorted chips
         // anchor directly on the displaced triangles, including footprints.
         float pebble = Random01(seed+61u);
         float sortedSize = .143f + .204f*pebble*pebble + .088f*smoothstep(.93f,.99f,pebble);
         sortedSize *= lerp(.82f,1.14f,smoothstep(.16f,.86f,strand));
         scale *= lerp(1.f, sortedSize, saturate(10.f*strand));
-        scale *= lerp(1.f,.09f+.31f*pebble*pebble,sandLag);
+        scale *= lerp(1.f,.09f+.31f*pebble*pebble,site.sandLag);
         float mineralSeed = Random01(seed+108u);
         float3 grainTint = lerp(float3(.56f,.76f,1.f),float3(1.76f,1.54f,1.13f),mineralSeed);
         float3 stone = lerp(1.f.xxx, grainTint, strand);
@@ -642,11 +731,11 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         float crownTint = smoothstep(-.04f,.22f,v.y+.09f*n.y);
         float3 mineral = lerp(float3(.88f,.95f,.71f),float3(2.06f,2.24f,1.98f),crownTint);
         o.color = float4(layer.tint.rgb * shadeRock * lerp(1.f.xxx, mineral, dryRock),2.f+crown);
-        o.color.rgb *= lerp(1.f.xxx, float3(.51f,.43f,.36f), roadChip);
-        o.color.rgb *= lerp(1.f.xxx, float3(.44f,.56f,.67f), rapid*deposit);
+        o.color.rgb *= lerp(1.f.xxx, float3(.51f,.43f,.36f), site.roadChip);
+        o.color.rgb *= lerp(1.f.xxx, float3(.44f,.56f,.67f), site.rapid*deposit);
         o.color.rgb *= stone;
         float dust = lerp(1.76f,5.57f,Random01(seed+47u));
-        o.color.rgb *= lerp(1.f.xxx, dust*float3(1.f,1.04f,1.17f)*(.71f+.43f*crownTint), sandLag);
+        o.color.rgb *= lerp(1.f.xxx, dust*float3(1.f,1.04f,1.17f)*(.71f+.43f*crownTint), site.sandLag);
         o.pos = TerrainClipPosition(root, local);
         return o;
     }
@@ -669,7 +758,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float width = (0.012f + 0.011f * Random01(k + 7u));
     if (descent)
         width = height * .075f;
-    height *= layer.shape.x * vergeHeight;
+    height *= layer.shape.x * site.vergeHeight;
     width *= layer.shape.x * layer.shape.y;
     float2 lean = lateral * (0.16f + 0.49f * Random01(k + 8u)) + float2(0.13f, -0.035f);
     uint cardCorner = vertex % 6u;
@@ -684,7 +773,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         // Keep the species stable across both cards, patch LODs and
         // draw passes. Never grow ferns or sedges on the dry sand channel.
         float choice = Random01(seed + 47u);
-        float fern = shade * saturate(.82f + stand);
+        float fern = site.shade * saturate(.82f + stand);
         if (wornGrass > Random01(seed + 97u))
             group = 0u;
         else if (heath > DryVergeThreshold || bluff > Random01(seed + 83u))
@@ -712,7 +801,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     // The site hash is already avalanched. Separate bytes control
     // colour, flowering and tilt on both faces without rehashing.
     dryRim = group == 0u && !lowFan ? dryRim : 0.f;
-    float ripeness = .39f*raised+.61f*float((seed >> 8u) & 255u)/255.f;
+    float ripeness = .39f*site.raised+.61f*float((seed >> 8u) & 255u)/255.f;
     uint variant = mixed ? seed + 3u * blade : seed;
     if (cards)
     {
@@ -737,13 +826,13 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
             // The first eleven roots are the original stand. In dense
             // patches favour leafy infill above that prefix so increasing
             // the site budget does not turn every meadow into tall straw.
-            float infill = smoothstep(10.f,24.f,float(lane))*pasture*pockets;
+            float infill = smoothstep(10.f,24.f,float(site.lane))*pasture*pockets;
             panicles *= 1.f-.78f*infill;
             bool seedHead = Random01(seed + 89u) < panicles*(1.f-wornGrass);
             // Match both faces of the same plant. A tall reed crossing
             // a low flower reads as a single paper edge from the side.
             bool flowering = !seedHead && Random01(seed + 93u) < .32f*bloom*(1.f-wornGrass)*(1.f-.86f*fescue);
-            ripe = seedHead ? smoothstep(.5f,.9f,glade) : 0.f;
+            ripe = seedHead ? smoothstep(.5f,.9f,site.glade) : 0.f;
             variant = seedHead ? ((seed + blade) & 1u)*3u : flowering ? 2u : 1u;
             height *= seedHead ? (blade == 0u ? .94f : .76f) : flowering ? .56f : .74f;
             // Keep the basal fan legible against exposed soil. The stems
@@ -762,7 +851,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
             // in slightly different directions around the buried crown.
             variant = 1u;
             height = grass.a * layer.shape.x
-                   * (.132f+.074f*Random01(k+3u)+.038f*raised);
+                   * (.132f+.074f*Random01(k+3u)+.038f*site.raised);
             width = height * layer.shape.y * (.64f+.25f*Random01(k+8u));
             lean += tangent * (.83f*(Random01(k+9u)-.5f));
         }
@@ -947,3 +1036,27 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     o.normal = normalize(normal + bladeNormal);
     return o;
 }
+
+#ifdef TERRAIN_SCATTER_MESH
+struct GrassPayload
+{
+    uint count;
+    GrassSite sites[32];
+};
+
+// Each group emits a contiguous range in the existing triangle list.
+// 60 is a multiple of three. A site may span groups without splitting a
+// triangle, including the 84 and 96 vertex custom meshes.
+static const uint GrassGroupVertices = 60u;
+#else
+VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
+{
+    SurfaceLayer layer = vk::RawBufferLoad<SurfaceLayer>(pcT.surfaceAddress);
+    GrassSite site;
+    if (GrassRoot(instance, layer, site))
+        return GrassVertex(vertex, layer, site);
+    VSOut clipped = (VSOut)0;
+    clipped.pos = float4(0, 0, -1, 1);
+    return clipped;
+}
+#endif

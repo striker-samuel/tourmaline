@@ -103,6 +103,65 @@ extra raster work paid off above the forest in the Highlands test and
 cost more at walking height. Views without G-buffer receivers and
 unbatched placements retain one depth pass.
 
+### Terrain scatter on task and mesh shaders
+
+Set `TOURMALINE_TERRAIN_SCATTER_MESH=1` to try grass, folded ground
+cards and small surface meshes independently of the tree path. The default
+uses the vertex shader. Both paths use the same site IDs, placement tests,
+root deformation, wind, material, fade and triangle order. The terrain
+patches and water keep their existing draws.
+
+Each task group evaluates 32 sites. A stable prefix sum retains accepted
+sites and a mesh group emits up to 60 vertices from the triangle list.
+A large rock can span groups, but no triangle straddles a group boundary.
+The task shader checks the exact tail count even for streams of fewer
+than 32 sites. No per-frame instance list is read back or allocated.
+
+Look for `[terrain] scatter=task/mesh` when the shader pair loads.
+Missing device support or an incomplete shader pair leaves vertex drawing
+available. If a stream exceeds the device's task dispatch limits, all
+layers in both camera passes fall back together. The main pass tests
+equal depth for the ground and scatter when the same geometry has already
+populated the loaded single-sample depth buffer. This also helps the
+default vertex path. Water and views without matching depth are excluded.
+
+#### Highlands ground routes, 29 December 2026
+
+Ninja Release, RTX 5070 Ti, shared Vulkan cache, hidden immediate
+presentation, 3840 × 2160 output from 2880 × 1620 with linear scaling.
+DLSS and AA were off. Both routes used the same dense grass cook, seed
+42, live DDGI, ray-traced sun, SSR, volumetric fog and task/mesh for solid
+trees. The optional canopy mask pass was off. Each path ran five times
+in a balanced order for the first four pairs, then vertex first. The loop includes presentation
+and counts all measured frames. GPU metrics use up to the last 300 retired
+frames. The table separates the first measured run from the median of
+the remaining four runs, in milliseconds.
+
+| Route | Scatter | First loop p50 / p95 | First GPU p50 / p95 | Repeat loop p50 / p95 / p99 | Repeat GPU p50 / p95 | Repeat TerrainDepth + Main |
+| --- | --- | --- | --- | --- | --- | ---: |
+| Meadow | Vertex | 18.43 / 19.43 | 15.75 / 16.19 | 18.43 / 19.43 / 19.82 | 15.73 / 16.13 | 5.01 |
+| Meadow | Task/mesh | 18.42 / 19.46 | 15.70 / 16.15 | 18.42 / 19.42 / 19.96 | 15.74 / 16.10 | 4.96 |
+| Coast | Vertex | 18.99 / 20.72 | 16.29 / 16.81 | 18.88 / 20.35 / 21.12 | 16.16 / 16.87 | 7.01 |
+| Coast | Task/mesh | 18.48 / 20.09 | 15.76 / 16.42 | 18.36 / 19.61 / 20.32 | 15.68 / 16.21 | 6.54 |
+
+The last column sums the two whole passes per frame before taking medians.
+Both include other geometry. At the coast the two passes together saved
+0.46 ms. In the meadow, the gain in Main largely offset the cost of the
+task stage in TerrainDepth. In a separate two-pair meadow comparison,
+reusing depth on the vertex path brought median GPU time from
+18.27–18.38 ms down to 15.68–15.74 ms. Neither route meets the 8 ms goal.
+
+At frames 32, 191 and 344 in the meadow and 33, 131 and 249 on the coast,
+vertex and task/mesh captures differed by at most one 8-bit value in any
+RGB channel. Vulkan validation covered both the task/mesh path and forced
+vertex fallback. These checks cover six views on one GPU.
+
+Reproduce with `--bench-move=2.45 --bench-turn=0.3` after ten warmup
+frames. The meadow starts at `1757,573.4,-9628` facing
+`0.9135,-0.05,0.4067` for 356 frames. The coast starts at
+`11254.88,33.55,-4487.30` facing `-0.9781,-0.085,-0.2079` for
+265 frames. The local Highlands assets are not distributed with the engine.
+
 ### Task and mesh shaders for procedural trees
 
 Set `TOURMALINE_PLACEMENT_MESH=1` to try task/mesh for the two solid

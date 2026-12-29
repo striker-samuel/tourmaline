@@ -765,6 +765,29 @@ int main() {
         Check(!view.waterBehindRidge, "mirror.reset");
     }
 
+    {
+        tour::TerrainGeometry::MeshDraw draw{};
+        draw.vertices = tour::SurfaceMesh::MaxVertices;
+        draw.candidates = 11;
+        Check(draw.TaskGroups() == 0, "scatter.no-batches");
+        draw.batches = 3;
+        Check(draw.Sites() == 33 && draw.TaskGroups() == 2, "scatter.partial-task");
+        draw.candidates = 64;
+        draw.batches = tour::terrain_surfaces::GrassCapacity;
+        smvk::MeshShaderLimits caps{};
+        caps.maxTaskWorkGroupCount[0] = caps.maxTaskWorkGroupTotalCount = 8192;
+        Check(draw.TaskGroups() == 8192 && draw.Fits(caps), "scatter.task-full-capacity");
+        --caps.maxTaskWorkGroupCount[0];
+        Check(!draw.Fits(caps), "scatter.task-axis-fallback");
+        ++caps.maxTaskWorkGroupCount[0];
+        --caps.maxTaskWorkGroupTotalCount;
+        Check(!draw.Fits(caps), "scatter.task-total-fallback");
+        TerrainField field;
+        field.scatterMesh = true;
+        Check(!field.ScatterMeshReady() && field.GroundStages() == smvk::PipelineStageBit_Vertex,
+              "scatter.no-modules-fallback");
+    }
+
     // A single main view drives Main, depth and Hi-Z. A submerged block
     // outside the frustum can still contribute its independently tested water.
     {

@@ -370,6 +370,7 @@ struct RunConfig {
     // hfshadowSteps: 4..64 heightfield raymarch steps (unset = default 32)
     std::optional<int> terrainHfShadowSteps;
     int terrainRelief = 3;              // 0 off, 1 normals, 2 parallax, 3 local displacement
+    bool terrainScatterMesh = false;    // task/mesh for grass, ground cards and small meshes
     bool terrainGrass = true;           // ecotope-painted terrain only
     uint32_t terrainGrassAlphaSize = 0; // 0 uses RGBA, otherwise square R8 atlas side
     WaterSettings water{};
