@@ -584,8 +584,8 @@ enum class ViewMode : int {
     // diagnostic +EV gain — the Debug panel's SSGI debug slider /
     // TOURMALINE_SSGI_DEBUG_EV — for readable readouts, and background
     // pixels read black). The chain must
-    // be enabled (TOURMALINE_SSGI=1 / the render-settings checkbox) or
-    // the view silently shows Lit. ----
+    // be present in the pass graph. Selecting a readout requests the
+    // trace without changing the saved GI source or SSGI toggle. ----
     SsgiConfidence = 13,   // hit confidence (grayscale; the smooth
                            // screen-edge loss is the expected read)
     SsgiRaw = 14,          // raw trace radiance (pre-blur — noisy,
@@ -658,11 +658,8 @@ enum class ViewMode : int {
     ClippingCombined = 30,   // blue shadows + red highlights in one view
     ClippingShadows = 31,    // blue shadows only (rest keeps the image)
     ClippingHighlights = 32, // red highlights only (rest keeps the image)
-    // DDGI irradiance (combo/env only): the raw DDGI probe-field irradiance
-    // E at each lit pixel (HDR, no albedo) — magenta = outside every probe
-    // volume / no valid probe. Renders through the LIT path with the
-    // DdgiParams::debug flag set (default_lit_body's DDGI debug branch);
-    // needs the DDGI GI source active, else it falls back to plain Lit.
+    // Inspect the probe field on the opaque prepass depth and normal,
+    // including terrain and placements. Magenta means no probe coverage.
     DdgiIrradiance = 33,
     // Color-coded DDGI cascade coverage (combo/env only): fine = green,
     // coarse = blue, baked = red; the cross-fade blend edges mix the adjacent
@@ -694,6 +691,8 @@ enum class ViewMode : int {
     RandomId = 41, // placement_randid_debug (stableLow hash)
     Depth = 42,    // logarithmic reverse-Z readout in the tonemap pass
     RayWorld = 43, // raster proxy inspector or explicit camera rays through the TLAS
+    DdgiClay = 44, // probe irradiance on a neutral diffuse receiver
+    SsgiClay = 45, // screen-space bounce on the same neutral receiver
 };
 
 // GPU Scene palette IDs shared by task/mesh and indexed raster.
@@ -705,9 +704,17 @@ enum class ViewMode : int {
     return meshletMode == 1 ? 3u : (meshletMode == 2 ? 4u : 1u);
 }
 
+// Read the depth receiver, including procedural and terrain draws which
+// have their own surface shaders. Baked-only lit stays on the material path.
+[[nodiscard]] inline bool IsDdgiFieldView(ViewMode v) {
+    return v == ViewMode::DdgiIrradiance || v == ViewMode::DdgiCascades ||
+           v == ViewMode::DdgiBakedIrradiance || v == ViewMode::DdgiClay;
+}
+
 // SSGI needs lit inputs, but suppresses composites over its readout.
 [[nodiscard]] inline bool IsSsgiDiffuseDebugView(ViewMode v) {
     switch (v) {
+    case ViewMode::SsgiClay:
     case ViewMode::SsgiConfidence:
     case ViewMode::SsgiRaw:
     case ViewMode::SsgiLayer:
@@ -760,6 +767,8 @@ enum class ViewMode : int {
         return 3u;
     case ViewMode::SsgiBaseline:
         return 4u;
+    case ViewMode::SsgiClay:
+        return 6;
     case ViewMode::SsgiContribution:
         return 5u;
     default:
@@ -814,6 +823,10 @@ enum class DebugFs : int {
 // (Lit, the flat meshDebug views, Cubemap, SsrContribution).
 [[nodiscard]] inline std::optional<DebugFs> DebugFsForView(ViewMode v) {
     switch (v) {
+    case ViewMode::DdgiClay:
+    case ViewMode::DdgiCascades:
+    case ViewMode::DdgiIrradiance:
+    case ViewMode::DdgiBakedIrradiance:
     case ViewMode::Unlit:
         return DebugFs::Unlit;
     case ViewMode::Cascades:
@@ -885,10 +898,10 @@ enum class DebugFs : int {
 // Real radiance uses the camera exposure, held while the meter is paused.
 // Unitless palettes use a reproducible reference and inverse gain.
 [[nodiscard]] inline bool UsesSceneExposure(ViewMode v) {
-    return UsesLitScene(v) || IsSsgiHdrDebugView(v) || v == ViewMode::Cubemap ||
-           v == ViewMode::Pom || v == ViewMode::Clay || v == ViewMode::SssPreview ||
-           v == ViewMode::HairPreview || v == ViewMode::WaterPreview ||
-           v == ViewMode::DdgiBakedOnly;
+    return UsesLitScene(v) || v == ViewMode::DdgiClay || v == ViewMode::SsgiClay ||
+           IsSsgiHdrDebugView(v) || v == ViewMode::Cubemap || v == ViewMode::Pom ||
+           v == ViewMode::Clay || v == ViewMode::SssPreview || v == ViewMode::HairPreview ||
+           v == ViewMode::WaterPreview || v == ViewMode::DdgiBakedOnly;
 }
 
 // Maps a placement-only identity view onto its placement draw-FS selector.
@@ -3209,6 +3222,10 @@ class WorldRenderer : public IRenderer {
     smvk::Holder<smvk::ShaderModuleHandle> m_motionCameraVsModule{};
     smvk::Holder<smvk::ShaderModuleHandle> m_motionCameraPsModule{};
     smvk::ShaderProgram m_motionCameraProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_ddgiInspectVs{}, m_ddgiInspectPs{};
+    smvk::ShaderProgram m_ddgiInspectProgram{};
+    bool m_giInspectionEmitted = false;
+    float m_giClayEv = 6.f;
     uint64_t m_prevGpuSceneTopologyRevision = ~uint64_t(0);
     // True when the GPU-scene sync reconciled any instance this frame (a
     // transform/material/userdata change). Gates the depth-reconstructed

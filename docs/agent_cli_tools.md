@@ -526,3 +526,12 @@ The lower-level `tools/snapshot_sequence.py` decoder and
 `tools/perf_harness.py snapshot` remain supported for existing scripts.
 For the `tsNp` PNG wire format and engine scene-state scope, see
 [snapshot_sequences.md](snapshot_sequences.md).
+
+### Checking indirect light
+
+In App, use **Debug → Debug view** or set `TOURMALINE_DEBUGVIEW` for a capture.
+Use single-sample depth, the same manual exposure, and the same camera for comparisons.
+
+- `ddgi_clay` shows probe irradiance times coverage and strength on a neutral diffuse receiver. Select DDGI as the ambient source. `ddgi_cascades` shows fine (green), coarse (blue) and baked (red) coverage. Magenta in the field readouts means no valid probe. A missing bake can produce a completely magenta baked readout.
+- `ssgi_clay` runs the screen-space trace even with DDGI selected, if the diffuse pass is available. It shows incident bounce weighted by hit confidence and intensity. The source radiance is the lit scene, including its current ambient lighting. This is a preview, not a second contribution added in Lit. Use the signed contribution view to inspect ambient replacement.
+- Both clay readouts isolate indirect light on opaque depth, including terrain and masked tree placements. Sky and missing contributions are black. **Clay exposure (EV)** is shared and defaults to +6 EV for readability. Set it to zero for the camera's held exposure. It has no effect on Lit.

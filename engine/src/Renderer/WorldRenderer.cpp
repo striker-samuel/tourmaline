@@ -1843,6 +1843,10 @@ bool WorldRenderer::onAttach() {
         // Diffuse SSGI views (the compose's debugView push — the
         // chain must be enabled, TOURMALINE_SSGI=1, or the view
         // silently shows Lit).
+        else if (dv == "ssgi_clay")
+            m_debugView = ViewMode::SsgiClay;
+        else if (dv == "ddgi_clay")
+            m_debugView = ViewMode::DdgiClay;
         else if (dv == "ssgi" || dv == "ssgi_confidence")
             m_debugView = ViewMode::SsgiConfidence;
         else if (dv == "ssgi_raw")
@@ -13741,7 +13745,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         const bool crownSurface = textured && rt.canopy && !procWire &&
                                   (procDbg == DebugFs::Unlit || procDbg == DebugFs::PbrBaseColor ||
                                    procDbg == DebugFs::PbrDiffuse || procDbg == DebugFs::Normals ||
-                                   procDbg == DebugFs::NormalsMapped);
+                                   procDbg == DebugFs::NormalsMapped || procDbg == DebugFs::Clay);
         auto& placementProgram = crownSurface ? draw.program : placementProgramFor(draw.program);
         const tour::PlacementRaster raster{
             placementProgram,
@@ -21121,8 +21125,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // on GPU raster instead of submitting every instance on the CPU.
         (UsesLitScene(m_debugView) || RayCamera() || m_debugView == ViewMode::Cubemap ||
          (paletteMode != 0u && m_gpuSceneIndexedPaletteProgram.shaderCount == 2) ||
-         m_debugView == ViewMode::DdgiIrradiance || m_debugView == ViewMode::DdgiCascades ||
-         m_debugView == ViewMode::DdgiBakedIrradiance || m_debugView == ViewMode::DdgiBakedOnly ||
+         IsDdgiFieldView(m_debugView) || m_debugView == ViewMode::DdgiBakedOnly ||
          DebugFsForView(RayRaster() ? ViewMode::Unlit : m_debugView).has_value() ||
          IsSsgiDiffuseDebugView(m_debugView)) &&
         gpuSceneGiReady;
@@ -24894,16 +24897,21 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // diffuse SSGI chain gates off entirely - no receiver data).
     const bool ssrWantsGbuffer = m_passes.ssr && m_ssrEnabled && m_ssrIntensity > 0.0f;
     const bool aoWantsNormal = m_passes.ssao && m_aoMode != AoMode::None && m_ssaoIntensity > 0.0f;
+    // A readout may temporarily request the trace even when the lit
+    // source owns all diffuse GI. Never persist that override into Lit.
+    const bool inspectSsgi = IsSsgiDiffuseDebugView(m_debugView);
+    const bool inspectDdgi = IsDdgiFieldView(m_debugView);
     const bool ssgiDiffuseWantsGbuffer =
         m_ambientMode != AmbientMode::Ddgi && m_ambientMode != AmbientMode::DdgiBaked &&
         m_passes.ssgiDiffuse && m_ssgiDiffuseEnabled && m_ssgiDiffuseIntensity > 0.0f;
+    const bool requestSsgi = ssgiDiffuseWantsGbuffer || (inspectSsgi && m_passes.ssgiDiffuse);
     // FlatDebugViewActive (not DebugVisualizationActive): the Ssgi*
     // views keep the lit path + this leg live — the diffuse chain
     // reads the G-buffer under them (see FlatDebugViewActive's
     // header note); only the flat-FS views orphan it.
-    fc.ssrGbufferWanted = (ssrWantsGbuffer || aoWantsNormal || ssgiDiffuseWantsGbuffer) &&
-                          !FlatDebugViewActive() && !useMsaa &&
-                          m_viewportResources.ssr.gbuffer.Valid();
+    fc.ssrGbufferWanted = (inspectDdgi || ((ssrWantsGbuffer || aoWantsNormal || requestSsgi) &&
+                                           !FlatDebugViewActive())) &&
+                          !useMsaa && m_viewportResources.ssr.gbuffer.Valid();
     fc.gbufferView = fc.ssrGbufferWanted ? m_viewportResources.ssr.gbuffer.logical
                                          : smvk::LogicalImageViewHandle{};
     // The F0-chroma layer 2 (gbuffer.frag.hlsl's SV_Target1 — the
@@ -27215,8 +27223,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // under the Ssgi* debug views — they render through the
         // compose's debugView push; the flat-FS views kill it.
         const bool ssgiDiffuseWantsHzb =
-            ssgiDiffuseWantsGbuffer && !FlatDebugViewActive() &&
-            m_viewportResources.ssgiDiffuse.Valid() &&
+            requestSsgi && !FlatDebugViewActive() && m_viewportResources.ssgiDiffuse.Valid() &&
             !m_viewportResources.renderDepth.logicalView.empty() &&
             m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX;
         // SPD path selection (hzb_spd.cs.hlsl — Phase 1 of the HZB
@@ -27569,7 +27576,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // raw/layer/baseline/contribution; 1.0f = the
                 // confidence view's self-normalized read or view
                 // off — the gain only applies to views 2..5).
-                std::exp2(m_ssgiDebugEv));
+                std::exp2(m_debugView == ViewMode::SsgiClay ? m_giClayEv : m_ssgiDebugEv));
             m_ssgiDiffuseFrameRanTemporal = taaUsable;
             // The scene HDR pointer moves: downstream (SSR,
             // MotionBlur, DOF, volumetrics, exposure) consumes the
@@ -27581,6 +27588,66 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // history (the end-step below) so the next record warms
             // up instead of blending stale GI.
             m_ssgiDiffuseFrameRanTemporal = false;
+        }
+    }
+
+    // Material-local debug branches cannot see terrain, placement or custom
+    // materials. Inspect the same 1x opaque receivers used by screen-space GI.
+    m_giInspectionEmitted = inspectSsgi && ssgiDiffuseEmitted;
+    if (inspectDdgi && fc.ssrGbufferWanted &&
+        m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
+        m_viewportResources.postHdr.targets[0].Valid()) {
+        if (!m_ddgiInspectProgram.shaderCount) {
+            try {
+                auto vs = m_context->CreateShaderModule(
+                    tour::Read("content/shaders/tonemap.vert.hlsl.spv"), "ddgiInspectVS");
+                auto ps = m_context->CreateShaderModule(
+                    tour::Read("content/shaders/ddgi_inspect.frag.hlsl.spv"), "ddgiInspectPS");
+                if (!vs.empty() && !ps.empty()) {
+                    smvk::Shader v{
+                        .module = vs, .entryPoint = "mainVS", .stage = smvk::ShaderStage::Vertex};
+                    smvk::Shader p{
+                        .module = ps, .entryPoint = "mainPS", .stage = smvk::ShaderStage::Fragment};
+                    m_ddgiInspectProgram = {.shaders = {v, p}, .shaderCount = 2};
+                    m_ddgiInspectVs = std::move(vs);
+                    m_ddgiInspectPs = std::move(ps);
+                }
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "[DDGI] Inspection unavailable: %s\n", e.what());
+            }
+        }
+        if (m_ddgiInspectProgram.shaderCount == 2) {
+            struct alignas(8) DdgiInspectPush {
+                uint64_t frame;
+                uint32_t depth, normals, width, height, view;
+                float gain;
+            };
+            static_assert(sizeof(DdgiInspectPush) == 32 && offsetof(DdgiInspectPush, gain) == 28);
+            const auto& output = m_viewportResources.postHdr.targets[0];
+            auto& pass = m_rendergraph->AddPass("DdgiInspect");
+            pass.SetOffset(0, 0)
+                .SetExtent(renderExtent)
+                .SetInputImages({fc.depthView, fc.gbufferView})
+                .SetColor({output.logicalView},
+                          smvk::AttachmentLoadOp::DontCare,
+                          smvk::AttachmentStoreOp::Store);
+            if (ddgiRecorded)
+                for (auto& vol : m_ddgiVolumes)
+                    vol.AddMainReadHints(pass, m_ddgiWriteSlot ^ 1u);
+            using Fullscreen = smvk::ScreenSpaceDiffuseGi;
+            auto& draw =
+                m_rendergraph->PassFrameData<Fullscreen::RenderFrame<DdgiInspectPush>>(pass);
+            draw.program = &m_ddgiInspectProgram;
+            draw.push = {frameUniformsAddress,
+                         m_viewportResources.renderDepth.bindlessIndex,
+                         m_viewportResources.ssr.gbuffer.bindlessIndex,
+                         renderExtent.width,
+                         renderExtent.height,
+                         uint32_t(m_debugView),
+                         std::exp2(m_giClayEv)};
+            pass.SetRecordFn(&Fullscreen::RecordRender<DdgiInspectPush>);
+            useHdr(output);
+            m_giInspectionEmitted = true;
         }
     }
 

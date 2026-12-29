@@ -61,6 +61,10 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
     }
     float3 n = normalize(input.normal) * (frontFace || canopy ? 1.0f : -1.0f);
     float3 l = normalize(env.sunDirection.xyz + 1e-9);
+    if ((frame.surfaceDebugView & 255u) == VIEW_CLAY) {
+        float3 sun = env.sunColor.rgb * max(env.sunColor.w, 0.f) * saturate(dot(n, l));
+        return float4(float3(.72f,.71f,.70f) * (sun / 3.14159265f + EvaluateIrradiance(n, env)), 1.f);
+    }
     float3 crown = n;
     float transmission = 0.f;
     float occlusion = 1.f;

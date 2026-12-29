@@ -96,6 +96,26 @@ class DebugViewTests(unittest.TestCase):
         self.assertIn("!holdCulling && temporal.previousValid", renderer)
         self.assertIn("scatterParams.rasterView = selectionViewAddress()", renderer)
 
+    def test_irradiance_inspection_is_material_independent(self):
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        inspect = (SHADERS / "ddgi_inspect.frag.hlsl").read_text(encoding="utf-8")
+        compose = (SHADERS / "ssgi_diffuse_compose.frag.hlsl").read_text(encoding="utf-8")
+        for mode in ("DdgiClay", "DdgiCascades", "DdgiBakedIrradiance"):
+            self.assertIn("inspect.view " + ("!=" if mode == "DdgiBakedIrradiance" else "==")
+                          + " " + VIEWS[mode] + "u", inspect)
+        self.assertIn("fc.depthView, fc.gbufferView", renderer)
+        self.assertIn("vol.AddMainReadHints(pass, m_ddgiWriteSlot ^ 1u)", renderer)
+        self.assertIn("frame.cameraOriginHigh.xyz + (relative + frame.cameraOriginLow.xyz)", inspect)
+        self.assertIn("DdgiSampleBakedPages", inspect)
+        self.assertIn("DdgiSampleIrradiance", inspect)
+        self.assertIn("inspectSsgi && m_passes.ssgiDiffuse", renderer)
+        self.assertIn("case ViewMode::SsgiClay:\n        return 6;", HEADER)
+        self.assertIn("cp.debugView == 6u", compose)
+        self.assertIn("conf * saturate(cp.intensity) * layer", compose)
+        self.assertIn("procDbg == DebugFs::Clay", renderer)
+        self.assertIn("VIEW_CLAY", (SHADERS / "placement_surface.frag.hlsl").read_text(encoding="utf-8"))
+        self.assertIn("Clay exposure (EV)", UI)
+
     def test_quality_fog_controls_select_one_mode(self):
         quality = UI.split('BeginTabItem("Quality")', 1)[1].split("BeginTabItem(", 1)[0]
         self.assertIn('{"Off", "Analytic", "On (volumetric)"}', quality)

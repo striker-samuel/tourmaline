@@ -54,7 +54,7 @@
 // keeps running under them, unlike the flat FS views): 1 = hit
 // confidence, 2 = raw trace radiance, 3 = the filtered layer this
 // compose consumes, 4 = the ambient baseline, 5 = the signed
-// contribution. The visualization REPLACES the pixel (it still writes
+// contribution, 6 = confidence-weighted bounce on neutral clay. The visualization REPLACES the pixel (it still writes
 // the composed target, so the downstream chain stays intact); values
 // are raw HDR — exposure holds its last scene value under a debug
 // view. The four HDR views (2..5) carry a DIAGNOSTIC EXPOSURE GAIN
@@ -98,7 +98,7 @@ struct SsgiDiffuseComposePush
     uint fullH;
     uint hzbMip1Offset;        // float offset of mip1 in the HZB buffer
     uint hzbMip1Stride;        // mip1 row stride (floats)
-    uint debugView;            // 0 off, 1 conf, 2 raw, 3 layer, 4 baseline, 5 contribution
+    uint debugView;            // 0 off, 1 conf, 2 raw, 3 layer, 4 baseline, 5 contribution, 6 clay
     float debugGain;           // views 2..5: diagnostic exposure gain (CPU: exp2(+EV); 1 = none)
     uint pad1;
 };
@@ -321,6 +321,12 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
             dbg = (s >= 0.0f)
                 ? float3(0.0f, s, 0.0f)
                 : float3(-s, 0.0f, 0.0f);
+        }
+        else if (cp.debugView == 6u)
+        {
+            // Trace radiance is already cosine-weighted (E / pi). Show
+            // received light alone. Preserve the actual hit confidence.
+            dbg = 0.72f * 0.96f * conf * saturate(cp.intensity) * layer * cp.debugGain;
         }
         // The four HDR views share ONE diagnostic gain (exp2(+EV),
         // CPU-supplied — the Debug panel's slider, default +4 EV):

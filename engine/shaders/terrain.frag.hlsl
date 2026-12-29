@@ -333,7 +333,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         if (view == VIEW_CLAY)
         {
             float3 sun = env.sunColor.rgb * max(env.sunColor.w, 0.f) * saturate(dot(geometric, L));
-            return float4(float3(.72f,.71f,.70f) * (sun + EvaluateIrradiance(geometric, env)), 1.f);
+            return float4(float3(.72f,.71f,.70f) * (sun / 3.14159265f + EvaluateIrradiance(geometric, env)), 1.f);
         }
         // TerrainGroundSurface is dielectric. Use the actual G-buffer roughness.
         float gain = 1.f / max(frame.exposure, 1.e-6f);

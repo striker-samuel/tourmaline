@@ -1589,6 +1589,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "SSGI diffuse: filtered layer",
                         "SSGI diffuse: ambient baseline",
                         "SSGI diffuse: contribution",
+                        "SSGI irradiance on clay",
                         "Normals (mapped, world-space)",
                         "Depth (logarithmic)",
                         "Motion vectors (V)",
@@ -1608,6 +1609,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "Clipping (shadows only)",
                         "Clipping (highlights only)",
                         "DDGI irradiance (raw probe field)",
+                        "DDGI irradiance on clay",
                         "DDGI cascades",
                         "Baked DDGI irradiance (raw)",
                         "Baked DDGI only (lit)",
@@ -1638,6 +1640,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ViewMode::SsgiLayer,
                         ViewMode::SsgiBaseline,
                         ViewMode::SsgiContribution,
+                        ViewMode::SsgiClay,
                         ViewMode::NormalsMapped,
                         ViewMode::Depth,
                         ViewMode::MotionVectors,
@@ -1659,6 +1662,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ViewMode::ClippingShadows,
                         ViewMode::ClippingHighlights,
                         ViewMode::DdgiIrradiance,
+                        ViewMode::DdgiClay,
                         ViewMode::DdgiCascades,
                         ViewMode::DdgiBakedIrradiance,
                         ViewMode::DdgiBakedOnly,
@@ -1754,6 +1758,24 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     // switching views preserves relative brightness
                     // (confidence is excluded — its 0..1 read
                     // self-normalizes via 1/exposure).
+                    if (m_debugView == ViewMode::DdgiBakedOnly && !BakedDdgiAvailable())
+                        ImGui::TextWrapped(
+                            "No matching baked DDGI pages. Showing fallback lighting.");
+                    if (IsSsgiDiffuseDebugView(m_debugView) || IsDdgiFieldView(m_debugView)) {
+                        if (!m_giInspectionEmitted)
+                            ImGui::TextWrapped(
+                                "Readout unavailable. Check the pass list and turn off MSAA.");
+                        else if (IsSsgiDiffuseDebugView(m_debugView))
+                            ImGui::TextWrapped(
+                                "Previewing the screen-space trace. Lit settings stay unchanged.");
+                        else if (m_debugView == ViewMode::DdgiBakedIrradiance &&
+                                 !BakedDdgiAvailable())
+                            ImGui::TextWrapped("No matching baked DDGI pages.");
+                        else if (!DdgiActive() && !BakedDdgiAvailable())
+                            ImGui::TextWrapped("No active probe field. Choose DDGI in Quality.");
+                    }
+                    if (m_debugView == ViewMode::DdgiClay || m_debugView == ViewMode::SsgiClay)
+                        ImGui::SliderFloat("Clay exposure (EV)", &m_giClayEv, -6.f, 12.f, "%+.1f");
                     if (IsSsgiHdrDebugView(m_debugView)) {
                         ImGui::SliderFloat(
                             "SSGI debug exposure (+EV)", &m_ssgiDebugEv, 0.0f, 12.0f, "%.1f");
@@ -2787,7 +2809,7 @@ void WorldRenderer::DrawDebugViewHint() {
         case ViewMode::SsgiConfidence:
             title = "SSGI diffuse: confidence";
             lines[0] = "grayscale hit confidence; expect smooth loss at";
-            lines[1] = "screen boundaries (needs SSGI enabled).";
+            lines[1] = "screen boundaries. Black means no accepted hits.";
             break;
         case ViewMode::SsgiRaw:
             title = "SSGI diffuse: raw radiance";
@@ -2820,6 +2842,16 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[0] = "BLUE = display luma at/below the shadow threshold,";
             lines[1] = "RED = at/above the highlight threshold (sliders in";
             lines[2] = "the Debug panel; in-range pixels keep their color).";
+            break;
+        case ViewMode::DdgiClay:
+            title = "DDGI irradiance on clay";
+            lines[0] = "Probe light on matte gray receivers. Black outside coverage.";
+            lines[1] = "Includes terrain and placements. No direct sun or sky fallback.";
+            break;
+        case ViewMode::SsgiClay:
+            title = "SSGI irradiance on clay";
+            lines[0] = "Screen-space bounce on matte gray receivers.";
+            lines[1] = "Confidence weights the light. Misses read black.";
             break;
         case ViewMode::DdgiIrradiance:
             title = "DDGI irradiance (raw probe field)";

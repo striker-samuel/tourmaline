@@ -421,7 +421,12 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
     const float3 fineMin = float3(dFine.originX, dFine.originY, dFine.originZ);
     const float3 fineMax = fineMin + (float3(dFine.dimX, dFine.dimY, dFine.dimZ) - 1.0f) * dFine.spacing;
     if (all(worldPos >= fineMin) && all(worldPos <= fineMax))
-        fine = DdgiSampleVolume(dFine, params.slot, worldPos, geomN, N);
+    {
+        if (dFine.atlasPlusOne != 0u)
+            fine = DdgiGatherAtlas(dFine, params.slot, worldPos, geomN, N, N, false).diffuse;
+        else
+            fine = DdgiSampleVolume(dFine, params.slot, worldPos, geomN, N);
+    }
     DdgiSampleResult coarse;
     coarse.irradiance = float3(0.0, 0.0, 0.0);
     coarse.valid = 0.0;
@@ -432,7 +437,12 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
         const float3 vmax =
             vmin + (float3(dCoarse.dimX, dCoarse.dimY, dCoarse.dimZ) - 1.0f) * dCoarse.spacing;
         if (all(worldPos >= vmin) && all(worldPos <= vmax))
-            coarse = DdgiSampleVolume(dCoarse, params.slot, worldPos, geomN, N);
+        {
+            if (dCoarse.atlasPlusOne != 0u)
+                coarse = DdgiGatherAtlas(dCoarse, params.slot, worldPos, geomN, N, N, false).diffuse;
+            else
+                coarse = DdgiSampleVolume(dCoarse, params.slot, worldPos, geomN, N);
+        }
     }
     d.fine = fine.irradiance;
     d.coarse = coarse.irradiance;
