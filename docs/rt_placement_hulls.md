@@ -710,6 +710,66 @@ uses them for supported solid draws. Distant cards stay indexed.
 No runtime timing heuristic switches paths. Use the indexed override
 when comparing devices.
 
+#### Spatial clustering for seasonal foliage, 29 December 2026
+
+The placement shader tests wind-expanded spheres and draws two-sided
+geometry. Repairing a degenerate facing cone can regroup leaves from
+different parts of a crown. Keeping the spatial clusters inside each
+seasonal tier reduced the number of clusters and made them easier to
+cull. The [tree import settings](gpu_placement.md#reimporting-trees-for-the-live-editor)
+describe when this applies.
+
+I compared two independently imported and cooked copies of Highlands.
+Across all LODs, the 30 seasonal tree meshes retained 561,034 triangles.
+Their cluster count fell from 16,959 to 13,215 and vertex references
+from 958,334 to 828,799. A comparison of the decoded meshlets checked
+triangle membership and winding. The other 14 meshes in that source
+kept all 5,879 clusters byte for byte. The complete package shrank by
+742,783 bytes. Both packages passed verification.
+
+The table uses a single Release build with task/mesh for solid trees,
+indexed cards, seed 42, RT sun, live DDGI, SSR and fog. These runs
+used immediate presentation, 3840x2160 output, 2880x1620 internal,
+linear scaling, AA off and the shared pipeline cache. The flight used
+split coverage. Both ground routes used single-pass coverage. Five
+launches per configuration ran in A B B A A B B A A B order, with
+10 warmup and 356 measured frames per launch. The first column of
+timings reports the first launch after warmup. The remaining columns
+are medians over four repeats. GPU and cascade statistics use the
+last 300 retired pass samples. All times are milliseconds.
+
+| Route | Tree import | First p95 | Loop p50 | Loop p95 | Loop p99 | GPU p50 | GPU p95 | Cascade sum p50 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Walk | Original | 19.699 | 18.267 | 19.442 | 20.011 | 15.456 | 16.057 | 3.877 |
+| Walk | Spatial | 18.887 | 17.897 | 19.066 | 19.617 | 15.088 | 15.656 | 3.598 |
+| Flight | Original | 15.885 | 14.972 | 16.014 | 16.342 | 12.292 | 13.086 | 0.826 |
+| Flight | Spatial | 15.649 | 14.932 | 15.950 | 16.481 | 12.140 | 12.834 | 0.801 |
+| Snow | Original | 19.169 | 18.285 | 19.311 | 19.673 | 15.673 | 16.531 | 3.737 |
+| Snow | Spatial | 18.500 | 17.388 | 18.339 | 18.673 | 14.765 | 15.591 | 3.007 |
+
+The largest benefit was in the snowy forest. On the flight the change
+in loop p95 was small and p99 increased by 0.139 ms. None of these
+runs reached an 8 ms loop. On frame 60 of the walk, both imports drew
+6,151 camera instances covering the same 8,228,214 indexed triangles.
+Solid tasks scheduled 201,717 meshlets instead of 238,206. The Main
+mesh primitive query fell from 1,704,644 to 1,411,815 triangles.
+
+Matched 4K captures at frames 32, 191 and 344 of the walk and snow
+routes had maximum 8-bit RGB differences of 5 and 3 respectively.
+Flight frames 75, 210 and 340 peaked at 5, 5 and 6. The largest mean
+absolute channel difference across the nine pairs was 0.011 out of
+255. This samples specific views and does not establish temporal parity
+over the entire route.
+
+In the separate live editor test, only Trees.geometry and its import
+metadata differed between private project copies. The tree GUID stayed
+fixed. A 1920x1080 window used a 1147x860 Lit viewport and both task
+paths. Across six launches in A B B A A B order, first-run p95 for
+299 settled Lit frames went from 10.13 to 9.86 ms. The two-repeat
+median went from 10.29 to 9.88 ms, with GPU p95 down from 7.40 to
+7.25 ms. Unlit with procedural detail was nearly unchanged at 5.87
+and 5.86 ms. The editor and 4K game figures cover different workloads.
+
 ### Required hardware checks before promotion
 
 - Build App, EngineScene_shaders and RendergraphContractTests. Run the

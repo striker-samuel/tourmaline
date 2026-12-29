@@ -217,8 +217,15 @@ is independent and remains off by default.
 
 ### Reimporting trees for the live editor
 
-The meshlet import fingerprint now records the seasonal partition. The
-next source freshness check treats previous meshlet builds as stale.
+Version 2 of the seasonal meshlet partition keeps each verified canopy
+tier in its spatial clusters. The two-sided placement task shader culls
+wind-expanded spheres. Splitting opposing leaves by facing and then
+regrouping them across a crown increases those spheres and adds mesh work.
+The importer still repairs sphere bounds and keeps a conservative cone
+when directions conflict. Ordinary geometry, including permanent-only
+meshes, retains its facing repair. An older package remains renderable.
+
+The next source freshness check treats previous meshlet builds as stale.
 The fingerprint is shared by all sources using those import settings,
 so non-tree models with meshlets enabled also get a one-time rebuild.
 Imports with meshlets off keep the previous fingerprint. Opening an

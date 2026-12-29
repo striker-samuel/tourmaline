@@ -104,7 +104,8 @@ static bool BuildMeshletSpan(const ::tour::MeshData& upload,
                              const MeshletConfig& config,
                              CookedMeshlets* out,
                              MeshletStats* outStats,
-                             std::string* err) {
+                             std::string* err,
+                             bool repairCones) {
     auto fail = [&](const std::string& msg) {
         if (out) {
             out->meshlets.clear();
@@ -319,7 +320,7 @@ static bool BuildMeshletSpan(const ::tour::MeshData& upload,
             float splitThreshold = 0.0f;
             bool positionSplit = false;
             bool canSplit = false;
-            if (degenerateCone && triCount >= 2 && depth < kSplitDepth) {
+            if (repairCones && degenerateCone && triCount >= 2 && depth < kSplitDepth) {
                 for (unsigned int t = 0; t < triCount; ++t) {
                     glm::vec3 pv[3];
                     for (unsigned int k = 0; k < 3; ++k) {
@@ -678,13 +679,15 @@ bool BuildMeshletsForUpload(const ::tour::MeshData& upload,
                             MeshletStats* outStats,
                             std::string* err) {
     // Surface index prefixes select bare, sheltered, winter and litter.
-    // Run meshopt and the facing repair independently inside each prefix
-    // difference so a snow-free draw need not shade any snow vertices.
+    // Keep each tier spatially local. The two-sided placement task shader
+    // tests wind-expanded spheres, so regrouping by facing would enlarge
+    // those spheres without enabling cone rejection. Keep conservative
+    // cones for these meshlets and retain radius repair for every path.
     const std::span<const uint32_t> indices(upload.indices);
     const auto tiers =
         config.enabled && out ? tour::canopy::ReadRanges(upload) : tour::CanopyIndexRanges{};
     if (!tiers.permanent)
-        return BuildMeshletSpan(upload, indices, config, out, outStats, err);
+        return BuildMeshletSpan(upload, indices, config, out, outStats, err, /*repairCones=*/true);
 
     CookedMeshlets result;
     MeshletStats stats;
@@ -696,8 +699,13 @@ bool BuildMeshletsForUpload(const ::tour::MeshData& upload,
             continue;
         CookedMeshlets part;
         MeshletStats info;
-        if (!BuildMeshletSpan(
-                upload, indices.subspan(begin, end - begin), config, &part, &info, err)) {
+        if (!BuildMeshletSpan(upload,
+                              indices.subspan(begin, end - begin),
+                              config,
+                              &part,
+                              &info,
+                              err,
+                              /*repairCones=*/false)) {
             *out = {};
             if (outStats)
                 *outStats = {};

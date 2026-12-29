@@ -2693,7 +2693,7 @@ std::string ImportFingerprintFor(const DeriveConfig& config) {
     // clusters are valid but force every draw to process the entire tree.
     // Imports that skip meshlets still produce identical artifacts.
     if (config.meshlets)
-        s << ";canopyPartition=1";
+        s << ";canopyPartition=2";
     const std::string text = s.str();
     return GuidHexFromBytes(text.data(), text.size());
 }

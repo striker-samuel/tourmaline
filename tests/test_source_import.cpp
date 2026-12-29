@@ -136,6 +136,30 @@ void TestCanopyIndices() {
               "canopy.mixed-clusters-keep-indexed-prefix");
         std::swap(cooked.meshlets.front(), cooked.meshlets.back());
     }
+    // The same pair of opposing faces should stay together only for a
+    // verified seasonal canopy. Ordinary geometry still gets facing repair.
+    auto pair = mesh;
+    pair.surfaces.clear();
+    pair.indices = {6, 7, 8, 8, 7, 6, 9, 10, 11};
+    smvk::CookedMeshlets leaf;
+    smvk::MeshletStats leafStats;
+    Check(smvk::BuildMeshletsForUpload(pair, config, &leaf, &leafStats) &&
+              leafStats.splitMeshlets == 0 && leaf.meshlets.size() == 2 &&
+              leaf.meshlets.front().triangleCount == 2 && leafStats.degenerateCones == 1 &&
+              tour::canopy::ReadRanges(pair, &leaf).meshletEnds[0] == 1,
+          "canopy.paired-faces-stay-local");
+    bool enclosed = !leaf.meshlets.empty();
+    for (const auto& cluster : leaf.meshlets)
+        for (uint32_t j = 0; j < cluster.vertexCount; ++j) {
+            const auto v = leaf.vertices[cluster.vertexOffset + j];
+            enclosed &= glm::distance(pair.vertices[v].pos, cluster.boundCenter) <=
+                        cluster.boundRadius + 1e-5f;
+        }
+    Check(enclosed, "canopy.paired-faces-bounds");
+    pair.indices.resize(6);
+    Check(smvk::BuildMeshletsForUpload(pair, config, &leaf, &leafStats) &&
+              leafStats.splitMeshlets != 0 && leafStats.totalTriangles == 2,
+          "canopy.ordinary-mesh-keeps-cone-repair");
     Check(!read(original).permanent, "canopy.unsorted-falls-back");
     auto bad = mesh.indices;
     bad[1] = UINT32_MAX;
