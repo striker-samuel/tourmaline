@@ -78,8 +78,9 @@ std::string ResolvePakOpenPath(const std::string& scenePak) {
 std::future<PakPreload> KickPakPreload(const std::string& pakPath,
                                        glm::vec3 cameraPos,
                                        glm::vec3 viewDir,
-                                       PakPreloadMode mode) {
-    return std::async(std::launch::async, [pakPath, cameraPos, viewDir, mode]() {
+                                       PakPreloadMode mode,
+                                       const std::string& providerName) {
+    return std::async(std::launch::async, [pakPath, cameraPos, viewDir, mode, providerName]() {
         // Optick: the async preload thread's own scope (auto-registered
         // by Optick on its first event — a transient std::async thread,
         // named only by its events). Startup latency work, not steady
@@ -87,13 +88,13 @@ std::future<PakPreload> KickPakPreload(const std::string& pakPath,
         SMVK_PROFILE_IO("PakPreload");
         const auto t0 = std::chrono::steady_clock::now();
         PakPreload p;
-        p.scenePak = pakPath;
+        p.scenePak = providerName.empty() ? pakPath : providerName;
         p.cameraPos = cameraPos;
         p.viewDir = viewDir;
-        p.openPath = ResolvePakOpenPath(p.scenePak);
+        p.openPath = ResolvePakOpenPath(pakPath);
         if (p.openPath.empty()) {
             p.error =
-                "pak not found: '" + p.scenePak + "' (tried as-is, CWD-relative and exe-relative)";
+                "pak not found: '" + pakPath + "' (tried as-is, CWD-relative and exe-relative)";
             return p;
         }
         {
