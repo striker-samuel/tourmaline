@@ -161,7 +161,7 @@ latencies, independent of the renderer's frame time.
 
 Each producer has two independent, lazily allocated staging rings for
 device-local buffer tables. The compact ring takes a whole table up to
-and including 16 MiB. Count the 16-byte alignment of each nonempty entry
+and including 16 MiB. Align the start of each destination run to 16 bytes
 when sizing the table. The other ring has a 512 MiB default **limit**.
 By default its backing grows to fit in powers of two, clamped to the
 configured limit. A table four bytes over the boundary starts at 32 MiB.
@@ -176,6 +176,16 @@ its existing large ring. The space must fit every aligned copy and have
 no outstanding reads or open batch. This never allocates or grows a
 large ring for a small request. When neither ring has space, normal
 range synchronization protects the compact bytes.
+
+The uploader reserves a contiguous range once per chunk. It gathers
+scattered source bytes directly into staging in table order. Adjacent
+destinations share a copy region, even for rows shorter than 16 bytes.
+A gap or a change of destination order starts a new region. Empty rows
+are skipped. Up to 64 regions fit in a command, with the same barrier
+and submit per chunk. Wrapping starts another chunk. A table using more
+than half the ring targets 64 MiB per submission to let the GPU release
+the prefix before the next wrap. A single row always stays intact. The
+producer never fills gaps between destinations or reads across source rows.
 
 Both allocations are staging memory. They are separate from the resident
 geometry and texture pools and from the 32 MiB frame and upload-ticket
@@ -208,6 +218,12 @@ test holds a transfer on a timeline semaphore on dedicated transfer
 queues with sufficient headroom. It verifies that the CPU can record
 both tiers and grow the large backing before releasing the semaphore.
 
+`RetirementFuzzTests --bench-tables` submits two 5,730-entry tables
+per iteration. It times recording and completion separately, then
+compares all returned bytes, including sentinel values in the gaps.
+The sources arrive in reverse order. The default test also exercises
+interleaved contiguous pairs and gaps across command boundaries.
+
 `RetirementFuzzTests --bench-bursts` measures back-to-back tables with
 one drain per burst. Compare the default with
 `TOURMALINE_MEM_BULK_INITIAL_MB=512` on the same build. The sequence
@@ -227,15 +243,23 @@ the first row starts with both bulk rings empty.
 
 | Burst | Growing first / repeat | Fixed first / repeat | Growing large backing |
 | --- | ---: | ---: | ---: |
-| 8 × (32 + 1 MiB) | 20.84 / 11.00 | 57.79 / 11.03 | 64 MiB |
-| 8 × 64 MiB | 30.28 / 21.96 | 21.58 / 21.90 | 128 MiB |
-| 1 × 512 MiB | 60.61 / 27.78 | 27.79 / 27.77 | 512 MiB |
+| 8 × (32 + 1 MiB) | 22.20 / 11.00 | 52.35 / 11.02 | 64 MiB |
+| 8 × 64 MiB | 32.11 / 21.91 | 21.67 / 22.02 | 128 MiB |
+| 1 × 512 MiB | 60.64 / 22.10 | 21.89 / 22.03 | 512 MiB |
 
 Growth saves memory on smaller requests and shifts some initial cost
 to the first wider burst. A producer that immediately needs the whole
 ring may prefer a fixed backing. Compare on representative workloads
 before changing the default. These timings include a blocking wait
 for measurement and do not predict frame time.
+
+In a separate five-launch comparison of two 5,730-row tables, grouping
+packed positions reduced median CPU recording from 5.72 to 0.79 ms and
+time through completion from 9.96 to 0.99 ms. With gaps between the same
+positions, recording fell from 5.59 to 1.02 ms but completion still took
+9.02 ms, down from 9.81 ms. Each launch measured ten repeats after the
+first iteration. Keeping destination ranges contiguous matters even after
+the CPU work is batched.
 
 ---
 

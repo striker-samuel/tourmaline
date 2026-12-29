@@ -588,33 +588,38 @@ struct UploadStreamer {
     // its own compact and large rings. Entries larger than the configured
     // maximum still use temporary staging.
     static constexpr VkDeviceSize kSmallBulkBytes = ::tour::config::kCompactBulkRing;
-    // Each copy starts on the same 16-byte boundary as allocFromRing.
-    // Count padding, skip empty entries and saturate before adding an
-    // untrusted size. A non-power-of-two budget still caps the last step.
+    // A copy region starts on a 16-byte boundary. Adjacent destinations
+    // share one region even when their source data lives in separate blobs.
+    // Count the longest prefix that fits. A full table may span chunks.
     struct BulkPlan {
-        VkDeviceSize bytes; // end after aligning each entry start, saturated at the limit
+        VkDeviceSize bytes;
         VkDeviceSize capacity;
+        size_t count;
     };
     static constexpr BulkPlan PlanBulk(std::span<const BufferBulkCopy> copies,
                                        VkDeviceSize limit) noexcept {
         VkDeviceSize end = 0;
+        VkDeviceSize nextDst = 0;
+        size_t count = 0;
         for (const auto& c : copies) {
-            if (!c.size)
-                continue;
-            const auto padding = (16 - (end & 15)) & VkDeviceSize(15);
-            if (padding >= limit - end || c.size >= limit - end - padding)
-                return {limit, limit};
-            end += padding + c.size;
+            if (c.size) {
+                const auto pad = c.dstOffset == nextDst ? 0 : (16 - (end & 15)) & VkDeviceSize(15);
+                if (pad > limit - end || c.size > limit - end - pad)
+                    return {end, limit, count};
+                end += pad + c.size;
+                nextDst = c.dstOffset + c.size;
+            }
+            ++count;
         }
         if (!end)
             return {};
         VkDeviceSize capacity = kSmallBulkBytes;
         while (capacity < end) {
             if (capacity > limit / 2)
-                return {end, limit};
+                return {end, limit, count};
             capacity *= 2;
         }
-        return {end, capacity < limit ? capacity : limit};
+        return {end, capacity < limit ? capacity : limit, count};
     }
     UploadRingMemory ringMemory() const noexcept;
     // Diagnostic for this shard only. Zero denotes an unallocated tier.

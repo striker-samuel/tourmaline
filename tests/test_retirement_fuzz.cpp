@@ -380,7 +380,14 @@ void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
     constexpr size_t boundary = 16 * mib;
     using Upload = smvk::UploadStreamer;
     static_assert(Upload::kSmallBulkBytes == boundary);
-    constexpr smvk::BufferBulkCopy edge[] = {{0, 0, boundary - 4}, {0, 0, 4}};
+    constexpr smvk::BufferBulkCopy edge[] = {{0, 0, boundary - 4}, {0, boundary, 4}};
+    constexpr smvk::BufferBulkCopy adjacent[] = {
+        {4, 0, boundary - 4}, {0, 0, 0}, {0, boundary - 4, 4}};
+    static_assert(Upload::PlanBulk(adjacent, 512 * mib).capacity == boundary);
+    static_assert(Upload::PlanBulk(adjacent, boundary).bytes == boundary);
+    static_assert(Upload::PlanBulk(adjacent, boundary).count == 3);
+    static_assert(Upload::PlanBulk(edge, boundary).count == 1);
+    static_assert(Upload::PlanBulk(edge, boundary).bytes == boundary - 4);
     static_assert(Upload::PlanBulk(edge, 512 * mib).capacity ==
                   32 * mib); // second start needs padding
     static_assert(Upload::PlanBulk(edge, 512 * mib).bytes == boundary + 4);
@@ -593,6 +600,96 @@ void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
         check(rm.DownloadDataFromBuffer(buffer, result.data(), cursor) &&
                   std::memcmp(result.data(), payload.data(), cursor) == 0,
               "grow with outstanding large copy");
+    }
+}
+
+// Bulk tables commonly contain thousands of regions, including padding,
+// holes and shorter final entries. Two tables are recorded before a drain.
+// Check all destination bytes including sentinels outside the copies.
+void TestBulkTables(smvk::ResourceManager& rm, bool benchmark) {
+    using Clock = std::chrono::steady_clock;
+    const auto require = [](bool ok) {
+        if (!ok)
+            Fail("bulk", 0, "table", "staging or readback");
+        ++g_checks;
+    };
+    const size_t count = benchmark ? 5730 : 259;
+    const auto run =
+        [&](const char* name, size_t stride, size_t bytes, bool reverse, bool pairs = false) {
+            const size_t slice = count * stride;
+            auto buffer = rm.CreateBuffer(2 * slice, smvk::BufferType_Storage, "bulk tables");
+            require(buffer.valid());
+            std::vector<uint32_t> payload(slice / 4);
+            for (size_t i = 0; i < payload.size(); ++i)
+                payload[i] = uint32_t(i * 193u + (i >> 7));
+            const auto send = [&](const void* src, std::span<const smvk::BufferBulkCopy> regions) {
+                require(rm.BulkCopyBuffer(buffer,
+                                          src,
+                                          regions,
+                                          smvk::PipelineStageBit_Transfer,
+                                          smvk::AccessFlags::TransferRead));
+            };
+            std::vector<uint32_t> expected(2 * slice / 4, 0xFEEDFACEu);
+            std::vector<uint32_t> result(expected.size());
+            const smvk::BufferBulkCopy clear[] = {{0, 0, slice}, {slice, slice, slice}};
+            send(expected.data(), clear);
+            rm.WaitForUploads();
+
+            std::vector<smvk::BufferBulkCopy> tables[2];
+            for (size_t bank = 0; bank < 2; ++bank) {
+                for (size_t i = 0; i < count; ++i) {
+                    const size_t src = (count - 1 - i) * stride;
+                    // Paired rows touch, then leave a gap before the next pair.
+                    const size_t gap = pairs && i % 2 ? stride - bytes : 0;
+                    const size_t dst = bank * slice + (reverse ? count - 1 - i : i) * stride - gap;
+                    if (i % 31 == 17)
+                        tables[bank].push_back({src, dst, 0});
+                    tables[bank].push_back({src, dst, bytes});
+                }
+            }
+            for (int pass = 0; pass < (benchmark ? 11 : 1); ++pass) {
+                for (size_t i = 0; i < count; ++i)
+                    payload[i * stride / 4] ^= 0x9E3779B9u + uint32_t(pass);
+                const auto start = Clock::now();
+                for (size_t bank = 0; bank < 2; ++bank) {
+                    payload.front() = uint32_t(pass * 2 + bank + 1);
+                    send(payload.data(), tables[bank]);
+                }
+                const auto submitted = Clock::now();
+                rm.WaitForUploads();
+                const auto ready = Clock::now();
+                for (size_t bank = 0; bank < 2; ++bank) {
+                    payload.front() = uint32_t(pass * 2 + bank + 1);
+                    for (const auto& region : tables[bank])
+                        std::memcpy(expected.data() + region.dstOffset / 4,
+                                    payload.data() + region.srcOffset / 4,
+                                    region.size);
+                }
+                require(rm.DownloadDataFromBuffer(buffer, result.data(), 2 * slice) &&
+                        result == expected);
+                if (benchmark)
+                    std::printf(
+                        "[bulk-table] layout=%s pass=%d entries=%zu bytes=%zu "
+                        "record_us=%.2f ready_us=%.2f\n",
+                        name,
+                        pass,
+                        2 * count,
+                        2 * count * bytes,
+                        std::chrono::duration<double, std::micro>(submitted - start).count(),
+                        std::chrono::duration<double, std::micro>(ready - start).count());
+            }
+        };
+    run("packed", 64, 64, false);
+    run("indices", 60, 60, false);
+    run("sparse", 64, 60, false);
+    run("reverse", 64, 60, true);
+    if (!benchmark)
+        run("mixed", 64, 60, false, true);
+    if (benchmark) {
+        run("positions", 1276, 1276, false);
+        run("meshes", 1280, 1276, false);
+        run("shading", 3072, 3072, false);
+        run("large", 3072, 3068, false);
     }
 }
 
@@ -976,9 +1073,14 @@ int main(int argc, char** argv) {
         BenchmarkBulkBursts(rm);
         return 0;
     }
+    if (argc > 1 && std::strcmp(argv[1], "--bench-tables") == 0) {
+        TestBulkTables(rm, true);
+        return 0;
+    }
     TestDistrictStandby(rm, argc > 1 && std::strcmp(argv[1], "--bench-pages") == 0);
 
     TestBulkTiers(rm, false);
+    TestBulkTables(rm, false);
 
     // Resize stress can fill the image-view shard before the image or
     // bindless shard. A failed view must not leak a parent reference or

@@ -4638,7 +4638,7 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
     // of the table, so thousands of small copies can still stream as one
     // large batch. A custom maximum <= 16 MiB needs only one bank.
     const auto plan = PlanBulk(copies, bulkRingCapacity_);
-    if (!plan.bytes)
+    if (!plan.capacity)
         return;
     VkDeviceSize capacity = plan.capacity;
     const bool small = bulkRingCapacity_ > kSmallBulkBytes && capacity == kSmallBulkBytes;
@@ -4677,55 +4677,27 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
                     small ? "UploadStreamer Ring (small bulk)"
                           : "UploadStreamer Ring (large bulk)"))
         return;
-    VkDeviceSize chunkBytes = 0; // staged bytes in the current blob
-    VkDeviceSize chunkDstMin = std::numeric_limits<VkDeviceSize>::max();
-    VkDeviceSize chunkDstMax = 0; // exclusive end of the chunk's dst span
-    VkDeviceSize chunkRingMin = std::numeric_limits<VkDeviceSize>::max();
-    VkDeviceSize chunkRingMax = 0; // exclusive end of the chunk's ring span
-    auto closeChunk = [&]() {
-        if (!ust.hasPending || ust.curCmd == VK_NULL_HANDLE)
-            return;
-        // A chunk can also hold only temp-staging fallback entries (those
-        // carry self-contained barriers); the chunk barrier + flush apply
-        // only when ring entries are present.
-        const bool haveChunk =
-            chunkDstMin != std::numeric_limits<VkDeviceSize>::max() && chunkDstMax > chunkDstMin;
-        // ONE barrier set per blob: a single release barrier covering the
-        // chunk's whole dst span (gaps included — legal, and one barrier
-        // instead of one per entry) recorded in the transfer batch, plus
-        // the matching acquire queued for the graphics follow-up submit.
-        if (haveChunk) {
-            const VkDeviceSize dstSpan = chunkDstMax - chunkDstMin;
-            finishBufferCopy(ust, *dstBuf, chunkDstMin, dstSpan, dstStages, dstAccess);
-            // One non-coherent flush covering the chunk's ring span instead
-            // of one per entry.
-            if (chunkRingMin != std::numeric_limits<VkDeviceSize>::max())
-                vmaFlushAllocation(m_rm->m_allocator,
-                                   ust.ring.allocation,
-                                   chunkRingMin,
-                                   chunkRingMax - chunkRingMin);
-        }
-        submitState(ust, false);
-        chunkBytes = 0;
-        chunkDstMin = std::numeric_limits<VkDeviceSize>::max();
-        chunkDstMax = 0;
-        chunkRingMin = std::numeric_limits<VkDeviceSize>::max();
-        chunkRingMax = 0;
-    };
-    for (const BufferBulkCopy& c : copies) {
-        if (c.size == 0)
+    // Reserve one contiguous staging range per chunk. Checking transfer
+    // completion and acquiring the submitter lock per mesh can cost more
+    // than staging the data.
+    const auto tableSize = copies.size();
+    // Two tables larger than half a bank cannot coexist. Let the GPU
+    // release their prefixes early so a wrap need not wait for the full
+    // transfer. Smaller tables stay together. Never split a source row.
+    constexpr VkDeviceSize prefixBytes = 64ull << 20;
+    const auto chunkTarget = plan.bytes > ust.ring.capacity / 2 ? prefixBytes : ust.ring.capacity;
+    while (!copies.empty()) {
+        const auto& c = copies.front();
+        if (!c.size) {
+            copies = copies.subspan(1);
             continue;
-        // Blob boundary: when the selected ring is full or the next entry
-        // would not fit the remaining ring space, close it FIRST — the
-        // barrier must be recorded before whatever submits this batch, and
-        // closing here keeps chunk boundary == submit boundary (allocFromRing's
-        // wrap then finds hasPending == false and only rewinds).
-        const VkDeviceSize aligned = (ust.ring.offset + 15) & ~VkDeviceSize(15);
-        if (ust.hasPending &&
-            (chunkBytes >= ust.ring.capacity || aligned + c.size > ust.ring.capacity))
-            closeChunk();
-        const VkDeviceSize ringOff = allocFromRing(ust, c.size, 16);
-        if (ringOff == VK_WHOLE_SIZE) {
+        }
+        const auto remaining =
+            ust.ring.capacity - std::min(ust.ring.capacity, alignOffset(ust.ring.offset));
+        const bool wrap = c.size > remaining;
+        if (wrap && ust.hasPending)
+            submitState(ust, false);
+        if (c.size > ust.ring.capacity) {
             // Entry bigger than the whole ring: per-entry temp staging
             // (self-contained barrier + deferred destroy; mirrors
             // uploadBuffer's fallback). Only for a single entry larger
@@ -4754,22 +4726,58 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
                 std::packaged_task<void()>([rm = m_rm, buf = tmpBuf, alloc = tmpAlloc] {
                     vmaDestroyBuffer(rm->m_allocator, buf, alloc);
                 }));
+            copies = copies.subspan(1);
             continue;
         }
-        memcpy(static_cast<char*>(ust.ring.mapped) + ringOff,
-               static_cast<const char*>(content) + c.srcOffset,
-               c.size);
+
+        // Reuse the initial size scan when this is the first chunk and
+        // the aligned prefix still fits in the remaining tail.
+        const VkDeviceSize space = std::min(wrap ? ust.ring.capacity : remaining,
+                                            std::max<VkDeviceSize>(c.size, chunkTarget));
+        const auto batch =
+            copies.size() == tableSize && plan.bytes <= space ? plan : PlanBulk(copies, space);
+        assert(batch.bytes && batch.count);
+        const auto base = allocFromRing(ust, batch.bytes, 16);
+        assert(base != VK_WHOLE_SIZE);
         ensureCmd(ust);
-        VkBufferCopy region{ringOff, c.dstOffset, c.size};
-        vkCmdCopyBuffer(ust.curCmd, ust.ring.buffer, dstBuf->vkBuffer, 1, &region);
+
+        // Gather scattered CPU sources directly into the final staging
+        // layout. Only a gap in destination space needs a new region.
+        VkBufferCopy regions[64];
+        uint32_t n = 0;
+        VkDeviceSize dstMin = VK_WHOLE_SIZE;
+        VkDeviceSize dstMax = 0;
+        VkDeviceSize cursor = base;
+        for (const auto& entry : copies.first(batch.count)) {
+            if (!entry.size)
+                continue;
+            if (!n || regions[n - 1].dstOffset + regions[n - 1].size != entry.dstOffset) {
+                if (n == std::size(regions)) {
+                    vkCmdCopyBuffer(ust.curCmd, ust.ring.buffer, dstBuf->vkBuffer, n, regions);
+                    n = 0;
+                }
+                cursor = alignOffset(cursor);
+                regions[n++] = {cursor, entry.dstOffset, 0};
+                dstMin = std::min(dstMin, VkDeviceSize(entry.dstOffset));
+            }
+            memcpy(static_cast<char*>(ust.ring.mapped) + cursor,
+                   static_cast<const char*>(content) + entry.srcOffset,
+                   entry.size);
+            auto& region = regions[n - 1];
+            region.size += entry.size;
+            cursor += entry.size;
+            dstMax = std::max(dstMax, region.dstOffset + region.size);
+        }
+        assert(cursor == base + batch.bytes && n);
+        vkCmdCopyBuffer(ust.curCmd, ust.ring.buffer, dstBuf->vkBuffer, n, regions);
         ust.hasPending = true;
-        chunkBytes += c.size;
-        chunkDstMin = std::min(chunkDstMin, VkDeviceSize(c.dstOffset));
-        chunkDstMax = std::max(chunkDstMax, VkDeviceSize(c.dstOffset) + VkDeviceSize(c.size));
-        chunkRingMin = std::min(chunkRingMin, ringOff);
-        chunkRingMax = std::max(chunkRingMax, ringOff + VkDeviceSize(c.size));
+        finishBufferCopy(ust, *dstBuf, dstMin, dstMax - dstMin, dstStages, dstAccess);
+        vmaFlushAllocation(m_rm->m_allocator, ust.ring.allocation, base, batch.bytes);
+        submitState(ust, false);
+        copies = copies.subspan(batch.count);
     }
-    closeChunk();
+    if (ust.hasPending)
+        submitState(ust, false); // final oversized entry
     VulkanResourceManager::BufferGlobalSyncState st{};
     st.masks.stageMask = FromVkPipelineStage(dstStages);
     if (st.masks.stageMask == PipelineStageBit_None && dstAccess != VK_ACCESS_2_NONE)
