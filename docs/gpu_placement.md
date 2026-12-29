@@ -227,7 +227,11 @@ individual samples against the same frame on a repeat run. Adding up
 these four counts would combine four different view positions. Disable
 diagnostics and validation for timing.
 
-The renderer borrows GPU Scene's registered topology and vertex heaps.
+Procedural solids and GPU Scene share one registration of the cooked
+meshlets and vertex heaps. Either can request the registration. For example,
+`TOURMALINE_GPU_SCENE_TASK_MESH=0` keeps scene surfaces on the indexed
+path while eligible procedural trees still use task/mesh. With both
+backends on ordinary indexed draws the extra streams are omitted.
 Missing or incomplete registration for any solid prototype, oversized
 dispatches, unavailable mesh programs or missing device features select
 `indexed-fallback`. The device must support task and mesh shaders,

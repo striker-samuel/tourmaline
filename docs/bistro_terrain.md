@@ -10,8 +10,11 @@ lighting. Explicit AO settings can now use depth from hills and buildings.
 
 ## Close buildings and sun shadows
 
-The Bistro terrain demo selects indexed GPU Scene rendering at startup.
-The terrain and procedural placements still have their own draw passes.
+The original Bistro terrain demo has only a hidden shell prototype and
+selects indexed GPU Scene rendering at startup. Enabling Bistro scattering
+in a populated world preserves the usual task/mesh preference on supported
+hardware. The choice is fixed for the session. Procedural placements and
+terrain have their own draw passes and backend controls.
 The interactive `App` viewer requests mailbox presentation for this demo
 to avoid waiting two refresh intervals on a missed deadline. The usual
 device fallback applies if mailbox is unavailable. Use `--present fifo`

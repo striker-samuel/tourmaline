@@ -3484,6 +3484,7 @@ class WorldRenderer : public IRenderer {
     bool m_gpuSceneTaskMeshForced = false;
     bool m_gpuSceneIndexedMeshletsRequested = false;
     bool GpuSceneCookedMeshletsWanted() const;
+    bool PlacementCookedMeshletsWanted() const;
     std::string_view m_gpuScenePathLabel = "pending";
     // Live A/B toggle for the GPU-scene cutover (the old static env-only
     // TOURMALINE_GPU_SCENE_RASTER): initialized from the env pin, toggled at

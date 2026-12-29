@@ -180,11 +180,15 @@ static void AppendDdgiHashWord(std::string& text, uint32_t word) {
     text.push_back(';');
 }
 
-// The Vulkan 1.3 indexed path must not allocate/register a second cooked
-// cluster index stream unless a meshlet-granularity backend actually consumes
-// it. Two independent selectors want that stream: the task/mesh (mesh-shader)
-// path, and the separately-selectable INDEXED meshlet backend (P1). Disabling
-// task/mesh must not disable the indexed meshlet registration.
+// Placement and GPU Scene share the cooked cluster streams, but only
+// the scene backend decides whether to use Gfx IDs for physical draws.
+bool WorldRenderer::PlacementCookedMeshletsWanted() const {
+    return m_passes.proceduralPlacement && smvk::SupportsMeshShaders() &&
+           std::ranges::any_of(
+               std::span(m_placementBindings).first(m_bindingCount),
+               [](const auto& layer) { return layer.runtime && layer.runtime->requestMesh; });
+}
+
 bool WorldRenderer::GpuSceneCookedMeshletsWanted() const {
     return smvk::SupportsMeshShaders() &&
            (m_gpuSceneTaskMeshRequested || m_gpuSceneIndexedMeshletsRequested);
@@ -1651,16 +1655,6 @@ bool WorldRenderer::onAttach() {
     // Apply the startup pin per renderer, before allocating raster resources.
     if (const char* pin = std::getenv("TOURMALINE_GPU_SCENE_RASTER"))
         m_gpuSceneRasterEnabled = std::strcmp(pin, "0") != 0;
-    // On the Bistro terrain flight the GPU-indexed path avoids the meshlet
-    // dispatch cost. Keep task/mesh as the default for other scenes and
-    // honor the explicit startup selection for both registration and draw.
-    const char* indexedPin = std::getenv("TOURMALINE_GPU_SCENE_INDEXED_MESHLETS");
-    m_gpuSceneIndexedMeshletsRequested = indexedPin && std::strcmp(indexedPin, "1") == 0;
-    const char* taskPin = std::getenv("TOURMALINE_GPU_SCENE_TASK_MESH");
-    m_gpuSceneTaskMeshRequested =
-        (taskPin ? std::strcmp(taskPin, "0") != 0 : !m_headlessPins.bistroTerrain) &&
-        !m_gpuSceneIndexedMeshletsRequested;
-    m_gpuSceneTaskMeshForced = taskPin && m_gpuSceneTaskMeshRequested;
     // The host booted before attaching (::tour::App::Run: Initialize then
     // onAttach): resolve the borrowed graphics members off it. The
     // rendergraph + world below are the ELEMENT's own.
@@ -3362,6 +3356,17 @@ bool WorldRenderer::onAttach() {
         SeedAtmosphere(*sky);
     LoadBakedPlacementsFromWorld();
     LoadTerrainPlacement();
+    // The original Bistro terrain demo only scatters one hidden shell.
+    // A forest or level that also uses the shell keeps its scene backend.
+    const char* indexedPin = std::getenv("TOURMALINE_GPU_SCENE_INDEXED_MESHLETS");
+    m_gpuSceneIndexedMeshletsRequested = indexedPin && std::strcmp(indexedPin, "1") == 0;
+    const char* taskPin = std::getenv("TOURMALINE_GPU_SCENE_TASK_MESH");
+    const bool prototypeOnly = m_headlessPins.bistroTerrain && m_world->drawItems.size() <= 1;
+    m_gpuSceneTaskMeshRequested = gpu_scene::WantsTaskMesh(
+        m_gpuSceneIndexedMeshletsRequested,
+        taskPin ? std::optional<bool>(std::strcmp(taskPin, "0") != 0) : std::nullopt,
+        prototypeOnly);
+    m_gpuSceneTaskMeshForced = taskPin && m_gpuSceneTaskMeshRequested;
     if (m_passes.volumetric && m_world->channels) {
         using Cover = worldchannels::CloudCoverChannel;
         if (const auto* cover = m_world->channels->Get<Cover>(Cover::Id)) {
@@ -3743,10 +3748,7 @@ bool WorldRenderer::onAttach() {
         // Static geometry is GPU-scene raster's physical publisher, even
         // when the retired filter has no valid program or initial clusters.
         const bool cookedMeshletBackend = GpuSceneCookedMeshletsWanted();
-        if (cookedMeshletBackend) {
-            // Only optional task/mesh needs the duplicate cooked cluster
-            // index/meshlet streams. Vulkan 1.3 indexed raster resolves
-            // physical ::tour::World surfaces without registering them in Gfx.
+        if (cookedMeshletBackend || PlacementCookedMeshletsWanted()) {
             tour::RegisterWorldMeshes(m_gfxRenderer.State(), *m_world);
             tour::UploadStaticData(m_gfxRenderer.State(), *m_context, *m_rendergraph);
         }
@@ -9363,7 +9365,7 @@ void WorldRenderer::UpdateGeometryStreaming() {
         // Re-cook the additional cluster index/meshlet allocation only on
         // devices that actually expose the optional mesh/task backend.
         const bool cookedMeshletBackend = GpuSceneCookedMeshletsWanted();
-        if (cookedMeshletBackend) {
+        if (cookedMeshletBackend || PlacementCookedMeshletsWanted()) {
             SMVK_PROFILE_STREAM("GeoStreaming_RegisterMeshes");
             tour::ResetStaticRegistrations(m_gfxRenderer.State());
             tour::RegisterWorldMeshes(m_gfxRenderer.State(), *m_world);
@@ -20020,7 +20022,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // disabled with no later re-registration, and the scene silently
             // fell back to indexed/direct after the first streamed page.
             const bool cookedMeshletBackend = GpuSceneCookedMeshletsWanted();
-            if (cookedMeshletBackend) {
+            if (cookedMeshletBackend || PlacementCookedMeshletsWanted()) {
                 tour::ResetStaticRegistrations(m_gfxRenderer.State());
                 tour::RegisterWorldMeshes(m_gfxRenderer.State(), *m_world);
                 tour::UploadStaticData(m_gfxRenderer.State(), *m_context, *m_rendergraph);

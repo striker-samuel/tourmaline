@@ -1286,6 +1286,12 @@ int main() {
         CHECK(!MotionOwnsGpuSources(false, false, true, false, 1));
         CHECK(MotionOwnsGpuSources(true, false, true, true, 0));
         CHECK(MotionOwnsGpuSources(false, true, true, false, 1));
+        CHECK(WantsTaskMesh(false, std::nullopt, false));
+        CHECK(!WantsTaskMesh(false, std::nullopt, true));
+        CHECK(!WantsTaskMesh(false, false, false));
+        CHECK(WantsTaskMesh(false, true, true));
+        CHECK(!WantsTaskMesh(true, true, false));
+        CHECK(!WantsTaskMesh(true, std::nullopt, false));
         CHECK(!NeedsIndexedProjectLit(0, false));
         CHECK(NeedsIndexedProjectLit(1, false));
         CHECK(!NeedsIndexedProjectLit(1, true));

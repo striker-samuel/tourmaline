@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <type_traits>
 
@@ -129,6 +130,14 @@ struct RasterIndirectCommand {
                                                   bool taskActive,
                                                   uint32_t commandCapacity) noexcept {
     return taskMotion || (!taskActive && (indexedMotion || (rasterActive && commandCapacity == 0)));
+}
+
+// Choose once at startup. Indexed meshlet selection takes precedence over
+// a task override. Placement requests its own backend independently.
+[[nodiscard]] constexpr bool WantsTaskMesh(bool indexedMeshlets,
+                                           std::optional<bool> taskOverride,
+                                           bool preferIndexed) noexcept {
+    return !indexedMeshlets && taskOverride.value_or(!preferIndexed);
 }
 
 // Only eight-bin indexed raster carries the ProjectLit family bit. An
