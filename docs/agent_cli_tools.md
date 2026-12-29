@@ -12,6 +12,9 @@ For headless `.tour` edits over stdin or authenticated TLS, see the
 For offline Level editing, local commits and sparse page history, see
 [WorldPages](world_pages_cli.md).
 
+For solar cubemaps, authored pin positions and sparse DDGI district jobs,
+see [World probe baking](world_probes.md).
+
 ## Principles
 
 - Prefer headless queries. Do not launch the editor, GUI pak browser, or

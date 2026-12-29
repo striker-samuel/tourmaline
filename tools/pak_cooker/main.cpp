@@ -82,7 +82,6 @@
 #include "ktx.h"
 
 #include "pak_tool.h"
-#include <Engine/Asset/candidate_notes.h>
 #include "ray_hull_paths.h"
 #include "terrain_cook.h"
 #include <Engine/App/SettingsRegistry.h>
@@ -90,6 +89,7 @@
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/audiograph.h>
 #include <Engine/Asset/bake_asset.h> // bake-asset identity (bake GUIDs)
+#include <Engine/Asset/candidate_notes.h>
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/level.h>
 #include <Engine/Asset/mesh_optimizer.h>
@@ -391,8 +391,7 @@ bool StageDdgiPages(const std::string& dir,
             cell.remove_prefix(3);
         if (cell.size() > 3 * 11 + 2 + suffix.size() || !cell.ends_with(suffix) ||
             cell.find_first_not_of("-0123456789_") != cell.size() - suffix.size() ||
-            !seen.insert(name).second || seen.size() > smvk::ddgi::kDdgiMaxBakedPages ||
-            fs::is_symlink(fs::path(dir) / name, ec) || ec) {
+            !seen.insert(name).second || fs::is_symlink(fs::path(dir) / name, ec) || ec) {
             tool::err() << "Invalid or duplicate DDGI page name '" << name << "'\n";
             return false;
         }

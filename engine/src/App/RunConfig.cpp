@@ -369,6 +369,18 @@ RunConfig RunConfig::Parse() {
     }
     if ((v = Get("TOURMALINE_DDGI_BAKE_SOLAR")) != nullptr)
         c.ddgiSolarBakeDir = Trimmed(v);
+    if ((v = Get("TOURMALINE_DDGI_BAKE_PLAN")) != nullptr)
+        c.ddgiBakePlan = Trimmed(v);
+    if ((v = Get("TOURMALINE_DDGI_STREAM_RADIUS")) != nullptr) {
+        const auto text = Trimmed(v);
+        float radius = 0;
+        const auto end = text.data() + text.size();
+        const auto result = std::from_chars(text.data(), end, radius);
+        if (result.ec == std::errc{} && result.ptr == end && radius >= 0 && radius <= 2048)
+            c.ddgiStreamRadius = radius;
+        else
+            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_DDGI_STREAM_RADIUS (0..2048 m)\n");
+    }
     if ((v = Get("TOURMALINE_DDGI")) != nullptr) {
         bool on = true;
         const auto value = Trimmed(v);
@@ -1295,6 +1307,8 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_DDGI_BAKE",
         "TOURMALINE_DDGI_PAGE_CASCADES",
         "TOURMALINE_DDGI_BAKE_SOLAR",
+        "TOURMALINE_DDGI_BAKE_PLAN",
+        "TOURMALINE_DDGI_STREAM_RADIUS",
         "TOURMALINE_BLOOM_THRESHOLD",
         "TOURMALINE_BLOOM_INTENSITY",
         "TOURMALINE_BLOOM_FFT",

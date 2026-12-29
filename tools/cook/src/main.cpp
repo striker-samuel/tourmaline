@@ -345,6 +345,7 @@ struct Args {
     // the closure is an explicit opt-in for stack-less cooks.
     bool cubemapAmbientClosure = false;
     std::optional<bool> diffuseOnly;
+    bool streamRenderedCubemaps = false;
     std::optional<bool> cubemapSolar;
     std::optional<bool> cubemapNight; // unset preserves the existing capture set on rebake
     uint32_t cubemapOctreeBudget = 128;
@@ -1176,7 +1177,7 @@ bool ParseArgs(int argc, char** argv, Args& out) {
                 return false;
             out.cubemapPngMips = (v == "on" || v == "1" || v == "true");
         } else if (a == "--cubemap-night" || a == "--cubemap-solar" ||
-                   a == "--cubemap-diffuse-only") {
+                   a == "--cubemap-diffuse-only" || a == "--cubemap-streamed") {
             std::string v;
             if (!need(v) || (v != "on" && v != "off")) {
                 tool::err() << a << " expects on or off\n";
@@ -1184,6 +1185,8 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             }
             if (a == "--cubemap-diffuse-only")
                 out.diffuseOnly = v == "on";
+            else if (a == "--cubemap-streamed")
+                out.streamRenderedCubemaps = v == "on";
             else if (a == "--cubemap-solar")
                 out.cubemapSolar = v == "on";
             else
@@ -1321,6 +1324,7 @@ void Usage() {
                 << "           --cubemap-octree-depth 4 --cubemap-octree-budget 128\n"
                 << "           --cubemap-diffuse-only on|off (SH9 only for automatic probes, "
                    "retain pinned reflections)\n"
+                << "           --cubemap-streamed on|off (spatially stream rendered captures)\n"
                 << "           --cubemap-solar on|off (adaptive sun elevations, implies night)\n"
                 << "           --cubemap-night on|off (bake a second GGX chain for time of day)\n"
                 << "           --cubemap-extra-pos x,y,z (repeatable, pinned)\n"
@@ -2166,9 +2170,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         stride = sizeof(glm::vec4) + 6 * faceBytes * header[3];
         if ((header[3] != 1 && header[3] != tour::gi::SolarKeyCount) ||
             std::memcmp(header, "RCF2", 4) || header[1] != args.cubemapSize || !header[2] ||
-            header[2] > smvk::kForwardPlusMaxProbes ||
-            rendered.size() != sizeof(header) + stride * header[2] || !args.cubemapPos.empty() ||
-            !args.cubemapExtraPos.empty() || !cluster.m_hierarchy.tables.cubemaps.empty()) {
+            header[2] > rendered.size() / stride ||
+            rendered.size() != sizeof(header) + stride * header[2] || !args.cubemapPos.empty()) {
             tool::err() << "[CUBE] invalid or conflicting rendered probe set " << binding
                         << std::endl;
             return false;
@@ -2446,24 +2449,52 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
     // contains runtime-injected props (the chrome ball is an app-side
     // node), so a pin at the ball captures the ATRIUM AROUND it — exactly
     // what a mirror ball should reflect.
-    std::vector<char> pinned;
+    std::vector<char> pinned(positions.size(), !rendered.empty() && !args.streamRenderedCubemaps);
+    // A rendered row already owns six HDR faces per solar key. Bind a pin
+    // to that exact capture instead of appending a row without radiance.
+    // Reject missing or ambiguous matches before filtering any faces.
+    std::set<size_t> authored;
+    auto pin = [&](glm::vec3 p, float radius) {
+        const glm::vec2 reach(radius, radius * 0.5f);
+        if (!rendered.empty()) {
+            size_t match = positions.size();
+            for (size_t i = 0; i < positions.size(); ++i) {
+                if (glm::distance(p, positions[i]) > 0.01f)
+                    continue;
+                if (match != positions.size()) {
+                    tool::err() << "[CUBE] ambiguous rendered pin, check capture positions\n";
+                    return false;
+                }
+                match = i;
+            }
+            if (match == positions.size() || !authored.insert(match).second) {
+                tool::err() << "[CUBE] missing or duplicate rendered pin at " << p.x << "," << p.y
+                            << "," << p.z << ". Include it once in the GPU sweep.\n";
+                return false;
+            }
+            radii[match] = reach;
+            pinned[match] = 1;
+        } else {
+            if (radii.size() != positions.size())
+                radii.resize(positions.size(), glm::vec2(10.0f, 5.0f));
+            positions.push_back(p);
+            radii.push_back(reach);
+            pinned.push_back(1);
+        }
+        return true;
+    };
     for (const std::string& spec : args.cubemapExtraPos) {
         glm::vec3 p{};
         if (std::sscanf(spec.c_str(), "%f,%f,%f", &p.x, &p.y, &p.z) != 3) {
             tool::err() << "Bad --cubemap-extra-pos (want x,y,z): " << spec << "\n";
             return false;
         }
-        if (!positions.empty() && radii.size() != positions.size())
-            radii.resize(positions.size(), glm::vec2(10.0f, 5.0f));
-        positions.push_back(p);
-        radii.emplace_back(args.cubemapExtraRadius, args.cubemapExtraRadius * 0.5f);
-        pinned.push_back(1);
+        if (!pin(p, args.cubemapExtraRadius))
+            return false;
         tool::err() << "  [CUBE] pinned extra probe (" << p.x << "," << p.y << "," << p.z
                     << ") r=" << args.cubemapExtraRadius << "\n"
                     << std::flush;
     }
-    // Placement-derived rows come first and are never pinned.
-    pinned.insert(pinned.begin(), positions.size() - pinned.size(), !rendered.empty());
 
     // AUTHORED captures (tour createCubemap / editor cubemap nodes):
     // pinned probes harvested from the definition's cluster — position
@@ -2476,11 +2507,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         if (node >= cluster.m_hierarchy.globalTransform.size())
             continue;
         const glm::vec3 p(cluster.m_hierarchy.globalTransform[node][3]);
-        if (!positions.empty() && radii.size() != positions.size())
-            radii.resize(positions.size(), glm::vec2(10.0f, 5.0f));
-        positions.push_back(p);
-        radii.emplace_back(def.radius, def.radius * 0.5f);
-        pinned.push_back(1);
+        if (!pin(p, def.radius))
+            return false;
         tool::err() << "  [CUBE] authored pinned probe ('"
                     << ::tour::getNodeName(cluster.m_hierarchy, int(node)) << "' @" << p.x << ","
                     << p.y << "," << p.z << ") r=" << def.radius << "\n"
@@ -3603,6 +3631,7 @@ int Run(const CookArgs& c) {
     // bistro's --cubemap-ambient-closure on never reached the captures.)
     args.cubemapAmbientClosure = c.cubemapAmbientClosure;
     args.diffuseOnly = c.diffuseOnly;
+    args.streamRenderedCubemaps = c.streamRenderedCubemaps;
     args.cubemapSolar = c.cubemapSolar;
     args.cubemapNight = c.cubemapNight;
     args.cubemapOctreeBudget = c.cubemapOctreeBudget;
@@ -6729,6 +6758,7 @@ int main(int argc, char** argv) {
     c.cubemapPngMips = args.cubemapPngMips;
     c.cubemapAmbientClosure = args.cubemapAmbientClosure;
     c.diffuseOnly = args.diffuseOnly;
+    c.streamRenderedCubemaps = args.streamRenderedCubemaps;
     c.cubemapSolar = args.cubemapSolar;
     c.cubemapNight = args.cubemapNight;
     c.cubemapOctreeBudget = args.cubemapOctreeBudget;

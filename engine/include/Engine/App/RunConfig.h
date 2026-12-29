@@ -98,6 +98,8 @@ struct RunConfig {
     uint32_t ddgiPageCascades = 1; // auto-bake: base only, or base + 2x spacing
     std::optional<float> ddgiShadowLift;
     uint32_t ddgiBounces = 3;     // cosine-weighted rays after the primary hit
+    float ddgiStreamRadius = 0;   // metres; zero selects automatic residency
+    std::string ddgiBakePlan;     // explicit world grid keys for a sparse offline bake
     std::string ddgiSolarBakeDir; // render all adaptive solar keys in one bake
     // bloomThreshold: 0..16000 pre-exposure HDR (unset = authored wins)
     std::optional<float> bloomThreshold;

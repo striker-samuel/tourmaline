@@ -151,6 +151,7 @@ class EffectPlayer;
 struct PlacementDrawPrograms;
 class BakedPlacementRuntime;
 struct DdgiBakeFingerprintCache;
+struct DdgiPageWindow;
 } // namespace tour
 
 namespace tour {
@@ -6070,6 +6071,8 @@ class WorldRenderer : public IRenderer {
     uint64_t m_ddgiBakeSun = 0;
     bool m_ddgiBakedPagesEnabled = true;
     void LoadBakedDdgiPages();
+    std::shared_ptr<DdgiPageWindow> m_ddgiWindow;
+    void StreamDdgiPages(uint32_t flight, smvk::ddgi::DdgiParams& params);
     void FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& header);
     std::shared_ptr<DdgiBakeFingerprintCache> m_ddgiBakeFingerprintCache;
     void UploadDdgiParams(uint32_t flight, bool dynamicReady);

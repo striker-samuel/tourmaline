@@ -41,6 +41,8 @@
 #include <Engine/GI/bake_digest.h>
 #include <Engine/GI/bake_inputs.h>
 #include <Engine/GI/ddgi_page_output.h>
+#include <Engine/GI/ddgi_page_plan.h>
+#include <Engine/GI/ddgi_residency.h>
 #include <Engine/Memory/alloc_config.h> // (#148) scoped snapshot buffer sizing
 #include <Engine/Memory/arena.h>
 #include <Engine/Memory/arena.h> // per-frame decal scratch
@@ -139,6 +141,14 @@ static uint64_t s_benchComputePasses = 0, s_benchComputeSubmits = 0, s_benchAsyn
 // ---------------------------------------------------------------------------
 namespace tour {
 
+struct DdgiPageWindow {
+    gi::DdgiResidency index;
+    std::vector<std::string> paths;
+    std::array<smvk::Holder<smvk::BufferHandle>, gi::DdgiResidency::Capacity> data;
+    std::array<smvk::ddgi::VolumeDesc, gi::DdgiResidency::Capacity> descriptors{};
+    uint32_t previousCount = 0;
+};
+
 struct DdgiBakeFingerprintCache {
     const World* world = nullptr;
     uint64_t topologyRevision = 0;
@@ -159,6 +169,14 @@ struct DdgiBakeFingerprintCache {
         BakeByteCursor vertices, indices;
     };
     std::vector<Mesh> meshes;
+    // The fingerprint includes the original row order. Index by centre and
+    // expand the search conservatively for small meshes. Test giants separately.
+    static int64_t Cell(double v) {
+        return int64_t(std::clamp(std::floor(v / 256.), -2147483648., 2147483647.));
+    }
+    static constexpr float IndexedRadius = 128.f;
+    std::map<std::pair<int64_t, int64_t>, std::vector<size_t>> cells;
+    std::vector<size_t> large, candidates;
     std::unordered_map<const StaticMesh*, Geometry> geometry;
     std::set<smvk::ddgi::BakePageKey> prepared;
     size_t rows = 0;
@@ -4296,6 +4314,7 @@ void WorldRenderer::onDetach() {
     m_ddgiBakeAutoStarted = false;
     m_ddgiBakeAuto = false;
     m_ddgiSolarBake.reset();
+    m_ddgiWindow.reset();
     m_ddgiPagePools.clear();
     m_ddgiBakedPages.clear();
     m_ddgiSavedManifest.clear();
@@ -5314,10 +5333,27 @@ static bool PageRegion(std::shared_ptr<DdgiBakeFingerprintCache>& cache,
             scene.globalTransform[row.node], g.aabbMin, g.aabbMax, item.center, item.radius);
         item.mesh = row.mesh;
         item.node = row.node;
+        if (item.radius <= cache->IndexedRadius && std::isfinite(item.center.x) &&
+            std::isfinite(item.center.z))
+            cache->cells[{cache->Cell(item.center.x), cache->Cell(item.center.z)}].push_back(
+                cache->meshes.size() - 1);
+        else
+            cache->large.push_back(cache->meshes.size() - 1);
     }
     if (end < count)
         return false;
-    for (auto& item : cache->meshes) {
+    auto& candidates = cache->candidates;
+    candidates = cache->large;
+    const auto margin = influence + cache->IndexedRadius + 1.f;
+    for (auto z = cache->Cell(lo.z - margin); z <= cache->Cell(hi.z + margin); ++z)
+        for (auto x = cache->Cell(lo.x - margin); x <= cache->Cell(hi.x + margin); ++x) {
+            const auto it = cache->cells.find({x, z});
+            if (it != cache->cells.end())
+                candidates.insert(candidates.end(), it->second.begin(), it->second.end());
+        }
+    std::sort(candidates.begin(), candidates.end());
+    for (const auto i : candidates) {
+        auto& item = cache->meshes[i];
         const glm::vec3 delta = item.center - glm::clamp(item.center, lo, hi);
         const float reach = item.radius + influence;
         if (!(glm::dot(delta, delta) <= reach * reach))
@@ -5464,6 +5500,7 @@ void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
 // Read the page list from the world's bake payloads. Validate against
 // the current scene and fixed layout before allocating GPU resources.
 void WorldRenderer::LoadBakedDdgiPages() {
+    m_ddgiWindow.reset();
     m_ddgiBakeFingerprintCache.reset();
     m_ddgiLoggedKeys = UINT32_MAX;
     m_ddgiBakedPagesLoaded = false;
@@ -5501,12 +5538,11 @@ void WorldRenderer::LoadBakedDdgiPages() {
             lines.push_back(path);
     }
 
+    // The catalog can span the world. The shader limit applies only to
+    // resident rows. Small sets retain the full-resident/editor workflow.
+    if (m_headlessPins.ddgiStreamRadius > 0.f || lines.size() > gi::DdgiResidency::Capacity)
+        m_ddgiWindow = std::make_shared<DdgiPageWindow>();
     for (const std::string& line : lines) {
-        if (m_ddgiBakedPages.size() >= smvk::ddgi::kDdgiMaxBakedPages) {
-            std::cerr << "[DDGI] baked-page limit reached (" << smvk::ddgi::kDdgiMaxBakedPages
-                      << ") - extra entries ignored\n";
-            break;
-        }
         const std::span<const uint8_t> blob = ReadBakeBytes(line);
         if (blob.empty()) {
             std::cerr << "[DDGI] missing baked page '" << line << "' - skipped\n";
@@ -5539,11 +5575,26 @@ void WorldRenderer::LoadBakedDdgiPages() {
                       << ") - rebake required\n";
             continue;
         }
+        if (m_ddgiWindow) {
+            if (!m_ddgiBakedPages.empty() && hdr.version != m_ddgiBakedPages.front().header.version)
+                throw std::runtime_error("Inconsistent DDGI lighting schedules");
+            m_ddgiWindow->index.Add(hdr, uint32_t(m_ddgiBakedPages.size()));
+            m_ddgiWindow->paths.push_back(line);
+            m_ddgiBakedPages.push_back({hdr});
+            m_ddgiPageSun = DdgiSunKey(daynight::Evaluate(m_settings.TimeOfDay()));
+            m_ddgiBakedPagesLoaded = true;
+            continue;
+        }
         if (!PublishBakedPage(hdr, irr, dist, lines.size())) {
             std::cerr << "[DDGI] failed to allocate baked page '" << line << "'\n";
             break;
         }
         m_ddgiBakeQueue.Reserve({hdr.keyX, hdr.keyY, hdr.keyZ, gi::DdgiPageCascade(hdr)});
+    }
+    if (m_ddgiWindow) {
+        std::cerr << "[DDGI] indexed " << m_ddgiBakedPages.size()
+                  << " validated pages, active slot limit " << gi::DdgiResidency::Capacity << "\n";
+        return;
     }
     if (m_ddgiBakedPagesLoaded && m_ddgiBakedPages.front().header.Solar()) {
         const auto& page = m_ddgiBakedPages.front().header;
@@ -5583,6 +5634,8 @@ WorldRenderer::PageBatch WorldRenderer::PlanBakePages(std::span<const smvk::ddgi
     else if ((!m_ddgiBakedPages.empty() && m_ddgiBakedPages.front().header.Solar() != solar) ||
              (BakePageCount() && BakeSolar() != solar))
         plan.error = "mixed_schedules";
+    else if (m_ddgiWindow)
+        plan.error = "streaming_playback";
     else if (m_ddgiBakeAuto)
         plan.error = "auto_bake";
     return plan;
@@ -7022,6 +7075,94 @@ bool WorldRenderer::BakedDdgiAvailable() const {
             !(m_clockLighting.active && m_settings.TimeOfDay().playing));
 }
 
+void WorldRenderer::StreamDdgiPages(uint32_t flight, smvk::ddgi::DdgiParams& params) {
+    SMVK_PROFILE_STREAM("DdgiStreaming");
+    using Window = gi::DdgiResidency;
+    static_assert(smvk::limits::MaxFramesInFlight <= 32);
+    auto& w = *m_ddgiWindow;
+    const glm::vec3 eye(m_cameraPositioner.cameraPosition_);
+    const auto radius = m_headlessPins.ddgiStreamRadius;
+    const auto request = w.index.Select({eye.x, eye.y, eye.z}, radius > 0 ? radius : 128.f, flight);
+    constexpr auto stage = smvk::PipelineStageBit_Fragment;
+    constexpr auto access = smvk::AccessFlags::ShaderRead;
+
+    // One contiguous immutable transfer, including all solar keys and the
+    // shared visibility grid. Only reuse a slot after every reader retires.
+    const auto* scenes = m_world->PageStreamer();
+    const auto used = scenes ? scenes->LastUploadBytes() : 0;
+    bool uploaded = false;
+    if (request.page != Window::Empty) {
+        const auto& h = m_ddgiBakedPages[request.page].header;
+        const size_t bytes = size_t(h.irradianceBytes + h.distanceBytes);
+        if (used + bytes <= (8u << 20)) {
+            const auto payload = ReadBakeBytes(w.paths[request.page]);
+            smvk::ddgi::BakePageHeader check{};
+            const uint8_t *irr = nullptr, *dist = nullptr, *off = nullptr;
+            if (!smvk::ddgi::UnpackBakePage(
+                    payload.data(), payload.size(), check, irr, dist, off) ||
+                !gi::DdgiPageLayoutMatches(check) || check.version != h.version ||
+                check.sceneHash != h.sceneHash || check.configHash != h.configHash ||
+                check.lightsHash != h.lightsHash || check.envHash != h.envHash)
+                throw std::runtime_error("DDGI page changed during playback");
+            auto& data = w.data[request.slot];
+            if (data.empty())
+                data = m_context->CreateBuffer(bytes, smvk::BufferType_Storage, "ddgi stream page");
+            const auto addr = data.empty() ? 0 : m_context->GetBufferDeviceAddress(data);
+            const smvk::BufferBulkCopy copy{sizeof(h), 0, bytes};
+            if (!addr ||
+                !m_context->BulkCopyBuffer(data, payload.data(), {&copy, 1}, stage, access))
+                throw std::runtime_error("Failed to stage DDGI page");
+            auto& desc = w.descriptors[request.slot];
+            desc.irradiance[0] = desc.irradiance[1] = addr;
+            desc.distance[0] = desc.distance[1] = addr + h.irradianceBytes;
+            desc.spacing = h.spacing;
+            std::copy_n(h.origin, 3, desc.origin);
+            std::copy_n(h.dims, 3, desc.dims);
+            w.index.Commit(request);
+            uploaded = true;
+        }
+    }
+    std::array<uint32_t, Window::Capacity> order{};
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < w.data.size(); ++i)
+        if (w.index.Slots()[i].active)
+            order[count++] = i;
+    if (m_headlessPins.hitchLogMs > 0 && (uploaded || count != w.previousCount)) {
+        const auto slots = std::count_if(
+            w.data.begin(), w.data.end(), [](const auto& data) { return !data.empty(); });
+        std::cerr << "[DdgiStream] frame=" << m_frameCounter << " active=" << count
+                  << " slots=" << slots << " upload=" << (uploaded ? w.paths[request.page] : "-")
+                  << "\n";
+    }
+    w.previousCount = count;
+    if (!count)
+        return;
+    // The shader uses the first valid hit. Match PublishBakedPage exactly,
+    // including the manifest order on shared edges, regardless of load order.
+    std::sort(order.begin(), order.begin() + count, [&](uint32_t a, uint32_t b) {
+        return std::tie(w.descriptors[a].spacing, w.index.Slots()[a].page) <
+               std::tie(w.descriptors[b].spacing, w.index.Slots()[b].page);
+    });
+    std::array<smvk::ddgi::VolumeDesc, Window::Capacity> rows{};
+    for (uint32_t i = 0; i < count; ++i)
+        rows[i] = w.descriptors[order[i]];
+    if (m_ddgiBakedPageDescBuf.empty()) {
+        m_ddgiBakedPageDescBuf =
+            m_context->CreateBuffer(sizeof(rows) * smvk::limits::MaxFramesInFlight,
+                                    smvk::BufferType_Storage,
+                                    "ddgi streaming descriptors");
+        if (m_ddgiBakedPageDescBuf.empty() ||
+            !(m_ddgiBakedPageDescBda = m_context->GetBufferDeviceAddress(m_ddgiBakedPageDescBuf)))
+            throw std::runtime_error("Failed to allocate DDGI page table");
+    }
+    const size_t offset = flight * sizeof(rows);
+    m_context->UploadDataToBuffer(
+        m_ddgiBakedPageDescBuf, rows.data(), count * sizeof(rows[0]), stage, access, 0, offset);
+    w.index.Publish(flight);
+    params.bakedPages = m_ddgiBakedPageDescBda + offset;
+    params.bakedPageCount = count;
+}
+
 void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
     smvk::ddgi::DdgiParams ddgiParams{};
     if (dynamicReady) {
@@ -7057,8 +7198,12 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
                              pair.weight);
             }
         }
-        ddgiParams.bakedPages = m_ddgiBakedPageDescBda;
-        ddgiParams.bakedPageCount = uint32_t(m_ddgiBakedPages.size());
+        if (m_ddgiWindow) {
+            StreamDdgiPages(flight, ddgiParams);
+        } else {
+            ddgiParams.bakedPages = m_ddgiBakedPageDescBda;
+            ddgiParams.bakedPageCount = uint32_t(m_ddgiBakedPages.size());
+        }
     }
     // Screen-space probes share DDGI's shadow response even without a volume.
     ddgiParams.shadowLift = m_settings.DdgiShadowLift();
@@ -26179,12 +26324,19 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_ddgiReset = false;
             }
         }
-        // Auto-bake (TOURMALINE_DDGI_BAKE=<dir>): on the first frame, register
-        // pages over the whole scene and start the bake; converged pages then
-        // serve as the far cascade and persist to the output dir.
+        // An explicit plan supersedes the whole-scene fallback. Never truncate a
+        // plan or silently fill a large landscape from its lowest AABB corner.
         if (m_ddgiBakeAuto && !m_ddgiBakeAutoStarted) {
             m_ddgiBakeAutoStarted = true;
-            if (m_world) {
+            if (!m_headlessPins.ddgiBakePlan.empty()) {
+                std::ifstream input(m_headlessPins.ddgiBakePlan);
+                const auto keys = gi::ReadDdgiPagePlan(input);
+                for (const auto& k : keys)
+                    RegisterBakePage(k.x, k.y, k.z, k.cascade);
+                SetBakeEnabled(true);
+                std::cerr << "[DDGI] auto-bake: " << keys.size() << " planned pages from "
+                          << m_headlessPins.ddgiBakePlan << "\n";
+            } else if (m_world) {
                 const auto b = m_world->ComputeSceneBounds();
                 if (b.mn.x <= b.mx.x && b.mn.y <= b.mx.y && b.mn.z <= b.mx.z) {
                     const float low[3] = {b.mn.x, b.mn.y, b.mn.z};

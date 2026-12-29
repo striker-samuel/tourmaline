@@ -168,6 +168,10 @@ BakeCellGrid BuildBakeCellGrid(WorldPage& cluster, BakeCellScope scope) {
     // order — deterministic per cluster, but sorted members make the
     // fold stable across cluster sets).
     std::map<CellId, std::vector<std::string>> members;
+    // The geometry prefix is identical for every instance of a retained
+    // mesh. Scope the cache to this one immutable bake pass so editing any
+    // vertex or index invalidates the next pass as usual.
+    std::map<const MeshData*, Hasher> meshPrefixes;
     grid.meshCount = 0;
     for (const ::tour::MeshRow& row : scene.tables.meshes) {
         const ::tour::NodeId node = row.node;
@@ -193,10 +197,14 @@ BakeCellGrid BuildBakeCellGrid(WorldPage& cluster, BakeCellScope scope) {
         // content; ~30 MB folds in milliseconds) + the world AABB + the
         // transform bits + the material's full state (MaterialValues is a
         // 128-byte POD) + the material's non-values fields.
-        Hasher leaf;
-        leaf.feed("mesh");
-        leaf.feed(upload->vertices.data(), upload->vertices.size() * sizeof(MeshVertex));
-        leaf.feed(upload->indices.data(), upload->indices.size() * sizeof(uint32_t));
+        auto [prefix, first] = meshPrefixes.try_emplace(upload);
+        if (first) {
+            prefix->second.feed("mesh");
+            prefix->second.feed(upload->vertices.data(),
+                                upload->vertices.size() * sizeof(MeshVertex));
+            prefix->second.feed(upload->indices.data(), upload->indices.size() * sizeof(uint32_t));
+        }
+        Hasher leaf = prefix->second;
         leaf.feedPod(g);
         leaf.feedPod(mat->values);
         leaf.feedPod(mat->shadingModel);

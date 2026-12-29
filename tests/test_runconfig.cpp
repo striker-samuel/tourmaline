@@ -91,6 +91,17 @@ int main() {
         SetVar("TOURMALINE_DDGI_BAKE_SOLAR", "bakes/solar");
         Check(tour::RunConfig::Parse().ddgiSolarBakeDir == "bakes/solar", "settings.ddgi-solar");
         UnsetVar("TOURMALINE_DDGI_BAKE_SOLAR");
+        SetVar("TOURMALINE_DDGI_BAKE_PLAN", "  district/pages.txt  ");
+        SetVar("TOURMALINE_DDGI_STREAM_RADIUS", " 128.5 ");
+        auto district = tour::RunConfig::Parse();
+        Check(district.ddgiBakePlan == "district/pages.txt" && district.ddgiStreamRadius == 128.5f,
+              "settings.ddgi-district");
+        for (auto bad : {"-1", "12m", "2048.1", "nan", "inf"}) {
+            SetVar("TOURMALINE_DDGI_STREAM_RADIUS", bad);
+            Check(tour::RunConfig::Parse().ddgiStreamRadius == 0.f, "settings.ddgi-bad-radius");
+        }
+        UnsetVar("TOURMALINE_DDGI_BAKE_PLAN");
+        UnsetVar("TOURMALINE_DDGI_STREAM_RADIUS");
         auto& water = settings.Water();
         const tour::RiverPoint channel[] = {{0, 35, 0, 4}, {12, 33, 2, 6}, {25, 29, 8, 9}};
         const tour::RiverPoint flat[] = {{0, 10, 0, 2}, {0, 10, 12, 4}};
