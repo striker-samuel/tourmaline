@@ -217,6 +217,7 @@ class EditorClientTests(unittest.TestCase):
             ("textures 3 19", "v2 textures 3 19"),
             ("render 3", "v2 render 3"),
             ("memory 3", "v2 memory 3"),
+            ("memory 3 uploads", "v2 memory 3 uploads"),
             ("thumbnail 3", "v2 thumbnail 3"),
             ("thumbnail 3 show " + "b"*32 + " cube", "v2 thumbnail 3 show " + "b"*32 + " cube"),
             ("thumbnail 3 save " + "c"*32 + " sphere", "v2 thumbnail 3 save " + "c"*32 + " sphere"),

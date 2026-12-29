@@ -184,8 +184,8 @@ a temporary allocation outside the rings. Tables with many entries split
 at chunk boundaries.
 
 When growing, the producer tracks the last transfer reading each old
-backing. The next large request reclaims finished backings. Until then
-they count against the large limit. If the replacement would exceed
+backing. The next large request or explicit upload drain reclaims
+finished backings. Until then they count against the large limit. If the replacement would exceed
 that limit the producer waits for the oldest necessary read. A wrap
 only checks in-flight ranges from its own ring. The transfer timeline
 and graphics dependencies remain shared. Independent allocation does

@@ -474,6 +474,10 @@ std::vector<GpuMemoryHeap> ResourceManager::GetGpuMemoryInfo() const {
         return {};
     return impl_->vulkan.GetGpuMemoryInfo();
 }
+UploadRingMemory ResourceManager::GetUploadRingMemory() const {
+    const auto* streamer = impl_ ? impl_->vulkan.GetStreamer() : nullptr;
+    return streamer ? streamer->ringMemory() : UploadRingMemory{};
+}
 GpuMemoryWarningResult ResourceManager::PollGpuMemoryWarning(double elapsedSeconds) {
     GpuMemoryPressureSample sample{};
     for (const auto& heap : GetGpuMemoryInfo()) {

@@ -1468,7 +1468,7 @@ class EditorApp : public tour::App {
     bool m_showGpuMemory = false;
     tcp::MemoryInfo m_memorySample{};
     double m_nextMemorySample = 0;
-    tcp::MemoryInfo ReadGpuMemory();
+    tcp::MemoryInfo ReadGpuMemory(bool uploadsOnly = false);
     void DrawGpuMemoryPanel();
     struct LevelPanel;
     std::shared_ptr<LevelPanel> m_levelPanel;

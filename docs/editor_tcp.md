@@ -259,6 +259,16 @@ view returns `locked_camera`. The commands only change the editor view.
 Use `panel S memory show` for the live GPU Memory window. Its meters refresh twice per second.
 The independent `memory S` query takes a fresh sample without opening a window.
 
+`memory S uploads` reports the logical capacity of mapped rings across all
+producers in bytes. `upload_frame` covers frame uploads and tickets,
+`upload_compact` and `upload_large` cover active bulk rings, and
+`upload_retiring` covers replaced backings awaiting release. These
+are independent atomic samples. Sampling does not wait for GPU work.
+Temporary oversized buffers are excluded. Staging may use host memory,
+so do not add these totals to device usage. `bulk_initial` and `bulk_limit`
+are the per-producer large allocation floor and ceiling. See
+[bulk uploads](gpu_scene_update_system.md#bulk-uploads) for the controls.
+
 In the world workspace, query `panel S KEY`. The `open` field matches
 the Window menu checkmark. The `visible` field reports the last submitted
 frame, so a docked tab can be open and hidden behind another tab. A tab
@@ -1030,6 +1040,7 @@ stays the same.
 | `rayscene S save` or `rayscene S load` | Save or reload the current world's project bake. Save requires `--editor-tcp-project` and also works after closing inspection. No arbitrary paths. |
 | `rayscene S close` | Leave ray inspection and restore normal rendering. |
 | `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |
+| `memory S uploads` | Sample active and retiring ring capacities without scanning texture mips or querying device budgets. |
 | `memory S` | Return the startup profile and effective `geometry`, `textures` and `working_set` limits. `capacity`, `budget` and `usage` refer to the largest device-local heap. A zero budget means unavailable. When `streaming=1`, `resident` counts resident mips and `full` counts all mip levels. Sizes are bytes. |
 | `gpu S` | Snapshot the last retired GPU frame, returning its submission number, readback frame, primary view, profile, scale, milliseconds and number of valid pass timers. |
 | `gpu S FRAME INDEX` | Fetch one pass timer by zero-based index from that snapshot. |

@@ -612,6 +612,7 @@ struct UploadStreamer {
         }
         return capacity < limit ? capacity : limit;
     }
+    UploadRingMemory ringMemory() const noexcept;
     // Diagnostic for this shard only. Zero denotes an unallocated tier.
     std::array<VkDeviceSize, 2> bulkRingBytes() const noexcept {
         const auto shard = CurrentPoolShard();
@@ -729,6 +730,10 @@ struct UploadStreamer {
     };
     struct ThreadUploadState {
         StagingRing ring{};
+        // Published only on allocation or retirement. Other threads must
+        // never inspect this producer's mutable ring or range list.
+        std::atomic<uint64_t> publishedCapacity{0};
+        std::atomic<uint64_t> publishedRetiring{0};
         CommandSubmitHandle curHandle{};
         VkCommandBuffer curCmd = VK_NULL_HANDLE;
         bool hasPending = false;
@@ -799,6 +804,7 @@ struct UploadStreamer {
     };
     std::vector<RetiringBulk> retiringBulk_[::tour::config::kNumPoolShards];
     void growBulk(uint32_t shard, VkDeviceSize requested);
+    void releaseDrainedBulk(uint32_t shard);
     bool ensureRing(ThreadUploadState& st, VkDeviceSize capacity, const char* debugName);
     bool ensureShardRing(ThreadUploadState& st);
     VkDeviceSize allocFromRing(ThreadUploadState& st, VkDeviceSize size, VkDeviceSize alignment);

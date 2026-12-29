@@ -508,6 +508,8 @@ def main():
             cmd.add_argument("mode", nargs="?", metavar="NODE", help="default to current selection")
             cmd.add_argument("--region", action="store_true", help="include render settings and nine hit tests")
             cmd.add_argument("--pixels", action="store_true", help="also read back RGB statistics for the projected area")
+        elif name == "memory":
+            cmd.add_argument("mode", nargs="?", choices=("uploads",), help="mapped staging capacity by ring")
         elif name == "bounds":
             cmd.add_argument("mode", nargs="?", metavar="NODE|all",
                              help="node subtree or all mesh instances, default is selection")

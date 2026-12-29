@@ -71,7 +71,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     tcp::Result result;
     result.scene = m_tcpScene;
     if (a.verb == Verb::Memory) {
-        result.data = ReadGpuMemory();
+        result.data = ReadGpuMemory(a.uploadsOnly);
         return result;
     }
     if (a.verb == Verb::Graph || a.verb == Verb::Wire || a.verb == Verb::Knob ||

@@ -401,6 +401,10 @@ void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
     check(uploads != nullptr, "streamer");
     const bool direct = vctx->buffers_.get(buffer)->isMappable();
     const auto initial = uploads->bulkRingBytes();
+    const auto initialTotals = rm.GetUploadRingMemory();
+    check(initialTotals.frameBytes != 0 && initialTotals.compactBytes >= initial[0] &&
+              initialTotals.largeBytes >= initial[1],
+          "published staging capacities");
     const auto largeCapacity = tour::config::Runtime().bulkRingCapacity;
     const bool twoBanks = largeCapacity > boundary;
     const auto expectedLarge = [&](size_t request) {
@@ -460,6 +464,10 @@ void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
     check(largeUsage[0] == exactUsage[0] &&
               largeUsage[1] == (direct ? initial[1] : expectedLarge(32 * mib)),
           "large batch routing");
+    const auto current = rm.GetUploadRingMemory();
+    check(current.compactBytes == initialTotals.compactBytes + largeUsage[0] - initial[0] &&
+              current.largeBytes == initialTotals.largeBytes + largeUsage[1] - initial[1],
+          "bulk capacity deltas");
     std::printf("[bulk-rings] direct=%d initial=%llu/%llu exact=%llu/%llu over=%llu/%llu MiB\n",
                 int(direct),
                 (unsigned long long)(initial[0] / mib),
@@ -554,13 +562,17 @@ void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
                 last.valid() &&
                 vkGetSemaphoreCounterValue(device, last.semaphore, &counter) == VK_SUCCESS &&
                 counter < last.value;
+            const auto held = rm.GetUploadRingMemory();
             recorded.set_value();
+            check(held.retiringBytes >= 32 * mib && held.largeBytes >= 64 * mib,
+                  "old and new backing accounted separately");
             check(signal.get() && waiting, "expected outstanding, non-blocking transfer");
             check(uploads->bulkRingBytes()[1] == 64 * mib, "overlap growth");
             vctx->NotifyGraphicsSubmit(VK_NULL_HANDLE, 0);
         }
         rm.WaitForUploads();
         if (gate) {
+            check(rm.GetUploadRingMemory().retiringBytes == 0, "drain released previous backing");
             vkDestroySemaphore(device, hold, nullptr);
             std::puts("[bulk-rings] recorded across growth with transfers held");
         }

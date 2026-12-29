@@ -1304,6 +1304,16 @@ struct BlendSettings {
 
 typedef uint64_t BufferDeviceAddress;
 
+// Logical capacities of mapped upload rings across all producers. This
+// is a staging breakdown, separate from the per-heap device budget and
+// the resource ledger. It excludes one-off oversized staging buffers.
+struct UploadRingMemory {
+    uint64_t frameBytes = 0;
+    uint64_t compactBytes = 0;
+    uint64_t largeBytes = 0;
+    uint64_t retiringBytes = 0;
+};
+
 // GPU memory heap snapshot (RHI-opaque, no Vk leakage).
 // Sourced from VMA (vmaGetHeapBudgets, VK_EXT_memory_budget) +
 // VkPhysicalDeviceMemoryProperties heap sizes.

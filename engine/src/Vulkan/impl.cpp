@@ -4001,6 +4001,17 @@ bool smvk::UploadStreamer::init(VkDeviceSize ringCapacity) {
         ringCapacityPerThread_ = tour::config::Runtime().stagingRingPerThread;
     return ensureShardRing(states_[0]);
 }
+smvk::UploadRingMemory smvk::UploadStreamer::ringMemory() const noexcept {
+    UploadRingMemory totals{};
+    for (uint32_t i = 0; i < kSmallBulkBase; ++i) {
+        totals.frameBytes += states_[i].publishedCapacity.load(std::memory_order_relaxed);
+        totals.compactBytes +=
+            bulk_[kSmallBulkBase + i].publishedCapacity.load(std::memory_order_relaxed);
+        totals.largeBytes += bulk_[i].publishedCapacity.load(std::memory_order_relaxed);
+        totals.retiringBytes += bulk_[i].publishedRetiring.load(std::memory_order_relaxed);
+    }
+    return totals;
+}
 bool smvk::UploadStreamer::ensureRing(ThreadUploadState& ust,
                                       VkDeviceSize capacity,
                                       const char* debugName) {
@@ -4038,6 +4049,7 @@ bool smvk::UploadStreamer::ensureRing(ThreadUploadState& ust,
                      (unsigned long long)(capacity / (1024 * 1024)));
     ust.ring.mapped = info.pMappedData;
     ust.ring.capacity = capacity;
+    ust.publishedCapacity.store(capacity, std::memory_order_relaxed);
     ust.ring.offset = 0;
 #if defined(_DEBUG)
     {
@@ -4068,11 +4080,8 @@ void smvk::UploadStreamer::destroy() {
         m_transfer->waitAll();
     if (m_graphics && m_graphics != m_transfer)
         m_graphics->waitAll();
-    for (auto& retiring : retiringBulk_) {
-        for (auto& old : retiring)
-            vmaDestroyBuffer(m_rm->m_allocator, old.ring.buffer, old.ring.allocation);
-        retiring.clear();
-    }
+    for (uint32_t i = 0; i < kSmallBulkBase; ++i)
+        releaseDrainedBulk(i);
     for (auto& ust : bulk_) {
         if (ust.ring.buffer != VK_NULL_HANDLE) {
             vmaDestroyBuffer(m_rm->m_allocator, ust.ring.buffer, ust.ring.allocation);
@@ -4082,6 +4091,8 @@ void smvk::UploadStreamer::destroy() {
             ust.ring.capacity = 0;
             ust.ring.offset = 0;
         }
+        ust.publishedCapacity.store(0, std::memory_order_relaxed);
+        ust.publishedRetiring.store(0, std::memory_order_relaxed);
         ust.curCmd = VK_NULL_HANDLE;
         ust.curHandle = {};
         ust.hasPending = false;
@@ -4095,6 +4106,8 @@ void smvk::UploadStreamer::destroy() {
             ust.ring.capacity = 0;
             ust.ring.offset = 0;
         }
+        ust.publishedCapacity.store(0, std::memory_order_relaxed);
+        ust.publishedRetiring.store(0, std::memory_order_relaxed);
         ust.curCmd = VK_NULL_HANDLE;
         ust.curHandle = {};
         ust.hasPending = false;
@@ -4545,6 +4558,18 @@ bool smvk::UploadStreamer::uploadBuffer(BufferHandle dst,
     // if we are batching many small uploads, don't submit yet – caller will flush
     return true;
 }
+// Only after an explicit drain. The caller owns this shard, or all
+// producers have stopped. Keep the active rings available for reuse.
+void smvk::UploadStreamer::releaseDrainedBulk(uint32_t shard) {
+    auto& retiring = retiringBulk_[shard];
+    if (retiring.empty())
+        return;
+    for (const auto& old : retiring)
+        vmaDestroyBuffer(m_rm->m_allocator, old.ring.buffer, old.ring.allocation);
+    retiring.clear();
+    bulk_[shard].publishedRetiring.store(0, std::memory_order_relaxed);
+}
+
 void smvk::UploadStreamer::growBulk(uint32_t shard, VkDeviceSize requested) {
     auto& ust = bulk_[shard];
     auto& retiring = retiringBulk_[shard];
@@ -4559,9 +4584,11 @@ void smvk::UploadStreamer::growBulk(uint32_t shard, VkDeviceSize requested) {
             vmaDestroyBuffer(m_rm->m_allocator, ust.ring.buffer, ust.ring.allocation);
         } else {
             retiring.push_back({ust.ring, ust.pendingRanges.back().handle});
+            ust.publishedRetiring.fetch_add(ust.ring.capacity, std::memory_order_relaxed);
             ust.pendingRanges.clear();
         }
         ust.ring = {};
+        ust.publishedCapacity.store(0, std::memory_order_relaxed);
     }
 
     if (retiring.empty())
@@ -4580,6 +4607,7 @@ void smvk::UploadStreamer::growBulk(uint32_t shard, VkDeviceSize requested) {
             m_transfer->wait(first->lastRead);
         }
         used -= first->ring.capacity;
+        ust.publishedRetiring.fetch_sub(first->ring.capacity, std::memory_order_relaxed);
         vmaDestroyBuffer(m_rm->m_allocator, first->ring.buffer, first->ring.allocation);
         ++first;
     }
@@ -5740,6 +5768,8 @@ void smvk::UploadStreamer::waitAll() {
         m_transfer->waitAll();
     if (m_graphics && m_graphics != m_transfer)
         m_graphics->waitAll();
+    for (uint32_t i = 0; i < kSmallBulkBase; ++i)
+        releaseDrainedBulk(i);
 }
 void smvk::UploadStreamer::waitLocal() {
     SMVK_PROFILE_STREAM("UploadWaitLocal");
@@ -5748,6 +5778,7 @@ void smvk::UploadStreamer::waitLocal() {
         m_transfer->waitAll();
     if (m_graphics && m_graphics != m_transfer)
         m_graphics->waitAll();
+    releaseDrainedBulk(CurrentPoolShard());
 }
 
 bool smvk::VulkanResourceManager::BulkCopyBuffer(BufferHandle dst,

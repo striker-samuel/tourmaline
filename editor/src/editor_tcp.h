@@ -431,6 +431,7 @@ struct Action {
     Finish finish = Finish::Clay;
     History history = History::Focus;
     int64_t cursor = 0;
+    bool uploadsOnly{};
     uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
     std::optional<Workspace> workspace;
     std::optional<size_t> theme;
@@ -746,6 +747,9 @@ struct MemoryInfo {
     uint64_t geometry{}, textures{}, workingSet{};
     uint64_t capacity{}, budget{}, usage{};
     uint64_t resident{}, full{};
+    uint64_t frameRings{}, compactRings{}, largeRings{}, retiringRings{};
+    uint64_t bulkInitial{}, bulkLimit{};
+    bool uploadsOnly{};
 };
 struct GpuInfo {
     uint64_t frame{}, readAt{};

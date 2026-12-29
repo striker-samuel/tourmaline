@@ -1110,8 +1110,9 @@ Request control(Text rest, Text token, bool& authorized) {
         if (!levelAction(args, n, a.level))
             return {bad, {}};
         a.verb = Verb::LevelPages;
-    } else if (cmd == "memory" && n == 2) {
+    } else if (cmd == "memory" && (n == 2 || (n == 3 && args[2] == "uploads"))) {
         a.verb = Verb::Memory;
+        a.uploadsOnly = n == 3;
     } else if (cmd == "gpu" && (n == 2 || n == 4)) {
         if (n == 4 && (!number(args[2], a.gpuFrame) || !a.gpuFrame || !number(args[3], a.cursor) ||
                        a.cursor < 0 || a.cursor > UINT32_MAX))
@@ -2134,7 +2135,14 @@ std::string format(const Result& r) {
                " conflicts=" + std::to_string(p->conflicts) +
                " notices=" + std::to_string(p->notices) + " outcome=" + p->outcome + "\n";
     }
-    if (auto* m = std::get_if<MemoryInfo>(&r.data))
+    if (auto* m = std::get_if<MemoryInfo>(&r.data)) {
+        if (m->uploadsOnly)
+            return prefix + " upload_frame=" + std::to_string(m->frameRings) +
+                   " upload_compact=" + std::to_string(m->compactRings) +
+                   " upload_large=" + std::to_string(m->largeRings) +
+                   " upload_retiring=" + std::to_string(m->retiringRings) +
+                   " bulk_initial=" + std::to_string(m->bulkInitial) +
+                   " bulk_limit=" + std::to_string(m->bulkLimit) + "\n";
         return prefix + " profile=" + (m->editorProfile ? "editor" : "runtime") +
                " geometry=" + std::to_string(m->geometry) +
                " textures=" + std::to_string(m->textures) +
@@ -2143,6 +2151,7 @@ std::string format(const Result& r) {
                " usage=" + std::to_string(m->usage) + " streaming=" + std::to_string(m->streaming) +
                " resident=" + std::to_string(m->resident) + " full=" + std::to_string(m->full) +
                "\n";
+    }
     if (auto* gpu = std::get_if<GpuInfo>(&r.data))
         return prefix + " frame=" + std::to_string(gpu->frame) +
                " read_at=" + std::to_string(gpu->readAt) +

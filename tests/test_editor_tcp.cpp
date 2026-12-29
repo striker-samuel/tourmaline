@@ -609,6 +609,9 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(!action("v2 rayscene 1 inspect layers 4").action);
     assert(action("v2 memory 1").action->verb == Verb::Memory);
     assert(!action("v2 memory 1 extra").action);
+    assert(!action("v2 memory 1").action->uploadsOnly);
+    assert(action("v2 memory 1 uploads").action->uploadsOnly);
+    assert(!action("v2 memory 1 uploads extra").action);
     assert(action("v2 gpu 1").action->verb == Verb::Gpu);
     assert(action("v2 gpu 1").action->gpuFrame == 0);
     const auto pass = action("v2 gpu 1 18446744073709551615 0").action;
@@ -1244,10 +1247,19 @@ void pixels() {
 }
 void queries() {
     Result r{.scene = UINT64_MAX};
-    r.data = MemoryInfo{true, false, 3221225472ULL, 2, 3, 17179869184ULL, 5, 6};
+    r.data = MemoryInfo{
+        true, false, 3221225472ULL, 2, 3, 17179869184ULL, 5, 6, 0, 0, 10, 11, 12, 13, 14, 15};
     assert(format(r).ends_with(
         " profile=editor geometry=3221225472 textures=2 working_set=3 capacity=17179869184"
         " budget=5 usage=6 streaming=0 resident=0 full=0\n"));
+    auto& uploads = std::get<MemoryInfo>(r.data);
+    uploads.uploadsOnly = true;
+    assert(
+        format(r).ends_with(" upload_frame=10 upload_compact=11"
+                            " upload_large=12 upload_retiring=13 bulk_initial=14 bulk_limit=15\n"));
+    uploads.frameRings = uploads.compactRings = uploads.largeRings = UINT64_MAX;
+    uploads.retiringRings = uploads.bulkInitial = uploads.bulkLimit = UINT64_MAX;
+    assert(format(r).size() <= maxReply);
     r.data = GpuInfo{123, 126, View::MatCap, "editing", .75f, 3.125f, 5};
     assert(format(r).ends_with(
         " frame=123 read_at=126 view=matcap profile=editing scale=0.75 ms=3.125 passes=5\n"));

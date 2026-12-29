@@ -504,6 +504,8 @@ class ResourceManager {
     // heap sizes). Cheap (VMA throttles OS queries internally); safe to
     // call once per frame for the debug UI / console stats.
     std::vector<GpuMemoryHeap> GetGpuMemoryInfo() const;
+    // Independent atomic samples. Never waits for producers or GPU completion.
+    UploadRingMemory GetUploadRingMemory() const;
 
     // Low-rate advisory pressure/spill warning (no eviction claim or automatic action).
     GpuMemoryWarningResult PollGpuMemoryWarning(double elapsedSeconds);
