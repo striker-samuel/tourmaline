@@ -140,6 +140,7 @@ class WorldRendererElement : public IAppElement {
     // Control state (moved from the renderer):
     bool m_uiMode = false;
     bool m_disableControl = false;
+    std::optional<glm::vec3> m_benchFinalEye;
     float m_benchMoveSpeed = 0.0f;
     float m_benchTurnRate = 0.0f; // deg/s yaw (world up), bench window only
     // Camera auto-tour (TOURMALINE_CAM_TOUR=1): slow orbit around the

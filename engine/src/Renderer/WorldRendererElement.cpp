@@ -152,6 +152,11 @@ bool WorldRendererElement::onAttach() {
 }
 
 void WorldRendererElement::onDetach() {
+    if (m_benchFinalEye) {
+        const auto eye = *m_benchFinalEye;
+        std::fprintf(stderr, "[bench] final eye %.3f,%.3f,%.3f\n", eye.x, eye.y, eye.z);
+        m_benchFinalEye.reset();
+    }
     SetGpuTraceVisible(false);
     m_renderer.onDetach();
     m_renderer.ReleaseUiPreviewBindings();
@@ -297,10 +302,8 @@ void WorldRendererElement::Update(float dt) {
         !m_uiMode) {
         auto& cam = m_renderer.CameraPositioner();
         cam.cameraPosition_ += glm::dvec3(cam.getForward()) * double(m_benchMoveSpeed * dt);
-        if (m_host.BenchFinalFrame()) {
-            const auto eye = cam.getPosition();
-            std::fprintf(stderr, "[bench] final eye %.3f,%.3f,%.3f\n", eye.x, eye.y, eye.z);
-        }
+        if (m_host.BenchFinalFrame())
+            m_benchFinalEye = cam.getPosition();
     }
     // Bench turn (--bench_turn): constant-rate yaw around the WORLD
     // up vector (world-space pre-multiply keeps any spawn pitch

@@ -3772,6 +3772,8 @@ class WorldRenderer : public IRenderer {
     bool m_stageGpuTimingsSupported = false;
     double s_benchStageMs[smvk::kGpuStageCount] = {};
     uint64_t s_benchStageFrames = 0;
+    int m_benchReportFrames = 0;
+    void FlushBenchmarkReport();
     // Capture only scalar values and static names. Printing during uniform
     // preparation makes a blocked diagnostic stream look like rendering work.
     struct LightingSample {

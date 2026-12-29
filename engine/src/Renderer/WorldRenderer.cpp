@@ -4179,6 +4179,7 @@ void WorldRenderer::LightingSample::Print() const {
 }
 
 void WorldRenderer::onDetach() {
+    FlushBenchmarkReport();
     for (const auto& report : m_benchLighting)
         report.Print();
     m_benchLighting.clear();
@@ -15964,20 +15965,15 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
 
     // Frame-time histogram hook
     tour::profiler::RecordFrameTime(double(m_renderTiming.presentationDeltaSeconds) * 1000.0);
-    // Busy-only CPU clock: the record span below. The host's acquire
-    // idle and the present throttle are reported as wait instead (the
-    // host publishes its acquire wait; the present-wait query returns
-    // the last RETIRED frame's value here - the EMA absorbs the
-    // one-frame lag).
+    // The host acquires before onRender and presents after it. The previous
+    // present wait belongs in the wait counter only. Subtracting it from this
+    // recording interval hides CPU work when presentation takes longer.
     const auto busyStart = std::chrono::steady_clock::now();
     RenderFrame(*frame.fb);
     const auto frameEnd = std::chrono::steady_clock::now();
     const double presentWaitMs = m_swapchain ? m_swapchain->GetPresentWaitMs() : 0.0;
     const double waitMs = m_host.GetLastAcquireWaitMs() + presentWaitMs;
-    double cpuMs =
-        std::chrono::duration<double, std::milli>(frameEnd - busyStart).count() - presentWaitMs;
-    if (cpuMs < 0.0)
-        cpuMs = 0.0;
+    const double cpuMs = std::chrono::duration<double, std::milli>(frameEnd - busyStart).count();
     constexpr double kEmaAlpha = 0.08;
     m_cpuMsSmooth += (cpuMs - m_cpuMsSmooth) * kEmaAlpha;
     m_waitMsSmooth += (waitMs - m_waitMsSmooth) * kEmaAlpha;
@@ -16043,9 +16039,23 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
                 s_benchStageMs[smvk::kGpuStagePlanarCapture] += timer.milliseconds;
         ++s_benchStageFrames;
     }
-    // Benchmark split report (once, alongside the host's [perf] avg
-    // line; the host counts the bench frames after this render).
-    if (m_host.BenchFinalFrame()) {
+    if (m_host.BenchFinalFrame())
+        m_benchReportFrames = m_host.GetFrameBudget();
+    // Periodic console snapshot of GPU memory (opt-in, every ~10 s).
+    // Same numbers as the ImGui bar; "log to console" button forces
+    // one immediately regardless of this toggle.
+    if (m_gpuMemConsoleAutoLog &&
+        std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() -
+                m_gpuMemLastLogSec >=
+            10.0)
+        LogGpuMemoryToConsole();
+}
+
+// Keep report formatting, diagnostic GPU readback and blocking console
+// writes out of the measured frame. Detach still owns the render graph,
+// retired counters and device resources. An interrupted run has no report.
+void WorldRenderer::FlushBenchmarkReport() {
+    if (const int frames = std::exchange(m_benchReportFrames, 0); frames > 0) {
         std::printf("[perf] cpu %.3f ms wait %.3f ms gpu %s present %s\n",
                     m_cpuMsSmooth,
                     m_waitMsSmooth,
@@ -16124,7 +16134,7 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
         // steady_clock span around the draw calls inside the Main pass).
         if (m_stageGpuTimingsSupported && s_benchStageFrames > 0) {
             const double sn = (double)s_benchStageFrames;
-            const double recN = (double)m_host.GetFrameBudget();
+            const double recN = double(frames);
             std::printf(
                 "[perf] main draw gpu %s | cull gpu %s | build gpu %s | record cpu %.4f ms\n",
                 m_stageGpuValid[smvk::kGpuStageMainDraw]
@@ -16149,7 +16159,7 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
                           .c_str()
                     : "(off)");
         }
-        const double n = (double)m_host.GetFrameBudget(); // this render already accumulated
+        const double n = double(frames);
         std::printf("[perf] phases updates %.3f ms (u/l/m %.3f + stream %.3f + fp %.3f [gen %.3f "
                     "up %.3f ds %.3f]) passes %.3f ms (preA %.3f preB %.3f preC %.3f postMain "
                     "%.3f) readbacks %.3f ms ui %.3f ms execute %.3f ms (desc %.3f + graph %.3f)\n",
@@ -16261,14 +16271,6 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
         }
         std::fflush(stdout);
     }
-    // Periodic console snapshot of GPU memory (opt-in, every ~10 s).
-    // Same numbers as the ImGui bar; "log to console" button forces
-    // one immediately regardless of this toggle.
-    if (m_gpuMemConsoleAutoLog &&
-        std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() -
-                m_gpuMemLastLogSec >=
-            10.0)
-        LogGpuMemoryToConsole();
 }
 
 // Shared transparent draw list (see header). Mirrors Main's transparent
