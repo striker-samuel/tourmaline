@@ -31,6 +31,7 @@
 // precedent. CI-excluded like world_fields_gpu_tests (hosted runners
 // lack a display/ICD); plain local ctest runs it on a real GPU.
 
+#include <Engine/Renderer/spirv_reflection.h>
 #include <Engine/Renderer/vertex_layouts.h>
 #include <algorithm>
 #include <chrono>
@@ -43,6 +44,7 @@
 #include <memory>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <glm/ext/matrix_clip_space.hpp>
@@ -4194,6 +4196,49 @@ int main(int argc, char** argv) {
         tour::PlacementDrawPrograms drawProgs;
         Check(drawProgs.Ensure(rm), "gpu.draw-programs");
         Check(drawProgs.depthOnly.shaderCount == 1, "gpu.draw-shadow-depth-only");
+        tour::PlacementDrawPrograms surfacePrograms;
+        const bool prepared = surfacePrograms.Ensure(
+            rm, tour::kPlacementInstancedVsPath, tour::PlacementDrawPrograms::kSurfacePs);
+        Check(prepared, "gpu.draw-surface-programs");
+        if (prepared) {
+            for (const auto& [pass, path] :
+                 {std::pair{&surfacePrograms.program, surfacePrograms.kSurfacePs},
+                  std::pair{&surfacePrograms.cutoutDepth, surfacePrograms.kCutoutPs},
+                  std::pair{&surfacePrograms.gbuffer, surfacePrograms.kGbufferPs}}) {
+                const auto reflection = smvk::ReflectSpirvBytes(readFile(path));
+                Check(reflection.valid &&
+                          std::ranges::any_of(reflection.specConstants,
+                                              [](const auto& c) {
+                                                  return c.specId == 35 &&
+                                                         c.type ==
+                                                             smvk::SpirvSpecConstant::Type::UInt &&
+                                                         c.hasDefault &&
+                                                         c.defaultValue ==
+                                                             std::vector<uint8_t>(4, 0);
+                                              }),
+                      "gpu.draw-solid-spirv-indexed-default");
+                Check(pass->shaderCount == 2, "gpu.draw-surface-fragment");
+                if (pass->shaderCount != 2)
+                    continue;
+                const auto& indexed = pass->shaders[1];
+                auto solid = surfacePrograms.SolidFragment(indexed);
+                const auto& spec = solid.specialization;
+                uint32_t enabled = 0;
+                if (spec && spec->data.size() == sizeof(enabled))
+                    std::memcpy(&enabled, spec->data.data(), sizeof(enabled));
+                Check(spec && spec->entries.size() == 1 && spec->entries[0].constantID == 35 &&
+                          enabled == 1 && solid.module == indexed.module && !indexed.specialization,
+                      "gpu.draw-solid-preserves-indexed-cards");
+                solid.specialization = std::make_shared<smvk::ShaderSpecialization>();
+                Check(surfacePrograms.SolidFragment(solid).specialization == solid.specialization,
+                      "gpu.draw-solid-keeps-specialization");
+            }
+            Check(!surfacePrograms.SolidFragment(drawProgs.program.shaders[1]).specialization &&
+                      !surfacePrograms.SolidFragment(surfacePrograms.program.shaders[0])
+                           .specialization,
+                  "gpu.draw-solid-skips-unrelated-shaders");
+        }
+        surfacePrograms.Destroy();
 
         // ---- a REAL camera: a perspective + look-at over the tile ----
         // (the tile lives at y ~ -33..-28 on [0,8]^2; the eye hovers 14m

@@ -51,6 +51,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -823,6 +824,24 @@ struct PlacementDrawPrograms {
     smvk::ShaderProgram program{};
     smvk::ShaderProgram depthOnly{};
     smvk::ShaderProgram gbuffer{};
+
+    // Only the three surface passes include CrownSelect. The same indexed
+    // program still draws the card bin after the solid mesh dispatch.
+    [[nodiscard]] smvk::Shader SolidFragment(smvk::Shader fragment) const {
+        if (fragment.specialization || fragment.stage != smvk::ShaderStage::Fragment ||
+            cutoutModule.empty() ||
+            (fragment.module != smvk::ShaderModuleHandle(cutoutModule) &&
+             fragment.module != smvk::ShaderModuleHandle(psModule) &&
+             fragment.module != smvk::ShaderModuleHandle(gbufferModule)))
+            return fragment;
+        static const auto solid = [] {
+            auto spec = std::make_shared<smvk::ShaderSpecialization>();
+            spec->Set(35, 1u); // placementSolidMesh in placement_canopy.hlsli
+            return spec;
+        }();
+        fragment.specialization = solid;
+        return fragment;
+    }
 
     // Opaque placements can also draw without a prepass. Each visible
     // fragment must occlude later geometry, even with single-sample depth.
@@ -2389,7 +2408,7 @@ struct PlacementRaster {
             .module = mesh->meshModule, .entryPoint = "mainMS", .stage = smvk::ShaderStage::Mesh};
         program.shaderCount = 2;
         if (indexed.shaderCount == 2)
-            program.shaders[program.shaderCount++] = indexed.shaders[1];
+            program.shaders[program.shaderCount++] = mesh->SolidFragment(indexed.shaders[1]);
         cmd.BindRenderPipeline(program, tour::Empty, depth, stencil, blend, msaa, raster);
     }
 };

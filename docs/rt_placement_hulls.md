@@ -553,6 +553,58 @@ of 255 at frames 32, 191 and 344. On the flight the maximum was 5 at
 frames 75, 210 and 340. At frame 340, 0.003% of pixels differed by more
 than 4. This is a sample of six views. Neither route reaches 8 ms.
 
+#### Solid tree coverage, 29 December 2026
+
+The mesh shader only draws the near and middle tree meshes. Their two
+alternate atlas coordinates and view weights are always zero. Specialization
+constant 35 removes the three-view selection from the mesh fragments at
+pipeline creation. The original indexed fragment still selects a view for
+each pixel quad of the distant cards. Both paths keep the alpha, LOD,
+snow and close-range masks. This uses the existing pipeline binds.
+
+Both builds include [raster class ranges](gpu_scene_task_mesh_raster.md)
+and use the same segmented forest on an RTX 5070 Ti. The 3840 × 2160
+output uses 2880 × 1620 internal rendering and linear scaling at tonemap.
+The hidden window uses immediate presentation, live DDGI, ray-traced sun,
+SSR and volumetrics. The walk uses one depth pass. The flight uses a
+separate cutout pass. Each route alternates builds for five runs each.
+Loop percentiles cover 356 moving frames. GPU percentiles use the last
+300 of 354 retired frames. Repeat columns are medians of four runs in ms.
+
+| Route | Mesh fragments | First loop p50 / p95 | First GPU p50 / p95 | Repeat loop p50 / p95 / p99 | Repeat GPU p50 / p95 | Repeat cascades |
+| --- | --- | --- | --- | --- | --- | ---: |
+| Walk | Shared | 20.37 / 21.56 | 17.32 / 17.76 | 20.10 / 21.40 / 21.99 | 17.17 / 17.62 | 5.22 |
+| Walk | Specialized | 18.34 / 19.74 | 15.49 / 15.86 | 18.41 / 19.54 / 20.23 | 15.48 / 16.07 | 3.89 |
+| Flight | Shared | 15.78 / 17.02 | 12.95 / 13.78 | 15.70 / 16.79 / 17.13 | 12.81 / 13.59 | 1.07 |
+| Flight | Specialized | 15.02 / 16.02 | 12.26 / 12.98 | 15.11 / 16.19 / 16.66 | 12.26 / 13.03 | 0.83 |
+
+The shared pipeline cache stayed on. The very first use of the changed
+build spent 1801 ms on frame one, outside the measured walk. With the
+saved cache the first frame of the repeat runs took a median 451 ms on
+the walk and 440 ms in flight. Pipeline counts stayed at 50 graphics
+and 40 compute for the walk. Frame 60 still produced 1,704,644 solid
+camera triangles. Five of six captures differed by at most 1/255 per RGB
+channel. On walk frame 344, 12 pixels differed by more than 1/255, with
+a maximum of 5/255. Repeating that frame with each build gave a maximum
+of 1/255 between the new and repeated control captures.
+
+A second comparison switched only `TOURMALINE_PLACEMENT_MESH` in the
+specialized build. GPU Scene, terrain scatter and the coverage policy
+stayed fixed on each route.
+
+| Route | Solid geometry | First loop p50 / p95 | First GPU p50 / p95 | Repeat loop p50 / p95 / p99 | Repeat GPU p50 / p95 | Repeat cascades |
+| --- | --- | --- | --- | --- | --- | ---: |
+| Walk | Indexed | 22.21 / 23.36 | 19.27 / 19.78 | 22.36 / 23.48 / 24.16 | 19.35 / 19.89 | 6.29 |
+| Walk | Task/mesh | 18.56 / 19.63 | 15.69 / 16.10 | 18.61 / 19.68 / 20.40 | 15.66 / 16.15 | 3.89 |
+| Flight | Indexed | 16.43 / 17.76 | 13.70 / 14.62 | 16.25 / 17.39 / 17.80 | 13.52 / 14.37 | 1.64 |
+| Flight | Task/mesh | 15.31 / 16.51 | 12.43 / 13.18 | 15.12 / 16.24 / 16.81 | 12.30 / 13.17 | 0.83 |
+
+The first task/mesh walk hit 154.42 ms at frame 181, including
+135.05 ms in the CPU interval labelled uniforms. The retired GPU frame
+took 15.23 ms and the pipeline count stayed flat. The longest frame in
+the other four task/mesh walks took 21.89 ms. The flight reached 60 FPS
+at p95 but missed at p99. Both routes remain above 8 ms.
+
 ### Required hardware checks before promotion
 
 - Build App, EngineScene_shaders and RendergraphContractTests. Run the

@@ -169,6 +169,8 @@ canopy LODs. Indexed remains the default. Look for
 `[PlacementMesh] solid=task/mesh cards=indexed`. The same selection applies
 to the camera depth and color passes, the sun cascades and the mirror.
 Octahedral cards stay indexed. Other procedural layers are unchanged.
+The solid fragment pipelines specialize away the alternate atlas lookups.
+See the [coverage measurements](rt_placement_hulls.md#solid-tree-coverage-29-december-2026).
 
 The pack dispatch writes one 32-byte task command for each counted solid
 draw. Each task group shares one grounded transform across at most 32

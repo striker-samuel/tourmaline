@@ -77,11 +77,16 @@ float PlacementCrownSnow(float snowLine, float elevation, float leaf,
 }
 
 
+// The task/mesh path emits only solid geometry. Cards always use the
+// indexed path. Specialize at pipeline creation so solid fragments need
+// no interpolation of the two alternate atlas coordinates.
+[[vk::constant_id(35)]] const uint placementSolidMesh = 0u;
+
 // All four lanes of a raster quad must select the same capture. Otherwise
 // implicit mip gradients can cross a whole atlas and pull in other species.
 float2 CrownSelect(float2 uv, float2 b, float2 c, float2 split, float2 pixel)
 {
-    if (split.y == 0.f)
+    if (placementSolidMesh != 0u || split.y == 0.f)
         return uv;
     float noise = frac(52.982f * frac(dot(floor(pixel * .5f), float2(.00583715f, -.06711056f))));
     return noise < split.x ? c : noise < split.y ? b : uv;
