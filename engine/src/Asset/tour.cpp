@@ -4001,6 +4001,10 @@ void TourReparent(::tour::TransformHierarchy& scene, uint32_t node, uint32_t new
 }
 
 static Material* CookMaterial(WorldPage& cluster, uint32_t poolIdx) {
+    // Serialized overrides can name a missing slot or carry the invalid
+    // sentinel. Let the caller apply its missing-material policy.
+    if (poolIdx >= cluster.materials.capacity())
+        return nullptr;
     const WorldPageMaterialHandle h = cluster.materials.getHandle(poolIdx);
     if (!h.valid())
         return nullptr;

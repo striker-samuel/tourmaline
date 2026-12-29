@@ -23,6 +23,7 @@ const std::string key(64, 'a'); // test fixture only
 const Time start{};
 // Keep the decoded requests of each command family in a separate stack
 // frame. MSVC can reserve distinct slots for hundreds of Action temporaries.
+void editingProtocol(const auto& action);
 void nodeProtocol(const auto& action);
 void renderProtocol(const auto& action, const std::string& guid);
 void workspaceProtocol(const auto& action, const std::string& guid);
@@ -67,6 +68,16 @@ void protocol() {
     assert(!action("v2 brush 1 fit 1").action && !authorized);
     assert(!action("v2 auth invalid").action && !authorized);
     assert(action("v2 auth " + key).reply == "v2 ok authenticated\n" && authorized);
+    editingProtocol(action);
+    const std::string guid = "0123456789abcdef0123456789abcdef";
+    nodeProtocol(action);
+    renderProtocol(action, guid);
+    workspaceProtocol(action, guid);
+    assert(!action("v2 auth " + std::string(64, 'f')).action && !authorized);
+    assert(!action("v2 translate 1 4 1 2 3").action && !action("v2 view 1").action);
+}
+
+void editingProtocol(const auto& action) {
     assert(action("v2 levelpages 1 preview 00000000000000000000000000000001 42").action->level.op ==
            LevelOp::Preview);
     assert(!action("v2 levelpages 1 preview 00000000000000000000000000000001 0").action);
@@ -286,12 +297,6 @@ void protocol() {
     assert(action("v2 paint 1 erase -1 -2 5 6").action->stroke == Stroke::Erase);
     assert(action("v2 undo 1 scatter").action->history == History::Scatter);
     assert(action("v2 redo 1 channels").action->history == History::Channels);
-    const std::string guid = "0123456789abcdef0123456789abcdef";
-    nodeProtocol(action);
-    renderProtocol(action, guid);
-    workspaceProtocol(action, guid);
-    assert(!action("v2 auth " + std::string(64, 'f')).action && !authorized);
-    assert(!action("v2 translate 1 4 1 2 3").action && !action("v2 view 1").action);
 }
 
 void nodeProtocol(const auto& action) {
