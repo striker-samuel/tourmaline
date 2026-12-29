@@ -1309,8 +1309,11 @@ Request control(Text rest, Text token, bool& authorized) {
                     a.lighting = op;
             if (a.lighting == L::Status)
                 return {bad, {}};
-        } else if (n == 5 && args[2] == "tile" && number(args[3], a.tileX) &&
-                   number(args[4], a.tileY))
+        } else if (n == 4 && args[2] == "pass" && decodeLabel(args[3], a.term) &&
+                   Text(a.term.data()) != "Frame")
+            a.lighting = L::Performance;
+        else if (n == 5 && args[2] == "tile" && number(args[3], a.tileX) &&
+                 number(args[4], a.tileY))
             a.lighting = L::Tile;
         else if (n == 4 && coords(3, 1)) {
             const float x = a.points[0];
@@ -2353,11 +2356,11 @@ std::string format(const Result& r) {
         if (v->op == L::Performance) {
             line += " enabled=" + decimal(unsigned(v->detailed)) + " frame=" + decimal(v->frame) +
                     " samples=" + decimal(v->samples);
-            return line +
-                   (v->samples
-                        ? " gpu_p50=" + decimal(v->gpuMedian) + " gpu_p95=" + decimal(v->gpuP95)
-                        : " gpu=unavailable") +
-                   "\n";
+            const std::string timer = v->passTiming ? " pass" : " gpu";
+            if (!v->samples)
+                return line + timer + "=unavailable\n";
+            return line + timer + "_p50=" + decimal(v->gpuMedian) + timer +
+                   "_p95=" + decimal(v->gpuP95) + "\n";
         }
         if (v->op == L::Point || v->op == L::Spot || v->op == L::Range || v->op == L::Inner ||
             v->op == L::Outer)

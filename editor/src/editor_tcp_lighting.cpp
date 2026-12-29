@@ -132,13 +132,15 @@ tcp::Result EditorApp::TcpLighting(const tcp::Action& a) {
         r.member = tile.member;
         break;
     }
-    case L::Performance:
+    case L::Performance: {
         if (a.panelOpen && d.performance != *a.panelOpen) {
             d.performance = *a.panelOpen;
             d.resetTimings();
         }
         r.detailed = d.active() && d.performance;
-        if (auto it = d.history.rows.find("Frame"); it != d.history.rows.end()) {
+        r.passTiming = a.term[0] != 0;
+        const char* label = r.passTiming ? a.term.data() : "Frame";
+        if (auto it = d.history.rows.find(label); it != d.history.rows.end()) {
             const auto stats = it->second.stats(d.history.newest);
             r.samples = stats.count;
             r.frame = stats.latest;
@@ -146,6 +148,7 @@ tcp::Result EditorApp::TcpLighting(const tcp::Action& a) {
             r.gpuP95 = stats.p95;
         }
         break;
+    }
     default:
         break;
     }

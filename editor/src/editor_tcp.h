@@ -896,6 +896,7 @@ struct LightingInfo {
     Triple eye{}, forward{};
     size_t samples{};
     double gpuMedian{}, gpuP95{};
+    bool passTiming{};
     const char* type = "none";
     const char* view = "off";
 };

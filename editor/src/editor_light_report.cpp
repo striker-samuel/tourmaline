@@ -194,10 +194,12 @@ void Report::record(smvk::ResourceManager& ctx,
     }
     auto& slot = gpu->flights[flight];
     const uint64_t epoch = session.epoch;
+    const bool retainTimings = mode != Mode::Compare && session.current.sameTimingContext(next);
     session.begin(next);
     if (epoch != session.epoch) {
         words.clear();
-        resetTimings();
+        if (!retainTimings)
+            resetTimings();
     }
     if (!session.pinned() && mode == Mode::Compare)
         mode = Mode::Affected;
@@ -221,7 +223,7 @@ void Report::record(smvk::ResourceManager& ctx,
         if (slot.detailed && performance && slot.timingEpoch == timingEpoch) {
             history.add(slot.stamp.frame, "Frame", timings.frameMs);
             for (const auto& pass : timings.passes)
-                if (pass.valid)
+                if (pass.valid && pass.name != "Frame")
                     history.add(slot.stamp.frame, pass.name, pass.milliseconds);
         }
     }

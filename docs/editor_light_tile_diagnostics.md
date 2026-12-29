@@ -48,8 +48,14 @@ The shipping profile forces this option off.
    changes also invalidate it. Scene motion and temporal jitter can affect
    boundary tiles even with a fixed unjittered camera.
 5. **Performance** independently enables retired GPU timestamps, with
-   median and p95 over the last 120 frames. Overlapping pass intervals
-   do not sum to frame time. Confirm a change with diagnostics off.
+   median and p95 over the last 120 frames. Camera motion keeps the timing
+   window except in Compare mode, which requires a fixed camera.
+   Changes to lighting, viewport resolution or pipeline settings reset it.
+   **Procedural passes** narrows the list to terrain, placement and the
+   shared main and shadow passes. The shared passes include other geometry.
+   Each row adds repeated intervals with the same name within a frame before
+   computing percentiles. Overlapping pass intervals do not sum to frame time.
+   Confirm a change with diagnostics off.
 6. Close the panel or choose **Off**. These controls are session-only.
    Only authored light changes affect undo and scene serialization.
 

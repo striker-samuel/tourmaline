@@ -35,32 +35,45 @@ void ramp(int ceiling) {
     ImGui::SameLine(width * 5 - 17);
     ImGui::Text("%d", ceiling);
 }
-void drawTimings(const lighting::History& h) {
+void drawTimings(const lighting::History& h, bool& proceduralOnly) {
     ImGui::TextDisabled("Vulkan timestamps   |   Last 120 frames");
-    ImGui::TextWrapped("Passes can overlap. Check total GPU time again with diagnostics off.");
+    ImGui::SetItemTooltip("Repeated names are summed per frame. Passes can overlap.\n"
+                          "Confirm frame time with diagnostics off.");
+    ImGui::Checkbox("Procedural passes", &proceduralOnly);
+    ImGui::SetItemTooltip("Show placement, terrain and shared shadow and main passes.\n"
+                          "The shared passes also draw other geometry.");
     if (!h.newest) {
         ImGui::TextDisabled("Timestamps unavailable");
         return;
     }
-    ImGui::Text("Latest frame %llu", static_cast<unsigned long long>(h.newest));
+    if (ImGui::GetContentRegionAvail().x >
+        ImGui::CalcTextSize("Procedural passes     Frame 99999999").x + ImGui::GetFrameHeight())
+        ImGui::SameLine();
+    ImGui::TextDisabled("Frame %llu", static_cast<unsigned long long>(h.newest));
     if (!ImGui::BeginTable("intervals",
                            4,
                            ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
                                ImGuiTableFlags_Resizable,
-                           {0, 220}))
+                           {0, std::clamp(ImGui::GetContentRegionAvail().y, 180.f, 460.f)}))
         return;
-    ImGui::TableSetupColumn("Pass");
-    ImGui::TableSetupColumn("N", ImGuiTableColumnFlags_WidthFixed, 33.f);
-    ImGui::TableSetupColumn("p50 ms", ImGuiTableColumnFlags_WidthFixed, 60.f);
-    ImGui::TableSetupColumn("p95 ms", ImGuiTableColumnFlags_WidthFixed, 60.f);
-    ImGui::TableSetupScrollFreeze(0, 1);
+    const float timeWidth = ImGui::CalcTextSize("99.999").x + 2;
+    ImGui::TableSetupColumn("Pass (ms)");
+    ImGui::TableSetupColumn(
+        "N", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("120").x + 2);
+    ImGui::TableSetupColumn("p50", ImGuiTableColumnFlags_WidthFixed, timeWidth);
+    ImGui::TableSetupColumn("p95", ImGuiTableColumnFlags_WidthFixed, timeWidth);
+    ImGui::TableSetupScrollFreeze(0, 2);
     ImGui::TableHeadersRow();
     auto row = [&](const std::string& name) {
-        auto it = h.rows.find(name);
-        auto s = it == h.rows.end() ? lighting::Timing{} : it->second.stats(h.newest);
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(name.c_str());
+        // Keep the exact timer key in the tooltip for TCP and capture tools.
+        ImGui::TextWrapped("%s", name == "GPUSceneCascadeBuild" ? "Cascade build" : name.c_str());
+        // Keep the row height while avoiding a 120-frame sort off screen.
+        if (!ImGui::IsItemVisible())
+            return;
+        auto it = h.rows.find(name);
+        auto s = it == h.rows.end() ? lighting::Timing{} : it->second.stats(h.newest);
         ImGui::SetItemTooltip("%s   |   Last valid frame %llu",
                               name.c_str(),
                               static_cast<unsigned long long>(s.latest));
@@ -68,18 +81,18 @@ void drawTimings(const lighting::History& h) {
         ImGui::Text("%zu", s.count);
         ImGui::TableNextColumn();
         if (s.count)
-            ImGui::Text("%.4f", s.median);
+            ImGui::Text("%.3f", s.median);
         else
             ImGui::TextDisabled("N/A");
         ImGui::TableNextColumn();
         if (s.count)
-            ImGui::Text("%.4f", s.p95);
+            ImGui::Text("%.3f", s.p95);
         else
             ImGui::TextDisabled("N/A");
     };
     row("Frame");
     for (auto& [key, series] : h.rows)
-        if (key != "Frame")
+        if (key != "Frame" && (!proceduralOnly || lighting::proceduralInterval(key)))
             row(key);
     ImGui::EndTable();
 }
@@ -152,7 +165,7 @@ void EditorApp::DrawLightingReport() {
     auto& s = r.session;
     const auto* vp = ImGui::GetMainViewport();
     const float panelWidth = std::clamp(vp->WorkSize.x * .19f, 325.f, 395.f);
-    ImGui::SetNextWindowSize({panelWidth, std::clamp(vp->WorkSize.y - 94.f, 220.f, 810.f)},
+    ImGui::SetNextWindowSize({panelWidth, std::clamp(vp->WorkSize.y - 94.f, 220.f, 875.f)},
                              ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos({vp->WorkPos.x + vp->WorkSize.x - panelWidth - 10, vp->WorkPos.y + 76},
                             ImGuiCond_FirstUseEver);
@@ -299,11 +312,12 @@ void EditorApp::DrawLightingReport() {
         if (ImGui::Checkbox("Performance", &r.performance))
             r.resetTimings();
         ImGui::SameLine();
-        ImGui::TextDisabled("%llu KiB   %llu skipped",
-                            (unsigned long long)((r.bytes + 1023) / 1024),
-                            (unsigned long long)s.skipped);
+        ImGui::TextDisabled("Tiles %llu KiB", (unsigned long long)((r.bytes + 1023) / 1024));
+        ImGui::SetItemTooltip("Allocated tile buffers across all flights.\n"
+                              "%llu skipped readbacks",
+                              (unsigned long long)s.skipped);
         if (r.performance)
-            drawTimings(r.history);
+            drawTimings(r.history, r.proceduralOnly);
         else
             ImGui::TextDisabled("Detailed GPU timing off");
     }

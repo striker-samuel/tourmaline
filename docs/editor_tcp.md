@@ -2259,6 +2259,15 @@ Inspector's light creation, property and undo handlers.
 - `lighting S performance 1` enables independent pass timing. Query
   `lighting S performance` for total GPU median and p95 in milliseconds.
   `lighting S performance 0` turns off this timing request.
+- `lighting S pass GPUSceneCascadeBuild` queries one pass from that same
+  rolling window without enabling instrumentation or reading tile data.
+  Use an exact, case-sensitive pass name from `gpu S FRAME INDEX`, with
+  the same percent encoding and up to 64 decoded bytes. `Frame` is reserved
+  for the total. `samples` counts frames, including a frame with several
+  dispatches only once. `pass_p50` and `pass_p95` are milliseconds after
+  summing the valid intervals with that name within each frame. Missing
+  names and disabled timing return `samples=0 pass=unavailable`. The
+  panel filter never affects TCP queries.
 
 ## Console and component selection
 

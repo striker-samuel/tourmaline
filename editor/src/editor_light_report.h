@@ -32,6 +32,7 @@ class Report final : public tour::DsTileObserver {
         ++timingEpoch;
     }
     bool open{}, glyphs{}, overlay{true}, performance{}, readback{};
+    bool proceduralOnly{};
     int ceiling{8};
     Mode mode{};
     uint64_t settings{}, bytes{};

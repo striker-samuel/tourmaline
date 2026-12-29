@@ -796,6 +796,15 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(action("v2 lighting 1 spot").action->lighting == Lighting::Spot);
     assert(action("v2 lighting 1 face 5").action->lighting == Lighting::Face);
     assert(action("v2 lighting 1 affected").action->lighting == Lighting::Affected);
+    auto passQuery = action("v2 lighting 1 pass GPUSceneCascadeBuild").action;
+    assert(passQuery && passQuery->lighting == Lighting::Performance && !passQuery->panelOpen);
+    assert(std::string_view(passQuery->term.data()) == "GPUSceneCascadeBuild");
+    assert(std::string_view(action("v2 lighting 1 pass Render%20Scene").action->term.data()) ==
+           "Render Scene");
+    assert(!action("v2 lighting 1 pass Frame").action);
+    assert(!action("v2 lighting 1 pass").action);
+    assert(!action("v2 lighting 1 pass Main 1").action);
+    assert(!action("v2 lighting 1 pass Main%00").action);
     assert(action("v2 lighting 1 tile 3 2").action->tileY == 2);
     assert(!action("v2 lighting 1 tile -1 0").action);
     assert(!action("v2 lighting 1 point 1").action);
@@ -1240,6 +1249,17 @@ void queries() {
     r.data = GpuInfo{123, 126, View::MatCap, "editing", .75f, 3.125f, 5};
     assert(format(r).ends_with(
         " frame=123 read_at=126 view=matcap profile=editing scale=0.75 ms=3.125 passes=5\n"));
+    auto& elapsed = r.data.emplace<LightingInfo>();
+    elapsed.op = Lighting::Performance;
+    assert(format(r).ends_with(" enabled=0 frame=0 samples=0 gpu=unavailable\n"));
+    elapsed.passTiming = true;
+    assert(format(r).ends_with(" samples=0 pass=unavailable\n"));
+    elapsed.samples = 90;
+    elapsed.detailed = true;
+    elapsed.frame = 210;
+    elapsed.gpuMedian = .125;
+    elapsed.gpuP95 = 1.5;
+    assert(format(r).ends_with(" enabled=1 frame=210 samples=90 pass_p50=0.125 pass_p95=1.5\n"));
     auto& pass = r.data.emplace<GpuPassInfo>();
     pass.frame = UINT64_MAX;
     pass.index = UINT32_MAX;

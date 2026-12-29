@@ -95,6 +95,22 @@ int main() {
     require(!publish(blank), "no empty targets");
     s.reset("Baked view");
     require(!s.current.frame && !s.pinned(), "view closed");
+    t.view.width = 17;
+    Token camera = t;
+    camera.view.projection[9] += .25f;
+    ++camera.frame;
+    require(camera.sameTimingContext(t) && camera.view.mismatch(t.view),
+            "camera motion keeps timings but invalidates tile comparisons");
+    ++camera.view.height;
+    require(!camera.sameTimingContext(t), "timings split at viewport resize");
+    --camera.view.height;
+    ++camera.revision;
+    require(!camera.sameTimingContext(t), "timings split on edit");
+    require(proceduralInterval("PlacementMaskZ") && proceduralInterval("ShadowCascade2") &&
+                proceduralInterval("GPUSceneCascadeBuild") && proceduralInterval("TerrainDepth") &&
+                proceduralInterval("CanopyCull") && proceduralInterval("Main") &&
+                !proceduralInterval("Bloom"),
+            "procedural interval filter");
     History h;
     h.add(1, "Frame", -1);
     require(!h.newest, "unavailable");
@@ -104,6 +120,20 @@ int main() {
     require(result.count == 120 && result.median == 140.5 && result.p95 == 194,
             "rolling GPU percentiles");
     require(!h.rows.at("Frame").stats(320).count, "stale timestamps");
+    h.add(201, "GPUSceneCascadeBuild", .25);
+    h.add(201, "GPUSceneCascadeBuild", .125);
+    h.add(201, "GPUSceneCascadeBuild", -1.0);
+    h.add(202, "GPUSceneCascadeBuild", .625);
+    auto& builds = h.rows.at("GPUSceneCascadeBuild");
+    auto sums = builds.stats(h.newest);
+    require(sums.count == 2 && sums.median == .5 && sums.p95 == .625 && sums.latest == 202,
+            "sum valid intervals before computing per-frame percentiles");
+    h.add(321, "GPUSceneCascadeBuild", .875);
+    h.add(321, "GPUSceneCascadeBuild", .125);
+    h.add(320, "GPUSceneCascadeBuild", 2.0);
+    sums = builds.stats(h.newest);
+    require(sums.count == 2 && sums.p95 == 1.0 && sums.latest == 321,
+            "ring wrap restarts the accumulator and late arrivals cannot change the window");
     std::cout
         << "17x9, membership, baseline, sort, invalidation, wide counts and timestamps passed\n";
 }
