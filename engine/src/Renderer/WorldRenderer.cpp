@@ -13774,8 +13774,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         return bound;
     };
 
-    if (!f.wireframe && self->m_passes.skydome && self->m_skyEnabled &&
-        self->m_skydome.ShadersValid()) {
+    if (!f.wireframe && f.debugView != ViewMode::Meshlets && self->m_passes.skydome &&
+        self->m_skyEnabled && self->m_skydome.ShadersValid()) {
         // The dome is at reversed-Z zero. Reject covered pixels before
         // evaluating the atmosphere. Leave the depth buffer untouched.
         const smvk::DepthSettings skyDepth{.depthFunc = smvk::CompareOp::GreaterEqual,
@@ -26598,7 +26598,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // Debug clear-color override (TOURMALINE_CLEAR_COLOR=R,G,B): paint the
     // background (where no geometry is drawn) a flat color so bg vs geometry
     // is unmistakable. 0,0,0 = the normal black clear.
-    glm::vec3 clearRgb(0.0f, 0.0f, 0.0f);
+    // Give sky gaps in the meshlet palette a distinct, exposure-matched
+    // grey between terrain (.07) and indexed fallback (.45). A physical
+    // sky at the debug exposure saturates even single uncovered samples.
+    glm::vec3 clearRgb(m_debugView == ViewMode::Meshlets && !m_wireframe
+                           ? .18f / std::max(FrameExposure(), 1.e-6f)
+                           : 0.f);
     if (const char* cc = std::getenv("TOURMALINE_CLEAR_COLOR"))
         std::sscanf(cc, "%f,%f,%f", &clearRgb.x, &clearRgb.y, &clearRgb.z);
     if (useMsaa) {
@@ -29199,7 +29204,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // The SMAA resolve pass then writes the final result to the swapchain.
     // ---------------------------------------------------------------------
     const bool smaaActive = SmaaActive();
-    const bool smaaT2x = smaaActive && m_aaMode == AaMode::SmaaT2x;
+    const bool smaaT2x = SmaaT2xActive();
     const bool swapIsSrgb = FrameSwapIsSrgb(fb);
     // Redirect only the final SDR writer. Snapshot recording and UI keep
     // their own destinations, including on the first frame of a fracture.

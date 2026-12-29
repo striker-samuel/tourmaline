@@ -193,6 +193,17 @@ class DebugViewTests(unittest.TestCase):
         terrain = (SHADERS / "terrain.frag.hlsl").read_text(encoding="utf-8")
         self.assertLess(terrain.index("TerrainGroundSurface(IN, uv)"), terrain.index("VIEW_MESHLETS"))
 
+    def test_meshlet_palette_has_stable_camera_and_sky(self):
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        gate = HEADER.split("bool SmaaT2xActive() const", 1)[1].split("}", 1)[0]
+        self.assertIn("m_debugView != ViewMode::Meshlets", gate)
+        self.assertIn("!m_wireframe", gate)
+        self.assertIn("if (SmaaT2xActive())", renderer)
+        self.assertIn("SmaaBeginFrame(m_smaaT2x, SmaaT2xActive())", renderer)
+        self.assertIn("const bool smaaT2x = SmaaT2xActive();", renderer)
+        self.assertIn("f.debugView != ViewMode::Meshlets && self->m_passes.skydome", renderer)
+        self.assertIn("clearRgb(m_debugView == ViewMode::Meshlets", renderer)
+
     def test_palette_is_shared(self):
         for stage in ("gpu_scene_raster.vert.hlsl", "gpu_scene_meshlet.mesh.hlsl"):
             shader = (SHADERS / stage).read_text(encoding="utf-8")

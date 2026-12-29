@@ -6513,7 +6513,10 @@ class WorldRenderer : public IRenderer {
                m_viewportResources.motionVectors.Valid();
     }
     bool SmaaT2xActive() const {
-        return SmaaActive() && m_aaMode == AaMode::SmaaT2x;
+        // Keep categorical colours and line coverage on a fixed sample
+        // grid. Spatial SMAA still runs without temporal colour history.
+        return SmaaActive() && m_aaMode == AaMode::SmaaT2x && m_debugView != ViewMode::Meshlets &&
+               !m_wireframe;
     }
     // UNORM sibling of the swapchain surface format. Used by the SMAA LDR
     // chain and the UI target: both hold gamma-encoded bytes that must be
