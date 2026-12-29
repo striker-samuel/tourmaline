@@ -3762,6 +3762,18 @@ class WorldRenderer : public IRenderer {
     bool m_stageGpuTimingsSupported = false;
     double s_benchStageMs[smvk::kGpuStageCount] = {};
     uint64_t s_benchStageFrames = 0;
+    // Capture only scalar values and static names. Printing during uniform
+    // preparation makes a blocked diagnostic stream look like rendering work.
+    struct LightingSample {
+        uint64_t frame;
+        const char* profile;
+        const char* source;
+        float temperature, storm, rain, wind, extinction, heat, ibl;
+        bool ssr, ssgi, grid;
+        int steps;
+        void Print() const;
+    };
+    std::vector<LightingSample> m_benchLighting;
     // Acquire wait (in-flight fence + vkAcquireNextImageKHR) plus the
     // vkQueuePresentKHR throttle (vsync-paced under FIFO): idle time,
     // reported separately so CPU stays busy-only.

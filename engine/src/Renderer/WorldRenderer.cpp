@@ -4153,7 +4153,35 @@ void WorldRenderer::SetDsTileObserver(DsTileObserver* observer, uint32_t node) {
 }
 #endif
 
+void WorldRenderer::LightingSample::Print() const {
+    if (profile)
+        std::fprintf(stderr,
+                     "[Weather] profile=%s temperatureC=%g storm=%g rain=%g windScale=%g "
+                     "extinction=%g heatPixels=%g iblScale=%g frame=%llu\n",
+                     profile,
+                     temperature,
+                     storm,
+                     rain,
+                     wind,
+                     extinction,
+                     heat,
+                     ibl,
+                     (unsigned long long)frame);
+    std::fprintf(
+        stderr,
+        "[WorldLighting] source=%s ssr=%d ssgi=%d terrainSH9=%d hfRaySteps=%d frame=%llu\n",
+        source,
+        ssr,
+        ssgi,
+        grid,
+        steps,
+        (unsigned long long)frame);
+}
+
 void WorldRenderer::onDetach() {
+    for (const auto& report : m_benchLighting)
+        report.Print();
+    m_benchLighting.clear();
     m_settings.CancelTextureWarmup();
     m_textureWarmCursor = 0;
     // Providers borrow members of this renderer. Drop their registration
@@ -18873,13 +18901,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     const float frameDensity = m_volumetricDensity * climateScale.x + climate.extinction;
     frameEnv.iblIntensity *= climateScale.z;
-    if (hitchBudgetMs > 0 && m_frameCounter % 60 == 1 && m_world &&
-        m_world->terrainSource.effects && m_world->terrainSource.effects->weather)
-        std::cerr << "[Weather] profile=" << worldchannels::WeatherNames[size_t(climate.state)]
-                  << " temperatureC=" << climate.temperatureC << " storm=" << climate.storm
-                  << " rain=" << climate.Rain() << " windScale=" << climate.windScale
-                  << " extinction=" << climate.extinction << " heatPixels=" << climate.heatPixels
-                  << " iblScale=" << climateScale.z << "\n";
     if (climate.storm > 0.f) {
         frameEnv.sunIntensity *= 1.f - .78f * climate.storm;
         frameEnv.sunColor *= glm::mix(glm::vec3(1.f), glm::vec3(.76f, .86f, 1.f), climate.storm);
@@ -27646,12 +27667,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         }
     }
 
-    if (hitchBudgetMs > 0 && m_frameCounter % 60 == 1 && m_world && m_world->terrainSource.effects)
-        std::cerr << "[WorldLighting] source=" << AmbientModeName(m_ambientMode)
-                  << " ssr=" << ssrEmitted << " ssgi=" << ssgiDiffuseEmitted
-                  << " terrainSH9=" << (frameData.diffuseGrid != 0) << " hfRaySteps="
-                  << (terrainActive && m_terrainHfShadow >= 2 ? m_terrainHfSteps : 0) << "\n";
-
     // Water already sampled this capture with wave-distorted coordinates.
     // Only host receivers need the post-SSR planar composite.
     if (waterMirror)
@@ -29789,6 +29804,36 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // diagnostics so a slow log never looks like a slow render tail.
         const auto frameEnd = bench_clk::now();
         const double frameMs = std::chrono::duration<double, std::milli>(frameEnd - rfT0).count();
+        // Sample at the original cadence, but keep the console out of both
+        // the uniform timer and the measured benchmark window.
+        bool logged = false;
+        if (m_frameCounter % 60 == 1 && m_world && m_world->terrainSource.effects) {
+            LightingSample report{m_frameCounter,
+                                  m_world->terrainSource.effects->weather
+                                      ? worldchannels::WeatherNames[size_t(climate.state)]
+                                      : nullptr,
+                                  AmbientModeName(m_ambientMode),
+                                  climate.temperatureC,
+                                  climate.storm,
+                                  climate.Rain(),
+                                  climate.windScale,
+                                  climate.extinction,
+                                  climate.heatPixels,
+                                  climateScale.z,
+                                  ssrEmitted,
+                                  ssgiDiffuseEmitted,
+                                  frameData.diffuseGrid != 0,
+                                  terrainActive && m_terrainHfShadow >= 2 ? m_terrainHfSteps : 0};
+            const int budget = m_host.GetFrameBudget();
+            if (budget > 0) {
+                if (m_benchLighting.empty())
+                    m_benchLighting.reserve(std::min(budget / 60 + 2, 4096));
+                m_benchLighting.push_back(report);
+            } else {
+                report.Print();
+                logged = true;
+            }
+        }
         if (frameMs > hitchBudgetMs) {
             const size_t pipelines = m_rendergraph->PipelineCacheCount();
             std::fprintf(stderr,
@@ -29855,6 +29900,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     tour::TransientAllocator().Used() / 1024,
                     tour::TransientAllocator().Committed() / 1024);
             }
+            logged = true;
+        }
+        if (logged) {
             std::fflush(stderr);
             const double logMs =
                 std::chrono::duration<double, std::milli>(bench_clk::now() - frameEnd).count();
