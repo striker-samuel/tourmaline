@@ -476,6 +476,52 @@ do not establish parity across all viewpoints or weather. The hidden
 window includes time waiting for presentation. Neither path meets the
 8 ms frame target on this flight.
 
+#### Forest CPU and coverage follow-up, 29 December 2026
+
+Using the same 356-frame route, camera, features and segmented cook, we
+reused native geometry and spatial leaf publications on stable frames,
+counted LODs during chain rebuilds, and replaced dense leaf ID sorting
+with a slot bitmap. The CPU timing probe on the render thread measured
+3.52 / 4.34 ms median / p95 in frame elements before the publication
+changes and 2.02 / 2.86 ms afterward. GPU publication remains per flight.
+Slot recycling still waits for in-flight frames to retire. These probes
+were separate from the benchmark runs.
+
+In a diagnostic with only the camera's middle tree LOD omitted, GPU
+time fell from 16.27 to 11.88 ms. Omitting only the distant cards gave
+15.91 ms. This includes changes in the surfaces visible behind those
+trees. The table below retains all LODs. With
+`TOURMALINE_CANOPY_DEPTH_PREPASS=1`, a cutout-only pass rejects
+hidden leaf layers before populating both receiver attachments. The
+coverage column adds `PlacementMaskZ` and `PlacementDepth` within each
+frame before taking medians.
+
+| Solid tree path | First loop p50 / p95 (ms) | First GPU p50 / p95 (ms) | Four repeats, median loop p50 / p95 / p99 (ms) | Repeat GPU p50 / p95 (ms) | Repeat coverage (ms) | Worst measured frame in five runs (ms) |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| Indexed | 18.65 / 19.72 | 15.82 / 16.58 | 18.61 / 19.84 / 20.38 | 15.78 / 16.60 | 2.68 | 21.51 |
+| Task/mesh | 18.21 / 19.20 | 15.21 / 15.70 | 18.01 / 19.01 / 19.60 | 15.13 / 15.74 | 2.72 | 20.56 |
+
+These runs used the split path and shared cache following diagnostics.
+Comparing the coverage change alone, the largest RGB channel
+difference at frames 210 and 340 was 1/255 for task/mesh. A fixed view
+with volumetrics, motion blur and automatic exposure disabled also
+differed by at most 1/255 on each path. The camera was about 52 m above
+the sampled ground at that location. The flight remains over 8 ms.
+
+A second route started at (-305, 930.5, -8875), about 2 m above the
+source heightfield, looking along (0.9659, 0.12, 0.2588). Over 356 frames
+with speed 2.45 and turn 0.3, the extra raster work **cost** time. Two
+runs per configuration in reverse order gave these median coverage times.
+
+| Walking under the canopy | Single pass (ms) | Separate coverage (ms) |
+| --- | --- | --- |
+| Indexed | 2.58 and 2.58 | 3.27 and 3.31 |
+| Task/mesh | 2.70 and 2.70 | 3.35 and 3.36 |
+
+Keep separate coverage opt-in. Test both viewpoints when changing the
+canopy. Above the trees, overlapping cutouts dominate. At walking height
+the task/mesh runs spent 5.81 to 5.84 ms on the four sun cascades.
+
 ### Required hardware checks before promotion
 
 - Build App, EngineScene_shaders and RendergraphContractTests. Run the

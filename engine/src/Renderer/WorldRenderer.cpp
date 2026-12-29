@@ -13111,6 +13111,7 @@ struct PlacementDepthFrame {
     tour::PlacementWorldRuntime* runtime = nullptr;
     smvk::ShaderProgram* program = nullptr;
     IRenderer::PushConstants pc{};
+    bool prepassed = false;
 };
 
 void RecordPlacementDepth(smvk::CommandBuffer& cmd,
@@ -13119,7 +13120,8 @@ void RecordPlacementDepth(smvk::CommandBuffer& cmd,
     const auto& f = fc.rg->FrameData().Get<PlacementDepthFrame>(pd.frameSlot);
     cmd.BindStaticVertexFmt();
     const tour::PlacementRaster raster{*f.program,
-                                       tour::PlacementDrawPrograms::OpaqueDepth(),
+                                       f.prepassed ? tour::PlacementDrawPrograms::PrepassedDepth()
+                                                   : tour::PlacementDrawPrograms::OpaqueDepth(),
                                        smvk::StencilSettings::DefaultDisabled(),
                                        smvk::BlendSettings::Opaque(),
                                        smvk::MSAASettings::Count1(),
@@ -13617,8 +13619,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         if (rt.canopy && self->m_terrainGeometry.mainLoadsTerrainDepth) {
             // Same wind, UVs and instance list as the masked depth pass.
             // Reject occluded leaf layers before evaluating sun and fog.
-            depth.depthFunc = smvk::CompareOp::Equal;
-            depth.writeEnable = false;
+            depth = tour::PlacementDrawPrograms::PrepassedDepth();
         }
         cmd.BindStaticVertexFmt();
         // The canopy VS packs fade, impostor reach and season into COLOR.
@@ -24771,25 +24772,39 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 if (!binding.ready)
                     continue;
                 auto* placement = programs(binding);
-                auto& pass =
-                    fp.AddDepthPrepass(*m_rendergraph,
-                                       fc.depthView,
-                                       renderExtent,
-                                       "PlacementDepth",
-                                       smvk::AttachmentLoadOp::Load,
-                                       receivers ? fc.gbufferView : smvk::LogicalImageViewHandle{},
-                                       smvk::AttachmentLoadOp::Load,
-                                       receivers ? fc.gbuffer2View : smvk::LogicalImageViewHandle{},
-                                       smvk::AttachmentLoadOp::Load);
-                binding.runtime->HintDraws(pass, m_gpuPlacementViewLogical, fb.frameIndex);
-                auto& frame = m_rendergraph->PassFrameData<PlacementDepthFrame>(pass);
-                frame = {binding.runtime,
-                         receivers ? &placement->gbuffer
-                                   : (binding.runtime->canopy ? &placement->cutoutDepth
-                                                              : &placement->depthOnly),
-                         pc};
-                frame.pc.materialId = binding.material;
-                pass.SetRecordFn(&RecordPlacementDepth);
+                // Resolve overlapping crown cutouts before paying for the
+                // receiver's normal map, pigment and snow. Both draws reuse
+                // the same packed commands, root samples, wind and fade.
+                const bool prime =
+                    m_headlessPins.canopyDepthPrepass &&
+                    placement->SeparateCoverage(
+                        receivers, binding.runtime->batchCanopy && binding.material != UINT32_MAX);
+                const auto addPlacementDepth = [&](const char* name,
+                                                   smvk::ShaderProgram& program,
+                                                   bool writeReceivers,
+                                                   bool prepassed) {
+                    auto& pass = fp.AddDepthPrepass(
+                        *m_rendergraph,
+                        fc.depthView,
+                        renderExtent,
+                        name,
+                        smvk::AttachmentLoadOp::Load,
+                        writeReceivers ? fc.gbufferView : smvk::LogicalImageViewHandle{},
+                        smvk::AttachmentLoadOp::Load,
+                        writeReceivers ? fc.gbuffer2View : smvk::LogicalImageViewHandle{},
+                        smvk::AttachmentLoadOp::Load);
+                    binding.runtime->HintDraws(pass, m_gpuPlacementViewLogical, fb.frameIndex);
+                    auto& frame = m_rendergraph->PassFrameData<PlacementDepthFrame>(pass);
+                    frame = {binding.runtime, &program, pc, prepassed};
+                    frame.pc.materialId = binding.material;
+                    pass.SetRecordFn(&RecordPlacementDepth);
+                };
+                if (prime)
+                    addPlacementDepth("PlacementMaskZ", placement->cutoutDepth, false, false);
+                auto& program = receivers ? placement->gbuffer
+                                          : (binding.runtime->canopy ? placement->cutoutDepth
+                                                                     : placement->depthOnly);
+                addPlacementDepth("PlacementDepth", program, receivers, prime);
             }
         }
     }

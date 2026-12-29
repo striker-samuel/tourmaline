@@ -874,6 +874,7 @@ RunConfig RunConfig::Parse() {
     c.canopyFull = EnvBoolAtoi(Get("TOURMALINE_CANOPY_FULL"));
     c.canopyCpuCull = ToInt(Get("TOURMALINE_CANOPY_CPU_CULL"), 1) != 0;
     c.canopyBatch = ToInt(Get("TOURMALINE_CANOPY_BATCH"), 1) != 0;
+    c.canopyDepthPrepass = EnvBoolAtoi(Get("TOURMALINE_CANOPY_DEPTH_PREPASS"));
     c.placementMesh = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_MESH"));
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
     if ((v = Get("TOURMALINE_PLACEMENT_FIELDS"))) {
@@ -1074,6 +1075,8 @@ void RunConfig::Log() const {
     if (canopyFull || !canopyBatch)
         std::fprintf(
             stderr, " CANOPY_FULL=%u CANOPY_BATCH=%u", unsigned(canopyFull), unsigned(canopyBatch));
+    if (canopyDepthPrepass)
+        std::fprintf(stderr, " CANOPY_DEPTH_PREPASS=1");
     if (placementMesh)
         std::fprintf(stderr, " PLACEMENT_MESH=1");
     if (placementFields)
@@ -1226,6 +1229,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_CANOPY_MIN_PIXELS",
         "TOURMALINE_CANOPY_FULL",
         "TOURMALINE_CANOPY_BATCH",
+        "TOURMALINE_CANOPY_DEPTH_PREPASS",
         "TOURMALINE_CANOPY_CPU_CULL",
         "TOURMALINE_TERRAIN_RELIEF",
         "TOURMALINE_TERRAIN_GRASS",

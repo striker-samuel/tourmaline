@@ -86,6 +86,23 @@ root updates and selected view groups.
 Set `TOURMALINE_CANOPY_CPU_CULL=0` to measure the cost of submitting all
 groups. Field selection below controls generation independently.
 
+### Camera depth and material coverage
+
+Set `TOURMALINE_CANOPY_DEPTH_PREPASS=1` to try separate coverage on
+indexed or task/mesh draws. The default is a single pass. On terrain
+with G-buffer receivers, textured batched trees then use
+`PlacementMaskZ` to resolve cutout coverage and depth. `PlacementDepth`
+then writes both receiver attachments at equal depth without changing
+depth. Main also tests for equal depth when it loads that prepass. All
+three draws use the same commands, wind, LOD fade and alpha mask.
+The mask still runs at equal depth to handle coincident cutouts.
+
+When profiling, **sum the two GPU times per frame** before computing
+percentiles. Counting only `PlacementDepth` understates the cost. The
+extra raster work paid off above the forest in the Highlands test and
+cost more at walking height. Views without G-buffer receivers and
+unbatched placements retain one depth pass.
+
 ### Task and mesh shaders for procedural trees
 
 Set `TOURMALINE_PLACEMENT_MESH=1` to try task/mesh for the two solid

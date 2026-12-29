@@ -4759,6 +4759,23 @@ int main(int argc, char** argv) {
             Check(!admitted(1), "gpu.canopy-mesh-incomplete-topology");
 
             tour::PlacementDrawPrograms testPrograms;
+            const auto writeMask = testPrograms.OpaqueDepth();
+            const auto shadeVisible = testPrograms.PrepassedDepth();
+            Check(writeMask.depthTestEnable && writeMask.writeEnable &&
+                      writeMask.depthFunc == smvk::CompareOp::GreaterEqual &&
+                      shadeVisible.depthTestEnable && !shadeVisible.writeEnable &&
+                      shadeVisible.depthFunc == smvk::CompareOp::Equal,
+                  "gpu.canopy-coverage-depth-state");
+            testPrograms.gbuffer.shaderCount = 2;
+            Check(!testPrograms.SeparateCoverage(true, true), "gpu.canopy-needs-cutout");
+            testPrograms.cutoutDepth.shaderCount = 2;
+            Check(testPrograms.SeparateCoverage(true, true) &&
+                      !testPrograms.SeparateCoverage(false, true) &&
+                      !testPrograms.SeparateCoverage(true, false),
+                  "gpu.canopy-coverage-only-for-batched-receivers");
+            testPrograms.gbuffer.shaderCount = 0;
+            Check(!testPrograms.SeparateCoverage(true, true), "gpu.canopy-needs-receiver");
+            testPrograms.cutoutDepth.shaderCount = 0;
             for (uint32_t bin = 0; bin < 6; ++bin)
                 rt->meshTable.ranges[bin] = {100u * bin,
                                              65u + bin,

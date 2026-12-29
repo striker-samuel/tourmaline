@@ -832,6 +832,16 @@ struct PlacementDrawPrograms {
                 .depthTestEnable = true};
     }
 
+    // The mask and material draws must use the same commands and shader
+    // inputs. A missing receiver or cutout program keeps the single pass.
+    [[nodiscard]] bool SeparateCoverage(bool receivers, bool batchedCanopy) const {
+        return receivers && batchedCanopy && cutoutDepth.shaderCount == 2 &&
+               gbuffer.shaderCount == 2;
+    }
+    static constexpr smvk::DepthSettings PrepassedDepth() {
+        return {.depthFunc = smvk::CompareOp::Equal, .writeEnable = false, .depthTestEnable = true};
+    }
+
     [[nodiscard]] bool Valid() const {
         return program.shaderCount == 2 && !vsModule.empty() && !psModule.empty();
     }
