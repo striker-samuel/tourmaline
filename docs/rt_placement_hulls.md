@@ -605,6 +605,59 @@ took 15.23 ms and the pipeline count stayed flat. The longest frame in
 the other four task/mesh walks took 21.89 ms. The flight reached 60 FPS
 at p95 but missed at p99. Both routes remain above 8 ms.
 
+#### Forest runs without diagnostic logging, 29 December 2026
+
+At 7f181ff33 we repeated the walk and flight without
+`TOURMALINE_HITCH_LOG`, `TOURMALINE_PLACEMENT_DIAG` or
+`--bench-passes`. All 20 launches used the same segmented forest, 4 m
+hull bake, shared pipeline cache, 10 warmup frames and 356 measured frames.
+The camera, pass settings and resolution match the coverage test above.
+The walk starts at (-305, 930.5, -8875) facing (0.9659, 0.12, 0.2588)
+with `--bench-move=2.45 --bench-turn=0.3`. This is a hidden-window
+renderer test. The loop includes presentation. GPU average comes from
+the summary timer over the measured run. All times are milliseconds.
+
+| Route | Tree path | First loop p50 / p95 | First GPU average | Repeat loop p50 / p95 / p99 | Repeat GPU average | Worst of four repeats |
+| --- | --- | --- | ---: | --- | ---: | ---: |
+| Walk | Indexed | 22.47 / 23.52 | 19.16 | 22.20 / 23.34 / 24.01 | 19.38 | 25.00 |
+| Walk | Task/mesh | 18.56 / 19.69 | 15.28 | 18.40 / 19.73 / 20.32 | 15.39 | 21.63 |
+| Flight | Indexed | 16.10 / 17.60 | 14.19 | 16.26 / 17.61 / 18.04 | 14.29 | 18.87 |
+| Flight | Task/mesh | 15.08 / 16.27 | 12.90 | 15.08 / 16.21 / 16.53 | 12.87 | 18.05 |
+
+The repeat columns are medians of four per-run results except for the
+worst frame. Only the flight with task/mesh stayed below 16.67 ms at
+p99. The 8 ms target remains open. Comparing the same executable with
+indexed trees at walk frames 32, 191 and 344 gave maximum RGB differences
+of 10, 8 and 10 out of 255. Flight frames 75, 210 and 340 each differed
+by at most 5/255. The near views include alpha edges and motion.
+
+A separate ten-launch comparison used the December 28 executable
+(f3eba4b62) and its shaders against 7f181ff33 on the same segmented
+package. We verified the resolved settings, loaded terrain and canopy
+triangle counts, final camera position, render extents, DLSS state and
+cache path on all ten launches. This measures the combined CPU, GPU Scene,
+terrain and canopy changes. The new build used task/mesh and separate
+cutout coverage. The earlier build rendered its indexed trees in one
+coverage pass.
+
+| Flight build | First loop p50 / p95 | First GPU average | Repeat loop p50 / p95 / p99 | Repeat GPU average | Worst of four repeats |
+| --- | --- | ---: | --- | ---: | ---: |
+| December 28 | 29.15 / 30.82 | 21.93 | 28.94 / 30.29 / 30.79 | 22.10 | 42.90 |
+| December 29 | 14.99 / 16.17 | 12.88 | 15.13 / 16.26 / 16.84 | 12.95 | 19.73 |
+
+Repeat p95 fell by 46%. The new flight p99 in this series was 0.17 ms
+above a 60 FPS frame budget. The two comparisons straddle that threshold.
+Matched captures of the earlier build and the new task/mesh path gave
+maximum per-channel differences of 5, 6 and 5 out of 255 at frames 75,
+210 and 340. At frame 340, 0.008% of pixels differed by more than 4/255.
+
+In a separate diagnostic, delaying the frame 181 weather report by
+135 ms caused a 153.44 ms frame before the reporting change. With the
+same injected delay at shutdown the maximum was 20.93 ms. The two
+runs emitted the same eight weather and lighting records. This isolates
+the cost of synchronous output under controlled delay. It does not
+establish the cause of the earlier 154 ms outlier.
+
 ### Required hardware checks before promotion
 
 - Build App, EngineScene_shaders and RendergraphContractTests. Run the
