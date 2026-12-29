@@ -3237,6 +3237,7 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
 // stages (no --lightmap de-instance, no --collapse-static) for now.
 struct WriteBackStats {
     size_t artifacts = 0;
+    size_t geometryWrites = 0;
     size_t blobs = 0;
     size_t siblings = 0;
     size_t meshleted = 0;
@@ -3310,12 +3311,9 @@ bool WriteCookedArtifactsBack(const Args& args,
             byFile[smvk::AssetFilePart(uriV)].push_back(r);
         }
     }
-    // The MARKER is the whole point when nothing mutated the geometry: the
-    // pak's freshness contract needs <stem>.cooked + (artifact <= marker)
-    // — it proves THIS cook ran against the artifact set. The imported
-    // .geometry is canonical and stays untouched (the LOD/meshlet
-    // regeneration that used to reach this write-back is retired; only
-    // the lightmap flow still mutates blobs and passes writeGeometry).
+    // Pak checks the freshness of the .cooked marker for each artifact.
+    // Plain imports and generated terrain need only the marker. Lightmaps
+    // and scene-specific tour LODs can also rewrite imported geometry.
     auto writeMarker = [&](const std::string& file) {
         std::string stem = smvk::vfs::FileName(file);
         if (const size_t mdot = stem.rfind(".geometry"); mdot != std::string::npos)
@@ -3504,30 +3502,6 @@ bool WriteCookedArtifactsBack(const Args& args,
             err = "write-back save failed '" + file + "': " + serr;
             return false;
         }
-        // Manifest: existence + freshness is the pak contract (pak
-        // refuses artifacts newer than their manifest = re-DERIVED
-        // (import) or hand-touched after the cook).
-        std::string stem = smvk::vfs::FileName(file);
-        if (const size_t mdot = stem.rfind(".geometry"); mdot != std::string::npos)
-            stem = stem.substr(0, mdot);
-        else if (const size_t mld = stem.rfind(".mesh"); mld != std::string::npos)
-            stem = stem.substr(0, mld);
-        const std::filesystem::path manPath = hostPath.parent_path() / (stem + ".cooked");
-        // See writeMarker above: a generated asset's first marker may
-        // land in a directory that does not exist yet.
-        std::error_code dirEc2;
-        std::filesystem::create_directories(manPath.parent_path(), dirEc2);
-        std::ofstream man(manPath, std::ios::binary | std::ios::trunc);
-        if (!man) {
-            err = "cannot write manifest '" + manPath.generic_string() + "'";
-            return false;
-        }
-        man << "cook=1\nflags=" << CookFlagsFingerprint(args) << "\n";
-        man.close();
-        if (!man) {
-            err = "manifest write failed '" + manPath.generic_string() + "'";
-            return false;
-        }
         // Reload proof: the saved artifact parses with the same blob
         // count (catches truncation, not content — content is proven
         // by the pak verify downstream).
@@ -3537,7 +3511,9 @@ bool WriteCookedArtifactsBack(const Args& args,
             err = "write-back reload mismatch '" + file + "': " + aerr;
             return false;
         }
-        ++st.artifacts;
+        ++st.geometryWrites;
+        if (!writeMarker(file))
+            return false;
         tool::out() << "Cooked '" << file << "' (blobs=" << asset.geometry.size() << ")\n";
     }
     return true;
@@ -6555,22 +6531,6 @@ int Run(const CookArgs& c) {
                     << std::flush;
     }
 
-    // ---------------------------------------------------------------------------
-    // (RETIRED) Final LOD sibling pass. This block used to regenerate the
-    // LOD chains + their meshlets at cook time ("without lightmaps, it
-    // builds the normal LOD chain here rather than during import") and the
-    // write-back persisted them INTO the imported .geometry — a duplicate
-    // preprocessing stage that destructively rewrote canonical imported
-    // assets. The chain generation is IMPORT-owned now (DeriveConfig::
-    // lods + lodRatios/lodTargetError flow into the derivation; the
-    // .geometry ships chain-ready), the cook VALIDATES the requested
-    // representation instead (the imported-preprocessing gate above the
-    // bake stages), and the write-back below persists geometry only under
-    // the (deprecated) lightmap flow. The lightmap path keeps its OWN
-    // in-memory sibling generation for the frostbite UV transfer — a
-    // scene-specific derivation that never leaves that flow.
-    // ---------------------------------------------------------------------------
-
     // GI bake-file write-back + funnel registration (the giBlobs
     // verdict): the in-process GI volumes + re-read sglm collected above
     // have no other outlet (cook writes no pak) — without this they
@@ -6625,12 +6585,13 @@ int Run(const CookArgs& c) {
                         : (!args.tour.empty() ? " (tour definition)" : ""))
                 << " -> cooked artifacts\n"
                 << "  scenes=" << scenePages.size() << " artifacts=" << wb.artifacts
-                << (args.lightmap
-                        ? " blobs=" + std::to_string(wb.blobs) +
-                              " siblings=" + std::to_string(wb.siblings) +
-                              " meshleted=" + std::to_string(wb.meshleted) + "/" +
-                              std::to_string(wb.blobs) + " lmBound=" + std::to_string(wb.lmBound)
-                        : " (canonical .geometry untouched — markers only)")
+                << (wb.geometryWrites ? " geometryFiles=" + std::to_string(wb.geometryWrites) +
+                                            " blobs=" + std::to_string(wb.blobs) +
+                                            " siblings=" + std::to_string(wb.siblings) +
+                                            " meshleted=" + std::to_string(wb.meshleted) + "/" +
+                                            std::to_string(wb.blobs + wb.siblings) +
+                                            " lmBound=" + std::to_string(wb.lmBound)
+                                      : " (canonical .geometry untouched — markers only)")
                 << " in " << secs << "s\n";
     return 0;
 }
