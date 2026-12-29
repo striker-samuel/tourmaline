@@ -1303,6 +1303,7 @@ Request control(Text rest, Text token, bool& authorized) {
                                                       {"visibility", L::Visibility},
                                                       {"pin", L::Pin},
                                                       {"clear", L::Clear},
+                                                      {"paths", L::Paths},
                                                       {"performance", L::Performance}};
             for (auto& [key, op] : choices)
                 if (args[2] == key)
@@ -2351,6 +2352,21 @@ std::string format(const Result& r) {
             if (v->valid)
                 line += " eye=" + vec(v->eye) + " forward=" + vec(v->forward) +
                         " fov=" + decimal(v->fov);
+            return line + "\n";
+        }
+        if (v->op == L::Paths) {
+            line += " frame=" + decimal(v->frame);
+            if (!v->frame)
+                return line + " paths=unavailable\n";
+            auto counts =
+                [&](std::string name, tour::ProceduralPaths::Count count, const char* other) {
+                    line += " " + name + "_mesh=" + decimal(count.mesh) + " " + name + other +
+                            decimal(count.fallback);
+                };
+            counts("trees", v->paths.trees, "_indexed=");
+            counts("cards", v->paths.cards, "_indexed=");
+            counts("opaque", v->paths.opaque, "_indexed=");
+            counts("scatter", v->paths.scatter, "_vertex=");
             return line + "\n";
         }
         if (v->op == L::Performance) {

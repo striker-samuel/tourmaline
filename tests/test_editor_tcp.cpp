@@ -796,6 +796,8 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(action("v2 lighting 1 spot").action->lighting == Lighting::Spot);
     assert(action("v2 lighting 1 face 5").action->lighting == Lighting::Face);
     assert(action("v2 lighting 1 affected").action->lighting == Lighting::Affected);
+    assert(action("v2 lighting 1 paths").action->lighting == Lighting::Paths);
+    assert(!action("v2 lighting 1 paths 1").action);
     auto passQuery = action("v2 lighting 1 pass GPUSceneCascadeBuild").action;
     assert(passQuery && passQuery->lighting == Lighting::Performance && !passQuery->panelOpen);
     assert(std::string_view(passQuery->term.data()) == "GPUSceneCascadeBuild");
@@ -1250,6 +1252,20 @@ void queries() {
     assert(format(r).ends_with(
         " frame=123 read_at=126 view=matcap profile=editing scale=0.75 ms=3.125 passes=5\n"));
     auto& elapsed = r.data.emplace<LightingInfo>();
+    elapsed.op = Lighting::Paths;
+    assert(format(r).ends_with(" frame=0 paths=unavailable\n"));
+    elapsed.frame = UINT64_MAX;
+    elapsed.paths.placement(true, true, true, false);
+    elapsed.paths.placement(true, true, false, true);
+    elapsed.paths.placement(true, false, true, true);
+    elapsed.paths.placement(false, false, true, false);
+    elapsed.paths.placement(false, false, false, false);
+    elapsed.paths.scatter.add(false, 4);
+    assert(
+        format(r).ends_with(" trees_mesh=2 trees_indexed=1 cards_mesh=0 cards_indexed=2"
+                            " opaque_mesh=1 opaque_indexed=1 scatter_mesh=0 scatter_vertex=4\n"));
+    assert(format(r).size() <= 256);
+    elapsed.frame = 0;
     elapsed.op = Lighting::Performance;
     assert(format(r).ends_with(" enabled=0 frame=0 samples=0 gpu=unavailable\n"));
     elapsed.passTiming = true;

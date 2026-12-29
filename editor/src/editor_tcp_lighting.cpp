@@ -8,8 +8,8 @@ tcp::Result EditorApp::TcpLighting(const tcp::Action& a) {
     const auto op = a.lighting;
     if (!m_world)
         return {"no_scene"};
-    const bool query =
-        op == L::Status || op == L::Tile || op == L::Lens || (op == L::Performance && !a.panelOpen);
+    const bool query = op == L::Status || op == L::Tile || op == L::Lens || op == L::Paths ||
+                       (op == L::Performance && !a.panelOpen);
     if (!query && a.mode != tcp::WorkMode::Active)
         return {"active_required"};
     if (!query && (m_dragVp >= 0 || m_pending.active || m_gizmoDragging || m_transposeDrag))
@@ -132,6 +132,13 @@ tcp::Result EditorApp::TcpLighting(const tcp::Action& a) {
         r.member = tile.member;
         break;
     }
+    case L::Paths:
+        if (d.active() && d.performance && s.current.view.scene == m_tcpScene &&
+            s.current.revision == m_sceneChangeRevision + m_lightRevision) {
+            r.frame = d.history.newest;
+            r.paths = d.paths;
+        }
+        break;
     case L::Performance: {
         if (a.panelOpen && d.performance != *a.panelOpen) {
             d.performance = *a.panelOpen;
@@ -154,7 +161,8 @@ tcp::Result EditorApp::TcpLighting(const tcp::Action& a) {
     }
     constexpr const char* names[] = {"off", "cost", "affected", "compare", "visibility"};
     r.view = names[int(d.mode)];
-    if (op != L::Performance && same && d.active() && d.readback && s.live.stats.tiles) {
+    if (op != L::Paths && op != L::Performance && same && d.active() && d.readback &&
+        s.live.stats.tiles) {
         const auto& p = s.live.stats;
         r.frame = t.frame;
         r.sorted = t.sorted;

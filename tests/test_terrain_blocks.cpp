@@ -786,6 +786,10 @@ int main() {
         field.scatterMesh = true;
         Check(!field.ScatterMeshReady() && field.GroundStages() == smvk::PipelineStageBit_Vertex,
               "scatter.no-modules-fallback");
+        tour::TerrainGeometry terrain;
+        terrain.meshDraws[0] = draw;
+        terrain.meshCount = 1;
+        Check(!field.UsesScatterMesh(terrain), "scatter.report-vertex-without-modules");
     }
 
     // A single main view drives Main, depth and Hi-Z. A submerged block

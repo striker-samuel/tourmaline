@@ -2484,6 +2484,9 @@ struct PlacementWorldRuntime {
     }
     // A batched layer can still fall back to packed indexed commands
     // mid-flight when a prototype loses its meshlet registration.
+    bool UsesMeshDraws() const {
+        return meshPrograms && Batched();
+    }
     bool Batched() const {
         return batchCanopy || (!canopy && requestMesh);
     }
@@ -3784,7 +3787,7 @@ struct PlacementWorldRuntime {
                      uint32_t meshQuery = UINT32_MAX) const {
         const bool lods = CanopyLodFlag() != 0;
         const uint32_t solidBins = SolidBins();
-        const bool mesh = state && meshPrograms && Batched();
+        const bool mesh = state && UsesMeshDraws();
         // The entire near/reduced group shares the caller's material. The
         // octahedral group uses a separate atlas and independent fallback.
         for (unsigned group = 0; group <= unsigned(lods); ++group) {

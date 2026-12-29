@@ -35,7 +35,30 @@ void ramp(int ceiling) {
     ImGui::SameLine(width * 5 - 17);
     ImGui::Text("%d", ceiling);
 }
-void drawTimings(const lighting::History& h, bool& proceduralOnly) {
+void drawPaths(const tour::ProceduralPaths& paths) {
+    if (!ImGui::BeginTable("proceduralPaths", 2, ImGuiTableFlags_SizingStretchSame))
+        return;
+    auto group = [](const char* name, tour::ProceduralPaths::Count paths, const char* other) {
+        ImGui::TableNextColumn();
+        const char* route = paths.mesh ? (paths.fallback ? "Mixed" : "Task/mesh")
+                                       : (paths.fallback ? other : "Off");
+        ImGui::Text("%s  %s", name, route);
+        ImGui::SetItemTooltip("Camera layers in the last timed frame, before GPU culling.\n"
+                              "Task/mesh  %u     %s  %u",
+                              paths.mesh,
+                              other,
+                              paths.fallback);
+    };
+    group("Trees", paths.trees, "Indexed");
+    group("Cards", paths.cards, "Indexed");
+    group("Opaque", paths.opaque, "Indexed");
+    group("Scatter", paths.scatter, "Vertex");
+    ImGui::EndTable();
+}
+
+void drawTimings(const lighting::History& h,
+                 bool& proceduralOnly,
+                 const tour::ProceduralPaths& paths) {
     ImGui::TextDisabled("Vulkan timestamps   |   Last 120 frames");
     ImGui::SetItemTooltip("Repeated names are summed per frame. Passes can overlap.\n"
                           "Confirm frame time with diagnostics off.");
@@ -50,6 +73,8 @@ void drawTimings(const lighting::History& h, bool& proceduralOnly) {
         ImGui::CalcTextSize("Procedural passes     Frame 99999999").x + ImGui::GetFrameHeight())
         ImGui::SameLine();
     ImGui::TextDisabled("Frame %llu", static_cast<unsigned long long>(h.newest));
+    if (proceduralOnly)
+        drawPaths(paths);
     if (!ImGui::BeginTable("intervals",
                            4,
                            ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
@@ -317,7 +342,7 @@ void EditorApp::DrawLightingReport() {
                               "%llu skipped readbacks",
                               (unsigned long long)s.skipped);
         if (r.performance)
-            drawTimings(r.history, r.proceduralOnly);
+            drawTimings(r.history, r.proceduralOnly, r.paths);
         else
             ImGui::TextDisabled("Detailed GPU timing off");
     }

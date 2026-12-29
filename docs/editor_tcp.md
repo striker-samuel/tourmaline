@@ -2268,6 +2268,14 @@ Inspector's light creation, property and undo handlers.
   summing the valid intervals with that name within each frame. Missing
   names and disabled timing return `samples=0 pass=unavailable`. The
   panel filter never affects TCP queries.
+- `lighting S paths` reports the camera routes on the most recent timed
+  frame. For `trees`, `cards` and `opaque`, the `_mesh` and `_indexed`
+  counters count layers assigned to task/mesh and indexed draws. Ground
+  scatter uses `scatter_mesh` and `scatter_vertex`. Both values are zero for
+  an inactive group. A canopy layer can have separate solid and card routes.
+  These counts precede GPU culling. The query requires no tile readback,
+  changes no settings and returns `frame=0 paths=unavailable` until a timed
+  frame retires or whenever timing is off.
 
 ## Console and component selection
 

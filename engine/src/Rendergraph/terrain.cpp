@@ -2219,6 +2219,16 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     }
 }
 
+bool TerrainField::UsesScatterMesh(const tour::TerrainGeometry& geometry) const {
+    // All layers share a pipeline in both camera passes. A single oversized
+    // dispatch sends the complete stream through the vertex shader.
+    if (!ScatterMeshReady() || !geometry.meshCount)
+        return false;
+    const auto layers = std::span(geometry.meshDraws).first(geometry.meshCount);
+    const auto& limits = GetMeshShaderLimits();
+    return std::ranges::all_of(layers, [&](const auto& layer) { return layer.Fits(limits); });
+}
+
 uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                     const tour::TerrainGeometry& geometry,
                                     tour::TerrainPass pass,
@@ -2497,13 +2507,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                 });
         }
         if (!reflection && geometry.grassCount && geometry.meshCount && !grassVs.empty()) {
-            // Bind once across all layers. Either the complete stream fits
-            // the device or both camera passes use the vertex path.
             const auto layers = std::span(geometry.meshDraws).first(geometry.meshCount);
-            const bool tasks =
-                ScatterMeshReady() && std::ranges::all_of(layers, [](const auto& layer) {
-                    return layer.Fits(GetMeshShaderLimits());
-                });
+            const bool tasks = UsesScatterMesh(geometry);
             ShaderProgram blades{};
             if (tasks) {
                 blades.shaders[0] = {

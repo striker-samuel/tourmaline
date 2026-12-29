@@ -29030,6 +29030,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
 
 #if defined(DS_DEBUG_VIZ)
     if (m_tileObserver && dsOn && inlineOut && !m_inlineTargetLogical.empty()) {
+        ProceduralPaths paths;
+        for (auto& binding : PlacementLayers()) {
+            if (!binding.ready)
+                continue;
+            const auto& rt = *binding.runtime;
+            paths.placement(rt.canopy, rt.CanopyLodFlag() != 0, rt.UsesMeshDraws(), rt.MeshCards());
+        }
+        if (terrainActive && m_terrainGeometry.HasGround() && m_terrainGeometry.grassCount &&
+            !m_terrain.grassVs.empty())
+            paths.scatter.add(m_terrain.UsesScatterMesh(m_terrainGeometry),
+                              m_terrainGeometry.meshCount);
         m_tileObserver->record(*m_context,
                                *m_rendergraph,
                                m_viewportResources.deferredShadows,
@@ -29038,7 +29049,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                m_unjitteredViewProj,
                                renderExtent,
                                m_inlineTargetExtent,
-                               m_inlineTargetLogical);
+                               m_inlineTargetLogical,
+                               paths);
     }
 #endif
 

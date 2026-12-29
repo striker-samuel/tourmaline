@@ -311,6 +311,7 @@ struct TerrainField {
     [[nodiscard]] bool ScatterMeshReady() const {
         return scatterMesh && !grassTask.empty() && !grassMesh.empty();
     }
+    [[nodiscard]] bool UsesScatterMesh(const tour::TerrainGeometry& geometry) const;
     [[nodiscard]] PipelineStage GroundStages() const {
         return ScatterMeshReady()
                    ? PipelineStageBit_Vertex | PipelineStageBit_Task | PipelineStageBit_Mesh

@@ -53,6 +53,11 @@ The shipping profile forces this option off.
    Changes to lighting, viewport resolution or pipeline settings reset it.
    **Procedural passes** narrows the list to terrain, placement and the
    shared main and shadow passes. The shared passes include other geometry.
+   Check Trees, Cards, Opaque and Scatter above the list to see which paths
+   the camera selected for the last timed frame. Hover over each label for
+   layer counts. Mixed means some layers used task/mesh and others used
+   indexed draws. Off means no layer of that kind was active. Counts are
+   taken before GPU culling, so they cannot tell you how many trees survived.
    Each row adds repeated intervals with the same name within a frame before
    computing percentiles. Overlapping pass intervals do not sum to frame time.
    Confirm a change with diagnostics off.

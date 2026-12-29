@@ -9,6 +9,7 @@
 #include "editor_particle_actions.h"
 #include "editor_ray_inspection.h"
 #include "editor_workspace.h"
+#include <Engine/Renderer/procedural_paths.h>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -281,6 +282,7 @@ enum class Lighting {
     Clear,
     Tile,
     Performance,
+    Paths,
     Overlay,
     Ceiling,
     Readback,
@@ -897,6 +899,7 @@ struct LightingInfo {
     size_t samples{};
     double gpuMedian{}, gpuP95{};
     bool passTiming{};
+    tour::ProceduralPaths paths;
     const char* type = "none";
     const char* view = "off";
 };

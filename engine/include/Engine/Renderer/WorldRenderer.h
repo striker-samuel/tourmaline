@@ -76,6 +76,7 @@
 #include <Engine/Renderer/gpu_scene_world.h>
 #include <Engine/Renderer/gpu_visibility_runtime.h>
 #include <Engine/Renderer/planar_draw_bounds.h>
+#include <Engine/Renderer/procedural_paths.h>
 #include <Engine/Renderer/ray_hull_asset.h>
 #include <Engine/Renderer/ray_tracing_debug.h>
 #include <Engine/Renderer/renderview.h>
@@ -933,7 +934,8 @@ struct DsTileObserver {
                         const glm::mat4& unjittered,
                         smvk::Extent2D render,
                         smvk::Extent2D output,
-                        smvk::LogicalImageViewHandle target) = 0;
+                        smvk::LogicalImageViewHandle target,
+                        ProceduralPaths paths) = 0;
     virtual void release(smvk::RenderGraph&) = 0;
 };
 #endif
