@@ -116,11 +116,8 @@ inline constexpr uint32_t kShardCapacity = 512;
 inline constexpr uint32_t kShardedMaxSize = kNumPoolShards * kShardCapacity; // 8192
 
 // -- Async page streaming (App/scene_page_streamer.h) -----------------------
-// Fixed-size resource bins for camera-driven page streaming: dedicated
-// deserialize worker threads, each owning a unique pool shard (shard 0 is
-// the main thread's). A page is hash-routed to a bin by its scene index
-// (stable affinity) so every upload a page records lands in one known shard
-// and flushes locally. Clamped to < kNumPoolShards at construction.
+// CPU-only district decoders. Bins have no RHI shards. A spatial region
+// has a preferred bin and spills into a less busy one when needed.
 inline constexpr uint32_t kStreamBinCount = 4;
 // Per-bin pending-request bound (the "fixed size" contract): a bin holds at
 // most one in-flight deserialize plus this many queued requests before the

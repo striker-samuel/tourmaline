@@ -183,7 +183,9 @@ struct WorldPage {
     // name is GONE — call sites migrated, no compat alias).
     std::vector<WorldPageStaticMeshHandle> UploadStaticMeshesDirect(
         const void* content,
-        std::span<const smvk::StaticGeometrySource> sources);
+        std::span<const smvk::StaticGeometrySource> sources,
+        GeometryCopyQueue* deferred = nullptr,
+        std::span<const WorldPageStaticMeshHandle> decodedRows = {});
     WorldPageMaterialHandle CreateMaterial(smvk::TextureHandle diffuse);
     WorldPageMaterialHandle CreateMaterial(const MaterialCreateInfo& info);
     // Pure value assembly (no texture resolution): shared core of

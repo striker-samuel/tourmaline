@@ -11,19 +11,15 @@
 // scene and the renderer ticks it once per frame with the current camera
 // position.
 //
-// ASYNC MODEL (fixed-size resource bins): page deserialization runs OFF the
-// render thread on a fixed number of dedicated bin threads. Each bin leases a
-// unique pool shard (see Engine/Memory/pool.h); every page is hash-routed to
-// a bin by its scene index, so a page's uploads (textures + mesh geometry)
-// always land in ONE known shard and the bin flushes them locally
-// (FlushUploadsLocal). The render thread's Tick() only unloads, enqueues
-// (with a semantic priority + a fixed-size backpressure bound) and folds
-// completed pages (RegisterPage + MergePage) — it never does a cross-shard
-// flush while a bin is recording.
+// Workers only touch immutable archive data and their own CPU packet.
+// The main thread ranks candidates, reserves shared budgets, records
+// transfers, registers images and publishes fully staged pages.
 
+#include <Core/Memory/alloc_config.h>
+#include <Engine/App/district_index.h>
+#include <Engine/App/district_load.h>
 #include <Engine/App/world.h>
 #include <Engine/Asset/pak.h>
-#include <Engine/Memory/pool.h>                 // shard-lease API + kNumPoolShards
 #include <Engine/RHI/resource_manager.h>        // ResourceManager::FlushUploads (complete type)
 #include <Engine/Renderer/static_vertex_heap.h> // the global vertex arena (heap-capacity admission)
 #include <Engine/Renderer/texture_streamer.h>
@@ -32,11 +28,11 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
-#include <condition_variable>
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <iostream>
 #include <memory>
-#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -67,65 +63,62 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
                       std::shared_ptr<const tour::PakBackend> backend,
                       smvk::ResourceManager& ctx,
                       tour::TextureStreamer* sceneStreamer,
-                      std::shared_ptr<const tour::PakImage> imagePin,
-                      const smvk::ExternalTextureResolver* externalTexture,
+                      DistrictTextureReader readTexture,
                       tour::WorldManifestView manifest,
                       uint32_t entryScene,
                       glm::vec3 cameraPos = {},
                       glm::vec3 viewDir = {})
         : world_(world), backend_(std::move(backend)), ctx_(ctx), sceneStreamer_(sceneStreamer),
-          imagePin_(std::move(imagePin)),
-          externalTexture_(externalTexture ? *externalTexture : smvk::ExternalTextureResolver{}),
-          manifest_(manifest), entryScene_(entryScene), viewDir_(viewDir),
-          loaded_(manifest.sceneCount, nullptr), dispatched_(manifest.sceneCount, false) {
+          readTexture_(std::move(readTexture)), manifest_(manifest), index_(manifest, entryScene),
+          loaded_(manifest.sceneCount, nullptr), dispatched_(manifest.sceneCount, false),
+          entryScene_(entryScene), viewDir_(viewDir) {
         standby_.reserve(standbyLimit_);
-        // Fixed bin count, clamped to the leaseable shards (shard 0 is the
-        // main thread's; bins lease [1, kNumPoolShards)).
-        uint32_t n = tour::config::kStreamBinCount;
-        if (n == 0)
-            n = 1;
-        if (n >= smvk::kNumPoolShards)
-            n = smvk::kNumPoolShards - 1;
-        // Lease every shard BEFORE spawning (a scarcity shrinks the bin count
-        // cleanly — no thread ever sees a half-initialized bin). The Bin is
-        // heap-owned (unique_ptr): its mutex/thread/condition_variable are
-        // non-movable, so the vector stores stable pointers, never moves them.
-        std::vector<uint32_t> leases;
-        leases.reserve(n);
-        for (uint32_t b = 0; b < n; ++b) {
-            const uint32_t shard = smvk::AcquirePoolShardLease();
-            if (shard == smvk::kNoShardLease)
-                break;
-            leases.push_back(shard);
+        const uint32_t n = std::max(1u, config::kStreamBinCount);
+        bins_.reserve(n);
+        ready_.reserve(n * kSlots);
+        streamTextures_ = sceneStreamer_ != nullptr;
+        fullCutouts_ = streamTextures_ && sceneStreamer_->GetConfig().preferFullCutouts;
+        for (uint32_t i = 0; i < n; ++i) {
+            auto& bin = bins_.emplace_back(std::make_unique<Bin>());
+            bin->thread = std::thread([this, ptr = bin.get()] { BinThreadMain(ptr); });
         }
-        bins_.reserve(leases.size());
-        for (uint32_t shard : leases) {
-            auto bin = std::make_unique<Bin>();
-            bin->shard = shard;
-            Bin* binPtr = bin.get();
-            bins_.push_back(std::move(bin));
-            binPtr->thread = std::thread([this, binPtr] { BinThreadMain(binPtr); });
-        }
-        if (bins_.empty())
-            std::cerr << "[PageStreamer] no pool shard available; every shard is leased by live"
-                         " pools — streaming falls back to synchronous loads\n";
     }
 
-    ~ScenePageStreamer() {
+    ~ScenePageStreamer() override {
         for (auto& bin : bins_) {
-            {
-                std::lock_guard<std::mutex> lock(bin->mutex);
-                bin->stop = true;
-            }
-            bin->cvRequest.notify_all();
+            bin->stop.store(true, std::memory_order_release);
+            bin->Signal();
         }
+        bool pending = false;
         for (auto& bin : bins_)
-            if (bin->thread.joinable())
-                bin->thread.join();
+            for (auto& s : bin->slots)
+                pending |= bool(s.upload);
+        if (pending)
+            ctx_.WaitForUploadsLocal();
+        bins_.clear();
+    }
+
+    size_t ReadyCount() const {
+        size_t ready = 0;
+        for (auto& bin : bins_)
+            for (auto& s : bin->slots)
+                if (s.phase.load(std::memory_order_acquire) == Phase::Ready && !s.cancelled.load())
+                    ++ready;
+        return ready;
+    }
+
+    void SetUploadBudgetBytes(size_t bytes) {
+        uploadLimit_ = std::max(size_t(4), bytes & ~size_t(3));
+    }
+    size_t LastUploadBytes() const {
+        return lastUploadBytes_;
+    }
+    uint64_t CancelledCount() const {
+        return cancelled_;
     }
 
     // A small ordered standby list owns inactive, immutable district resources.
-    // Zero disables retention. Ownership is local to this manifest and generation.
+    // Zero disables retention. Reset clears the list along with queued work.
     void SetStandbyLimit(uint32_t pages) {
         standby_.reserve(pages);
         standbyLimit_ = pages;
@@ -163,8 +156,8 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
         // Unload far pages FIRST (incremental retire; never the pinned
         // entry). Doing this before the load pass keeps the dense page slots
         // stable for the newly-appended pages below.
-        for (uint32_t i = 0; i < manifest_.sceneCount; ++i) {
-            if (!loaded_[i] || i == entryScene_ || WithinEvictRadius(i, cameraPos))
+        for (auto i : active_) {
+            if (!loaded_[i] || WithinEvictRadius(i, cameraPos))
                 continue;
             try {
                 Park(i, world_.DetachStreamedPage(*loaded_[i]));
@@ -176,8 +169,10 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
             changed = true;
         }
 
-        // Fold pages the bins finished deserializing (render thread only:
-        // RegisterPage + MergePage mutate world_.pages / the merged scene).
+        if (changed)
+            std::erase_if(active_, [&](auto i) { return !loaded_[i]; });
+
+        // Only fully submitted pages can enter the merged scene.
         changed |= FoldCompleted(cameraPos);
 
         // Return already-paid pages first. Even a full heap can serve a hit.
@@ -205,10 +200,18 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
         // Real frees retire through the usual GPU timeline. Don't issue a
         // new carve against ranges that have only been marked for release.
         bool reclaim = loadFailed_;
-        for (uint32_t i = 0; i < manifest_.sceneCount && admitted < kMaxLoadsPerTick; ++i) {
-            if (loaded_[i] || dispatched_[i] || i == entryScene_ || !WithinRadius(i, cameraPos) ||
-                !FitsScene(i) || SceneStandby(i))
-                continue;
+        index_.Query(cameraPos, radiusMeters_, nearby_);
+        candidates_.clear();
+        for (auto i : nearby_) {
+            if (!loaded_[i] && !dispatched_[i] && WithinRadius(i, cameraPos) && FitsScene(i) &&
+                !SceneStandby(i))
+                candidates_.push_back(Rank(i, cameraPos));
+        }
+        std::sort(candidates_.begin(), candidates_.end());
+        for (auto candidate : candidates_) {
+            if (admitted >= kMaxLoadsPerTick)
+                break;
+            const auto i = candidate.scene;
             if (HeapNearlyFull()) {
                 reclaim = true;
                 if (!heapGateLogged_) {
@@ -226,12 +229,8 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
                 reclaim = true;
                 break;
             }
-            if (bins_.empty()) {
-                if (!LoadOneSync(i, changed))
-                    continue;
-            } else if (!Enqueue(i, PriorityFor(i, cameraPos))) {
-                continue;
-            }
+            if (!Enqueue(candidate))
+                break;
             ++admitted;
         }
         // Pace pressure evictions to avoid an unbounded destructor burst.
@@ -252,7 +251,7 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
         return radiusMeters_;
     }
     void SetRadiusMeters(float r) {
-        radiusMeters_ = r;
+        radiusMeters_ = std::max(0.f, r);
     }
     void SetMaxLoadedMeshes(uint32_t n) {
         maxLoadedMeshes_ = n;
@@ -270,11 +269,7 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
         viewDir_ = viewDir;
     }
     size_t LoadedCount() const {
-        size_t n = 0;
-        for (const WorldPage* p : loaded_)
-            if (p)
-                ++n;
-        return n;
+        return active_.size();
     }
 
     // ---- debug inspection (the WorldMap "Scene tiles" layer + reset) ----
@@ -351,32 +346,58 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
     static constexpr float kEvictRadiusMultiplier = 1.25f;
 
   private:
-    struct PageRequest {
-        uint32_t sceneIndex = 0;
-        StreamingPriority priority = StreamingPriority::Background;
-        uint64_t generation = 0; // the streamer generation it was enqueued under
+    // Each SPSC slot carries one request to its decoder and one result back.
+    // Main is the only writer of Free -> Requested and Ready -> Free/Requested.
+    // The worker alone picks Requested slots and publishes Ready. Neither side
+    // reuses the packet until acquire observes the other side's release.
+    enum class Phase : uint8_t { Free, Requested, Ready };
+    struct Slot {
+        std::atomic<Phase> phase{Phase::Free};
+        std::atomic<bool> cancelled{false};
+        uint32_t scene = 0;
+        StreamingPriority priority{};
+        float distance = 0;
+        DistrictBatchPtr batch;
+        std::string error;
+        // Main only, even when a decoder is preparing another texture batch.
+        DistrictUploadPtr upload;
+        smvk::ResourceManager::UploadFence retire{};
+        bool reserved = false;
     };
-    struct PageResult {
-        uint32_t sceneIndex = 0;
-        uint64_t generation = 0;         // enqueue generation; stale results are discarded
-        std::unique_ptr<WorldPage> page; // null = deserialize failed
-    };
+    static constexpr size_t kSlots = 1 + config::kStreamMaxPendingPerBin;
     struct Bin {
-        uint32_t shard = smvk::kNoShardLease;
+        std::array<Slot, kSlots> slots;
+        std::atomic<uint64_t> wake{0};
+        std::atomic<bool> stop{false};
+        size_t outstanding = 0;
         std::thread thread;
-        std::mutex mutex;                  // guards pending + done + stop
-        std::condition_variable cvRequest; // signaled on enqueue / stop
-        std::vector<PageRequest> pending;  // priority-ordered pop
-        std::vector<PageResult> done;      // drained by the render thread
-        bool stop = false;
+        void Signal() {
+            wake.fetch_add(1, std::memory_order_release);
+            wake.notify_one();
+        }
+        ~Bin() {
+            stop.store(true, std::memory_order_release);
+            Signal();
+            if (thread.joinable())
+                thread.join();
+        }
     };
-
-    // Stable page->bin affinity: a fixed multiplicative hash over the scene
-    // index (never a pointer), so a page's uploads always land in ONE known
-    // shard and its bin flushes deterministically.
-    static uint32_t HashBin(uint32_t sceneIndex, uint32_t binCount) noexcept {
-        return (sceneIndex * 0x9E3779B1u) % binCount;
-    }
+    struct Ready {
+        Bin* bin;
+        Slot* slot;
+    };
+    struct Candidate {
+        uint32_t scene;
+        StreamingPriority priority;
+        float distance;
+        bool operator<(const Candidate& other) const {
+            if (priority != other.priority)
+                return priority < other.priority;
+            if (distance != other.distance)
+                return distance < other.distance;
+            return scene < other.scene;
+        }
+    };
 
     struct InactivePage {
         uint32_t index;
@@ -420,6 +441,7 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
             world_.RegisterPage(std::move(page));
             world_.MergePage(*raw, uint32_t(world_.pages.size()) - 1, false);
             loaded_[i] = raw;
+            active_.push_back(i);
             return true;
         } catch (const std::exception& e) {
             std::cerr << "[PageStreamer] fold page " << i << " failed: " << e.what() << "\n";
@@ -430,30 +452,20 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
     // Aborts all in-flight/queued district deserialization and unloads every
     // non-entry page, returning true when anything was unloaded. Runs on the
     // render thread inside Tick (the frame's streaming update section).
-    // Generation-tagged: the running bin thread's CURRENT deserialize is left
-    // to finish (it owns a shard lease + staging); its result carries the old
-    // generation and is discarded by FoldCompleted without re-touching
-    // dispatched_ (already cleared here, or re-dispatched by a newer enqueue).
     bool ResetStreaming() {
-        ++generation_;
         standby_.clear();
         loadFailed_ = false;
-        inFlightVertices_ = inFlightIndices_ = 0;
-        for (auto& binPtr : bins_) {
-            std::lock_guard<std::mutex> lock(binPtr->mutex);
-            binPtr->pending.clear();
-            binPtr->done.clear();
-        }
+        for (auto& bin : bins_)
+            for (auto& s : bin->slots)
+                Cancel(s);
         bool changed = false;
-        for (uint32_t i = 0; i < manifest_.sceneCount; ++i) {
-            dispatched_[i] = false;
-            if (i == entryScene_ || !loaded_[i])
-                continue;
+        for (auto i : active_) {
             try {
                 static_cast<void>(world_.DetachStreamedPage(*loaded_[i]));
             } catch (const std::exception& e) {
                 std::cerr << "[PageStreamer] reset unload page " << i << " failed: " << e.what()
                           << "\n";
+                continue;
             }
             loaded_[i] = nullptr;
             changed = true;
@@ -464,126 +476,183 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
         return changed;
     }
 
-    bool Enqueue(uint32_t sceneIndex, StreamingPriority priority) {
-        Bin& bin = *bins_[HashBin(sceneIndex, uint32_t(bins_.size()))];
-        std::unique_lock<std::mutex> lock(bin.mutex);
-        if (bin.pending.size() >= tour::config::kStreamMaxPendingPerBin)
-            return false; // fixed-size backpressure: retry next tick
-        bin.pending.push_back(PageRequest{sceneIndex, priority, generation_});
-        dispatched_[sceneIndex] = true;
-        inFlightVertices_ += manifest_.VertexCount(sceneIndex);
-        inFlightIndices_ += manifest_.IndexBytes(sceneIndex);
-        lock.unlock();
-        bin.cvRequest.notify_one();
-        return true;
+    Candidate Rank(uint32_t i, glm::vec3 eye) const {
+        glm::vec3 lo, hi;
+        manifest_.Aabb(i, lo, hi);
+        const auto d = eye - glm::clamp(eye, lo, hi);
+        return {i, PriorityFor(i, eye), glm::dot(d, d)};
     }
 
-    // Synchronous fallback (no shard could be leased): deserialize + register
-    // + merge on the render thread, exactly the pre-async behavior.
-    bool LoadOneSync(uint32_t sceneIndex, bool& changed) {
-        try {
-            WorldPage& page = world_.LoadPageFromPak(
-                ctx_, backend_->Reader(), sceneIndex, sceneStreamer_, imagePin_, &externalTexture_);
-            page.streamedDistrict = true;
-            loaded_[sceneIndex] = &page;
-            world_.MergePage(page, uint32_t(world_.pages.size()) - 1, false);
-            changed = true;
-            return true;
-        } catch (const std::exception& e) {
-            loadFailed_ = true;
-            std::cerr << "[PageStreamer] load page " << sceneIndex << " failed: " << e.what()
-                      << "\n";
+    bool Enqueue(Candidate c) {
+        glm::vec3 lo, hi;
+        manifest_.Aabb(c.scene, lo, hi);
+        auto* bin = bins_[DistrictIndex::Region((lo + hi) * .5f) % bins_.size()].get();
+        for (auto& alternative : bins_)
+            if (alternative->outstanding < bin->outstanding)
+                bin = alternative.get();
+        if (bin->outstanding == kSlots)
             return false;
+        for (auto& s : bin->slots) {
+            if (s.phase.load(std::memory_order_acquire) != Phase::Free)
+                continue;
+            s.scene = c.scene;
+            s.priority = c.priority;
+            s.distance = c.distance;
+            s.cancelled.store(false, std::memory_order_relaxed);
+            dispatched_[s.scene] = true;
+            inFlightVertices_ += manifest_.VertexCount(s.scene);
+            inFlightIndices_ += manifest_.IndexBytes(s.scene);
+            s.reserved = true;
+            ++bin->outstanding;
+            s.phase.store(Phase::Requested, std::memory_order_release);
+            bin->Signal();
+            return true;
+        }
+        return false;
+    }
+
+    void ReleaseEstimate(Slot& s) {
+        if (s.reserved) {
+            inFlightVertices_ -= manifest_.VertexCount(s.scene);
+            inFlightIndices_ -= manifest_.IndexBytes(s.scene);
+            s.reserved = false;
         }
     }
 
-    // Drains every bin's completed pages and folds them on the render thread.
-    // Returns true when any page was registered + merged.
+    void Cancel(Slot& s) {
+        if (s.phase.load(std::memory_order_acquire) == Phase::Free ||
+            s.cancelled.exchange(true, std::memory_order_acq_rel))
+            return;
+        // A cancelled slot remains occupied until acknowledged. A new
+        // request for this scene owns a DIFFERENT slot and reservation.
+        dispatched_[s.scene] = false;
+        ReleaseEstimate(s);
+        if (s.upload)
+            s.retire = ctx_.FlushUploadsTracked();
+        ++cancelled_;
+    }
+
+    void Release(Bin& bin, Slot& s) {
+        // Keep a cancelled prefix in its original bounded slot. No new
+        // request can reuse its destinations or block the render thread.
+        if (s.upload && !ctx_.UploadsRetired(s.retire))
+            return;
+        s.retire = {};
+        if (!s.cancelled.load(std::memory_order_relaxed))
+            dispatched_[s.scene] = false;
+        ReleaseEstimate(s);
+        s.upload.reset();
+        s.batch.reset();
+        s.error.clear();
+        --bin.outstanding;
+        s.phase.store(Phase::Free, std::memory_order_release);
+    }
+
     bool FoldCompleted(glm::vec3 cameraPos) {
-        bool folded = false;
-        for (auto& binPtr : bins_) {
-            Bin& bin = *binPtr;
-            std::vector<PageResult> results;
-            {
-                std::lock_guard<std::mutex> lock(bin.mutex);
-                results.swap(bin.done);
-            }
-            for (PageResult& r : results) {
-                // Stale result: a ResetStreaming aborted this page mid-flight and
-                // bumped the generation. Its dispatched_ flag was already cleared
-                // (or re-dispatched by a NEWER enqueue of the same scene), so we
-                // must not touch it — only discard the (now-superseded) payload.
-                if (r.generation != generation_)
+        ready_.clear();
+        for (auto& bin : bins_) {
+            for (auto& s : bin->slots) {
+                const auto phase = s.phase.load(std::memory_order_acquire);
+                if (phase == Phase::Free)
                     continue;
-                const auto i = r.sceneIndex;
-                dispatched_[i] = false;
-                inFlightVertices_ -= manifest_.VertexCount(i);
-                inFlightIndices_ -= manifest_.IndexBytes(i);
-                if (!r.page) {
+                if (!WithinRadius(s.scene, cameraPos))
+                    Cancel(s);
+                if (phase != Phase::Ready)
+                    continue;
+                if (s.cancelled.load(std::memory_order_relaxed)) {
+                    Release(*bin, s);
+                    continue;
+                }
+                if (!s.error.empty()) {
+                    std::cerr << "[PageStreamer] decode page " << s.scene << " failed: " << s.error
+                              << "\n";
+                    Cancel(s);
+                    Release(*bin, s);
                     loadFailed_ = true;
                     continue;
                 }
-                if (loaded_[i])
-                    continue;
-                if (!WithinRadius(i, cameraPos) || !FitsScene(i)) {
-                    Park(i, std::move(r.page));
-                    continue;
-                }
-                folded |= Activate(i, std::move(r.page));
+                ready_.push_back({bin.get(), &s});
             }
         }
+        std::sort(ready_.begin(), ready_.end(), [&](auto a, auto b) {
+            return Rank(a.slot->scene, cameraPos) < Rank(b.slot->scene, cameraPos);
+        });
+
+        size_t remaining = uploadLimit_;
+        bool folded = false;
+        unsigned published = 0;
+        for (auto [bin, ptr] : ready_) {
+            if (remaining < 4 || published == kMaxLoadsPerTick)
+                break;
+            auto& s = *ptr;
+            if (!FitsScene(s.scene)) {
+                Cancel(s);
+                Release(*bin, s);
+                continue;
+            }
+            // Actual arena usage replaces the estimate at the first carve.
+            ReleaseEstimate(s);
+            std::unique_ptr<WorldPage> page;
+            try {
+                const auto progress = SubmitDistrict(
+                    ctx_, sceneStreamer_, *s.batch, s.upload, remaining, uploadLimit_, page);
+                if (progress == DistrictProgress::Pending)
+                    break;
+                if (progress == DistrictProgress::DecodeMore) {
+                    const auto rank = Rank(s.scene, cameraPos);
+                    s.priority = rank.priority;
+                    s.distance = rank.distance;
+                    s.phase.store(Phase::Requested, std::memory_order_release);
+                    bin->Signal();
+                    continue;
+                }
+                ctx_.FlushUploadsLocal();
+                folded |= Activate(s.scene, std::move(page));
+                ++published;
+            } catch (const std::exception& e) {
+                std::cerr << "[PageStreamer] submit page " << s.scene << " failed: " << e.what()
+                          << "\n";
+                Cancel(s);
+                loadFailed_ = true;
+            }
+            Release(*bin, s);
+        }
+        lastUploadBytes_ = uploadLimit_ - remaining;
+        if (lastUploadBytes_)
+            ctx_.FlushUploadsLocal();
         return folded;
     }
 
     void BinThreadMain(Bin* bin) {
-        smvk::SetCurrentPoolShard(bin->shard);
         for (;;) {
-            PageRequest req;
-            {
-                std::unique_lock<std::mutex> lock(bin->mutex);
-                bin->cvRequest.wait(lock, [&] { return bin->stop || !bin->pending.empty(); });
-                if (bin->stop) {
-                    lock.unlock();
-                    smvk::ReleasePoolShardLease(bin->shard);
-                    return;
+            const auto epoch = bin->wake.load(std::memory_order_acquire);
+            if (bin->stop.load(std::memory_order_acquire))
+                return;
+            Slot* next = nullptr;
+            for (auto& s : bin->slots) {
+                if (s.phase.load(std::memory_order_acquire) != Phase::Requested)
+                    continue;
+                if (!next || Candidate{s.scene, s.priority, s.distance} <
+                                 Candidate{next->scene, next->priority, next->distance})
+                    next = &s;
+            }
+            if (!next) {
+                bin->wake.wait(epoch, std::memory_order_acquire);
+                continue;
+            }
+            if (!next->cancelled.load(std::memory_order_acquire)) {
+                try {
+                    next->batch = DecodeDistrict(*backend_,
+                                                 next->scene,
+                                                 streamTextures_,
+                                                 fullCutouts_,
+                                                 readTexture_,
+                                                 std::move(next->batch));
+                } catch (const std::exception& e) {
+                    next->error = e.what();
                 }
-                // Pop the highest-priority request (lowest enum value).
-                const auto best = std::min_element(bin->pending.begin(),
-                                                   bin->pending.end(),
-                                                   [](const PageRequest& a, const PageRequest& b) {
-                                                       if (a.priority != b.priority)
-                                                           return a.priority < b.priority;
-                                                       return a.sceneIndex < b.sceneIndex;
-                                                   });
-                req = *best;
-                bin->pending.erase(best);
             }
-
-            // Deserialize on THIS thread. Serial KTX (textureMaxThreads=1) so
-            // every upload (textures + mesh geometry) lands in THIS shard, and
-            // localUploadDrain so a failure drains only this shard.
-            std::string err;
-            std::unique_ptr<WorldPage> page = smvk::DeserializeCluster(ctx_,
-                                                                       backend_->Reader(),
-                                                                       &err,
-                                                                       req.sceneIndex,
-                                                                       sceneStreamer_,
-                                                                       imagePin_,
-                                                                       &externalTexture_,
-                                                                       /*sceneNodeBudget=*/0,
-                                                                       /*textureMaxThreads=*/1,
-                                                                       /*localUploadDrain=*/true);
-            if (!page) {
-                std::cerr << "[PageStreamer] deserialize page " << req.sceneIndex
-                          << " failed: " << err << "\n";
-            } else {
-                ctx_.FlushUploadsLocal();
-            }
-
-            {
-                std::lock_guard<std::mutex> lock(bin->mutex);
-                bin->done.push_back(PageResult{req.sceneIndex, req.generation, std::move(page)});
-            }
+            next->phase.store(Phase::Ready, std::memory_order_release);
         }
     }
 
@@ -646,9 +715,7 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
     // The resident-geometry budget is CONFIGURABLE (SetMaxLoadedVertices, fed
     // from the host's geometry memory limit); it defaults to 85% of the arena
     // so there is always carve-burst headroom. The gate also reserves the
-    // estimated cost of the pages still queued/being deserialized: their carves
-    // race ahead of the render-thread gate, so gating on Used() alone would
-    // let the async burst overflow the arena before the next tick reacts.
+    // estimated cost of queued CPU work until a real carve replaces it.
     uint64_t GeometryBudget() const {
         const uint64_t cap = smvk::staticVertexFmtHeap.m_staticVertexBlock.Capacity();
         if (maxLoadedVertices_ != 0)
@@ -664,7 +731,7 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
     }
 
     // Incremental counters avoid rescanning the entire manifest for every
-    // admission. Only the matching generation retires a reservation.
+    // admission. Each slot releases its own reservation exactly once.
     bool HeapNearlyFull(uint64_t vertices = 0, uint64_t indices = 0) const {
         const auto& v = smvk::staticVertexFmtHeap.m_staticVertexBlock;
         const auto& i = smvk::staticVertexFmtHeap.m_staticIndexBlock;
@@ -683,12 +750,11 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
     std::shared_ptr<const tour::PakBackend> backend_;
     smvk::ResourceManager& ctx_;
     tour::TextureStreamer* sceneStreamer_;
-    std::shared_ptr<const tour::PakImage> imagePin_;
-    // The host's local resolver is gone before a delayed worker starts.
-    smvk::ExternalTextureResolver externalTexture_;
+    const DistrictTextureReader readTexture_;
     tour::WorldManifestView manifest_; // fixed-size, offset-indexed (no copy)
-    std::vector<WorldPage*> loaded_;   // sceneIndex -> registered page (flat index)
-    std::vector<bool> dispatched_;     // sceneIndex -> queued/in-flight on a bin
+    const DistrictIndex index_;
+    std::vector<WorldPage*> loaded_; // sceneIndex -> registered page (flat index)
+    std::vector<bool> dispatched_;   // sceneIndex -> queued/in-flight on a bin
     uint32_t entryScene_ = 0;
     glm::vec3 viewDir_{0.0f}; // forward (zero = unbiased spherical radius)
     float radiusMeters_ = 256.0f;
@@ -696,10 +762,13 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
     glm::vec3 pendingCameraPos_{0.0f};
     float pendingRadius_ = 0.0f;
     bool hasInterest_ = false;
-    // Monotonic enqueue generation. ResetStreaming bumps it; stale async
-    // results (older generation) are discarded by FoldCompleted so an
-    // aborted page can never fold after its unload/restream.
-    uint64_t generation_ = 0;
+    size_t uploadLimit_ = 8 * 1024 * 1024;
+    size_t lastUploadBytes_ = 0;
+    uint64_t cancelled_ = 0;
+    bool streamTextures_ = false, fullCutouts_ = false;
+    std::vector<uint32_t> active_, nearby_;
+    std::vector<Candidate> candidates_;
+    std::vector<Ready> ready_;
     // Debug restream latch: set by RequestReset (the WorldMap button),
     // consumed at the top of the next Tick (the streaming update section).
     bool resetRequested_ = false;

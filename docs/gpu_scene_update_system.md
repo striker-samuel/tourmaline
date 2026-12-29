@@ -123,9 +123,12 @@ a trip from A to B and back. A hit still pays for merging nodes and
 rebuilding the derived caches once per changed batch.
 
 The streamer reports `SceneStandby`, `StandbyCount`, `StandbyHits` and
-`StandbyEvictions`. `RequestReset()` flushes standby and rejects worker
-results from the previous generation. A late result from the **current**
-generation can wait in standby when the camera has already moved on.
+`StandbyEvictions`. Only a fully activated district can enter standby.
+A camera turn cancels unfinished work outside the current interest.
+`RequestReset()` also clears standby and cancels outstanding requests.
+Each request owns a slot until the worker acknowledges cancellation and
+any submitted prefix retires. A new request for the same scene has a
+separate slot, so an old completion cannot release its reservation.
 Pages pinned by a separate asset owner follow `World::ReleasePage`.
 This policy applies only to immutable districts. Direct Map instances
 use the [separate tile and fence protocol](map_streaming_integrator.md).
@@ -135,7 +138,7 @@ use the [separate tile and fence protocol](map_streaming_integrator.md).
 - Mesh and hierarchy slots must fit even on a hit. Streamed rows can
   reuse vacated locations without moving the survivors. Each registration
   receives a fresh GPU scene identity.
-- Cold loads run on dedicated worker bins when shards are available.
+- Cold loads use dedicated CPU decoders. They need no GPU pool shards.
   The render thread tracks pending vertex counts and index bytes directly
   from the manifest. Each gate combines arena usage with the matching
   pending total. Geometry defaults to 85% of each arena. The host can
@@ -159,31 +162,55 @@ latencies, independent of the renderer's frame time.
 
 ### District uploads and frame submission
 
-**Known synchronization gap** (29 December 2026). A district worker can
-keep recording after the main thread returns from `ScenePageStreamer::Tick`.
-It uses a leased shard and calls `FlushUploadsLocal` before publishing a
-completed page. Frame submission and the graphics/compute split call
-`FlushUploads`, which visits **all** shards and requires idle producers.
-Checking the debug recording flag cannot stop a producer starting after
-the check. Pending destinations, pending copies and resource state tables
-need CPU synchronization even with coherent timeline points. A GPU fence
-only covers work already submitted.
+The December 2026 overlap reproducer demonstrated that an all-producer
+flush could drain a district worker's unpublished copy. The district
+path now has one GPU owner. The synchronous entry loader remains separate.
 
-Run `RetirementFuzzTests --probe-page-overlap` on a Vulkan device. The
-default retirement test also runs this case. A district's external texture
-resolver records a four-byte buffer upload and pauses on a promise. With
-the worker safely parked, the test checks that the district is still
-unpublished, a local flush leaves the marker pending and an all-shard
-flush drains it. It then resumes the worker, admits the page and checks
-the bytes. A host-mapped buffer or an immediate submission can bypass
-the pending stage. Look for `worker_pending=1` to confirm staged coverage.
+1. `DistrictIndex` builds an immutable XZ grid of 128 m cells over the
+   world manifest. Multiple cells can refer to one district. Queries
+   deduplicate candidates before testing the exact 3D bounds and view
+   direction. A district spanning over 256 cells goes in a separate list.
+   Very wide queries scan the rows directly. Eviction walks active pages.
+2. The render thread ranks by facing, closest AABB distance and scene ID.
+   A 2 by 2 cell region has a preferred decoder. A less busy worker takes
+   the request when that decoder is occupied. Each of four bins has three
+   bounded, single-producer/single-consumer slots, one in each direction
+   per outstanding request. Workers choose priority locally and sleep on
+   an atomic notification between requests.
+3. CPU workers parse scenes and materials, pack proxies, fetch dependency
+   bytes and decode KTX, including BC7 transcode. Geometry borrows spans
+   from the pinned package. A decoder yields after finishing the image
+   crossing 8 MiB of decoded data. Only the CPU image batch goes back to
+   the worker for another group. GPU handles remain with the owner.
+4. `Tick` reranks decoded work using current interest. The owner carves
+   heaps, records explicit ranges, creates images, resolves material slots
+   and publishes the district after its last submission. One 8 MiB allowance
+   covers all districts per tick. Geometry may split inside a row. A texture
+   that exceeds the budget runs alone on a fresh tick. Texture debits are
+   conservative before residency fitting. `LastUploadBytes()` reports the
+   budget consumed, capped at `SetUploadBudgetBytes()`, not physical bytes
+   on the bus. The allowance does not include subsequent mip upgrades.
+5. On cancellation the owner drops unsubmitted work and retains the private
+   page through both transfer and graphics acquire completion. Polling the
+   two timeline values does not stall the camera. Shutdown drains unfinished
+   transfers before releasing the pages.
 
-This exercises the shared access path without inducing a data race.
-It does not prove that an arbitrary frame can safely drain a live
-worker. The ownership change is deferred. Revisit this test when
-frames can submit their own work independently of unaccepted pages.
-Use a scene with deferred districts for that validation. Fully preloaded
-island flights do not exercise this path.
+Run `RetirementFuzzTests --probe-page-overlap` for the worker pause, flush,
+reset, priority, compressed image continuation and GPU readback checks.
+`--bench-district-ranges` records 272 MiB as 34 separate 8 MiB slices
+and verifies every byte. These measure recording calls and flushes,
+independent of frame pacing.
+
+A single-scene package has no deferred districts. Terrain height pages,
+world masks, procedural coverage and texture mip streaming use separate
+paths. For example, `tools/island_population.py` emits the island as a
+single `-resident` reference. This keeps the exterior visible beyond the
+camera's district radius. The importer splits a source above 4,096 mesh
+definitions and groups all instances of each mesh together. An island
+with 200,000 placements can therefore still fit in one scene. Removing
+`-resident` from that source would move the entire island into one
+district. Local streaming would require grouping placements by world
+position while keeping shared prototypes and distant coverage available.
 
 ### Bulk uploads
 

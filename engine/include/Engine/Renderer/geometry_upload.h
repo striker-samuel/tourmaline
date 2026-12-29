@@ -35,6 +35,36 @@
 #include <span>
 #include <vector>
 
+namespace tour {
+
+// Main-thread cursor over a district's unsent transfers. Tables borrow
+// immutable sources from the pinned archive or the district's proxy slab.
+// The WorldPage owns every destination until the last range is submitted.
+class GeometryCopyQueue {
+  public:
+    void Append(smvk::BufferHandle dst,
+                const void* src,
+                std::vector<smvk::BufferBulkCopy>&& copies,
+                smvk::PipelineStage stages,
+                smvk::AccessFlags access);
+    // 4-byte aligned budget in/out. False = more work. Errors throw.
+    bool Submit(smvk::ResourceManager& ctx, size_t& budget);
+
+  private:
+    struct Table {
+        smvk::BufferHandle dst;
+        const void* source;
+        std::vector<smvk::BufferBulkCopy> ranges;
+        smvk::PipelineStage stages;
+        smvk::AccessFlags access;
+    };
+    std::vector<Table> tables_;
+    size_t table_ = 0;
+    size_t range_ = 0;
+};
+
+} // namespace tour
+
 namespace smvk {
 
 // One direct-addressed upload source: packed-SoA stream subranges of
@@ -74,7 +104,8 @@ struct StaticGeometryUpload {
 std::vector<StaticGeometryUpload> UploadStaticGeometry(
     ResourceManager& ctx,
     const void* content,
-    std::span<const StaticGeometrySource> sources);
+    std::span<const StaticGeometrySource> sources,
+    ::tour::GeometryCopyQueue* deferred = nullptr);
 
 // -----------------------------------------------------------------------------
 // Mesh heap-range retirement (the deferred-destruction contract — the

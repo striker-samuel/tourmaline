@@ -436,25 +436,22 @@ class ResourceManager {
     uint64_t RayTracingMaterialAddress() const;
     void ClearRayTracingWorld();
     void FlushUploads();
-    // Shard-local flush: submits ONLY the calling thread's upload-streamer
-    // shard (the same-thread `flushLocal` escape hatch, see UploadStreamer).
-    // This is the completion-ticket primitive for a cross-thread producer
-    // (a background page/asset loader that leased its own pool shard): it
-    // records uploads into its shard and flushes them HERE, on its own
-    // thread, so the render thread's FlushUploads() never has to drain a
-    // shard that another thread is actively recording into. No quiescence
-    // requirement beyond the caller's own shard.
+    // Submit only this producer's rings. Abandoned destinations have no
+    // last draw to retire against, so retain them through both the transfer
+    // and graphics ownership acquire. A default fence is already retired.
     void FlushUploadsLocal();
+    struct UploadFence {
+        uint64_t transfer = 0;
+        uint64_t graphics = 0;
+    };
+    [[nodiscard]] UploadFence FlushUploadsTracked();
+    [[nodiscard]] bool UploadsRetired(UploadFence point) const;
     // Flush + block until every upload batch (transfer + graphics acquire)
     // has retired. Required before destroying resources that may still be
     // referenced by unflushed streamer batches (e.g. a failed pak import
     // that drops its partial cluster).
     void WaitForUploads();
-    // Shard-local wait (see FlushUploadsLocal): drains the calling thread's
-    // shard then blocks until it retires. The failure-path counterpart for a
-    // background producer that must destroy the partial cluster it just
-    // uploaded — never the global WaitForUploads(), which requires every
-    // shard quiescent (other streaming bins are still recording).
+    // Blocking teardown after the calling producer stops recording.
     void WaitForUploadsLocal();
     // Sampler cache – deduplicates by description, returns stable
     // index into the global sampler descriptor array

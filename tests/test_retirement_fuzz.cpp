@@ -569,7 +569,7 @@ void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
                   "grow");
             cursor += bytes;
         }
-        rm.FlushUploadsLocal();
+        const auto fence = rm.FlushUploadsTracked();
         if (gate) {
             const auto last = uploads->lastTransferPoint();
             uint64_t counter = 0;
@@ -578,8 +578,10 @@ void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
                 vkGetSemaphoreCounterValue(device, last.semaphore, &counter) == VK_SUCCESS &&
                 counter < last.value;
             const auto held = rm.GetUploadRingMemory();
+            const bool fencePending = !rm.UploadsRetired(fence);
             recorded.set_value();
-            check(signal.get() && waiting, "expected outstanding, non-blocking transfer");
+            check(signal.get() && waiting && fencePending,
+                  "expected outstanding, non-blocking transfer");
             if (grow) {
                 check(held.retiringBytes >= 32 * mib && held.largeBytes >= 64 * mib,
                       "old and new backing accounted separately");
@@ -590,6 +592,7 @@ void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
             vctx->NotifyGraphicsSubmit(VK_NULL_HANDLE, 0);
         }
         rm.WaitForUploads();
+        check(rm.UploadsRetired(fence), "drain retired tracked transfers and acquires");
         if (gate) {
             check(rm.GetUploadRingMemory().retiringBytes == 0, "drain released previous backing");
             vkDestroySemaphore(device, hold, nullptr);
@@ -787,7 +790,132 @@ void BenchmarkBulkBursts(smvk::ResourceManager& rm) {
     }
 }
 
-// A real in-memory multi-scene cook, including the production worker shard,
+void TestDistrictIndex() {
+    // Large signed grid, a multi-cell district and an oversized AABB.
+    constexpr uint32_t count = 100003;
+    std::vector<uint8_t> bytes(12 + size_t(count) * tour::WorldManifestView::kRowBytes);
+    tour::WorldManifestView manifest{bytes, count};
+    const auto set = [&](uint32_t i, glm::vec3 lo, glm::vec3 hi) {
+        auto* p = bytes.data() + 12 + size_t(i) * manifest.kRowBytes + 8;
+        std::memcpy(p, &lo.x, 12);
+        std::memcpy(p + 12, &hi.x, 12);
+    };
+    for (uint32_t i = 1; i < count - 2; ++i) {
+        glm::vec3 lo{float(int(i % 500) - 250) * 128.f, 0, float(int(i / 500) - 100) * 128.f};
+        set(i, lo, lo + glm::vec3{88, 10, 78});
+    }
+    set(count - 2, {-350, -1, -64}, {128, 1, 200});
+    set(count - 1, {-40000, -1, -40000}, {40000, 1, 40000});
+    const tour::DistrictIndex index(manifest, 0);
+    std::vector<uint32_t> ids, expected;
+    const auto check = [](bool ok) {
+        if (!ok)
+            Fail("district", 0, "index", "incorrect broad phase");
+        ++g_checks;
+    };
+    check(index.Region({-1, 0, -1}) == index.Region({-255, 0, -255}));
+    for (const float radius : {0.f, 1.f, 256.f, 280.f, 40000.f}) {
+        for (auto eye : {glm::vec3(-128, 0, -128), glm::vec3(0), glm::vec3(2301, 50, -812)}) {
+            const auto inside = [&](uint32_t i) {
+                glm::vec3 lo, hi;
+                manifest.Aabb(i, lo, hi);
+                const auto d = eye - glm::clamp(eye, lo, hi);
+                return glm::dot(d, d) <= radius * radius;
+            };
+            index.Query(eye, radius, ids);
+            if (radius < 300)
+                check(ids.size() < 80);
+            std::erase_if(ids, [&](uint32_t i) { return !inside(i); });
+            expected.clear();
+            for (uint32_t i = 1; i < count; ++i)
+                if (inside(i))
+                    expected.push_back(i);
+            check(ids == expected);
+        }
+    }
+    std::printf("[district-index] rows=%u exact=15/15 local_candidates<80\n", count);
+}
+
+void TestDistrictRanges(smvk::ResourceManager& rm) {
+    constexpr size_t mib = 1024 * 1024;
+    constexpr size_t slice = 8 * mib;
+    constexpr size_t bytes = 272 * mib;
+    const auto check = [](bool ok) {
+        if (!ok)
+            Fail("district", 0, "ranges", "incorrect transfer");
+        ++g_checks;
+    };
+    auto dst = rm.CreateBuffer(bytes, smvk::BufferType_Storage, "district range benchmark");
+    check(dst.valid());
+    std::vector<uint32_t> src(bytes / 4), observed(slice / 4);
+    for (size_t i = 0; i < src.size(); ++i)
+        src[i] = uint32_t(i * 193u + (i >> 7));
+    for (int rep = 0; rep < 3; ++rep) {
+        tour::GeometryCopyQueue queue;
+        // A slice cuts across rows AND between tables, including the tail.
+        size_t cursor = 0;
+        for (size_t end : {113 * mib + 12, bytes}) {
+            std::vector<smvk::BufferBulkCopy> rows;
+            while (cursor < end) {
+                const size_t n = std::min(end - cursor, size_t(13 * mib + 4));
+                rows.push_back({cursor, cursor, n});
+                cursor += n;
+            }
+            queue.Append(dst,
+                         src.data(),
+                         std::move(rows),
+                         smvk::PipelineStageBit_Transfer,
+                         smvk::AccessFlags::TransferRead);
+        }
+        std::vector<double> timings;
+        smvk::ResourceManager::UploadFence point{};
+        for (size_t offset = 0; offset < bytes; offset += slice) {
+            src[offset / 4] ^= 0x1234abcdu;
+            size_t budget = slice;
+            const auto t = std::chrono::steady_clock::now();
+            const auto complete = queue.Submit(rm, budget);
+            point = rm.FlushUploadsTracked();
+            timings.push_back(
+                std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t)
+                    .count());
+            check(budget == 0 && complete == (offset + slice == bytes));
+        }
+        rm.WaitForUploads();
+        check(rm.UploadsRetired(point));
+        for (size_t offset = 0; offset < bytes; offset += slice)
+            check(rm.DownloadDataFromBuffer(dst, observed.data(), slice, offset) &&
+                  std::memcmp(observed.data(), src.data() + offset / 4, slice) == 0);
+        const auto first = timings.front();
+        std::sort(timings.begin(), timings.end());
+        std::printf("[range-run] rep=%d MiB=272 slices=%zu first_us=%.2f median_us=%.2f "
+                    "p95_us=%.2f max_us=%.2f readback=ok\n",
+                    rep,
+                    timings.size(),
+                    first,
+                    timings[17],
+                    timings[32],
+                    timings.back());
+    }
+}
+
+std::vector<uint8_t> DistrictTexture(uint32_t side) {
+    ktxTextureCreateInfo ci{};
+    ci.vkFormat = VK_FORMAT_R8G8B8A8_UNORM;
+    ci.baseWidth = ci.baseHeight = side;
+    ci.baseDepth = ci.numLayers = ci.numFaces = ci.numLevels = 1;
+    ci.numDimensions = 2;
+    ktxTexture2* raw{};
+    std::vector<uint8_t> encoded;
+    if (ktxTexture2_Create(&ci, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &raw) != KTX_SUCCESS)
+        return {};
+    std::memset(raw->pData, 115, raw->dataSize);
+    if (ktxTexture2_DeflateZstd(raw, 3) == KTX_SUCCESS)
+        tour::WriteKtx2Blob(*raw, encoded);
+    ktxTexture_Destroy(ktxTexture(raw));
+    return encoded;
+}
+
+// A real in-memory multi-scene cook, including the production CPU decoder,
 // static vertex/index heaps, merge and camera admission. No asset files.
 void TestDistrictStandby(smvk::ResourceManager& rm, bool benchmark, bool probe = false) {
     using Clock = std::chrono::steady_clock;
@@ -827,7 +955,22 @@ void TestDistrictStandby(smvk::ResourceManager& rm, bool benchmark, bool probe =
             tour::MaterialCreateInfo info{};
             info.baseColorTexture = smvk::TextureHandle::Mint(west->AllocOfflineTextureId());
             check(west->RegisterTextureUri(dependency, info.baseColorTexture), "dependency");
-            check(west->RegisterMaterialUri("west#mat", west->CreateMaterial(info)), "material");
+            auto material = west->CreateMaterial(info);
+            check(west->RegisterMaterialUri("west#mat", material), "material");
+            tour::SetMaterial(west->m_hierarchy, 0, material.index());
+            // Two 4 MiB images fill a worker batch. A third exercises the
+            // continuation while the GPU owner retains the partially staged page.
+            for (int j = 0; j < 3; ++j) {
+                std::string uri = "textures/east" + std::to_string(j) + ".ktx2";
+                info.baseColorTexture = smvk::TextureHandle::Mint(east->AllocOfflineTextureId());
+                check(east->RegisterTextureUri(uri, info.baseColorTexture), "embedded URI");
+                east->SetTextureSource(uri, DistrictTexture(j == 2 ? 1 : 1024));
+                material = east->CreateMaterial(info);
+                check(east->RegisterMaterialUri("east#" + std::to_string(j), material),
+                      "embedded material");
+                int node = j == 0 ? 0 : tour::addNode(east->m_hierarchy, -1, 0);
+                tour::SetMaterial(east->m_hierarchy, node, material.index());
+            }
         }
         tour::PakWriter writer;
         if (!smvk::SerializeClusters({entry.get(), west.get(), east.get()},
@@ -853,33 +996,19 @@ void TestDistrictStandby(smvk::ResourceManager& rm, bool benchmark, bool probe =
     tour::TextureStreamer textures(rm);
     auto session = std::make_shared<int>(0);
     std::weak_ptr<int> resolverLifetime = session;
-    smvk::ExternalTextureResolver external = [session](tour::WorldPage&, const std::string&) {
-        return smvk::TextureHandle{};
+    const auto owner = std::this_thread::get_id();
+    std::atomic<unsigned> callbacks{0};
+    std::promise<void> fetching, resume;
+    tour::DistrictTextureReader external = [&, session](const std::string& uri) {
+        if (uri != dependency || owner == std::this_thread::get_id())
+            throw std::runtime_error("dependency must be fetched on the CPU decoder");
+        if (++callbacks == 1) {
+            fetching.set_value();
+            resume.get_future().wait();
+        }
+        return DistrictTexture(1);
     };
-    // Pause a real district worker inside its dependency resolver. Both
-    // handshakes are required: inspecting a live producer's plain pending
-    // fields without them would itself be undefined behavior.
-    std::promise<uint32_t> recorded;
-    std::promise<void> resume;
-    constexpr uint32_t marker = 0xc3acfe11u;
-    smvk::Holder<smvk::BufferHandle> dst;
-    if (probe) {
-        dst = rm.CreateBuffer(sizeof(marker), smvk::BufferType_Storage, "district upload probe");
-        check(dst.valid(), "probe buffer");
-        external = [&, session](tour::WorldPage&, const std::string& uri) {
-            if (uri == dependency) {
-                rm.UploadDataToBuffer(dst,
-                                      &marker,
-                                      sizeof(marker),
-                                      smvk::PipelineStageBit_Transfer,
-                                      smvk::AccessFlags::TransferRead);
-                recorded.set_value(smvk::CurrentPoolShard());
-                resume.get_future().wait();
-            }
-            return smvk::TextureHandle{};
-        };
-    }
-    tour::ScenePageStreamer stream(*world, backend, rm, &textures, image, &external, *manifest, 0);
+    tour::ScenePageStreamer stream(*world, backend, rm, &textures, external, *manifest, 0);
     session.reset();
     external = {};
     check(!resolverLifetime.expired(), "resolver outlives loader");
@@ -927,36 +1056,104 @@ void TestDistrictStandby(smvk::ResourceManager& rm, bool benchmark, bool probe =
         return us;
     };
     if (probe) {
+        auto& arena = smvk::staticVertexFmtHeap.m_staticVertexBlock;
+        const auto initial = arena.Used();
         stream.Tick(west);
-        auto ready = recorded.get_future();
-        check(ready.wait_for(std::chrono::seconds(10)) == std::future_status::ready &&
-                  ready.get() != smvk::CurrentPoolShard(),
-              "resolver ran on a worker");
-        auto* ctx = static_cast<smvk::VulkanResourceManager*>(rm.GetVulkanOpaque());
-        auto* uploads = ctx->GetStreamer();
-        const auto* buffer = ctx->buffers_.get(dst);
-        const auto pending = [&] { return uploads->hasAnyPending(buffer->vkBuffer); };
-        const bool staged = pending();
-        if (!buffer->isMappable() && tour::config::Runtime().uploadFlushThreshold > sizeof(marker))
-            check(staged, "worker copy missing before flush");
-        check(stream.SceneDispatched(1) && !stream.SceneLoaded(1) && world->pages.size() == 1,
-              "unpublished district");
-        rm.FlushUploadsLocal();
-        check(pending() == staged, "local drain changed another producer");
-        // This is the same all-producer drain as frame submission, but
-        // here the worker is known to be quiescent until resume.
+        check(fetching.get_future().wait_for(std::chrono::seconds(10)) == std::future_status::ready,
+              "dependency decode started");
         rm.FlushUploads();
-        check(!pending() && !stream.SceneLoaded(1), "global drain before page publication");
+        check(stream.SceneDispatched(1) && arena.Used() == initial && world->pages.size() == 1,
+              "no carve or publication while worker is in resolver");
         resume.set_value();
-        visit(west, 1);
-        uint32_t observed{};
-        check(rm.DownloadDataFromBuffer(dst, &observed, sizeof(observed)) && observed == marker,
-              "district marker readback");
-        std::printf("[district-overlap] worker_pending=%d local_preserved=%d global_drained=%d "
-                    "published_before_resume=0 readback=ok\n",
-                    int(staged),
-                    int(staged),
-                    int(staged));
+        stream.SetUploadBudgetBytes(20);
+        stream.SetStandbyLimit(0);
+        const auto firstSlice = [&] {
+            const auto deadline = Clock::now() + std::chrono::seconds(10);
+            do {
+                stream.Tick(west);
+                // Emulate frame submission while decoding is in progress.
+                rm.FlushUploads();
+                std::this_thread::yield();
+            } while (!stream.LastUploadBytes() && Clock::now() < deadline);
+            check(stream.LastUploadBytes() == 20 && stream.SceneDispatched(1) &&
+                      !stream.SceneLoaded(1) && arena.Used() > initial,
+                  "private partial upload");
+        };
+        firstSlice();
+        stream.Tick(away);
+        check(!stream.SceneLoaded(1) && !stream.SceneDispatched(1) && !stream.SceneStandby(1) &&
+                  stream.CancelledCount() == 1,
+              "cancel after first range");
+        firstSlice();
+        stream.RequestReset();
+        stream.Tick(west);
+        check(stream.CancelledCount() == 2 && !stream.SceneLoaded(1) && stream.SceneDispatched(1),
+              "reset reissues the same scene");
+        size_t bytes = 0, slices = 0;
+        const auto deadline = Clock::now() + std::chrono::seconds(10);
+        do {
+            stream.Tick(west);
+            check(stream.LastUploadBytes() <= 20, "shared budget respected");
+            bytes += stream.LastUploadBytes();
+            slices += stream.LastUploadBytes() != 0;
+            rm.FlushUploads();
+            std::this_thread::yield();
+        } while (!stream.SceneLoaded(1) && Clock::now() < deadline);
+        check(stream.SceneLoaded(1) && callbacks.load() == 3 && slices == 5 && bytes == 100,
+              "only final ranges publish and resolve");
+        rm.WaitForUploads();
+        const auto& page = *world->pages.back();
+        const auto mesh = page.FindMeshByUri("mesh#west");
+        check(mesh && !mesh->empty(), "published mesh");
+        std::array<glm::vec3, 3> positions{};
+        check(rm.DownloadDataFromBuffer(smvk::staticVertexFmtHeap.m_staticVertexPosBuffer,
+                                        positions.data(),
+                                        sizeof(positions),
+                                        page.GetMeshHeapVertexBase(*mesh) * sizeof(glm::vec3)) &&
+                  positions[0].x == -100 && positions[1].x == -99 && positions[2].z == 1,
+              "split range readback");
+        const auto texture = page.FindTextureByUri(dependency);
+        const auto mat = page.FindMaterialByUri("west#mat");
+        check(texture && mat &&
+                  page.materials.get(*mat)->values.textures[0] == int32_t(texture->index()),
+              "material rebound after texture upload");
+        std::printf("[district-overlap] decoder=worker upload=main cancelled=2 slices=%zu "
+                    "bytes=%zu readback=ok\n",
+                    slices,
+                    bytes);
+        stream.SetUploadBudgetBytes(4 * 1024 * 1024);
+        visit(east, 2);
+        check(world->pages.back()->textures.numObjects() == 3, "three embedded images");
+        for (int i = 0; i < 3; ++i) {
+            const auto& p = *world->pages.back();
+            auto t = p.FindTextureByUri("textures/east" + std::to_string(i) + ".ktx2");
+            auto m = p.FindMaterialByUri("east#" + std::to_string(i));
+            check(t && m && p.materials.get(*m)->values.textures[0] == int32_t(t->index()),
+                  "embedded material rebound");
+        }
+        std::printf("[district-texture] embedded=3 external=1 continuation=ok\n");
+        stream.Tick(away);
+        stream.SetRadiusMeters(200);
+        stream.SetUploadBudgetBytes(100);
+        stream.Tick(away, {-1, 0, 0});
+        const auto waitReady = [&] {
+            auto stop = Clock::now() + std::chrono::seconds(10);
+            while (stream.ReadyCount() < 2 && Clock::now() < stop)
+                std::this_thread::yield();
+            check(stream.ReadyCount() == 2, "both candidates ready");
+        };
+        waitReady();
+        stream.Tick(away, {1, 0, 0});
+        check(!stream.SceneLoaded(1) && !stream.SceneLoaded(2) && stream.LastUploadBytes() == 96,
+              "camera turn reprioritized east before west");
+        stream.RequestReset();
+        stream.Tick(away, {});
+        stream.SetViewDirection({});
+        waitReady();
+        stream.Tick({-10, 0, 0});
+        check(stream.SceneLoaded(1) && !stream.SceneLoaded(2),
+              "nearest bounds first at equal priority");
+        std::printf("[page-cases] camera_turn=ok nearest=ok\n");
         return;
     }
     const auto firstUs = visit(west, 1);
@@ -1024,18 +1221,13 @@ void TestDistrictStandby(smvk::ResourceManager& rm, bool benchmark, bool probe =
     world->pages.back()->textures.create(rm.CreateTexture(ci, nullptr));
     stream.Tick(away);
     check(!stream.StandbyCount(), "never retain unbudgeted images");
-    // A cold load can complete after the camera leaves. Reuse it on return.
+    // A page outside the latest interest must never consume the next slice.
     stream.Tick(east);
-    if (stream.SceneDispatched(2)) {
-        const auto until = Clock::now() + std::chrono::seconds(10);
-        do {
-            stream.Tick(away);
-            std::this_thread::yield();
-        } while (stream.SceneDispatched(2) && Clock::now() < until);
-        rm.WaitForUploads();
-        check(stream.SceneStandby(2) && !stream.SceneLoaded(2), "late page parked out of view");
-        check(stream.Tick(east) && stream.SceneLoaded(2) && !stream.SceneDispatched(2), "late hit");
-    }
+    check(stream.SceneDispatched(2), "requested east");
+    stream.Tick(away);
+    check(!stream.SceneDispatched(2) && !stream.SceneStandby(2) && !stream.SceneLoaded(2),
+          "drop obsolete worker completion");
+    visit(east, 2);
     if (benchmark) {
         for (unsigned limit : {0u, 1u, 1u, 0u}) {
             stream.SetStandbyLimit(limit);
@@ -1139,6 +1331,11 @@ int main(int argc, char** argv) {
     }
     if (argc > 1 && std::strcmp(argv[1], "--bench-tables") == 0) {
         TestBulkTables(rm, true);
+        return 0;
+    }
+    TestDistrictIndex();
+    if (argc > 1 && std::strcmp(argv[1], "--bench-district-ranges") == 0) {
+        TestDistrictRanges(rm);
         return 0;
     }
     if (argc <= 1 || std::strcmp(argv[1], "--probe-page-overlap") == 0) {

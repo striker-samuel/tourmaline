@@ -409,7 +409,6 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
                                                                   pre.backend,
                                                                   ctx,
                                                                   sceneStreamer,
-                                                                  pre.image,
                                                                   nullptr,
                                                                   manifest,
                                                                   uint32_t(sceneIndex),
@@ -520,17 +519,20 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
     // its original URI. v1 note: the cross-pak path takes the
     // DEFAULT sampler (the pak-served path's payload filters stay
     // with the owning pak's own loads).
-    smvk::ExternalTextureResolver resolver =
-        [&ctx, session](tour::WorldPage& c, const std::string& uri) -> smvk::TextureHandle {
+    tour::DistrictTextureReader readTexture = [session](const std::string& uri) {
         const std::string norm = smvk::NormalizeAssetUri(uri).Str();
-        const std::string probe = norm.empty() ? uri : norm;
-        std::string rErr;
-        std::optional<std::vector<uint8_t>> bytes =
-            session->ReadAssetByPath(smvk::kCatalogKindTexture, probe, rErr);
-        if (!bytes || bytes->empty()) {
+        std::string err;
+        auto bytes =
+            session->ReadAssetByPath(smvk::kCatalogKindTexture, norm.empty() ? uri : norm, err);
+        if (!bytes || bytes->empty())
             std::cerr << "[App] cross-pak texture unresolved: " << uri << "\n";
+        return bytes;
+    };
+    smvk::ExternalTextureResolver resolver =
+        [&ctx, &readTexture](tour::WorldPage& c, const std::string& uri) -> smvk::TextureHandle {
+        auto bytes = readTexture(uri);
+        if (!bytes || bytes->empty())
             return {};
-        }
         std::vector<smvk::KtxMemoryJob> jobs;
         jobs.push_back(smvk::KtxMemoryJob{0, bytes->data(), bytes->size(), uri});
         smvk::ParallelTextureStats stats;
@@ -602,8 +604,7 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
                                                                   entry.backend,
                                                                   ctx,
                                                                   sceneStreamer,
-                                                                  entry.image,
-                                                                  &resolver,
+                                                                  readTexture,
                                                                   manifest,
                                                                   uint32_t(entryIdx),
                                                                   entry.cameraPos,

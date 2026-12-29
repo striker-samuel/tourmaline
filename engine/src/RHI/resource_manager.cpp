@@ -622,6 +622,32 @@ void ResourceManager::FlushUploads() {
 void ResourceManager::FlushUploadsLocal() {
     impl_->vulkan.FlushUploadsLocal();
 }
+ResourceManager::UploadFence ResourceManager::FlushUploadsTracked() {
+    FlushUploadsLocal();
+    auto& vk = impl_->vulkan;
+    // submit() advances its timeline under the same mutex used by
+    // nextSignalPoint(). Snapshot only submissions which already exist.
+    const auto last = [](const Submitter* queue) -> uint64_t {
+        return queue ? queue->nextSignalPoint().value - 1 : 0;
+    };
+    return {last(vk.GetTransferSubmitter()), last(vk.GetGraphicsSubmitter())};
+}
+
+bool ResourceManager::UploadsRetired(UploadFence point) const {
+    auto& vk = impl_->vulkan;
+    const auto done = [&](const Submitter* queue, uint64_t value) {
+        if (!value)
+            return true;
+        uint64_t completed = 0;
+        return vkGetSemaphoreCounterValue(vk.VkDeviceHandle(),
+                                          queue->nextSignalPoint().semaphore,
+                                          &completed) == VK_SUCCESS &&
+               completed >= value;
+    };
+    return done(vk.GetTransferSubmitter(), point.transfer) &&
+           done(vk.GetGraphicsSubmitter(), point.graphics);
+}
+
 bool ResourceManager::SupportsRayQueries() const {
     return impl_->vulkan.SupportsRayQueries();
 }
