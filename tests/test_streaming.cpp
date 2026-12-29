@@ -16,6 +16,7 @@
 // Hand-rolled runner (no test framework dependency): each check prints
 // PASS/FAIL, the process exits nonzero on any failure.
 
+#include <Engine/Asset/ktx_write.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -417,13 +418,13 @@ void TestInitialTail() {
             Check(false, "initial tail fixture compression");
             return;
         }
-        ktx_uint8_t* data{};
-        ktx_size_t bytes{};
-        if (ktxTexture_WriteToMemory(ktxTexture(raw), &data, &bytes) != KTX_SUCCESS) {
+        std::vector<uint8_t> encoded;
+        if (!tour::WriteKtx2Blob(*raw, encoded)) {
             Check(false, "initial tail fixture encoding");
             return;
         }
-        std::unique_ptr<ktx_uint8_t, decltype(&std::free)> encoded(data, std::free);
+        auto* data = encoded.data();
+        const auto bytes = encoded.size();
         auto read = [&](auto flags) -> KtxImage {
             ktxTexture2* image{};
             if (!tour::IsKtx2Magic(data, bytes) ||

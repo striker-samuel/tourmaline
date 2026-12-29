@@ -35,6 +35,7 @@
 #include <set>
 
 #include <Engine/Asset/impostor_depth_bake.h>
+#include <Engine/Asset/ktx_write.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/meshlet.h>
 #include <Engine/Asset/tour.h>
@@ -2929,20 +2930,9 @@ smvk::TextureHandle EnsureClusterErrorTexture(tour::WorldPage& cluster,
                 ktxTexture2_Destroy(t);
         }
     } guard{pink};
-    ktx_uint8_t* mem = nullptr;
-    ktx_size_t memLen = 0;
-    if (ktxTexture_WriteToMemory(ktxTexture(pink), &mem, &memLen) != KTX_SUCCESS || !mem ||
-        memLen == 0)
+    std::vector<uint8_t> payload;
+    if (!tour::WriteKtx2Blob(*pink, payload))
         return {};
-    std::vector<uint8_t> payload(mem, mem + memLen);
-    // KTX-Software documents free() for this buffer; the prebuilt KTX
-    // DLL is Release-built, so a Debug CRT free would cross heaps (the
-    // tex_transcode precedent: leak in Debug, free in Release).
-#ifdef _DEBUG
-    (void)mem;
-#else
-    std::free(mem);
-#endif
     smvk::TextureHandle h;
     if (cluster.IsOfflineMode()) {
         // Offline: pool id + stash only (the serializer embeds the pink

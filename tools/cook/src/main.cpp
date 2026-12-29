@@ -98,6 +98,7 @@
 #include <volk.h> // VkFormat enums (the --cubemap KTX2 encode)
 
 #include "ktx.h"
+#include <Engine/Asset/ktx_write.h>
 
 #include <Engine/App/static_merge.h>
 #include <Engine/App/world_page.h>
@@ -1964,16 +1965,7 @@ bool WriteCubemapKtx2ToMemory(const smvk::CubemapMipChains& chains,
             }
         }
     }
-    ktx_uint8_t* mem = nullptr;
-    ktx_size_t memLen = 0;
-    res = ktxTexture_WriteToMemory(ktxTexture(tex), &mem, &memLen);
-    if (res != KTX_SUCCESS || !mem || !memLen) {
-        err = std::string("ktxTexture_WriteToMemory: ") + ktxErrorString(res);
-        return false;
-    }
-    out.assign(mem, mem + memLen);
-    std::free(mem);
-    return true;
+    return tour::WriteKtx2Blob(*tex, out, &err);
 }
 
 // Emit each endpoint as soon as its workers finish. Retaining all the

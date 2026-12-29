@@ -22,6 +22,7 @@
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/asset_registry.h>
 #include <Engine/Asset/ktx_decode.h> // IsKtx2Magic (fail-closed KTX2 magic gate)
+#include <Engine/Asset/ktx_write.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/meshlet.h>
 #include <Engine/Placement/canopy_indices.h>
@@ -262,12 +263,7 @@ TexCookResult CookTexturePayload(const TexCookJob& job) {
                     r.srcBytes = cooked.size();
                 }
             } else {
-                ktx_uint8_t* out = nullptr;
-                ktx_size_t outSize = 0;
-                if (ktxTexture2_WriteToMemory(ktxTex, &out, &outSize) == KTX_SUCCESS && out &&
-                    outSize > 0) {
-                    cooked.assign(out, out + outSize);
-                    free(out); // KTX-Software documents free() for this buffer
+                if (tour::WriteKtx2Blob(*ktxTex, cooked)) {
                     std::fprintf(
                         stderr,
                         "[cook] texture '%s': %u comps%s -> BCn (vkFormat %u, %.2f -> %.2f MB)\n",
@@ -281,7 +277,6 @@ TexCookResult CookTexturePayload(const TexCookJob& job) {
                     embedSize = cooked.size();
                     r.srcBytes = cooked.size();
                 } else {
-                    free(out); // defensive: partial allocation
                     std::fprintf(stderr,
                                  "[cook] texture '%s': BCn write-back failed — embedding the pink "
                                  "error texture (recook with a fixed source)\n",

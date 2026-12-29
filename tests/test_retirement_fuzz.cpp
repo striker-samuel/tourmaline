@@ -54,6 +54,7 @@
 #include <Engine/App/scene_page_streamer.h>
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/cluster_serializer.h>
+#include <Engine/Asset/ktx_write.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Renderer/texture_streamer.h>
@@ -298,16 +299,14 @@ void TestStreamedPageRetirement(smvk::ResourceManager& rm) {
     check(ktxTexture2_Create(&ci, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &raw) == KTX_SUCCESS, "create");
     std::memset(raw->pData, 115, raw->dataSize);
     check(ktxTexture2_DeflateZstd(raw, 3) == KTX_SUCCESS, "compress");
-    ktx_uint8_t* bytes{};
-    ktx_size_t size{};
-    check(ktxTexture_WriteToMemory(ktxTexture(raw), &bytes, &size) == KTX_SUCCESS, "encode");
+    std::vector<uint8_t> encoded;
+    check(tour::WriteKtx2Blob(*raw, encoded), "encode");
     ktxTexture_Destroy(ktxTexture(raw));
-    std::unique_ptr<ktx_uint8_t, decltype(&std::free)> encoded(bytes, std::free);
     auto streamer = std::make_unique<tour::TextureStreamer>(rm);
     auto page = std::make_unique<tour::WorldPage>(&rm);
     const auto attach = [&](tour::WorldPage& target) {
         streamer->TrackPage(target);
-        target.SetTextureSource("leaf", std::vector<uint8_t>(bytes, bytes + size));
+        target.SetTextureSource("leaf", encoded);
         auto* source = target.GetTextureSource("leaf");
         smvk::ImageCreateInfo tail{};
         tail.type = smvk::ImageType::Image2D;
