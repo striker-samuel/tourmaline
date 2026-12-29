@@ -301,7 +301,7 @@ float3 EvaluateSpecularEnv(float3 R, float3 F, float roughness, EnvironmentFrame
     // from per-pixel set switching). Zero-candidate selection (or the
     // pin off: index = 0xffffffff) falls through to the per-pixel walk
     // unchanged - the zero-regression contract.
-    if (useBaked && frame.probePremixIndex != 0xffffffffu) {
+    if (useBaked && cubeDbg != 2u && frame.probePremixIndex != 0xffffffffu) {
         const ProbePremixSelection sel =
             GPU_PTR(ProbePremixSelection)(frame.probePremixSel).Get();
         if (sel.count > 0u) {
@@ -329,7 +329,6 @@ float3 EvaluateSpecularEnv(float3 R, float3 F, float roughness, EnvironmentFrame
             float3 envCol2 = blend.SampleLevel(cubeSampler, Rs, lod).rgb
                 * max(frame.cubemapIntensity, 0.0f);
             if (cubeDbg == 1u) return envCol2; // raw blend (no Fresnel)
-            if (cubeDbg == 2u) return float3(1.0f, 0.25f, 0.0f); // pre-mix heat
             const float gloss = 1.0f - clamp(roughness, 0.0f, 1.0f);
             return envCol2 * F * EnvSpecFade(gloss, metallic);
         }
@@ -427,6 +426,10 @@ float3 EvaluateSpecularEnv(float3 R, float3 F, float roughness, EnvironmentFrame
             }
             if (weight <= 0.0f)
                 continue;
+            if (cubeDbg == 2u) {
+                bestWeight = max(bestWeight, weight);
+                continue;
+            }
             // Depth-fitted parallax box: the baker's per-plane wall
             // scalars, packed as color.rgb = minus-plane distances and
             // (intensity, innerAngle, outerAngle) = plus-plane distances
@@ -466,13 +469,23 @@ float3 EvaluateSpecularEnv(float3 R, float3 F, float roughness, EnvironmentFrame
             probeSum += wideW * SampleTimedCubemap(cubemapIdx, L.cookieIndex,
                 L.color.w, cubeSampler, Rs, lod);
             probeWeightSum += wideW;
-            if (weight > bestWeight)
-                bestWeight = weight;
         }
         if (probeWeightSum > 0.0f) {
             envCol = probeSum / probeWeightSum;
             foundProbe = true;
         }
+    }
+
+    // Coverage is spatial. Neither the camera's pre-mix nor a global
+    // fallback is evidence of a local probe at this surface. Keep the
+    // false colours visible at daylight exposures and skip cube fetches.
+    if (cubeDbg == 2u) {
+        covered = bestWeight > 0.f;
+        float3 cold = float3(.02f,.06f,.55f);
+        float3 hot = float3(1.f,.24f,.015f);
+        float3 band = lerp(cold, hot, bestWeight);
+        band.g += 2.8f * bestWeight * (1.f - bestWeight);
+        return band / max(frame.exposure, 1.e-6f);
     }
 
     if (!foundProbe && useBaked && frame.cubemapIndex != 0xffffffffu) {
@@ -489,7 +502,6 @@ float3 EvaluateSpecularEnv(float3 R, float3 F, float roughness, EnvironmentFrame
         envCol = SampleTimedCubemap(frame.cubemapIndex, frame.cubemapNightIndex,
                                     frame.cubemapNightWeight, cubeSampler, R, fbLod);
         foundProbe = true;
-        bestWeight = 1.0f;
     }
 
     if (!foundProbe) {
@@ -514,20 +526,30 @@ float3 EvaluateSpecularEnv(float3 R, float3 F, float roughness, EnvironmentFrame
     // Report coverage to the caller (the DDGI specular fallback keys on it).
     covered = foundProbe;
 
-    // Debug views (UI): raw cubemap without Fresnel/roughness weighting,
-    // or the probe blend weight as heat.
-    if (cubeDbg == 1u && foundProbe) {
-        return envCol;
-    }
-    if (cubeDbg == 2u) {
-        float w = foundProbe ? bestWeight : 0.0f;
-        return float3(w, 1.0f - abs(w - 0.5f) * 2.0f * 0.5f, 1.0f - w);
-    }
+    // Black distinguishes a missing/disabled capture from analytic IBL.
+    if (cubeDbg == 1u)
+        return foundProbe ? envCol : 0.f;
 
     float gloss = 1.0f - clamp(roughness, 0.0f, 1.0f);
     if (foundProbe)
         return envCol * F * EnvSpecFade(gloss, metallic);
     return envCol * ibl * F * EnvSpecFade(gloss, metallic);
+}
+
+// Visualize the same probe field over receivers shaded with cheaper
+// diffuse-only models. Call after alpha testing, before lighting and fog.
+float3 ProbeFieldDebug(FrameUniforms frame, float2 pixel, float3 worldPos, float3 N,
+    uint tileSize, uint tilesX, uint lightCount, uint maxLights,
+    GPU_PTR(ForwardPlusTileCountBuffer) counts,
+    GPU_PTR(ForwardPlusTileIndexBuffer) indices,
+    GPU_PTR(ForwardPlusLightBuffer) lights)
+{
+    uint2 tile = uint2(pixel) / max(tileSize, 1u);
+    uint index = tile.x < tilesX ? tile.y * tilesX + tile.x : 0xffffffffu;
+    float3 R = reflect(normalize(worldPos - frame.cameraPos.xyz), N);
+    bool covered;
+    return EvaluateSpecularEnv(R, 1.f.xxx, 0.f, frame.env, worldPos, frame,
+                               index, lightCount, maxLights, counts, indices, lights, 0.f, covered);
 }
 
 // Specular-visibility proxy from the baked GI (Lagarde-style occlusion):

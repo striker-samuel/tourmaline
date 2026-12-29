@@ -359,6 +359,13 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         if (view == VIEW_PBR_F0)
             return float4(SanitizeHdr(float3(.04f, .04f, .04f) * gain), 1.f);
     }
+    [branch] if (frame.cubemapDebug != 0u)
+    {
+        float3 probe = ProbeFieldDebug(frame, IN.pos.xy, IN.worldPos, N,
+            pcT.fpTileSize, pcT.fpTileCountX, pcT.fpLightCount, pcT.fpMaxPerTile,
+            pcT.fpTileCounts, pcT.fpTileIndices, pcT.fpLights);
+        return float4(SanitizeHdr(probe), 1.f);
+    }
     float NdotL = saturate(dot(N, L));
     // Approximate short-range subsurface transport with a normalized
     // wrap around the smoother snow bed. Only the diffuse lobe spreads.

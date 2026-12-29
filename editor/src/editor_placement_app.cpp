@@ -331,7 +331,7 @@ void EditorApp::EvaluatePlacement(uint64_t graph,
     if (!cr.hasLayer) {
         pv.ok = true;
         pv.dirty = false;
-        pv.stats = "RT world: " + std::to_string(cr.rayOutputs.size()) + " active outputs";
+        pv.stats = "Active RT outputs: " + std::to_string(cr.rayOutputs.size());
         pv.candidateTotal = 0;
         pv.clearTrace();
         return;

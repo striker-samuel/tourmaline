@@ -105,6 +105,15 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
     float3 debugColor;
     if (DebugSurfaceColor(frame.surfaceDebugView, albedo, crown, n, frame.exposure, debugColor))
         return float4(debugColor, 1.f);
+#ifndef PLACEMENT_PLANAR
+    [branch] if (frame.cubemapDebug != 0u)
+    {
+        float3 probe = ProbeFieldDebug(frame, input.pos.xy, input.worldPos, n,
+            pc.fpTileSize, pc.fpTileCountX, pc.fpLightCount, pc.fpMaxPerTile,
+            pc.fpTileCounts, pc.fpTileIndices, pc.fpLights);
+        return float4(SanitizeHdr(probe), 1.f);
+    }
+#endif
     float nl = dot(n, l);
     float visibility = 1.f;
 #ifndef PLACEMENT_PLANAR

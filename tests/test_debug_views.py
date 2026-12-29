@@ -139,6 +139,27 @@ class DebugViewTests(unittest.TestCase):
         self.assertNotIn("TLAS / BLAS inspector", quality)
         self.assertIn("TLAS / BLAS inspector", debug)
 
+    def test_cubemap_debug_reports_local_coverage(self):
+        env = (SHADERS / "environment.hlsli").read_text(encoding="utf-8")
+        # A camera blend and the global fallback both cover the entire
+        # screen. Neither can prove a local hit at the shaded position.
+        self.assertIn("cubeDbg != 2u && frame.probePremixIndex", env)
+        weight = env.index("bestWeight = max(bestWeight, weight)")
+        heat = env.index("covered = bestWeight > 0.f", weight)
+        fallback = env.index("if (!foundProbe && useBaked && frame.cubemapIndex")
+        self.assertLess(heat, fallback)
+        for shader, cutout in (("terrain.frag.hlsl", "TerrainScatterSurface(IN)"),
+                               ("placement_surface.frag.hlsl", "PlacementCrownCovered(")):
+            body = (SHADERS / shader).read_text(encoding="utf-8")
+            self.assertLess(body.index(cutout), body.index("ProbeFieldDebug("))
+            self.assertLess(body.index("ProbeFieldDebug("), body.index("LocalDiffuseIrradiance("))
+        lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
+        isolated = lit.split("rawEnvSpec = EvaluateSpecularEnv(", 1)[1].split(
+            "envSpec = rawEnvSpec * occlusion", 1)[0]
+        for token in ("frame.cubemapDebug", "OUT.outAoTerm", "OUT.outEnvSpec", "return OUT"):
+            self.assertIn(token, isolated)
+        self.assertIn("Strongest local probe", UI)
+
     def test_placement_meshlets_preserve_alpha(self):
         fragment = (SHADERS / "placement_surface.frag.hlsl").read_text(encoding="utf-8")
         self.assertLess(fragment.index("PlacementCrownCovered"), fragment.index("VIEW_MESHLETS"))

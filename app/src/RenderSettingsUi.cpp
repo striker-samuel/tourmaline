@@ -1865,8 +1865,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             view = i;
                     // SetDebugView: the direct selection takes over
                     // (clears the R/F8 + Y overlay views).
-                    if (ImGui::Combo("Debug view", &view, viewNames, viewCount))
+                    if (ImGui::Combo("Debug view", &view, viewNames, viewCount)) {
+                        SetCubemapDebug(0);
                         SetDebugView(kComboViews[view]);
+                    }
                     if (m_debugView == ViewMode::RayWorld) {
                         const char* modes[] = {"Hull layers + edges",
                                                "RT base color",
@@ -2067,8 +2069,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         int dbgIdx = m_giDebug;
                         if (ImGui::Combo("GI debug view (R / F8)", &dbgIdx, dbgNames, 8)) {
                             m_giDebug = std::clamp(dbgIdx, 0, 7);
-                            if (m_giDebug != 0)
+                            if (m_giDebug != 0) {
+                                SetCubemapDebug(0);
                                 m_debugView = ViewMode::Lit;
+                            }
                         }
                     }
                     ImGui::Checkbox("Reflection probe locations", &m_cubemapShowProbes);
@@ -2083,8 +2087,19 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             "Reflection probe weights",
                         };
                         int dbgIdx = std::clamp(m_cubemapDebug, 0, 2);
-                        if (ImGui::Combo("Cubemap debug", &dbgIdx, kCubeDbgNames, 3))
-                            m_cubemapDebug = std::clamp(dbgIdx, 0, 2);
+                        if (m_debugView == ViewMode::Cubemap)
+                            dbgIdx = 1;
+                        if (ImGui::Combo("Cubemap debug", &dbgIdx, kCubeDbgNames, 3)) {
+                            SetDebugView(ViewMode::Lit);
+                            SetCubemapDebug(dbgIdx);
+                        }
+                        if (dbgIdx == 2)
+                            ImGui::TextWrapped("Strongest local probe at each surface. Blue is "
+                                               "uncovered, green to yellow is fading, orange is "
+                                               "full. Excludes global and camera fallback.");
+                        else if (dbgIdx == 1)
+                            ImGui::TextWrapped("Raw reflection preview. Grass and terrain show "
+                                               "the probe field, even on diffuse surfaces.");
                     }
                 }
 
