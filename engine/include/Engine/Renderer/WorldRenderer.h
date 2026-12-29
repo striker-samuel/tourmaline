@@ -3175,6 +3175,9 @@ class WorldRenderer : public IRenderer {
     // FS; the mesh stage emits pos + prevClip). 3 stages: task + mesh + FS.
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneMotionMeshMsModule{};
     smvk::ShaderProgram m_gpuSceneMotionMeshProgram{};
+    bool m_gpuSceneMotionMeshAttempted = false;
+    smvk::ImageHandle m_pendingMotionDump{};
+    void FlushMotionDump();
     std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
         m_gpuScenePrevTransformBuffers{};
     std::array<smvk::LogicalBufferHandle, smvk::limits::MaxFramesInFlight>

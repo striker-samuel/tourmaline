@@ -1229,6 +1229,11 @@ int main() {
         CHECK(NeedsIndexedRaster(true, true));
         CHECK(NeedsIndexedRaster(false, true));
         CHECK(NeedsIndexedRaster(false, false));
+        CHECK(NeedsFullIndexedMotion(true, true, false));
+        CHECK(!NeedsFullIndexedMotion(false, true, false));
+        CHECK(!NeedsFullIndexedMotion(true, false, false));
+        CHECK(!NeedsFullIndexedMotion(true, true, true));
+        CHECK(!MotionOwnsGpuSources(false, true, true, true, 1));
         // No visible candidates is a successful Main pass, even with no
         // task or indexed motion dispatch. Never infer that from size alone.
         CHECK(MotionOwnsGpuSources(false, false, true, false, 0));

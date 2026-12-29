@@ -85,6 +85,47 @@ phases build the current survivor set for Main. Indexed whole-submesh
 commands exclude geometry below the task/mesh boundary to prevent
 duplicate draws.
 
+### Switching between editing and Lit views
+
+Main can initialize while a cheap preview has motion vectors disabled.
+The mesh motion program initializes on the first frame with the task and
+motion fragment stages available. A task frame uses the mesh motion pass
+for meshlets and indexed motion only for a native suffix. If only indexed
+motion is available, the renderer keeps the complete indexed stream for
+the view. A suffix-only draw would lose motion on meshlets. With no
+batched motion program, the direct fallback still covers the full view.
+
+To inspect the raw RG16F velocity image, set `TOURMALINE_MOTION_DUMP`
+to a writable file before launch. The graph releases a written target
+for transfer after its consumers. The renderer downloads it at the next
+frame boundary and flushes the last pending image at shutdown. Unlit
+frames without motion skip the dump. This diagnostic overwrites the
+file and stalls the GPU, so keep it off for timing. For pixel comparisons,
+use the same camera pose, prior pose and temporal jitter phase.
+
+On the private Highlands scene (405,535 source nodes, RTX 5070 Ti),
+the editor started in Unlit and entered Lit from a low forest camera.
+The 1920 × 1080 editor window had a 1147 × 860 Lit viewport. Both
+procedural task paths were enabled. The old path selected indexed
+motion even with all visible work in the task stream. A separate GPU
+trace measured 0.645 ms for motion before and 0.189 ms after.
+
+The table reports frame p95 in milliseconds from 299 settled Lit
+frames per launch, without tracing, validation or image downloads.
+Each route alternated six launches in A, B, B, A, A, B order with
+the same Vulkan cache. Repeats show the median of the final two runs
+of each build. The moving camera travelled about 12 m.
+
+| Camera | First launch before / after | Repeat before / after | Repeat GPU before / after |
+| --- | ---: | ---: | ---: |
+| Fixed | 10.55 / 10.20 | 10.52 / 10.21 | 7.86 / 7.44 |
+| Moving | 10.61 / 10.26 | 10.82 / 10.27 | 7.57 / 7.08 |
+
+In a separate synchronization validation run, the final moving frame
+matched the always-Lit reference byte for byte across 986,420 RG16F
+pixels. Hiding the motion mesh shader in a test build selected full
+indexed motion and produced the same image.
+
 ## Sorted transparency
 
 The default `TOURMALINE_TRANSPARENCY=gpu_sorted` uses a single compute

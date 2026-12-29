@@ -4182,6 +4182,8 @@ void WorldRenderer::onDetach() {
     for (const auto& report : m_benchLighting)
         report.Print();
     m_benchLighting.clear();
+    FlushMotionDump();
+    m_gpuSceneMotionMeshAttempted = m_gpuSceneMotionMeshProgram.shaderCount == 3;
     m_settings.CancelTextureWarmup();
     m_textureWarmCursor = 0;
     // Providers borrow members of this renderer. Drop their registration
@@ -18153,9 +18155,43 @@ uint64_t WorldRenderer::ComputeTaskMeshTotalGroups(const tour::State& gfx) const
     return total;
 }
 
+// The graph records into the host command buffer. A synchronous read
+// immediately after Execute would run *before* that buffer is submitted,
+// including on a freshly allocated target with an undefined layout.
+void WorldRenderer::FlushMotionDump() {
+    if (m_pendingMotionDump.empty())
+        return;
+    const auto image = std::exchange(m_pendingMotionDump, smvk::ImageHandle{});
+    const auto& mv = m_viewportResources.motionVectors.target;
+    const char* path = std::getenv("TOURMALINE_MOTION_DUMP");
+    if (!path || !*path || !mv.Valid() || image != smvk::ImageHandle(mv.image))
+        return;
+    const size_t bytes = size_t(mv.extent.width) * mv.extent.height * 4u;
+    std::vector<uint8_t> px(bytes);
+    if (!m_context->DownloadDataFromImage(
+            image, smvk::ImageLayout::TransferSrcOptimal, px.data(), bytes)) {
+        std::fprintf(stderr, "[MotionDump] readback failed\n");
+        return;
+    }
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(px.data()), std::streamsize(bytes));
+    out.close();
+    if (!out) {
+        std::fprintf(stderr, "[MotionDump] failed to write %s\n", path);
+        return;
+    }
+    std::fprintf(stderr,
+                 "[MotionDump] wrote %s (%ux%u, %zu bytes)\n",
+                 path,
+                 mv.extent.width,
+                 mv.extent.height,
+                 bytes);
+}
+
 void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     SMVK_PROFILE_FUNCTION();
     SMVK_PROFILE_TAG("frameIndex", fb.frameIndex);
+    FlushMotionDump();
     if (m_pendingBlendAudit) {
         m_pendingBlendAudit();
         m_pendingBlendAudit = {};
@@ -19543,6 +19579,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             }
         }
     }
+    static const bool s_gpuSceneMotion = [] {
+        const char* e = std::getenv("TOURMALINE_GPU_SCENE_MOTION");
+        return !e || std::strcmp(e, "0") != 0;
+    }();
     // Batched GPU-scene motion vectors: one motion VS + FS program over the
     // same indexed raster work/instance/indirect streams. Absent = the
     // direct motion path stays authoritative (silent fallback).
@@ -19699,31 +19739,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         m_gpuSceneTaskMaskedA2cProgram = {.shaders = {as, ms, fs},
                                                           .shaderCount = 3};
                     }
-                    // Batched motion task/mesh program: the shared task shader +
-                    // the motion mesh shader (emits pos + prevClip) + the motion
-                    // FS. Absent = the raster motion VS / direct path stays.
-                    if (m_gpuSceneMotionMeshProgram.shaderCount != 3 &&
-                        !m_gpuSceneMotionFsModule.empty()) {
-                        try {
-                            if (m_gpuSceneMotionMeshMsModule.empty())
-                                m_gpuSceneMotionMeshMsModule = m_context->CreateShaderModule(
-                                    tour::Read(
-                                        "content/shaders/gpu_scene_meshlet_motion.mesh.hlsl.spv"),
-                                    "gpuSceneMotionMeshMS");
-                            if (!m_gpuSceneMotionMeshMsModule.empty()) {
-                                smvk::Shader motionMs{.module = m_gpuSceneMotionMeshMsModule,
-                                                      .entryPoint = "mainMS",
-                                                      .stage = smvk::ShaderStage::Mesh};
-                                smvk::Shader fs{.module = m_gpuSceneMotionFsModule,
-                                                .entryPoint = "mainPS",
-                                                .stage = smvk::ShaderStage::Fragment};
-                                m_gpuSceneMotionMeshProgram = {.shaders = {as, motionMs, fs},
-                                                               .shaderCount = 3};
-                            }
-                        } catch (...) {
-                            // Silent fallback: raster motion VS / direct path.
-                        }
-                    }
                 }
             } catch (...) {
                 static bool warned = false;
@@ -19734,6 +19749,35 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     warned = true;
                 }
             }
+        }
+        // A cheap editor view can build Main with motion disabled. Initialize
+        // motion independently when a later view requests it. The indexed
+        // list may contain only the native suffix in a mixed view.
+        if (m_passes.motionVectors && !m_gpuSceneTaskAsModule.empty() &&
+            !m_gpuSceneMotionFsModule.empty() && !m_gpuSceneMotionMeshAttempted) {
+            m_gpuSceneMotionMeshAttempted = true;
+            try {
+                if (m_gpuSceneMotionMeshMsModule.empty())
+                    m_gpuSceneMotionMeshMsModule = m_context->CreateShaderModule(
+                        tour::Read("content/shaders/gpu_scene_meshlet_motion.mesh.hlsl.spv"),
+                        "gpuSceneMotionMeshMS");
+                if (!m_gpuSceneMotionMeshMsModule.empty()) {
+                    smvk::Shader as{.module = m_gpuSceneTaskAsModule,
+                                    .entryPoint = "mainAS",
+                                    .stage = smvk::ShaderStage::Task};
+                    smvk::Shader motionMs{.module = m_gpuSceneMotionMeshMsModule,
+                                          .entryPoint = "mainMS",
+                                          .stage = smvk::ShaderStage::Mesh};
+                    smvk::Shader fs{.module = m_gpuSceneMotionFsModule,
+                                    .entryPoint = "mainPS",
+                                    .stage = smvk::ShaderStage::Fragment};
+                    m_gpuSceneMotionMeshProgram = {.shaders = {as, motionMs, fs}, .shaderCount = 3};
+                }
+            } catch (...) {
+                // Report once below, including a failed module creation.
+            }
+            if (m_gpuSceneMotionMeshProgram.shaderCount != 3)
+                std::fprintf(stderr, "[GpuSceneMotion] motion mesh shader unavailable\n");
         }
         // Per-view shading-debug twins of the task/mesh Main program: same
         // AS + MS, but the view's real debug FS (default_unlit/cascade/
@@ -22160,6 +22204,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // silent degradation to abort on.
                 const bool g_taskMeshOn =
                     m_gpuSceneTaskMeshRequested && smvk::SupportsMeshShaders() &&
+                    !gpu_scene::NeedsFullIndexedMotion(
+                        m_passes.motionVectors && s_gpuSceneMotion &&
+                            m_viewportResources.motionVectors.Valid(),
+                        m_gpuSceneMotionProgram.shaderCount == 2,
+                        m_gpuSceneMotionMeshProgram.shaderCount == 3) &&
                     !gpu_scene::NeedsIndexedProjectLit(m_gpuSceneRasterProjectLitCount,
                                                        m_gpuSceneTaskMeshForced);
                 const bool g_rasterMode = gpuSceneRasterMode;
@@ -25511,10 +25560,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // including alpha-tested cutouts. Reproject it only when the entire
         // scene has a static motion history. A camera move alone is safe.
         const char* motionPin = std::getenv("TOURMALINE_MOTION_DEPTH_STATIC");
-        static const bool s_gpuSceneMotion = [] {
-            const char* e = std::getenv("TOURMALINE_GPU_SCENE_MOTION");
-            return !e || std::strcmp(e, "0") != 0;
-        }();
         // Terrain seeds camera motion from this same depth. A mixed view
         // also needs coverage of all indexed draws outside the meshlets.
         const bool completeTaskDepth =
@@ -28944,6 +28989,22 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
 #endif
 
+    // Debug readback uses the last rendered motion target only. Unlit
+    // views can allocate a target without writing it. A new allocation
+    // or a viewport resize invalidates the previous image handle.
+    const char* motionDumpPath = std::getenv("TOURMALINE_MOTION_DUMP");
+    const bool dumpMotion = motionDumpPath && *motionDumpPath && m_passes.motionVectors &&
+                            m_viewportResources.motionVectors.Valid();
+    if (dumpMotion) {
+        smvk::ImageSyncRequest read{};
+        read.layout = smvk::ImageLayout::TransferSrcOptimal;
+        read.barrierMasks.stageMask = smvk::PipelineStageBit_Transfer;
+        read.barrierMasks.accessMask = smvk::AccessFlags::TransferRead;
+        m_rendergraph->AddComputePass("MotionDumpRelease")
+            .AddImageHint(m_viewportResources.motionVectors.target.logicalView, read)
+            .SetRecordFn(&smvk::RecordNoop);
+    }
+
     // INLINE RELEASE: the host's ImGui descriptor samples this output
     // as SHADER_READ_ONLY_OPTIMAL. A read-only rendergraph hint is
     // sufficient to emit the color-attachment-write -> shader-read
@@ -28992,6 +29053,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_rendergraph->PrewarmCompiledGraph(true);
     }
     m_rendergraph->Execute(fb, &fc);
+    if (dumpMotion)
+        m_pendingMotionDump = m_viewportResources.motionVectors.target.image;
     if (gpuBlendOrder && m_frameCounter == 60u && std::getenv("TOURMALINE_BLEND_AUDIT"))
         AuditGpuBlendOrder(fb.frameIndex, relativeBlendView);
     if (cacheableCascades) {
@@ -29709,30 +29772,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             ++m_motionSnapshotSerial;
         }
         m_prevGpuSceneViewValid = true;
-    }
-    // One-shot motion-vector validation dump (TOURMALINE_MOTION_DUMP=path):
-    // writes the RG16F motion target to a raw file so the batched and
-    // direct motion paths can be compared byte-for-byte, independent of the
-    // final color. Dev tool, inert unless armed.
-    if (const char* dumpPath = std::getenv("TOURMALINE_MOTION_DUMP")) {
-        const auto& mv = m_viewportResources.motionVectors.target;
-        if (mv.Valid() && mv.extent.width != 0 && mv.extent.height != 0) {
-            const size_t bytes = (size_t)mv.extent.width * mv.extent.height * 4u;
-            std::vector<uint8_t> px(bytes);
-            if (m_context->DownloadDataFromImage(
-                    mv.image, smvk::ImageLayout::ShaderReadOnlyOptimal, px.data(), bytes)) {
-                std::ofstream out(dumpPath, std::ios::binary);
-                out.write(reinterpret_cast<const char*>(px.data()), (std::streamsize)bytes);
-                std::fprintf(stderr,
-                             "[MotionDump] wrote %s (%ux%u, %zu bytes)\n",
-                             dumpPath,
-                             mv.extent.width,
-                             mv.extent.height,
-                             bytes);
-            } else {
-                std::fprintf(stderr, "[MotionDump] readback failed\n");
-            }
-        }
     }
     // One-shot depth dumps (TOURMALINE_DEPTH_DUMP / TOURMALINE_HIZ_DUMP=<path>):
     // raw reversed-Z D32F readbacks of the depth buffers the motion pass

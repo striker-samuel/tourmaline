@@ -111,6 +111,15 @@ struct RasterIndirectCommand {
     return !taskActive || nativeSuffix;
 }
 
+// A task frame only builds indexed commands for the native suffix.
+// If only indexed motion is available, retain the full indexed stream
+// before raster work is partitioned. A suffix cannot cover meshlets.
+[[nodiscard]] constexpr bool NeedsFullIndexedMotion(bool requested,
+                                                    bool indexedReady,
+                                                    bool taskReady) noexcept {
+    return requested && indexedReady && !taskReady;
+}
+
 // A successfully prepared empty raster view owns its GPU sources too.
 // No motion shader runs for it. Failed admission, missing motion programs
 // with nonempty work and genuinely legacy items still need direct draws.
@@ -119,7 +128,7 @@ struct RasterIndirectCommand {
                                                   bool rasterActive,
                                                   bool taskActive,
                                                   uint32_t commandCapacity) noexcept {
-    return taskMotion || indexedMotion || (rasterActive && !taskActive && commandCapacity == 0);
+    return taskMotion || (!taskActive && (indexedMotion || (rasterActive && commandCapacity == 0)));
 }
 
 // Only eight-bin indexed raster carries the ProjectLit family bit. An
