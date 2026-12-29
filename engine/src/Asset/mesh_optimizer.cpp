@@ -61,14 +61,21 @@ void RecomputeBounds(::tour::MeshData& upload) {
     upload.aabbMax = mx;
 }
 
-} // namespace
-
-void ComputeSmoothNormals(::tour::MeshData& upload) {
+void BuildSmoothNormals(::tour::MeshData& upload, bool keepCompatibleNormals) {
     const size_t vcount = upload.vertices.size();
     if (vcount == 0)
         return;
-    for (auto& v : upload.vertices)
+    // At a LOD switch, refitting even the untouched vertices can change
+    // the whole surface's lighting. Retain the source direction only if
+    // it lies in the front hemisphere of every remaining incident face.
+    std::vector<glm::vec3> candidates;
+    if (keepCompatibleNormals)
+        candidates.reserve(vcount);
+    for (auto& v : upload.vertices) {
+        if (keepCompatibleNormals)
+            candidates.push_back(v.normal);
         v.normal = glm::vec3(0.0f);
+    }
     // Dominant (largest-area) face normal per vertex, for the inversion
     // repair below. Squared-area weighting matches the accumulation, so
     // the dominant face is the accumulation's biggest contributor.
@@ -89,6 +96,8 @@ void ComputeSmoothNormals(::tour::MeshData& upload) {
         upload.vertices[i2].normal += fn;
         const uint32_t ids[3] = {i0, i1, i2};
         for (int k = 0; k < 3; ++k) {
+            if (keepCompatibleNormals && !(glm::dot(candidates[ids[k]], fn) > 0.0f))
+                candidates[ids[k]] = glm::vec3(0.0f);
             if (a2 > domArea2[ids[k]]) {
                 domArea2[ids[k]] = a2;
                 dominant[ids[k]] = fn;
@@ -96,15 +105,23 @@ void ComputeSmoothNormals(::tour::MeshData& upload) {
         }
     };
     if (!upload.indices.empty()) {
-        for (size_t t = 0; t + 2 < upload.indices.size() + 1; t += 3)
+        for (size_t t = 0; t + 2 < upload.indices.size(); t += 3)
             accumTri(upload.indices[t], upload.indices[t + 1], upload.indices[t + 2]);
     } else {
-        for (uint32_t t = 0; t + 2 < vcount + 1; t += 3)
+        for (uint32_t t = 0; t + 2 < vcount; t += 3)
             accumTri(t, t + 1, t + 2);
     }
     size_t repaired = 0;
     for (size_t i = 0; i < vcount; ++i) {
         glm::vec3& n = upload.vertices[i].normal;
+        if (keepCompatibleNormals && domArea2[i] > 1e-24f) {
+            const glm::vec3 candidate = candidates[i];
+            const float length2 = glm::dot(candidate, candidate);
+            if (length2 > 1e-24f && std::isfinite(length2)) {
+                n = glm::normalize(candidate);
+                continue;
+            }
+        }
         const float l2 = glm::dot(n, n);
         if (!(l2 > 1e-24f)) {
             // No contributing faces (unreferenced vertex), or exact
@@ -140,6 +157,12 @@ void ComputeSmoothNormals(::tour::MeshData& upload) {
                   << std::flush;
 }
 
+} // namespace
+
+void ComputeSmoothNormals(::tour::MeshData& upload) {
+    BuildSmoothNormals(upload, false);
+}
+
 void GenerateTangents(::tour::MeshData& upload) {
     const size_t vcount = upload.vertices.size();
     if (vcount == 0)
@@ -173,10 +196,10 @@ void GenerateTangents(::tour::MeshData& upload) {
         tan2[i2] += tdir;
     };
     if (!upload.indices.empty()) {
-        for (size_t t = 0; t + 2 < upload.indices.size() + 1; t += 3)
+        for (size_t t = 0; t + 2 < upload.indices.size(); t += 3)
             accumTri(upload.indices[t], upload.indices[t + 1], upload.indices[t + 2]);
     } else {
-        for (uint32_t t = 0; t + 2 < vcount + 1; t += 3)
+        for (uint32_t t = 0; t + 2 < vcount; t += 3)
             accumTri(t, t + 1, t + 2);
     }
     for (size_t i = 0; i < vcount; ++i) {
@@ -234,7 +257,8 @@ bool OptimizeMeshData(::tour::MeshData& upload,
     // ::tour::MeshVertex must be bit-comparable for the weld (no padding bytes).
     // chartId rides the weld key: seam twins (identical but for chart)
     // never merge — the split the stamp created survives optimization.
-    static_assert(sizeof(::tour::MeshVertex) == 76, "::tour::MeshVertex layout changed; update weld assumptions");
+    static_assert(sizeof(::tour::MeshVertex) == 76,
+                  "::tour::MeshVertex layout changed; update weld assumptions");
     static_assert(alignof(::tour::MeshVertex) <= 4, "::tour::MeshVertex alignment changed");
 
     stats.acmrBefore = ComputeAcmr(upload.indices.data(), icount, vcount);
@@ -259,7 +283,9 @@ bool OptimizeMeshData(::tour::MeshData& upload,
         if (hasSkin) {
             const meshopt_Stream streams[2] = {
                 {upload.vertices.data(), sizeof(::tour::MeshVertex), sizeof(::tour::MeshVertex)},
-                {upload.skin.data(), sizeof(::tour::PackedSkinInfluences), sizeof(::tour::PackedSkinInfluences)},
+                {upload.skin.data(),
+                 sizeof(::tour::PackedSkinInfluences),
+                 sizeof(::tour::PackedSkinInfluences)},
             };
             uniqueCount = meshopt_generateVertexRemapMulti(
                 remap.data(), indices.data(), icount, vcount, streams, 2);
@@ -280,8 +306,11 @@ bool OptimizeMeshData(::tour::MeshData& upload,
         // "quad renders as a triangle" + torn skinned meshes).
         if (uniqueCount > 0) {
             std::vector<::tour::MeshVertex> welded(uniqueCount);
-            meshopt_remapVertexBuffer(
-                welded.data(), upload.vertices.data(), vcount, sizeof(::tour::MeshVertex), remap.data());
+            meshopt_remapVertexBuffer(welded.data(),
+                                      upload.vertices.data(),
+                                      vcount,
+                                      sizeof(::tour::MeshVertex),
+                                      remap.data());
             upload.vertices = std::move(welded);
             if (hasSkin) {
                 std::vector<::tour::PackedSkinInfluences> weldedSkin(uniqueCount);
@@ -333,8 +362,11 @@ bool OptimizeMeshData(::tour::MeshData& upload,
         meshopt_optimizeVertexFetchRemap(
             remap.data(), reinterpret_cast<const unsigned int*>(indices.data()), icount, nvcount);
         std::vector<::tour::MeshVertex> reordered(nvcount);
-        meshopt_remapVertexBuffer(
-            reordered.data(), upload.vertices.data(), nvcount, sizeof(::tour::MeshVertex), remap.data());
+        meshopt_remapVertexBuffer(reordered.data(),
+                                  upload.vertices.data(),
+                                  nvcount,
+                                  sizeof(::tour::MeshVertex),
+                                  remap.data());
         const bool hasSkin = !upload.skin.empty() && upload.skin.size() == nvcount;
         std::vector<::tour::PackedSkinInfluences> reorderedSkin;
         if (hasSkin) {
@@ -708,12 +740,10 @@ bool BuildLodChainForUpload(const ::tour::MeshData& lod0,
         kept.upload.vertices = std::move(verts);
         kept.upload.indices = std::move(remapped);
         kept.upload.surfaces = src->surfaces; // single-surface layout preserved
-        // The simplifier only tracks positions: surviving vertices still
-        // carry LOD0's normals/tangents, which no longer match the decimated
-        // topology and shade black where they interpolate backwards. Re-derive
-        // the frame from this LOD's own connectivity (creases survive because
-        // crease vertices are duplicated).
-        ComputeSmoothNormals(kept.upload);
+        // Position-only welding discards normal splits. Cutout and blend
+        // cards may share opposing faces. Rebuild both families in full.
+        // Tangents always follow this level's UV gradients and final normal.
+        BuildSmoothNormals(kept.upload, src == &lod0 && !preserveCoverage);
         GenerateTangents(kept.upload);
         kept.relativeError = relativeError;
         kept.localError = relativeError * localScale;
@@ -1025,7 +1055,8 @@ bool CookLodSiblings(::tour::WorldPage& cluster,
         bool preserveCoverage = false;
         {
             if (const ::tour::MaterialRow* matRow = FindMaterial(scene, node)) {
-                const ::tour::WorldPageMaterialHandle mh = cluster.materials.getHandle(matRow->material);
+                const ::tour::WorldPageMaterialHandle mh =
+                    cluster.materials.getHandle(matRow->material);
                 if (mh.valid()) {
                     if (const ::tour::Material* mat = cluster.materials.get(mh))
                         preserveCoverage = (mat->alphaMode == ::tour::AlphaMode::Mask ||

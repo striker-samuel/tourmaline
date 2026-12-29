@@ -2696,6 +2696,9 @@ std::string ImportFingerprintFor(const DeriveConfig& config) {
     // instancing. Imports that skip meshlets still produce identical artifacts.
     if (config.meshlets)
         s << ";canopyPartition=3";
+    // Re-derive opaque LODs that previously smoothed away source normals.
+    if (config.lods)
+        s << ";lodNormals=2";
     const std::string text = s.str();
     return GuidHexFromBytes(text.data(), text.size());
 }

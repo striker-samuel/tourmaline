@@ -168,9 +168,6 @@ struct CookedLod {
 // ---------------------------------------------------------------------------
 // Tangent-frame synthesis (shared by the importer and the LOD cooker).
 //
-// meshopt_simplify only tracks positions, so decimated vertices keep the
-// pre-simplification frame: interpolating those normals/tangents across
-// the new, larger triangles shades wrongly (even back-facing -> black).
 // ComputeSmoothNormals re-derives area-weighted smooth normals from the
 // upload's own indices; GenerateTangents re-derives UV-gradient tangents
 // (Lengyel) Gram-Schmidt orthogonalized against N with a handedness sign.
@@ -208,6 +205,11 @@ bool OptimizeMeshData(::tour::MeshData& upload,
 // fewer tris than the last kept LOD). Returns true when the input was valid
 // (out may still be empty when every candidate was filtered); false on
 // degenerate input. Never touches the LOD0 upload.
+//
+// Opaque siblings preserve the source normal at surviving vertices when
+// it agrees with every adjacent face. Incompatible normals, position-welded
+// triangle soups and coverage-preserving siblings use the smoothed normal
+// with inversion repair. Tangents always follow the new topology.
 //
 // preserveCoverage must be true for alpha-tested (MASK) / blended cutout
 // foliage: the simplifier then uses meshopt_simplifyWithAttributes on the
