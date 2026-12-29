@@ -133,13 +133,44 @@ per-placement `ResolveScene` run OFF the render thread on a dedicated
 worker. The worker never mutates `World`; it only produces resolved,
 resource-backed payloads. The render thread publishes at a safe point —
 the provider's pre-dispatch frame hook folds completed tiles into
-`World::InstantiateSceneHierarchy`, batched into ONE World scene
-transaction per tile, then `Activate`. Generation-tagged requests make a
+`World::InstantiateSceneHierarchy`. Each tile keeps its own activation
+ticket and rollback list. The frame shares one World scene transaction
+across the ready batch. The outermost commit preserves the sorted prefix,
+sorts any out-of-order suffix, then merges it stably. A failed tile rolls
+back only its own instances before the derived caches are rebuilt.
+An empty batch leaves the topology revision alone. Generation-tagged requests make a
 stale result from an aborted/unbound stream a no-op. `ResolveScene` must
 therefore be World-free and thread-safe (it already was by contract).
 Budget accounting now distinguishes `Loading → Ready → Retiring → Freed`:
 a retired tile keeps its GPU bytes reserved until the host's
 `CompleteRetirement` (the GPU fence) physically frees them.
+
+### Publication benchmark
+
+Run `WorldSceneInstanceTests --bench` on a Release build. This CPU fixture
+publishes one scene instance with 32 mesh nodes per page into a synthetic
+list of either zero or 100,000 already sorted draw records. It times the
+partition update after worker completion. File I/O, resource resolution,
+removal and GPU rendering are outside this interval. The test checks the
+active tile count, draw and flag counts and LOD table after each update.
+It completes retirement immediately because it submits no GPU commands.
+
+On a Ryzen 9 7900X with MSVC on 29 December 2026, the median of four
+launches per variant gave these p50 / p95 times in milliseconds with
+100,000 resident records. Each launch measured 24 cycles after one
+warmup. Launch order was A B C C B A A B C C B A.
+
+| Ready pages | A · Per-tile flush | B · Shared flush | C · Shared flush and sorted prefix |
+| ---: | ---: | ---: | ---: |
+| 1 | 1.353 / 1.501 | 1.333 / 1.431 | 0.195 / 0.202 |
+| 4 | 5.413 / 5.728 | 1.384 / 1.511 | 0.224 / 0.234 |
+| 12 | 16.228 / 16.692 | 1.485 / 1.601 | 0.320 / 0.366 |
+
+For 12 pages and an empty starting list, A took 0.152 / 0.200 ms and
+C took 0.137 / 0.190 ms. This fixture appends already ordered rows.
+An overlapping material range also incurs a merge. The default tests
+exercise equal-key ordering, a nested transaction and a failed placement
+between healthy tiles.
 
 **Not a complete production asset-pipeline cutover yet:** the repository
 still needs a concrete cooked-Scene decoder and stable GPU resource

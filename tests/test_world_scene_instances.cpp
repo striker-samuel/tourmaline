@@ -3,16 +3,21 @@
 // No Vulkan context required. Exercise the direct World instance path,
 // non-WorldPage leases, unchanged survivor node handles and failure gates.
 #include <Engine/App/world.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/asset_residency.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/Scene/scene_tables.h>
 #include <Engine/WorldPartition/DirectMapSceneStreaming.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <glm/gtc/matrix_transform.hpp>
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 static int checks = 0, failures = 0;
@@ -25,7 +30,189 @@ static int checks = 0, failures = 0;
         }                                                                                          \
     } while (0)
 
-int main() {
+// Time the render-thread fold alone. Use a sorted synthetic resident draw
+// list and real streamed mesh instances. File I/O, resolver work and
+// retirement run outside the measured interval.
+static void BenchPublication(unsigned pages, size_t resident) {
+    namespace wp = tour::worldpartition;
+    using Clock = std::chrono::steady_clock;
+    auto page = std::make_unique<tour::WorldPage>(nullptr);
+    tour::World world;
+    const auto mesh = page->staticMeshes.create(tour::StaticMesh{});
+    world.meshLocations.push_back({page.get(), mesh});
+    auto source = std::make_shared<tour::TransformHierarchy>();
+    const int root = addNode(*source, -1, 0);
+    for (unsigned i = 0; i < 32; ++i)
+        CHECK(SetMesh(*source, tour::NodeId(addNode(*source, root, 1)), 0));
+    tour::CompiledMapTiles map{};
+    map.world = 300;
+    for (unsigned x = 0; x < pages; ++x)
+        map.tiles[{int(x), 0}] = {
+            {x + 1, 9001, glm::translate(glm::dmat4(1), glm::dvec3(256.0 * x, 0, 0))}};
+    tour::PakWriter writer;
+    CHECK(tour::AddMapTiles(writer, map));
+    auto image = writer.Finalize();
+    std::string err;
+    auto reader = tour::PakReader::Open(image, err);
+    CHECK(reader);
+    if (!reader)
+        return;
+    wp::DirectMapSceneStreaming stream(world,
+                                       [&](uint64_t, wp::DirectScenePayload& p, std::string&) {
+                                           p.scene = source;
+                                           p.resources.mesh = {0};
+                                           return true;
+                                       });
+    CHECK(stream.BindMap(*reader, map.world));
+    stream.Provider().SetMaxNewRequestsPerFrame(pages);
+    wp::WorldPartition partition;
+    partition.AddProvider(&stream.Provider());
+    wp::StreamingInterest area{};
+    area.world = map.world;
+    area.position = glm::dvec3(128, 0, 128);
+    area.radiusMeters = 256.0 * pages;
+    area.layerMask = wp::StreamLayerBit(wp::StreamLayer::Scene);
+
+    // High node slots keep the synthetic rows disjoint from the streamed nodes.
+    world.drawItems.reserve(resident + pages * 32);
+    for (size_t i = 0; i < resident; ++i)
+        world.drawItems.push_back(
+            {.node = tour::NodeId(1'000'000 + i), .mesh = 0, .material = uint32_t(i / 16)});
+    std::vector<double> samples;
+    uint64_t revisions = 0;
+    for (uint64_t cycle = 0; cycle <= 24; ++cycle) {
+        partition.SetInterests(&area, 1);
+        partition.UpdateFrame(3 * cycle + 1);
+        stream.WaitForWorkerIdle();
+        auto before = world.gpuSceneTopologyRevision;
+        const auto start = Clock::now();
+        partition.UpdateFrame(3 * cycle + 2);
+        const auto elapsed =
+            std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        if (cycle)
+            samples.push_back(elapsed);
+        revisions = world.gpuSceneTopologyRevision - before;
+        if (stream.ActiveTileCount() != pages)
+            std::fprintf(stderr,
+                         "cycle=%llu pending=%zu error=%s\n",
+                         static_cast<unsigned long long>(cycle),
+                         stream.Provider().PendingCount(),
+                         stream.LastError().c_str());
+        CHECK(stream.ActiveTileCount() == pages);
+        CHECK(world.drawItems.size() == resident + pages * 32);
+        CHECK(world.itemFlags.size() == world.drawItems.size());
+        CHECK(world.lodChains.size() == 1);
+        partition.SetInterests(nullptr, 0);
+        partition.UpdateFrame(3 * cycle + 3);
+        CHECK(world.drawItems.size() == resident);
+        CHECK(stream.ActiveTileCount() == 0);
+        // No GPU submissions in this fixture. A real host waits for the fence.
+        for (unsigned x = 0; x < pages; ++x)
+            stream.Provider().CompleteRetirement({map.world, {int(x), 0}});
+    }
+    partition.ClearProviders();
+    CHECK(stream.UnbindMap());
+    std::sort(samples.begin(), samples.end());
+    std::printf("resident=%zu pages=%u revisions=%llu publish p50=%.3f p95=%.3f ms\n",
+                resident,
+                pages,
+                static_cast<unsigned long long>(revisions),
+                (samples[11] + samples[12]) * .5,
+                samples[22]);
+}
+
+// A failed placement can roll back earlier placements in its own tile
+// without losing either neighbouring tile or publishing a partial draw list.
+static void CheckPublicationRollback() {
+    namespace wp = tour::worldpartition;
+    auto page = std::make_unique<tour::WorldPage>(nullptr);
+    tour::World world;
+    const auto mesh = page->staticMeshes.create(tour::StaticMesh{});
+    world.meshLocations.push_back({page.get(), mesh});
+    auto source = std::make_shared<tour::TransformHierarchy>();
+    CHECK(SetMesh(*source, tour::NodeId(addNode(*source, -1, 0)), 0));
+    wp::DirectMapSceneStreaming stream(world,
+                                       [&](uint64_t id, wp::DirectScenePayload& p, std::string&) {
+                                           p.scene = source;
+                                           if (id == 9001)
+                                               p.resources.mesh = {0};
+                                           return true;
+                                       });
+    tour::CompiledMapTiles map{};
+    map.world = 401;
+    for (int x = -1; x <= 1; ++x)
+        map.tiles[{x, 0}] = {
+            {uint64_t(x + 2), 9001, glm::translate(glm::dmat4(1), glm::dvec3(256.0 * x, 0, 0))}};
+    map.tiles[{0, 0}].push_back({4, 9002, glm::dmat4(1)});
+    tour::PakWriter writer;
+    CHECK(tour::AddMapTiles(writer, map));
+    auto bytes = writer.Finalize();
+    std::string err;
+    auto reader = tour::PakReader::Open(bytes, err);
+    CHECK(reader && stream.BindMap(*reader, map.world));
+    if (!reader)
+        return;
+    wp::WorldPartition partition;
+    partition.AddProvider(&stream.Provider());
+    stream.Provider().SetMaxNewRequestsPerFrame(3);
+    wp::StreamingInterest area{};
+    area.world = map.world;
+    area.radiusMeters = 512;
+    area.layerMask = wp::StreamLayerBit(wp::StreamLayer::Scene);
+    partition.SetInterests(&area, 1);
+    partition.UpdateFrame(1);
+    stream.WaitForWorkerIdle();
+    stream.Provider().SetMaxNewRequestsPerFrame(0);
+    const auto prior = world.gpuSceneTopologyRevision;
+    partition.UpdateFrame(2);
+    CHECK(stream.LastError().find("resource") != std::string::npos);
+    CHECK(world.gpuSceneTopologyRevision == prior + 1);
+    CHECK(stream.ActiveTileCount() == 2 && world.worldSceneInstances.Count() == 2);
+    CHECK(!stream.Provider().IsResident({map.world, {0, 0}}));
+    CHECK(world.drawItems.size() == 2 && world.itemFlags.size() == 2);
+    for (const auto& item : world.drawItems)
+        CHECK(tour::IsLiveSlot(world.m_hierarchy, item.node));
+    partition.SetInterests(nullptr, 0);
+    partition.UpdateFrame(3);
+    CHECK(world.drawItems.empty() && world.itemFlags.empty());
+    partition.ClearProviders();
+    CHECK(stream.UnbindMap());
+}
+
+static void CheckDrawOrder() {
+    tour::World world;
+    tour::TransformHierarchy source;
+    addNode(source, -1, 0);
+    std::string err;
+    CHECK(world.SetActiveMapIdentity(77));
+    world.BeginSceneTransaction();
+    world.BeginSceneTransaction();
+    const auto id = world.InstantiateSceneHierarchy(source, 1, glm::dmat4(1), {}, err);
+    CHECK(id != 0);
+    // Duplicate keys straddle the end of the sorted prefix.
+    for (auto material : {1u, 2u, 2u, 3u, 2u, 1u, 4u, 1u})
+        world.drawItems.push_back(
+            {.node = tour::NodeId(world.drawItems.size() + 100), .mesh = 0, .material = material});
+    world.EndSceneTransaction();
+    CHECK(world.itemFlags.empty());
+    world.EndSceneTransaction();
+    const tour::NodeId expected[] = {100, 105, 107, 101, 102, 104, 103, 106};
+    CHECK(world.drawItems.size() == std::size(expected));
+    for (size_t i = 0; i < std::min(world.drawItems.size(), std::size(expected)); ++i)
+        CHECK(world.drawItems[i].node == expected[i]);
+    CHECK(world.itemFlags.size() == std::size(expected));
+    CHECK(world.RetireSceneHierarchy(id));
+}
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--bench") {
+        for (auto resident : {0u, 100000u})
+            for (auto pages : {1u, 4u, 12u})
+                BenchPublication(pages, resident);
+        return failures ? 1 : 0;
+    }
+    CheckPublicationRollback();
+    CheckDrawOrder();
     int loads = 0;
     int unloads = 0;
     tour::AssetResidency store([&](uint64_t id) -> std::shared_ptr<void> {
@@ -235,7 +422,11 @@ int main() {
             partition.SetInterests(&interest, 1);
             partition.UpdateFrame(4); // more than one batch
             stream.WaitForWorkerIdle();
+            const auto prior = mapWorld.gpuSceneTopologyRevision;
             partition.UpdateFrame(5); // fold
+            CHECK(mapWorld.gpuSceneTopologyRevision == prior + 1);
+            stream.DrainCompleted(); // empty fold cannot invalidate the scene
+            CHECK(mapWorld.gpuSceneTopologyRevision == prior + 1);
             CHECK(stream.ActiveTileCount() == 12 && stream.InFlightTileCount() == 0 &&
                   mapWorld.worldSceneInstances.Count() == 13 && mapWorld.pages.empty());
             partition.SetInterests(nullptr, 0);

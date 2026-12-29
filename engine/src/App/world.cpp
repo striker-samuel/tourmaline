@@ -1479,7 +1479,7 @@ uint64_t World::InstantiateSceneHierarchy(const ::tour::TransformHierarchy& sour
                 itemFlags.push_back(item.flags);
         } else {
             // Inside a transaction: defer the sort + O(total) rebuilds to
-            // EndSceneTransaction (the whole tile flushes once).
+            // EndSceneTransaction (one flush for the ready batch).
             sceneDerivedDirty_ = true;
         }
     }
@@ -1489,7 +1489,7 @@ uint64_t World::InstantiateSceneHierarchy(const ::tour::TransformHierarchy& sour
     // work selector and the CPU LOD picker both index lodChains, and a stale
     // empty chain leaves streamed geometry with no expandable submesh work.
     // Inside a scene transaction these O(total) rebuilds defer to
-    // EndSceneTransaction (one flush per tile, not per placement).
+    // EndSceneTransaction (once per publication batch).
     if (sceneMutationDepth_ == 0) {
         RebuildLodChains();
         InvalidateStaticBvh();
@@ -1562,7 +1562,14 @@ void World::EndSceneTransaction() {
             return a.psoClass < b.psoClass;
         return a.material < b.material;
     };
-    std::stable_sort(drawItems.begin(), drawItems.end(), byPso);
+    // Retirement preserves order. Streaming appends a short suffix to a
+    // potentially large resident list. Find the first inversion instead
+    // of trusting an old size across nested transactions and rollbacks.
+    const auto suffix = std::is_sorted_until(drawItems.begin(), drawItems.end(), byPso);
+    if (suffix != drawItems.end()) {
+        std::stable_sort(suffix, drawItems.end(), byPso);
+        std::inplace_merge(drawItems.begin(), suffix, drawItems.end(), byPso);
+    }
     RebuildPsoBinOffsets();
     itemFlags.clear();
     itemFlags.reserve(drawItems.size());

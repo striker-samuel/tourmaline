@@ -11,8 +11,8 @@
 // run OFF the render thread on a single dedicated worker. The worker never
 // touches World; it only produces resolved, resource-backed scene payloads.
 // The render thread PUBLISHES at a safe point — the provider's pre-dispatch
-// frame hook folds completed tiles (InstantiateSceneHierarchy, batched into
-// one World scene transaction per tile, then Activate) inside CommitFrame.
+// frame hook folds completed tiles inside CommitFrame. Each tile has its
+// own ticket and rollback list. The frame shares one derived-cache rebuild.
 // Generation-tagged requests make a stale result from an aborted/unbound
 // stream a no-op. This is the ScenePageStreamer's Enqueue/FoldCompleted
 // discipline carried forward for the direct path.
@@ -199,6 +199,12 @@ class DirectMapSceneStreaming {
             std::lock_guard<std::mutex> lock(mutex_);
             results.swap(done_);
         }
+        if (results.empty())
+            return;
+        // The entire fold runs on the render thread before any reader of
+        // draw order or LOD data. Activation changes ticket and budget state
+        // only, so failures can roll back just their own nodes before flush.
+        world_.BeginSceneTransaction();
         for (LoadResult& r : results) {
             if (r.generation != generation_)
                 continue; // stale: a rebind/unbind aborted this tile mid-flight
@@ -217,10 +223,7 @@ class DirectMapSceneStreaming {
                 continue;
             }
             std::vector<uint64_t> created;
-            world_.BeginSceneTransaction();
-            const bool instantiated = InstantiateResolved(std::move(r.placements), created);
-            world_.EndSceneTransaction();
-            if (!instantiated) {
+            if (!InstantiateResolved(std::move(r.placements), created)) {
                 if (!Rollback(created))
                     orphaned_.insert(orphaned_.end(), created.begin(), created.end());
                 provider_.ResetPending(r.tile, r.ticket);
@@ -234,6 +237,7 @@ class DirectMapSceneStreaming {
             }
             active_.emplace(r.tile, std::move(created));
         }
+        world_.EndSceneTransaction();
     }
 
   private:
