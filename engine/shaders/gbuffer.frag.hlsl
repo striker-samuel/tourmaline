@@ -96,6 +96,7 @@ GbufferOutput mainPS(PSIn IN)
 #ifdef PLACEMENT_GBUFFER
     const bool canopy = IN.color.r < 0;
     IN.uv = CrownSelect(IN.uv, IN.alternateB, IN.alternateC, IN.split, IN.position.xy);
+    float mipBias = CrownMipBias(IN.uv, IN.color, IN.cardOffset);
     // The placement VS tail overlays prevModel. Its cullFlags (byte 220)
     // select the canopy and octahedral atlas for the entire draw. Both
     // solid trees and cards can reject coverage before reading detail
@@ -108,11 +109,11 @@ GbufferOutput mainPS(PSIn IN)
     {
         // materialId is a push constant. Reject uncovered pixels before
         // fetching the other two maps or evaluating seasonal shading.
-        float4 base = textures[uint(mat.tex.x)].Sample(samplers[0], IN.uv);
+        float4 base = SampleCrown(textures[uint(mat.tex.x)], IN.uv, mipBias);
         if (!PlacementCrownCovered(mat, base.a, IN.uv, IN.color, IN.position, IN.cardOffset))
             discard;
-        float4 detail = textures[uint(mat.tex.y)].Sample(samplers[0], IN.uv);
-        float3 n = PlacementCrownNormal(mat, normalize(IN.normal), IN.tangent, IN.uv, card);
+        float4 detail = SampleCrown(textures[uint(mat.tex.y)], IN.uv, mipBias);
+        float3 n = PlacementCrownNormal(mat, normalize(IN.normal), IN.tangent, IN.uv, mipBias, card);
         float3 pigment = saturate(saturate(mat.diffuse.rgb) * base.rgb);
         float accent;
         pigment = saturate(PlacementCrownTint(pigment, IN.color.b, detail.a, pc.frameUniforms, accent));
@@ -135,10 +136,12 @@ GbufferOutput mainPS(PSIn IN)
     {
         Texture2D baseTex =
             textures[NonUniformResourceIndex((uint)baseColorIdx)];
-        float4 baseTexel = baseTex.Sample(samplers[0], IN.uv);
 #ifdef PLACEMENT_GBUFFER
+        float4 baseTexel = SampleCrown(baseTex, IN.uv, mipBias);
         if (canopy && !PlacementCrownCovered(mat, baseTexel.a, IN.uv, IN.color, IN.position, IN.cardOffset))
             discard;
+#else
+        float4 baseTexel = baseTex.Sample(samplers[0], IN.uv);
 #endif
         f0Chroma = saturate(f0Chroma * baseTexel.rgb);
     }
@@ -146,7 +149,11 @@ GbufferOutput mainPS(PSIn IN)
     if (mrIdx >= 0)
     {
         Texture2D mrTex = textures[NonUniformResourceIndex((uint)mrIdx)];
+#ifdef PLACEMENT_GBUFFER
+        float4 mrSample = SampleCrown(mrTex, IN.uv, mipBias);
+#else
         float4 mrSample = mrTex.Sample(samplers[0], IN.uv);
+#endif
         roughness *= mrSample.g;
 #ifdef PLACEMENT_GBUFFER
         if (canopy && (asuint(mat.emissiveFactor.w) & MATERIAL_VEGETATION) != 0u)
@@ -165,7 +172,7 @@ GbufferOutput mainPS(PSIn IN)
     if (snowSolid)
         roughness = .88f;
     else if (canopy)
-        n = PlacementCrownNormal(mat, n, IN.tangent, IN.uv, IN.color.g < 0.f);
+        n = PlacementCrownNormal(mat, n, IN.tangent, IN.uv, mipBias, IN.color.g < 0.f);
     else
 #endif
     if (FlipMaterialNormal(mat, IN.isFrontFace))

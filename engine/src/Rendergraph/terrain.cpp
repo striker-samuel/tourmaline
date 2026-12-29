@@ -1373,10 +1373,8 @@ void AppendGrass(std::vector<GrassBatch>& nearBatches,
             if (d2 >= radius * radius ||
                 !AabbInFrustum(a - glm::vec3(.75f), b + glm::vec3(.75f), planes))
                 continue;
-            // The nearest cells get ~28 tufts/m². Reduce density across
-            // distance while preserving the original prefix of stable seeds.
-            const float density = 28.f / (1.f + d2 / 55.f);
-            const float demand = std::clamp(step * step * density / 64.f, 1.f, 64.f);
+            const float demand = tour::terrain_surfaces::ScatterDemand(step, d2);
+            const float rigidDemand = tour::terrain_surfaces::ScatterDemand(step, d2, true);
             const uint32_t batches = uint32_t(std::ceil(demand));
             const uint32_t seed = std::bit_cast<uint32_t>(a.x) * 0x9e3779b9u ^
                                   std::bit_cast<uint32_t>(a.z) * 0x85ebca6bu;
@@ -1384,8 +1382,10 @@ void AppendGrass(std::vector<GrassBatch>& nearBatches,
             // Neither stream changes the cell seed or the site ordinal.
             auto& out = d2 <= groundRadius * groundRadius ? nearBatches : farBatches;
             for (uint32_t i = 0; i < batches && out.size() < GrassCapacity; ++i)
-                out.push_back(
-                    {patch, tour::terrain_surfaces::ScatterCell(x, z, i, demand), i * 64, seed});
+                out.push_back({patch,
+                               tour::terrain_surfaces::ScatterCell(x, z, i, demand),
+                               tour::terrain_surfaces::ScatterFirst(i, rigidDemand),
+                               seed});
         }
 }
 
@@ -1919,7 +1919,13 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     std::fill(rt.lookup.begin(), rt.lookup.end(), unseen);
     for (uint32_t bi : wanted)
         rt.lookup[bi] = requested;
-    const float reach = lod::AtlasPatchReach(unit, radius);
+    // A changed leaf span reshuffles every scatter seed in a quadrant.
+    // Hold its 16x16 parent grid through the last visible root. Actual
+    // displaced subcells still use only the independent relief radius.
+    const float parentRadius = showDetail && grass && ecotopes && !grassVs.empty()
+                                   ? std::max(radius, desc.scatterRadius)
+                                   : radius;
+    const float reach = lod::AtlasPatchReach(unit, parentRadius);
     const bool atlasMatches = blocksPerAxis > 64 || hfield.meta.hRes * hfield.meta.worldSize <=
                                                         atlasRes * hfield.meta.hTileSize;
     for (size_t band = 0; band < geometry.lodBlocks.size(); ++band) {
@@ -1971,8 +1977,9 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                 // This feeds the usual morph and 2:1 balancing, even on flat ground.
                 const auto offset = glm::clamp(eye, lo, hi) - eye;
                 const float horizontal = glm::length(glm::vec2(offset.x, offset.z));
-                return std::max(lod::BudgetedError(pixels, desc.pixelBudget[band]),
-                                lod::RefinementPixels(unit, span, radius, distance, horizontal));
+                return std::max(
+                    lod::BudgetedError(pixels, desc.pixelBudget[band]),
+                    lod::RefinementPixels(unit, span, parentRadius, distance, horizontal));
             });
         }
     }

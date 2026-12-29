@@ -29,7 +29,7 @@ struct TerrainGrassBatches {
     uint plantGrid; // plant grid | road atlas << 16
     uint64_t tracks;
     uint plantMargins[16]; // left, right, top inset in 1/256 units per atlas tile
-    uint4 batches[4096]; // terrain_surfaces::GrassCapacity
+    uint4 batches[6144]; // terrain_surfaces::GrassCapacity
 };
 #endif
 

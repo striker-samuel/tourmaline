@@ -89,25 +89,15 @@ float3 TerrainFilmSky(float3 ray, float3 L, FrameUniforms frame)
     return sky;
 }
 
-// On a 5120 m bed one R16 unit is 7.8 cm. At grazing angles a 15 cm
-// shadow step can rise by less than half that. Filter in float on both
-// ends of the local ray so quantized filtering never looks like a ledge.
 float TerrainLocalBed(float2 uv)
 {
-    float2 p = uv / pcT.invAtlasRes - .5f;
-    // Gather at the centre of the four taps. Rounding uv in the texture
-    // unit must not select the next cell while f still approaches one.
-    float2 center = (floor(p) + 1.f) * pcT.invAtlasRes;
-    float4 h = textures[NonUniformResourceIndex(pcT.atlasSlot)].GatherRed(samplers[2], center);
-    float2 f = frac(p);
-    float2 row = lerp(h.wx, h.zy, f.x);
-    return pcT.baseY + lerp(row.x, row.y, f.y) * pcT.range;
+    return pcT.baseY + SunBedHeight01(pcT.atlasSlot, uv, pcT.invAtlasRes) * pcT.range;
 }
 
 // The ridge atlas has no rolling microrelief or live track pages. Trace
 // these against the same bed on both sides of the comparison so changing
 // mesh LOD cannot turn a height mismatch into a shadow on the whole patch.
-float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceToEye)
+float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceToEye, float bed)
 {
     float horizontal = length(L.xz);
     float limit = pcT.frameUniforms.Get().terrainLocalShadowDistance;
@@ -120,7 +110,6 @@ float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceT
     float amount = vk::RawBufferLoad<float>(pcT.tracks + 8u);
     float2 dir = L.xz / horizontal;
     float slope = L.y / horizontal;
-    float bed = TerrainLocalBed(uv);
     float receiver = bed + TerrainBumps(xz, amount).x *
         smoothstep(.15f, 1.3f, bed - pcT.waterLevel) - rut;
     float visibility = 1.f;
@@ -420,11 +409,11 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         // double-darkening where both agree.
         if (pcT.hfShadow >= 2 && lit > 0.0f && shadow > 0.0f)
         {
-            float groundY = pcT.baseY + TerrainHeight01(pcT.atlasSlot, uv) * pcT.range;
+            float groundY = TerrainLocalBed(uv);
             shadow = min(shadow, TerrainRaymarchShadow(uv, groundY, L, viewDepth, proxy));
             [branch] if (shadow > 0.f && pcT.hfSteps > 0)
                 shadow = min(shadow, TerrainLocalSun(uv, IN.worldPos.xz,
-                                                     ground.trackDepth, L, viewDepth));
+                                                     ground.trackDepth, L, viewDepth, groundY));
         }
     }
     // Unresolved forest beyond the last directional cascade. The same

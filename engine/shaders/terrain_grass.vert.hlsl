@@ -71,19 +71,27 @@ bool GrassRoot(uint instance, SurfaceLayer layer, out GrassSite site)
     uint candidates = pcT.reliefSettings.x & 255u;
     uint lane = instance % candidates;
     uint4 batch = pcT.grass.Get().batches[instance / candidates];
+    bool custom = layer.tint.w > 0.f;
+    float growth = float(custom ? batch.z >> 16u : batch.y >> 8u) / 65535.f;
+    if (growth <= 0.f)
+        return false;
     TerrainPatch leaf = pcT.patches.Get().items[batch.x];
     uint2 cell = uint2(batch.y & 15u, (batch.y >> 4u) & 15u);
-    float growth = float(batch.y >> 8u) / 65535.f; // terrain_surfaces::ScatterCell
-    uint ordinal = batch.z + lane;
+    uint first = batch.z & 65535u;
+    uint ordinal = first + lane;
     bool folded = layer.tint.w < 0.f;
     bool cards = layer.tint.w == 0.f && pcT.firstVisible != 0xffffffffu;
     uint salt = pcT.reliefSettings.x >> 8u;
     uint seed = GrassHash(batch.w + ordinal + salt);
     // Use the full-density stride even when the graph skips lanes. Changing
     // the layer weight then preserves every retained seed and position.
-    // Match the draw ratios in terrain.cpp (64/2 folded, ceil(64/6) upright).
-    if (cards || folded)
-        ordinal = (batch.z / 64u) * (folded ? 32u : 11u) + lane;
+    // Preserve the original 11 upright roots at 1x. The extra 53 lanes
+    // at 6x use a disjoint sequence after all 64 batches of that prefix.
+    uint group = first / 64u;
+    if (cards)
+        ordinal = lane < 11u ? group * 11u + lane : 64u * 11u + group * 53u + lane - 11u;
+    else if (folded)
+        ordinal = group * 32u + lane;
     // Jitter the sparse prefix more than the dense infill. Never vary
     // the offset of a given root with distance or wind.
     float spread = cards ? (ordinal < 33u ? .11f : .061f) : .013f;
@@ -108,7 +116,6 @@ bool GrassRoot(uint instance, SurfaceLayer layer, out GrassSite site)
     TerrainPoint a = PatchPoint(leaf, cell + (parentUpper ? 1u : 0u));
     TerrainPoint b = PatchPoint(leaf, cell + uint2(!parentUpper, parentUpper));
     TerrainPoint c = PatchPoint(leaf, cell + uint2(parentUpper, !parentUpper));
-    bool custom = layer.tint.w > 0.f;
     float shoreBoost = .25f * float((uint(layer.channels.w) >> 3u) & 255u);
     float pockets = float(uint(layer.channels.w) >> 11u) / 15.f;
     uint64_t tracks = pcT.grass.Get().tracks;
@@ -207,9 +214,19 @@ bool GrassRoot(uint instance, SurfaceLayer layer, out GrassSite site)
     float3 eye = pcT.frameUniforms.Get().cameraPos.xyz;
     float radius = pcT.frameUniforms.Get().terrainScatterRadius;
     if (folded)
-        radius *= 18.f / 44.f; // terrain_surfaces::GroundCardRadius
+        radius *= .75f; // terrain_surfaces::GroundCardRadius
     float fadeEnd = radius * (1.f - .10f * Random01(seed + 83u));
     float fade = 1.f - smoothstep(.65f * fadeEnd, fadeEnd, length(root - eye));
+    // The final dense batches used to switch together as the eye crossed
+    // a cell. Dissolve them over an overlapping interval, staggered by root.
+    if (!custom && group > 0u)
+    {
+        float demand = clamp(leaf.region.z * leaf.region.z / (16.f * 16.f) *
+                             (40.f / 64.f) / (1.f + dot(root-eye, root-eye) / 165.f), 1.f, 64.f);
+        float width = max(1.f, .22f * float(group));
+        growth = min(growth, saturate((demand - float(group)) / width));
+        growth = smoothstep(0.f, .65f + .35f * Random01(seed + 111u), growth);
+    }
     fade *= growth*growth*(3.f-2.f*growth);
     [branch] if (paint.a < .5f || fade <= 0.f)
         return false;

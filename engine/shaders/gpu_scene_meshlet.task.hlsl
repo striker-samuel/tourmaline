@@ -25,7 +25,7 @@ bool SphereVisible(float4 sphere, GpuSceneInstance inst, GsView view) {
     const float3 x=inst.basisX.xyz, y=inst.basisY.xyz, z=inst.basisZ.xyz;
     const float3 center=DoubleFloatRelative(inst.worldPosition,view.origin)
         + x*sphere.x + y*sphere.y + z*sphere.z;
-    const float radius=sphere.w*sqrt(dot(x,x)+dot(y,y)+dot(z,z));
+    const float radius=sphere.w*GfxSphereScale(x, y, z);
     if (!all(isfinite(center)) || !isfinite(radius)) return true;
     [unroll] for (uint p=0u;p<6u;++p) {
         const float4 plane=view.planes[p];
@@ -42,7 +42,7 @@ bool SphereVisible(float4 sphere, GpuSceneInstance inst, GsView view) {
 // overview scale even whole meshlets often lie between samples. Project
 // the same wind-expanded sphere as the frustum test, using the *raster*
 // eye and matrix (including jitter) and the internal target dimensions.
-// The Frobenius bound also covers sheared bases. Invalid or eye-crossing
+// The spectral bound also covers sheared bases. Invalid or eye-crossing
 // spheres stay visible. A small meshlet centered on a pixel always draws.
 bool MissesPixelCenters(float4 bound, GpuSceneInstance inst, float2 extent) {
     if (!(bound.w > 0.0f) || !all(isfinite(bound)))
@@ -51,7 +51,7 @@ bool MissesPixelCenters(float4 bound, GpuSceneInstance inst, float2 extent) {
     const float3 a = inst.basisX.xyz, b = inst.basisY.xyz, c = inst.basisZ.xyz;
     const float3 origin = DoubleFloatRelative(inst.worldPosition, rv.origin);
     const float3 center = origin + a * bound.x + b * bound.y + c * bound.z;
-    const float scale = sqrt(dot(a,a) + dot(b,b) + dot(c,c));
+    const float scale = GfxSphereScale(a, b, c);
     const float slack = 0.02f + 2e-6f * (length(origin) + scale * length(bound.xyz));
     const float radius = scale * bound.w + slack;
     const float4x4 vp = rv.relativeViewProjection;
@@ -73,18 +73,8 @@ bool MissesPixelCenters(float4 bound, GpuSceneInstance inst, float2 extent) {
 }
 
 bool ConeCulled(GsCluster c, GpuSceneInstance inst, GsView view) {
-    if (!all(isfinite(c.c)) || !all(isfinite(c.d)) ||
-        c.c.w>=1.0f || c.c.w< -1.0f) return false;
-    const float3 x=inst.basisX.xyz,y=inst.basisY.xyz,z=inst.basisZ.xyz;
-    const float3 a=cross(y,z),b=cross(z,x),d=cross(x,y);
-    const float det=dot(x,a);
-    if (!isfinite(det)||abs(det)<1e-12f) return false;
-    const float3 axis=(a*c.d.x+b*c.d.y+d*c.d.z)/det;
-    const float3 apex=DoubleFloatRelative(inst.worldPosition,view.origin)
-        +x*c.c.x+y*c.c.y+z*c.c.z;
-    const float al=dot(axis,axis),pl=dot(apex,apex);
-    if (!isfinite(al)||!isfinite(pl)||al<1e-12f||pl<1e-12f) return false;
-    return dot(axis*rsqrt(al),apex*rsqrt(pl))>=c.c.w;
+    return GfxObjectConeCulled(c.c, c.d.xyz, inst.basisX.xyz, inst.basisY.xyz, inst.basisZ.xyz,
+                               DoubleFloatRelative(inst.worldPosition, view.origin));
 }
 
 // Meshlet-level reversed-Z MIN Hi-Z occlusion: project the cluster bound

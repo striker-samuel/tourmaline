@@ -807,8 +807,8 @@ int main() {
         draw.candidates = 64;
         draw.batches = tour::terrain_surfaces::GrassCapacity;
         smvk::MeshShaderLimits caps{};
-        caps.maxTaskWorkGroupCount[0] = caps.maxTaskWorkGroupTotalCount = 8192;
-        Check(draw.TaskGroups() == 8192 && draw.Fits(caps), "scatter.task-full-capacity");
+        caps.maxTaskWorkGroupCount[0] = caps.maxTaskWorkGroupTotalCount = 12288;
+        Check(draw.TaskGroups() == 12288 && draw.Fits(caps), "scatter.task-full-capacity");
         --caps.maxTaskWorkGroupCount[0];
         Check(!draw.Fits(caps), "scatter.task-axis-fallback");
         ++caps.maxTaskWorkGroupCount[0];
@@ -1151,24 +1151,29 @@ int main() {
         const auto fit = ts::FitPlantCards(atlas, 4);
         Check(fit[6] == (40u | (60u << 8) | (30u << 16)), "grass.opacity-margins");
         Check(fit[5] == 96u && fit[7] == 0, "grass.minimum-width-and-empty-cell");
-        Check(ts::GroundCardRadius(176.f) == 72.f && ts::GroundCardRadius(44.f) == 18.f,
+        Check(ts::GroundCardRadius(224.f) == 168.f && ts::GroundCardRadius(44.f) == 33.f,
               "scatter.ground-card-dissolve-range");
         // Even a full circle of the island's finest cells fits at the
         // new range, including all 64-site near-density batches.
         for (float dx : {0.f, .25f, .5f, .75f}) {
             unsigned batches = 0;
             constexpr float pitch = 1000.f / 128.f;
-            for (int z = -24; z <= 24; ++z)
-                for (int x = -24; x <= 24; ++x) {
+            for (int z = -34; z <= 34; ++z)
+                for (int x = -34; x <= 34; ++x) {
                     const auto edge = [](float q) { return std::max(0.f, std::abs(q) - .5f); };
                     const float u = edge(float(x) - dx), v = edge(float(z) - dx);
                     const float d2 = (u * u + v * v) * pitch * pitch;
-                    if (d2 < 176.f * 176.f)
-                        batches +=
-                            unsigned(std::ceil(pitch * pitch * 28.f / (1.f + d2 / 55.f) / 64.f));
+                    if (d2 < 256.f * 256.f)
+                        batches += unsigned(std::ceil(ts::ScatterDemand(pitch, d2)));
                 }
-            Check(batches > 1024 && batches <= ts::GrassCapacity, "scatter.full-circle-capacity");
+            Check(batches > 4096 && batches <= ts::GrassCapacity, "scatter.full-circle-capacity");
         }
+        Check(ts::ScatterDemand(7.8125f, 35.f * 35.f) >
+                  3.f * ts::ScatterDemand(7.8125f, 35.f * 35.f, true),
+              "scatter.mid-range-vegetation-density");
+        Check(ts::ScatterFirst(0, 1.f) == 0xffff0000u && ts::ScatterFirst(63, 1.f) == 63u * 64u &&
+                  ts::ScatterFirst(3, 3.5f) == 0x800000c0u,
+              "scatter.rigid-layer-has-separate-growth");
         for (uint32_t cell = 0; cell < 256; ++cell) {
             const auto code = [&](unsigned i, float n) {
                 return ts::ScatterCell(cell % 16, cell / 16, i, n);

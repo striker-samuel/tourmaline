@@ -39,12 +39,18 @@ inline constexpr unsigned WoodlandAtlas = 2048;
 inline constexpr unsigned Overview = 2048;
 inline constexpr unsigned Tile = 1024;
 inline constexpr unsigned Layers = 4;
-// The island's finest cells are 7.8125 m across. At 176 m even a full
-// circle needs over 1,500 cells before adding the dense close batches.
-// Keep the upload bounded. Folded cards only consume the near prefix.
-inline constexpr unsigned GrassCapacity = 4096; // terrain_push.hlsli
+// The finest island cells are 7.8125 m across. Budget for a full
+// circle at the 256 m slider limit, including dense near batches.
+inline constexpr unsigned GrassCapacity = 6144; // terrain_push.hlsli
 constexpr float GroundCardRadius(float scatterRadius) {
-    return scatterRadius * (18.f / 44.f);
+    return scatterRadius * .75f;
+}
+
+constexpr float ScatterDemand(float pitch, float distance2, bool rigid = false) {
+    // Vegetation keeps four times as many roots around 35 m. Do not
+    // replicate rigid sites (shore gravel, rocks) to fill the grass layer.
+    float density = rigid ? 28.f / (1.f + distance2 / 55.f) : 40.f / (1.f + distance2 / 165.f);
+    return std::clamp(pitch * pitch * density / 64.f, 1.f, 64.f);
 }
 
 // A 16x16 scatter grid leaves the upper bits of GrassBatch.cell free.
@@ -53,6 +59,12 @@ constexpr float GroundCardRadius(float scatterRadius) {
 constexpr uint32_t ScatterCell(uint32_t x, uint32_t z, unsigned batch, float demand) {
     const float growth = !batch ? 1.f : std::clamp(demand - float(batch), 0.f, 1.f);
     return x | (z << 4u) | (uint32_t(growth * 65535.f + .5f) << 8u);
+}
+
+// Reserve the upper half of the first-site word for rigid growth. Zero
+// lets the task/vertex shader skip the new vegetation-only batches early.
+constexpr uint32_t ScatterFirst(unsigned batch, float rigidDemand) {
+    return (batch * 64u) | ((ScatterCell(0, 0, batch, rigidDemand) >> 8u) << 16u);
 }
 
 // One conservative rectangle per grass-atlas cell. Quantise the three

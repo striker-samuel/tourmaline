@@ -12,7 +12,8 @@ void mainPS(float4 pos : SV_Position, [[vk::location(0)]] float3 color : COLOR0,
     MaterialValues mat = pc.bMats.Get().mats[pc.materialId];
     if (mat.tex.x >= 0) {
         uv = CrownSelect(uv, alternateB, alternateC, split, pos.xy);
-        float a = textures[NonUniformResourceIndex(uint(mat.tex.x))].Sample(samplers[0], uv).a;
+        float mipBias = CrownMipBias(uv, color, cardOffset);
+        float a = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.x))], uv, mipBias).a;
         if (!PlacementCrownCovered(mat, a, uv, color, pos, cardOffset))
             discard;
     }

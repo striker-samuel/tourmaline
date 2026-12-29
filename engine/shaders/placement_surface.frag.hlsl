@@ -44,9 +44,10 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
     float3 albedo = mat.diffuse.rgb;
     bool canopy = input.color.r < 0;
     float2 uv = CrownSelect(input.uv, input.alternateB, input.alternateC, input.split, input.pos.xy);
+    float mipBias = CrownMipBias(uv, input.color, input.cardOffset);
     if (mat.tex.x >= 0) {
-        float4 texel = textures[NonUniformResourceIndex(uint(mat.tex.x))].Sample(samplers[0], uv);
-        if (canopy && !PlacementCrownCovered(mat, texel.a, input.uv, input.color, input.pos, input.cardOffset))
+        float4 texel = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.x))], uv, mipBias);
+        if (canopy && !PlacementCrownCovered(mat, texel.a, uv, input.color, input.pos, input.cardOffset))
             discard;
         albedo *= texel.rgb;
     }
@@ -75,7 +76,7 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         float spray = mask;
         transmission = .45f * mask;
         if ((asuint(mat.emissiveFactor.w) & MATERIAL_VEGETATION) != 0u && mat.tex.y >= 0) {
-            float4 surface = textures[NonUniformResourceIndex(uint(mat.tex.y))].Sample(samplers[0], uv);
+            float4 surface = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.y))], uv, mipBias);
             mask = surface.a;
             occlusion = surface.r;
             spray = surface.b;
@@ -84,7 +85,7 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         float accent;
         albedo = PlacementCrownTint(albedo, input.color.b, mask, pc.frameUniforms, accent);
         transmission = min(spray, transmission * (1.f + .22f * accent));
-        n = PlacementCrownNormal(mat, n, input.tangent, uv, input.color.g < 0.f);
+        n = PlacementCrownNormal(mat, n, input.tangent, uv, mipBias, input.color.g < 0.f);
         if (input.color.g < 0.f)
             crown = n;
         float attachment = input.color.g >= 0.f ? input.cardOffset.x : 0.f;

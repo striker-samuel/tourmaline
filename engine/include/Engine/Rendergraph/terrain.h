@@ -186,7 +186,7 @@ struct TerrainDesc {
     // LOD 0..2 can use resident pages. LOD 3 always draws the root.
     std::array<float, 3> pixelBudget{4.f, 4.f, 4.f};
     float refinementRadius = 42.f;
-    float scatterRadius = 176.f;
+    float scatterRadius = 224.f;
     float reliefDistanceScale = 1.f;
     float parallaxDistanceScale = 1.f;
     float localShadowDistance = 112.f;

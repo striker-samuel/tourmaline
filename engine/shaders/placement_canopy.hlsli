@@ -92,6 +92,45 @@ float2 CrownSelect(float2 uv, float2 b, float2 c, float2 split, float2 pixel)
     return noise < split.x ? c : noise < split.y ? b : uv;
 }
 
+// Draw flags overlay prevModel at byte 220. Only the two solid
+// canopy LODs can carry needles. Impostors have their own atlas.
+bool CrownSolidDraw()
+{
+    return (asuint(pc.prevModel[1].w) & 0xc0000000u) == 0x80000000u;
+}
+
+// The Sprays atlas (tools/island_trees.py) stores each needle fan in
+// one cell of a 4 x 2 atlas. Below 4 x 4 texels per cell the mip tail
+// contains averages rather than coverage-corrected masks. At grazing
+// angles these turn entire boughs solid or erase all the loose needles.
+// Retain at least 8 x 8 so trilinear filtering stays in the corrected
+// levels. Bound the same footprint for all maps before any discard.
+float CrownMipBias(float2 uv, float3 color, float3 cardOffset)
+{
+    if (!CrownSolidDraw())
+        return 0.f;
+    float4 gradients = float4(ddx(uv), ddy(uv));
+    const float2 grid = float2(4.f, 2.f);
+    float4 cells = gradients * grid.xyxy;
+    float footprint2 = max(dot(cells.xy, cells.xy), dot(cells.zw, cells.zw));
+    // At a fractional LOD the next coarser bilinear tap reaches up
+    // to one footprint away. Never pull opaque bark across the gutter.
+    float2 margin = .5f - abs(frac(uv * grid) - .5f);
+    float limit = min(.125f, min(margin.x, margin.y));
+    bool needles = color.g < 2.f && cardOffset.x > .5f;
+    float scale = min(1.f, limit * rsqrt(max(1.e-12f, footprint2)));
+    // Scaling both derivatives equally is a scalar LOD bias. Use the
+    // hardware gradient path for the heavily overdrawn alpha test.
+    return needles ? log2(max(scale, 1.f / 65536.f)) : 0.f;
+}
+
+float4 SampleCrown(Texture2D tex, float2 uv, float mipBias)
+{
+    [branch] if (CrownSolidDraw())
+        return tex.SampleBias(samplers[0], uv, mipBias);
+    return tex.Sample(samplers[0], uv);
+}
+
 // Shared geometric and LOD mask, independent of the sampled material.
 bool PlacementCrownMask(float3 color, float2 pixel, float3 cardOffset)
 {
@@ -147,11 +186,12 @@ bool PlacementCrownCovered(MaterialValues mat, float alpha, float2 uv,
 
 // The layered cards carry an outward crown normal, independent of which
 // side of a quad is visible. Both placement passes use that same frame.
-float3 PlacementCrownNormal(MaterialValues mat, float3 n, float4 tangent, float2 uv, bool card)
+float3 PlacementCrownNormal(MaterialValues mat, float3 n, float4 tangent, float2 uv,
+                            float mipBias, bool card)
 {
     if (mat.tex.z < 0)
         return n;
-    float3 texel = textures[NonUniformResourceIndex(uint(mat.tex.z))].Sample(samplers[0], uv).xyz;
+    float3 texel = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.z))], uv, mipBias).xyz;
     if (card) {
         float3 local = texel * 2.f - 1.f;
         float3 axisX = tangent.xyz;
