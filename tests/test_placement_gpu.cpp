@@ -4842,8 +4842,32 @@ int main(int argc, char** argv) {
                                              lods[bin].indexCount,
                                              lods[bin].indexCount,
                                              {32u + bin, 32u + bin, 32u + bin}};
+            // Bin 1 has a permanent triangle and a sheltered snow triangle.
+            // Check the packed command itself, including a nonzero cluster base.
+            auto& winter = rt->meshTable.ranges[1];
+            winter.permanent = 3;
+            winter.meshletEnds = {33, 34, 34};
             rt->meshPrograms = &testPrograms;
             Check(checkBatch(0, eye, false), "gpu.canopy-task-stream-near");
+            auto checkPrefix = [&]() {
+                const auto& camera = rt->cameraBatches.at(0);
+                uint32_t count = 0;
+                if (!rm.DownloadDataFromBuffer(camera.packed, &count, sizeof(count)) || !count ||
+                    count > tour::kPlacementCrownBins * rt->slotBudget)
+                    return false;
+                std::vector<tour::PlacementTaskCommand> commands(count);
+                if (!rm.DownloadDataFromBuffer(camera.packed,
+                                               commands.data(),
+                                               count * sizeof(commands[0]),
+                                               camera.TaskOffset(rt->slotBudget)))
+                    return false;
+                for (const auto& command : commands)
+                    if (command.firstCluster == winter.first)
+                        return command.count == 34 &&
+                               command.tierAndPermanent == ((33u << 2u) | 1u);
+                return false;
+            };
+            Check(checkPrefix(), "gpu.canopy-task-snow-preserves-permanent-prefix");
             Check(checkBatch(0, eye + glm::vec3(1000, 0, 0), true), "gpu.canopy-batch-far");
             Check(checkBatch(1, eye, false), "gpu.canopy-batch-empty-rewrites-count");
 

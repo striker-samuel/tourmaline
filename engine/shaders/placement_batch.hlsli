@@ -36,7 +36,7 @@ struct PlacementMeshTable {
 struct PlacementTaskCommand {
     uint x, y, z; // DrawMeshTasksIndirect
     uint firstInstance, firstCluster;
-    uint count, tier, slice;
+    uint count, tierAndPermanent, slice; // tier in bits 0..1, bareEnd in 2..31
 };
 struct PlacementTaskPayload {
     PlacementRenderInstance inst;

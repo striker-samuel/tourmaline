@@ -658,6 +658,36 @@ runs emitted the same eight weather and lighting records. This isolates
 the cost of synchronous output under controlled delay. It does not
 establish the cause of the earlier 154 ms outlier.
 
+#### Snowy forest, 29 December 2026
+
+A seasonal draw used to disable culling for the whole tree. Each
+32-byte command now carries the length of the validated permanent
+meshlet prefix in the upper 30 bits of the tier word. The task shader
+tests those local indices before adding the prototype base. Permanent
+meshlets use the same wind and root bounds as a bare tree. Snow and
+litter can settle onto the ground, so the task shader keeps them.
+A mixed winter draw without a verified prefix still keeps every meshlet.
+
+The storm flight starts above the treetops at (302, 1392, −8422), looks
+along (0.6, −0.38, 0.8), moves at 5.2 m/s and turns at 1.1 degrees/s.
+The two Release builds use the same Highlands cook, RTX 5070 Ti, shared
+pipeline cache, single coverage pass, live DDGI, SSR, fog and RT sun.
+Output is 3840 × 2160 with a 2880 × 1620 internal image, linear upscale,
+AA and DLSS off, immediate presentation. Each launch has 10 warmup
+frames and 356 measured frames with pass timers. GPU summaries cover
+the last 300 retired frames. Repeats show the median of four launches.
+
+| Permanent culling in seasonal draws | First loop p50 / p95 (ms) | First GPU p50 / p95 (ms) | Repeat loop p50 / p95 / p99 (ms) | Repeat GPU p50 / p95 (ms) | Repeat four cascades (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 19.32 / 20.23 | 16.53 / 17.20 | 19.21 / 20.11 / 20.47 | 16.49 / 17.23 | 4.35 |
+| On | 18.54 / 19.52 | 15.73 / 16.39 | 18.48 / 19.31 / 19.84 | 15.74 / 16.50 | 3.73 |
+
+With synchronization validation and diagnostics in separate runs,
+frame 60 drew the same 170 visible instances. Of 2,075,798 scheduled
+solid triangles, the main pass generated 1,489,102 after culling,
+down from 2,075,798. Across captures at 32, 191 and 344 the largest
+absolute RGB channel differences were 2, 5 and 2 out of 255.
+
 ### Required hardware checks before promotion
 
 - Build App, EngineScene_shaders and RendergraphContractTests. Run the

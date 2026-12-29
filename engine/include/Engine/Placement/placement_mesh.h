@@ -30,7 +30,10 @@ struct PlacementMeshTable {
 };
 struct PlacementTaskCommand {
     uint32_t x, y, z, firstInstance;
-    uint32_t firstCluster, count, tier, slice;
+    // Low two bits select the last drawable tier. The remaining bits count
+    // permanent meshlets at the start of this prototype, before firstCluster
+    // is added. A mixed layout has no verified prefix.
+    uint32_t firstCluster, count, tierAndPermanent, slice;
 };
 static_assert(kPlacementCrownBins == 16 && sizeof(PlacementMeshRange) == 32);
 static_assert(offsetof(PlacementMeshTable, ranges) == 80 && sizeof(PlacementMeshTable) == 592);
@@ -75,8 +78,8 @@ inline bool ResolvePlacementMeshRange(const StaticGeometry& geometry,
         return false;
     range = {m.clusterStart, m.clusterCount, seasonal.x, seasonal.y, seasonal.z};
     const auto& ends = source.meshletEnds;
-    if (seasonal.x && ends[0] && ends[0] <= ends[1] && ends[1] <= ends[2] &&
-        ends[2] <= m.clusterCount)
+    if (seasonal.x && ends[0] && ends[0] <= (UINT32_MAX >> 2u) && ends[0] <= ends[1] &&
+        ends[1] <= ends[2] && ends[2] <= m.clusterCount)
         range.meshletEnds = ends;
     return true;
 }

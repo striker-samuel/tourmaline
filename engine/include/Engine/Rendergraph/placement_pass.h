@@ -4520,7 +4520,7 @@ struct PlacementWorldRuntime {
                                                             c.firstInstance,
                                                             range.first,
                                                             clusters,
-                                                            tier,
+                                                            tier | (range.meshletEnds[0] << 2u),
                                                             view};
                         const auto* data = base + ShadowBatch::TaskOffset(slotBudget) / 4u;
                         if (std::memcmp(

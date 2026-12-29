@@ -26,6 +26,10 @@ void mainAS(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex,
     PlacementRenderInstance inst = GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot & 65535u];
     inst.position.y = PlacementRootY(tile.roots, slot & 65535u, inst.position.y);
     bool keep = cluster < dispatch.count;
+    const uint tier = dispatch.tierAndPermanent & 3u;
+    // In a bare draw the mesh shader discards every attachment, even in
+    // mixed meshlets. Otherwise cull only the verified permanent prefix.
+    const bool permanent = tier == 0u || cluster < (dispatch.tierAndPermanent >> 2u);
     cluster += dispatch.firstCluster;
     if (keep) {
         PlacementMeshTable table = GPU_PTR_READ(PlacementMeshTable)(pcPV.geometry).Get();
@@ -33,7 +37,7 @@ void mainAS(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex,
         float4 sphere = vk::RawBufferLoad<float4>(address + 80ull * cluster + 16u);
         // The root flare bends by a bounded amount. Ground contacts and
         // snow can snap to terrain, so leave seasonal tiers untouched.
-        if (dispatch.tier == 0u && sphere.w > 0.f) {
+        if (permanent && sphere.w > 0.f) {
             sphere.w += PermanentCanopyPadding(sphere.y, sphere.w) + .05f / max(inst.scale.x, .001f);
             PlacementProtoRow bound = (PlacementProtoRow)0;
             bound.bounds = sphere;
@@ -66,7 +70,7 @@ void mainAS(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex,
     if (!lane) {
         payloadOut.inst = inst;
         payloadOut.slot = slot;
-        payloadOut.tier = dispatch.tier;
+        payloadOut.tier = tier;
     }
     if (keep)
         payloadOut.clusters[selected.prefix] = cluster;

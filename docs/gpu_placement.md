@@ -174,8 +174,9 @@ See the [coverage measurements](rt_placement_hulls.md#solid-tree-coverage-29-dec
 
 The pack dispatch writes one 32-byte task command for each counted solid
 draw. Each task group shares one grounded transform across at most 32
-meshlets. On bare trees it allows for wind and expands low meshlets
-by the maximum downward bend of the trunk. See the [walk and flight
+meshlets. Permanent meshlets have padding for wind and the maximum downward
+bend of the trunk near the root. This also applies to the validated
+permanent prefix in a [snowy forest](rt_placement_hulls.md#snowy-forest-29-december-2026). See the [walk and flight
 comparison](rt_placement_hulls.md#tree-root-culling-29-december-2026).
 The main camera reuses the current depth pyramid when available. It
 declares that read on the task stage. Cascades instead test the receiver

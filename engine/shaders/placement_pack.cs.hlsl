@@ -66,7 +66,7 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             uint clusters = !r.bareEnd || tier == 3u ? r.count :
                             tier == 0u ? r.bareEnd : tier == 1u ? r.shelteredEnd : r.winterEnd;
             PlacementTaskCommand dispatch = { (clusters + 31u) / 32u, draw.instanceCount, 1u,
-                draw.firstInstance, r.first, clusters, tier, group.y };
+                draw.firstInstance, r.first, clusters, tier | (r.bareEnd << 2u), group.y };
             uint64_t stream = base + 16u + PLACEMENT_BATCH_BINS * pc.capacity * 20u;
             GPU_PTR_WRITE(PlacementTaskCommand)(stream + 32u * cursor).Get() = dispatch;
         }
