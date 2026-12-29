@@ -419,6 +419,40 @@ depth. The same-package runs show no comparable slowdown from changing
 the executable and shaders alone. These numbers apply to this forest
 flight and cannot establish the performance of the full descent.
 
+#### Procedural task/mesh comparison, 29 December 2026
+
+At eee3ffd35 the same moving Highlands workload used the 4 m hulls and
+the edge recipe above. This run recooked the eight seasonal prototypes
+with meshlets split at each seasonal boundary. Their vertex and original
+index bytes were unchanged. Both paths used the same recook, the same
+GPU Scene backend, 64 resident tiles and the shared pipeline cache.
+Only `TOURMALINE_PLACEMENT_MESH` changed. The first launch follows
+validation and diagnostics with the cache enabled. It is not a cold
+driver measurement.
+
+| Solid tree path | First loop p50 / p95 (ms) | First GPU p50 / p95 (ms) | Four repeats, median loop p50 / p95 / p99 (ms) | Repeat GPU p50 / p95 (ms) | Worst measured frame in five runs (ms) |
+| --- | --- | --- | --- | --- | ---: |
+| Indexed | 21.62 / 22.82 | 16.82 / 17.51 | 21.50 / 22.83 / 23.54 | 16.89 / 17.60 | 24.43 |
+| Task/mesh | 20.67 / 21.98 | 16.12 / 16.66 | 20.91 / 22.12 / 22.85 | 16.27 / 16.85 | 23.29 |
+
+Four-cascade raster fell from 1.63 to 1.08 ms and Main from 3.69 to
+3.49 ms. Placement depth rose from 3.63 to 3.69 ms. In a separate
+diagnostic at retired frame 360, seasonal selection scheduled 116,440
+of 210,540 camera meshlets before spatial culling. Distant cards kept
+their indexed draw. A single additional pair using the original mixed
+meshlets gave 16.94 ms GPU for task/mesh and 16.89 ms for indexed.
+Keep indexed as the default. Use the
+[placement switch and counters](gpu_placement.md#task-and-mesh-shaders-for-procedural-trees)
+to compare on other content.
+
+The maximum per-channel differences between indexed and task/mesh were
+5, 5 and 5 out of 255 at frames 75, 210 and 340. At frame 340 the
+mean absolute difference was 0.0162. A static ground check with fog,
+motion blur and automatic exposure disabled reached 11. These samples
+do not establish parity across all viewpoints or weather. The hidden
+window includes time waiting for presentation. Neither path meets the
+8 ms frame target on this flight.
+
 ### Required hardware checks before promotion
 
 - Build App, EngineScene_shaders and RendergraphContractTests. Run the
