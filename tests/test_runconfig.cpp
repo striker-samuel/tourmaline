@@ -205,9 +205,11 @@ int main() {
         UnsetVar("TOURMALINE_PLACEMENT_DIAG");
         Check(!tour::RunConfig::Parse().placementDiag, "settings.placement-diag-default-off");
         SetVar("TOURMALINE_CANOPY_DEPTH_PREPASS", "1");
-        Check(tour::RunConfig::Parse().canopyDepthPrepass, "settings.canopy-depth-prepass");
+        Check(tour::RunConfig::Parse().canopyDepthPrepass == true, "settings.canopy-depth-prepass");
+        SetVar("TOURMALINE_CANOPY_DEPTH_PREPASS", "0");
+        Check(tour::RunConfig::Parse().canopyDepthPrepass == false, "settings.canopy-depth-single");
         UnsetVar("TOURMALINE_CANOPY_DEPTH_PREPASS");
-        Check(!tour::RunConfig::Parse().canopyDepthPrepass, "settings.canopy-depth-single-default");
+        Check(!tour::RunConfig::Parse().canopyDepthPrepass, "settings.canopy-depth-auto");
         SetVar("TOURMALINE_PLACEMENT_OPAQUE_MESH", "1");
         SetVar("TOURMALINE_PLACEMENT_CARD_MESH", "1");
         Check(tour::RunConfig::Parse().placementOpaqueMesh, "settings.placement-opaque-opt-in");

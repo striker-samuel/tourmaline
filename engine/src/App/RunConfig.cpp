@@ -878,7 +878,8 @@ RunConfig RunConfig::Parse() {
         c.rayTracedSunShadows = EnvBoolAtoi(shadows);
     c.canopyCpuCull = ToInt(Get("TOURMALINE_CANOPY_CPU_CULL"), 1) != 0;
     c.canopyBatch = ToInt(Get("TOURMALINE_CANOPY_BATCH"), 1) != 0;
-    c.canopyDepthPrepass = EnvBoolAtoi(Get("TOURMALINE_CANOPY_DEPTH_PREPASS"));
+    if (const auto* depth = Get("TOURMALINE_CANOPY_DEPTH_PREPASS"))
+        c.canopyDepthPrepass = EnvBoolAtoi(depth);
     c.placementOpaqueMesh = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_OPAQUE_MESH"));
     c.placementCardMesh = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_CARD_MESH"));
     c.placementMesh = ToInt(Get("TOURMALINE_PLACEMENT_MESH"), 1) != 0;
@@ -1084,7 +1085,7 @@ void RunConfig::Log() const {
                      unsigned(canopyFull.value_or(true)),
                      unsigned(canopyBatch));
     if (canopyDepthPrepass)
-        std::fprintf(stderr, " CANOPY_DEPTH_PREPASS=1");
+        std::fprintf(stderr, " CANOPY_DEPTH_PREPASS=%u", unsigned(*canopyDepthPrepass));
     if (placementOpaqueMesh)
         std::fprintf(stderr, " PLACEMENT_OPAQUE_MESH=1");
     if (placementCardMesh)

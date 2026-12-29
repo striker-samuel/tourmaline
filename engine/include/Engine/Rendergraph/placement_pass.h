@@ -41,6 +41,7 @@
 #include <Engine/Utils/thread_pool.h>
 #include <Engine/platform.h>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <future>
 
@@ -2753,13 +2754,44 @@ struct PlacementWorldRuntime {
         smvk::LogicalBufferHandle logical{};
         std::vector<ShadowTile> tiles;
         // Tail of the per-flight table. One mask per row followed by
-        // (row << 3 | view) for each surviving tile and view.
+        // (row << 6 | dense slice << 3 | view) per surviving tile/view.
+        // Commands retain the original view index. Only visibility storage
+        // is dense, so an absent cascade consumes no per-instance slots.
         std::vector<uint32_t> work;
         // Only used for batched canopy. Visible indices and raw commands
         // are tile-major. Packed commands are view-major with two counts.
         smvk::Holder<smvk::BufferHandle> visible, raw, packed;
         smvk::LogicalBufferHandle visibleL{}, rawL{}, packedL{};
+        uint32_t visibleCapacity = 0;
         uint32_t slices = 0, viewStride = 0, verdictOffset = 0;
+        uint32_t VisibleSlice(size_t row, uint32_t view) const {
+            return std::popcount(work[row] & ((1u << view) - 1u));
+        }
+        // Called only after this flight retires and before declaring any
+        // users of its external buffer. Keep the high-water allocation.
+        void ReserveVisible(smvk::ResourceManager& ctx,
+                            smvk::RenderGraph& rg,
+                            uint32_t required,
+                            uint32_t limit,
+                            uint32_t stride) {
+            if (required <= visibleCapacity)
+                return;
+            if (required > limit)
+                throw std::runtime_error("placement view count exceeded tile budget");
+            const auto capacity = std::min(limit, std::bit_ceil(required));
+            auto next = ctx.CreateBuffer(
+                sizeof(uint32_t) * stride * capacity, smvk::BufferType_Storage, "canopy indices");
+            if (next.empty())
+                throw std::runtime_error("placement index allocation failed");
+            const auto handle = rg.AddExternalBuffer(next, "canopy indices");
+            if (handle.empty())
+                throw std::runtime_error("placement index registration failed");
+            if (!visibleL.empty())
+                rg.FreeBuffer(visibleL);
+            visibleL = handle;
+            visible = std::move(next);
+            visibleCapacity = capacity;
+        }
         uint64_t diagnosticFrame = 0;
         uint32_t recordedViews = 0;
         uint64_t meshAddress = 0;
@@ -2819,21 +2851,17 @@ struct PlacementWorldRuntime {
                 b.viewStride = ShadowBatch::CardTaskOffset(slotBudget);
             if (requestMesh && requestCardMesh)
                 b.viewStride += kPlacementCardBins * slotBudget * sizeof(PlacementTaskCommand);
-            b.visible = ctx.CreateBuffer(sizeof(uint32_t) * VisibleStride() * slotBudget * slices,
-                                         smvk::BufferType_Storage,
-                                         "canopy indices");
             b.verdictOffset = sizeof(PlacementIndirectCmd) * BatchBins * slotBudget * slices;
             b.raw = ctx.CreateBuffer(b.verdictOffset + sizeof(glm::uvec4) * BatchRows * slices,
                                      smvk::BufferType_Storage,
                                      "canopy bins");
             b.packed =
                 ctx.CreateBuffer(b.viewStride * slices, smvk::BufferType_Indirect, "canopy draws");
-            if (b.visible.empty() || b.raw.empty() || b.packed.empty())
+            if (b.raw.empty() || b.packed.empty())
                 return false;
-            b.visibleL = rg.AddExternalBuffer(b.visible, "canopy indices");
             b.rawL = rg.AddExternalBuffer(b.raw, "canopy bins");
             b.packedL = rg.AddExternalBuffer(b.packed, "canopy draws");
-            if (b.visibleL.empty() || b.rawL.empty() || b.packedL.empty())
+            if (b.rawL.empty() || b.packedL.empty())
                 return false;
         }
         return true;
@@ -3537,8 +3565,19 @@ struct PlacementWorldRuntime {
         batch.diagnosticFrame = Batched() && diagnosticFrame % 60u == 0 ? diagnosticFrame : 0;
         batch.recordedViews = cascades + uint32_t(mirror);
         batch.tiles.clear();
-        if (Batched())
+        const auto viewBits = (1u << batch.recordedViews) - 1u;
+        uint32_t visibleBase = 0;
+        if (Batched()) {
             batch.work.resize(BatchRows);
+            uint32_t required = 0;
+            for (const auto& tile : active) {
+                if (!tile.published)
+                    continue;
+                const auto mask = (tile.viewMask >> (camera ? 0u : 1u)) & viewBits;
+                required += std::popcount(mask);
+            }
+            batch.ReserveVisible(ctx, rg, required, slotBudget * batch.slices, VisibleStride());
+        }
         uint32_t lastPage = UINT32_MAX;
         smvk::RenderPass* passNode = nullptr;
         for (uint32_t s = 0; s < active.size(); ++s) {
@@ -3546,15 +3585,15 @@ struct PlacementWorldRuntime {
             if (!tile.published)
                 continue;
             if (Batched()) {
-                const uint32_t mask =
-                    (tile.viewMask >> (camera ? 0u : 1u)) & ((1u << batch.recordedViews) - 1u);
+                const uint32_t mask = (tile.viewMask >> (camera ? 0u : 1u)) & viewBits;
                 if (!mask)
                     continue;
                 const uint32_t r = uint32_t(batch.tiles.size());
                 batch.work[r] = mask;
+                uint32_t ordinal = 0;
                 for (uint32_t v = 0; v < batch.recordedViews; ++v)
                     if (mask & (1u << v))
-                        batch.work.push_back((r << 3u) | v);
+                        batch.work.push_back((r << 6u) | (ordinal++ << 3u) | v);
             }
             if (!passNode) {
                 passNode = &rg.AddComputePass(
@@ -3587,7 +3626,8 @@ struct PlacementWorldRuntime {
             if (Batched()) {
                 const size_t base = batch.tiles.size() * batch.slices;
                 indices = ctx.GetBufferDeviceAddress(batch.visible) +
-                          base * VisibleStride() * sizeof(uint32_t);
+                          size_t(visibleBase) * VisibleStride() * sizeof(uint32_t);
+                visibleBase += std::popcount(batch.work[batch.tiles.size()]);
                 commands = ctx.GetBufferDeviceAddress(batch.raw) +
                            base * BatchBins * sizeof(PlacementIndirectCmd);
             } else {
@@ -4579,7 +4619,8 @@ struct PlacementWorldRuntime {
                 for (uint32_t bin = 0; bin < protoTableCount; ++bin) {
                     const auto& c = raw[(r * batch.slices + view) * BatchBins + bin];
                     const uint32_t size = VisibleStride();
-                    if (c.firstInstance != (r << 20u) + view * size + offset ||
+                    if (c.firstInstance !=
+                            (r << 20u) + batch.VisibleSlice(r, view) * size + offset ||
                         c.instanceCount > size - offset)
                         throw std::runtime_error("placement visible range mismatch");
                     offset += c.instanceCount;

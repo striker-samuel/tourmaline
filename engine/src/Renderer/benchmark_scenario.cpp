@@ -293,7 +293,8 @@ void WorldRenderer::ExportBenchmarkScenario() {
     pin("TOURMALINE_PLACEMENT_OPAQUE_MESH", m_headlessPins.placementOpaqueMesh);
     pin("TOURMALINE_PLACEMENT_CARD_MESH", m_headlessPins.placementCardMesh);
     pin("TOURMALINE_CANOPY_BATCH", m_headlessPins.canopyBatch);
-    pin("TOURMALINE_CANOPY_DEPTH_PREPASS", m_headlessPins.canopyDepthPrepass);
+    if (m_headlessPins.canopyDepthPrepass)
+        pin("TOURMALINE_CANOPY_DEPTH_PREPASS", *m_headlessPins.canopyDepthPrepass);
     pin("TOURMALINE_TERRAIN_SCATTER_MESH", m_terrain.scatterMesh);
     pin("TOURMALINE_TERRAIN", m_passes.terrain && m_terrainEnabled);
     // Scenario replay scrubs the shell, so preserve the host's scene setup

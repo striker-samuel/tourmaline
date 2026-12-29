@@ -13587,9 +13587,16 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     };
 
     if (self->m_passes.skydome && self->m_skyEnabled && self->m_skydome.ShadersValid()) {
+        // The dome is at reversed-Z zero. Reject covered pixels before
+        // evaluating the atmosphere. Leave the depth buffer untouched.
+        const smvk::DepthSettings skyDepth{.depthFunc = smvk::CompareOp::GreaterEqual,
+                                           .writeEnable = false,
+                                           .depthTestEnable = true};
         cmd.BindRenderPipeline(self->m_skydome.program,
                                ::tour::Empty,
-                               smvk::DepthSettings::Disabled(),
+                               self->m_terrainGeometry.mainLoadsTerrainDepth
+                                   ? skyDepth
+                                   : smvk::DepthSettings::Disabled(),
                                noStencil,
                                smvk::BlendSettings::Opaque(),
                                msaaSettings,
@@ -24899,7 +24906,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // receiver's normal map, pigment and snow. Both draws reuse
                 // the same packed commands, root samples, wind and fade.
                 const bool prime =
-                    m_headlessPins.canopyDepthPrepass &&
+                    m_headlessPins.canopyDepthPrepass.value_or(
+                        binding.runtime->fullCanopy &&
+                        uint64_t(renderExtent.width) * renderExtent.height >= 2560u * 1440u) &&
                     placement->SeparateCoverage(
                         receivers, binding.runtime->batchCanopy && binding.material != UINT32_MAX);
                 const auto addPlacementDepth = [&](const char* name,

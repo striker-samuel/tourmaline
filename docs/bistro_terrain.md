@@ -123,7 +123,7 @@ shadows. DDGI still uses depth statistics for probe spacing.
 
 The renderer selects visible terrain patches once for the main camera.
 The depth prepass, GPU Scene occluder pass and Main share their heights,
-edge stitching, skirts and interpolated hole mask. The reflection selects
+edge stitching and interpolated hole mask. The reflection selects
 its own coarse roots. Water writes opaque depth in Main. Depth-only passes
 also draw its surface with the vertex shader alone. The G-buffer variant
 keeps the ground normals and materials for its receivers. Ripples animate
@@ -161,7 +161,11 @@ and runs independently of the texture fetch time budget.
   with spacing limits and a four-pixel split threshold. Balancing limits
   neighbouring patches to one level of difference, including at a missing
   page. Interior vertices morph toward the parent. Odd vertices on a finer
-  edge collapse onto shared samples. The skirts drop 3 m.
+  edge collapse onto shared samples. The runtime patch grid has no skirts.
+  At the outside of a refined patch, extra vertices snap to the adjacent
+  patch's endpoints before evaluating bumps and tracks. Adjacent refined
+  leaves share their full-resolution edge across root and page boundaries.
+  Scatter uses the same displaced corners.
 - When the placement pass builds a current-frame terrain depth pyramid,
   `TerrainPatchCull` reuses it to compact visible patch IDs for Main. Each
   group of 64 candidates writes one indexed indirect command. The direct
@@ -375,6 +379,16 @@ try {
     Pop-Location
 }
 ```
+
+### Checking terrain seams
+
+On Highlands, use position `5000,1229,-3000` and forward `.6,-.22,.55`
+with relief and bed bumps enabled. A crack used to show clear depth on
+the hillside below the branches, near pixels (630, 1560) to (810, 1300)
+at 3840 × 2160 output and 2880 × 1620 internal. Inspect depth as well
+as color. The whole frame should have coverage. Also check the four-way
+root join at `-1000,1124.41,-9000` looking along `0,.13,1`. Small sky
+openings between branches at the top are expected there.
 
 ## River and water plane
 

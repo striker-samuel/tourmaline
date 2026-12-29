@@ -67,8 +67,7 @@ up to 512 painted tiles across the terrain, including the sampling halo.
 If the paint exceeds capacity, the nearest painted tiles win, with stable
 ties and a new selection only when the camera crosses a tile or the source
 changes. Devices with up to 8 GiB of local memory default to 128
-painted tiles. On Highlands at 4K the 512-slot path used about 2.5 GiB
-more local memory than the 64-slot path. Set `TOURMALINE_CANOPY_FULL=1`
+painted tiles. Set `TOURMALINE_CANOPY_FULL=1`
 to request the full pool explicitly, or `0` for the 64-slot camera window.
 Small grids and devices without counted indirect batching also use the
 local path. The volumetric fog pass addresses resident crown stamps through
@@ -89,6 +88,46 @@ With `TOURMALINE_PLACEMENT_DIAG=1`, `[CanopyCPU]` reports tiles needing
 root updates and selected view groups.
 Set `TOURMALINE_CANOPY_CPU_CULL=0` to measure the cost of submitting all
 groups. Field selection below controls generation independently.
+
+Each flight retains separate camera and auxiliary index buffers. Only
+tile/view pairs that survive the CPU check reserve index ranges, with
+room for both records of a fading tree. Capacity grows to the next power
+of two, capped by the pool's worst case. It stays at the high-water mark
+until the layer is destroyed. View IDs in the packed commands still
+identify the original cascades and reflection.
+
+For inland perspectives the renderer checks whether a continuous terrain
+ridge hides all possible rays to sea level. It uses existing quarter-block
+height minima and a dry region around the eye. A gap, uncertain coverage
+or an incomplete test keeps the mirror eligible. Water geometry remains
+available, and level lake reflections have their own selection.
+
+### Highlands canopy profile, 29 December 2026
+
+On the RTX 5070 Ti, Highlands published all 471 painted tiles. The flight
+started at `-244,1020,-9030` looking along `-0.54,-0.27,1` with
+`--bench-move=31 --bench-turn=3`, seed 42, 355 measured frames and
+immediate presentation. Rendering was 2880 × 1620 with bilinear scaling
+to 3840 × 2160, AA off, live DDGI, hulls, SSR, fog and the shared
+Vulkan pipeline cache enabled. Ray-traced sun was off.
+
+| Device-local memory at frame 180 (MiB) | Original | Compact |
+| --- | ---: | ---: |
+| 64-slot window | 5,548 | 5,429 |
+| Full canopy | 8,322 | 6,735 |
+| Full canopy indices alone | 1,728 | 180 |
+
+The original index allocation was 512 slots × 192² candidates × two
+LOD records × four bytes × six views × two flights. Full residency still
+reserves 1,008 MiB of placement instances versus 126 MiB locally. A camera
+move that includes more tile/view pairs can grow the index pool.
+
+Over the final 300 profiled frames, combined foliage depth averaged
+2.32 ms versus 3.15 ms. The inland ridge hid the sea throughout this
+flight, avoiding 1.15 ms of reflected tree draws per frame. The main
+pass averaged 2.06 ms versus 2.28 ms. Across three separate timing runs,
+loop p95 was 16.16, 16.09 and 16.09 ms compared with 18.54 ms before
+the change. The high view at `0,7200,-11500` still rendered the mirror.
 
 ### Camera depth and material coverage
 
@@ -126,9 +165,11 @@ In a separate editor replay, Lit loop p95 at 1147 × 860 changed from
 with detail at 75% scale changed from 5.79 to 5.65 ms. These are
 medians of two repeats per build, after one initial launch each.
 
-Set `TOURMALINE_CANOPY_DEPTH_PREPASS=1` to try separate coverage on
-indexed or task/mesh draws. The default is a single pass. On terrain
-with G-buffer receivers, textured batched trees then use
+Full canopy uses a separate coverage pass by default at internal pixel
+counts of 2560 × 1440 or more. Set `TOURMALINE_CANOPY_DEPTH_PREPASS=1`
+to request this at any resolution, or `0` for one pass. This applies to
+both indexed and task/mesh draws. On terrain with G-buffer receivers,
+textured batched trees then use
 `PlacementMaskZ` to resolve cutout coverage and depth. `PlacementDepth`
 then writes both receiver attachments at equal depth without changing
 depth. Main also tests for equal depth when it loads that prepass. All

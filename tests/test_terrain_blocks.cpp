@@ -445,8 +445,11 @@ int main() {
         Refinements refined;
         Check(refined.Instances(65) == 65 && refined.parents[0] == UINT32_MAX,
               "relief.no-refinement");
-        Check(refined.Add(0) && refined.Add(1) && refined.Add(63) && refined.Add(64) &&
-                  !refined.Add(65),
+        // Four refined leaves meeting at the corner of four different roots.
+        Check(refined.Add(0, 7, 7) && refined.Boundary(0) == 15 && refined.Add(1, 8, 7) &&
+                  refined.Boundary(0) == 13 && refined.Boundary(1) == 14 && refined.Add(63, 7, 8) &&
+                  refined.Add(64, 8, 8) && !refined.Add(65, 9, 8) && refined.Boundary(0) == 5 &&
+                  refined.Boundary(1) == 6 && refined.Boundary(2) == 9 && refined.Boundary(3) == 10,
               "relief.four-parent-limit");
         std::vector<uint32_t> ids;
         refined.DrawRanges(65, [&](uint32_t base, uint32_t count) {
@@ -739,6 +742,7 @@ int main() {
                 const float y = j == -2 ? 110.f : j <= -4 ? -8.f : 2.f;
                 terrain.blocks.push_back({{100 * i - 50.f, y, 100 * j - 50.f},
                                           {100 * i + 50.f, y + 7.f, 100 * j + 50.f}});
+                terrain.blocks.back().solid = true;
             }
         const glm::vec3 eye(0.f, 20.f, 0.f);
         const auto vp = glm::perspective(glm::radians(50.f), 1.2f, .1f, 2000.f) *
@@ -746,6 +750,10 @@ int main() {
         tour::TerrainGeometry view;
         terrain.SelectBlocks(view, vp, eye, true);
         Check(view.waterBehindRidge && !view.wetBlocks.empty(), "mirror.dry-ridge");
+        terrain.blocks[38].solid = false;
+        terrain.SelectBlocks(view, vp, eye, true);
+        Check(!view.waterBehindRidge, "mirror.root-coverage-hole");
+        terrain.blocks[38].solid = true;
         terrain.SelectBlocks(view, vp, eye, true, -1, 1500.f);
         Check(!view.waterBehindRidge, "mirror.limited-draws");
         auto& root = terrain.blocks[60];
@@ -765,6 +773,28 @@ int main() {
         terrain.blocks[38].min.y = 110.f;
         terrain.SelectBlocks(view, vp, eye, false);
         Check(!view.waterBehindRidge, "mirror.reset");
+
+        // No entire root clears the eye, but a continuous strip inside
+        // the facing roots is high enough to hide the distant sea.
+        for (auto& b : terrain.blocks) {
+            b.min.y = b.min.z < -350.f ? -8.f : 10.f;
+            b.max.y = 95.f;
+            b.solid = true;
+            b.waterPad = 8.f;
+            b.waterMin.fill(b.min.y);
+            if (b.min.z == -150.f)
+                std::fill_n(b.waterMin.begin() + 4, 8, 70.f);
+        }
+        terrain.SelectBlocks(view, vp, eye, true);
+        Check(view.waterBehindRidge && !view.wetBlocks.empty(), "mirror.sub-block-ridge");
+        auto& barrier = terrain.blocks[49];
+        barrier.solid = false;
+        terrain.SelectBlocks(view, vp, eye, true);
+        Check(!view.waterBehindRidge, "mirror.mask-hole");
+        barrier.solid = true;
+        barrier.waterMin[5] = barrier.waterMin[9] = 10.f;
+        terrain.SelectBlocks(view, vp, eye, true);
+        Check(!view.waterBehindRidge, "mirror.narrow-gap");
     }
 
     {

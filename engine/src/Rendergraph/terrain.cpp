@@ -34,7 +34,8 @@ struct Patch {
     glm::vec4 region; // world x,z, size, parent morph weight
     uint64_t address;
     uint32_t first;
-    uint32_t grid; // stride | step << 8 | edges << 16 | refined << 28 | root paint << 29
+    uint32_t grid; // stride | step << 8 | edges << 16 | boundary << 20 | refined << 28 | root paint
+                   // << 29
     glm::vec4 sphere;
 };
 static_assert(sizeof(Patch) == 48 && offsetof(Patch, address) == 16 &&
@@ -905,6 +906,17 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         const float x = meta.originX + gx * meta.gBlock, z = meta.originZ + gz * meta.gBlock;
         rt.Fill(i, cells, samples.data() + size_t(i) * stride, rt.maskSet, hf);
         MeasureBlock(info, hf, gx, gz, cells, halo);
+        // Coverage can be interleaved or planar, at its own resolution.
+        // Query its byte stride once per mask, never in the frame loop.
+        const auto& mask = src.maskPages ? src.maskPages->Sample<1>(i) : src.masks[i];
+        const auto& res = meta.resolution;
+        const auto width = res.Cells(tour::worldchannels::Surface::Coverage, kMaskTileRes);
+        const auto first = res.MaskOffsets(0, 0, kMaskTileRes)[3];
+        const auto last = res.MaskOffsets(kMaskTileRes - 1, kMaskTileRes - 1, kMaskTileRes)[3];
+        const auto skip = width > 1 ? (last - first) / (width * width - 1) : 1;
+        info.solid = last < mask.size() && skip;
+        for (size_t j = first; info.solid && j <= last; j += skip)
+            info.solid = mask[j] >= 128;
         globalMinY = std::min(globalMinY, info.min.y);
         globalMaxY = std::max(globalMaxY, info.max.y);
         if (!gx || !gz || gx + 1 == blocksPerAxis || gz + 1 == blocksPerAxis)
@@ -1390,6 +1402,83 @@ bool VisibleWaterBlock(const TerrainBlockInfo& b,
     return glm::dot(toPlane, toPlane) <= maxD2 && AabbInFrustum(lo, hi, planes);
 }
 
+// Cover the four sides of a square around the camera with angular intervals.
+// A descending ray to the sea must cross one interval. Reject the mirror
+// only if every possible interval crosses solid ground higher than the eye.
+// Sampling fewer distances can miss an occluder, never a gap between rays.
+static bool LocalRidge(const TerrainField& terrain,
+                       const glm::vec3& eye,
+                       float level,
+                       const glm::vec4 planes[6],
+                       float pitch) {
+    const auto& blocks = terrain.blocks;
+    const int n = int(terrain.blocksPerAxis);
+    const float step = pitch * .25f;
+    const float reach = step * 6.f;
+    const glm::vec2 p(eye.x - blocks.front().min.x, eye.z - blocks.front().min.z);
+    const glm::vec2 low = p - (reach + step), high = p + (reach + step);
+    if (glm::any(glm::lessThan(low, glm::vec2(0.f))) ||
+        glm::any(glm::greaterThanEqual(high, glm::vec2(n * pitch))))
+        return false;
+    // The entire square must be dry. Include one quarter block for the
+    // vertex/filter footprint, the 2.8 m tidal reach and track displacement.
+    float pad = 0.f;
+    for (int z = int(low.y / pitch); z <= int(high.y / pitch); ++z)
+        for (int x = int(low.x / pitch); x <= int(high.x / pitch); ++x) {
+            const auto& b = blocks[z * n + x];
+            if (!b.solid || !(b.waterPad > 0.f) || !(b.min.y > level + 8.f))
+                return false;
+            pad = std::max(pad, b.waterPad);
+        }
+    if (pad >= step || eye.y <= level + 3.f || reach <= 64.f)
+        return false;
+    const auto above = [&](glm::vec2 a, glm::vec2 b) {
+        const glm::ivec2 lo((glm::min(a, b) - pad) / step);
+        const glm::ivec2 hi((glm::max(a, b) + pad) / step);
+        for (int z = lo.y; z <= hi.y; ++z)
+            for (int x = lo.x; x <= hi.x; ++x) {
+                const auto& root = blocks[(z / 4) * n + x / 4];
+                if (!(root.waterMin[(z % 4) * 4 + x % 4] > eye.y + 16.f))
+                    return false;
+            }
+        return true;
+    };
+    constexpr int intervals = 32;
+    const float drop = (eye.y - level + 4.f) / reach;
+    for (int side = 0; side < 4; ++side) {
+        const float sign = (side & 1) ? -1.f : 1.f;
+        const auto dir = [&](int i) {
+            const float s = 2.f * i / intervals - 1.f;
+            return side < 2 ? glm::vec2(s, sign) : glm::vec2(sign, s);
+        };
+        for (int i = 0; i < intervals; ++i) {
+            const auto a = dir(i), b = dir(i + 1);
+            // Bound the entire wedge against each side plane. Include
+            // the eye-plane tolerance used by the perspective guard.
+            bool outside = false;
+            for (int j = 0; j < 4; ++j) {
+                const glm::vec2 h(planes[j].x, planes[j].z);
+                const float support =
+                    std::max(glm::dot(h, a), glm::dot(h, b)) + std::max(0.f, -planes[j].y * drop);
+                outside |= support < -1.f / reach;
+            }
+            if (outside)
+                continue;
+            bool blocked = false;
+            for (int k = 1; k < 48; ++k) {
+                const float d = k * (step / 8.f);
+                if (d > 48.f && above(p + d * a, p + d * b)) {
+                    blocked = true;
+                    break;
+                }
+            }
+            if (!blocked)
+                return false;
+        }
+    }
+    return true;
+}
+
 // A ray to the plane stays between the eye and water elevations. Walk
 // a conservative superset of those rays through neighbouring root blocks.
 // Only a continuous ridge above the eye can close the search. Reaching
@@ -1411,6 +1500,8 @@ bool WaterBehindRidge(const TerrainField& terrain,
     for (unsigned i = 0; i < 4; ++i)
         if (std::abs(glm::dot(eye, glm::vec3(planes[i])) + planes[i].w) > .25f)
             return false;
+    if (LocalRidge(terrain, eye, level, planes, pitch))
+        return true;
     const int startX = int((eye.x - blocks[0].min.x) / pitch);
     const int startZ = int((eye.z - blocks[0].min.z) / pitch);
     constexpr int radius = 7, side = 2 * radius + 1;
@@ -1426,7 +1517,8 @@ bool WaterBehindRidge(const TerrainField& terrain,
         const auto& b = blocks[z * count + x];
         // Source bounds include a filtering halo and skirt depth. Leave
         // substantial headroom for deformation and near-plane clipping.
-        if (i && b.min.y > eye.y + 16.f && glm::distance(eye, glm::clamp(eye, b.min, b.max)) > 48.f)
+        if (i && b.solid && b.min.y > eye.y + 16.f &&
+            glm::distance(eye, glm::clamp(eye, b.min, b.max)) > 48.f)
             continue;
         const glm::vec3 lo(b.min.x - 1.f, level - 1.f, b.min.z - 1.f);
         const glm::vec3 hi(b.max.x + 1.f, eye.y + 1.f, b.max.z + 1.f);
@@ -1687,6 +1779,8 @@ void TerrainField::MarkMaskTiles(std::span<const uint32_t> tiles) {
     for (auto tile : tiles) {
         if (tile >= rt.maskVersions.size())
             continue;
+        // An edited mask can open a hole. Keep the mirror until rebuild.
+        blocks[tile].solid = false;
         rt.maskVersions[tile] = revision;
         tour::terrain_lod::MarkMaskEdit(rt.versions, blocksPerAxis, tile, revision);
     }
@@ -1927,7 +2021,10 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             const auto first = uint32_t(patches.size());
             const glm::vec3 delta = glm::clamp(eye, lo, hi) - eye;
             patches.push_back(leaf);
-            if (span == 1 && glm::dot(delta, delta) < radius * radius && refinements.Add(first)) {
+            if (span == 1 && glm::dot(delta, delta) < radius * radius &&
+                refinements.Add(first,
+                                (t.block % blocksPerAxis) * lod::Cells + x,
+                                (t.block / blocksPerAxis) * lod::Cells + z)) {
                 // Refined records carry the vertical half extent in w. Compute
                 // reconstructs the stitched child bounds from the parent region.
                 patches.back().grid |= lod::Refined;
@@ -1950,6 +2047,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                             planes);
         });
     }
+    for (unsigned i = 0; i < refinements.count; ++i)
+        patches[refinements.parents[i]].grid |= refinements.Boundary(i) << 20;
     rt.peakSubcells = std::max(rt.peakSubcells, refinements.count * lod::Refinements::Children);
     const auto groundBatches = uint32_t(grassBatches.size());
     const auto tail = std::min(farBatches.size(), GrassCapacity - grassBatches.size());

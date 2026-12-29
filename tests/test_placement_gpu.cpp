@@ -4875,10 +4875,13 @@ int main(int argc, char** argv) {
                                                          cmds,
                                                          sizeof(cmds),
                                                          slice * rt->BatchBins * sizeof(cmds[0])) &&
-                               rm.DownloadDataFromBuffer(batch.visible,
-                                                         visible.data(),
-                                                         stride * sizeof(uint32_t),
-                                                         slice * stride * sizeof(uint32_t));
+                               rm.DownloadDataFromBuffer(
+                                   batch.visible,
+                                   visible.data(),
+                                   stride * sizeof(uint32_t),
+                                   batch.tiles[row].visible -
+                                       rm.GetBufferDeviceAddress(batch.visible) +
+                                       batch.VisibleSlice(row, view) * stride * sizeof(uint32_t));
                     };
                     tour::PlacementIndirectCmd draws[9]{}, reflected[9]{};
                     std::vector<uint32_t> mainIds(stride), mirrorIds(stride);
@@ -5113,12 +5116,39 @@ int main(int argc, char** argv) {
                           partial.packed, second, sizeof(second), 4 * partial.viewStride) &&
                       first[0] && !second[0] && !second[1],
                   "gpu.canopy-cpu-skips-mirror");
+            Check(partial.tiles.size() == 2 &&
+                      partial.tiles[1].visible - partial.tiles[0].visible ==
+                          4 * rt->VisibleStride() * sizeof(uint32_t),
+                  "gpu.canopy-sparse-visibility-stride");
             Check(rt->pass.instanceBuffers.size() == 1 && rt->pass.countBuffers.size() == 1 &&
                       rt->pass.TileCountAddress(rm, 1) - rt->pass.TileCountAddress(rm, 0) ==
                           sizeof(tour::PlacementCountGpu) &&
                       rt->pass.TileInstancesAddress(rm, 1) - rt->pass.TileInstancesAddress(rm, 0) ==
                           sizeof(tour::RenderInstance) * rt->maxInstancesPerTile,
                   "gpu.canopy-shared-page-offsets");
+            // Leave a hole between an active sun view and the mirror.
+            // Their commands keep their view IDs, but the second surviving
+            // slice must follow the first immediately in the index buffer.
+            for (auto& tile : rt->active)
+                tile.viewMask = (1u << 1) | (1u << 5);
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                Check(rt->RecordAuxiliaryCulls(
+                          rm, g, 0, drawSlabL, rm.GetBufferDeviceAddress(drawSlab), 2, 4, eye, 0),
+                      "gpu.canopy-sparse-interior");
+            });
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            const auto& sparse = rt->shadowBatches.at(0);
+            rt->CheckPackedDraws(rm, sparse, 1, true);
+            Check(sparse.tiles.size() == 2 && sparse.VisibleSlice(0, 4) == 1 &&
+                      sparse.tiles[1].visible - sparse.tiles[0].visible ==
+                          2 * rt->VisibleStride() * sizeof(uint32_t) &&
+                      rm.DownloadDataFromBuffer(
+                          sparse.packed, first, sizeof(first), sparse.viewStride) &&
+                      rm.DownloadDataFromBuffer(
+                          sparse.packed, second, sizeof(second), 4 * sparse.viewStride) &&
+                      !first[0] && !first[1] && second[0],
+                  "gpu.canopy-mirror-after-skipped-cascades");
             rt->PlanCanopyViews(broad, shut, 0, 0, UINT32_MAX);
             host.RunFrame([&](smvk::RenderGraph& g) {
                 rt->RecordCullChain(rm,

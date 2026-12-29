@@ -250,7 +250,12 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 #ifdef PLACEMENT_BATCH
     uint64_t tail = pc.tiles + pc.rows * PLACEMENT_TILE_BYTES;
     uint task = vk::RawBufferLoad<uint>(tail + (PLACEMENT_BATCH_ROWS + group.x) * 4u);
-    group.xy = uint2(task >> 3u, task & 7u);
+    // Per-row indices are dense, but commands and view tests keep the
+    // original cascade/mirror slot, including holes in that mask.
+    const uint visibleSlice = (task >> 3u) & 7u;
+    group.xy = uint2(task >> 6u, task & 7u);
+#else
+    const uint visibleSlice = group.y;
 #endif
     ShadowTile tile = GPU_PTR_READ(ShadowTile)(pc.tiles + uint64_t(group.x) * PLACEMENT_TILE_BYTES).Get();
     const float4 canopyBounds = tile.canopyBounds;
@@ -385,7 +390,7 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             // A cross-fading canopy may emit two records per source.
             // Static placements have one, just like the scatter below.
             uint stride = capacity * ((pc.flags & PLACEMENT_CULL_CANOPY_LODS) != 0u ? 2u : 1u);
-            cmd.firstInstance += (group.x << PLACEMENT_ROW_SHIFT) + slice * stride;
+            cmd.firstInstance += (group.x << PLACEMENT_ROW_SHIFT) + visibleSlice * stride;
             GPU_PTR_WRITE(BatchCommands)(tile.indirect).Get().c[slice * BIN_COUNT + proto] = cmd;
 #else
             GPU_PTR_WRITE(ShadowCommands)(tile.indirect).Get().c[slice * BIN_COUNT + proto] = cmd;
@@ -430,7 +435,7 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
                 else
 #endif
                     InterlockedAdd(bins[draws[j]], 1u, index);
-                GPU_PTR_WRITE(BatchIndices)(tile.visible).Get().v[slice * stride + index]
+                GPU_PTR_WRITE(BatchIndices)(tile.visible).Get().v[visibleSlice * stride + index]
                     = PlacementVisibleSlot(slot, draws.z, j);
             }
         }

@@ -261,7 +261,7 @@ struct RunConfig {
     std::optional<bool> rayTracedSunShadows; // unset keeps the authored setting (default off)
     bool canopyCpuCull = true;               // broad phase before resolving roots
     bool canopyBatch = true;                 // resident culling and draw batching
-    bool canopyDepthPrepass = false;         // separate alpha mask from G-buffer shading
+    std::optional<bool> canopyDepthPrepass;  // automatic for high-resolution full canopy
     bool placementOpaqueMesh = false;        // opt in to counted static placement batches
     bool placementCardMesh = false;          // opt in to octahedral canopy mesh batches
     bool placementMesh = true;               // task/mesh for batched procedural canopies

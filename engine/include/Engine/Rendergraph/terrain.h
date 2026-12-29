@@ -208,6 +208,7 @@ struct TerrainBlockInfo {
     // Zero padding marks a synthetic block without subcell information.
     std::array<float, 16> waterMin{};
     float waterPad = 0.f;
+    bool solid = false; // complete mask coverage, required for local occlusion
 };
 
 inline constexpr uint32_t kDefaultBlocksPerAxis = 16;

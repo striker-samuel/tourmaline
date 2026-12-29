@@ -185,9 +185,9 @@ bool GrassRoot(uint instance, SurfaceLayer layer, out GrassSite site)
     {
         float2 origin = float2(parentUpper ? 16u-sub : sub) * (1.f/16.f);
         float step = parentUpper ? -1.f/16.f : 1.f/16.f;
-        TerrainPoint cornerA = DisplacedCorner(leaf, a, b, c, origin + step * uint(upper), dispSlopeA);
-        TerrainPoint cornerB = DisplacedCorner(leaf, a, b, c, origin + step * uint2(!upper, upper), dispSlopeB);
-        c = DisplacedCorner(leaf, a, b, c, origin + step * uint2(upper, !upper), dispSlopeC);
+        TerrainPoint cornerA = DisplacedCorner(leaf, a, b, c, origin + step * uint(upper), cell, parentUpper, dispSlopeA);
+        TerrainPoint cornerB = DisplacedCorner(leaf, a, b, c, origin + step * uint2(!upper, upper), cell, parentUpper, dispSlopeB);
+        c = DisplacedCorner(leaf, a, b, c, origin + step * uint2(upper, !upper), cell, parentUpper, dispSlopeC);
         a = cornerA;
         b = cornerB;
     }
