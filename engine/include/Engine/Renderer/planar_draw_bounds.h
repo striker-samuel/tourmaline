@@ -10,6 +10,7 @@
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -25,6 +26,12 @@ class PlanarDrawBounds {
         const World* world = nullptr;
         uint64_t topology{}, transforms{}, bounds{}, residency{}, charts{};
         size_t drawCount{};
+        // A host can opt into tracking editable draws. World transform,
+        // topology and mesh changes still invalidate the whole table.
+        std::optional<uint64_t> sourceRevision{};
+        [[nodiscard]] bool CanCache(bool isStatic) const {
+            return isStatic || sourceRevision.has_value();
+        }
         bool operator==(const Key&) const = default;
     };
 
@@ -48,7 +55,7 @@ class PlanarDrawBounds {
     }
 
     // Call once after Begin. Build the list only after a stable capture has
-    // populated the static spheres. The camera can move anywhere inside the
+    // populated the tracked spheres. The camera can move anywhere inside the
     // guard band without exposing a rejected sphere (triangle inequality).
     // Always include uncached rows, including those past the old draw cap.
     std::span<const uint32_t> Candidates(std::span<const uint32_t> indices,

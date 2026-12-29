@@ -2070,6 +2070,13 @@ class WorldRenderer : public IRenderer {
         m_planarReflectionCapture = std::move(capture);
     }
 
+    // Editable source hosts can reuse planar draw bounds when all transform
+    // writes use the world's change journal. Advance this revision for other
+    // edits to source bindings. Nullopt keeps dynamic draws on the live path.
+    void SetPlanarSourceRevision(std::optional<uint64_t> revision) {
+        m_planarSourceRevision = revision;
+    }
+
     // Snapshot the lens. Editor worlds can be replaced while the renderer
     // stays attached. Passing an inactive lens resumes the scene's post FX.
     void SetPhysicalCamera(const PhysicalCamera& lens) {
@@ -5784,6 +5791,7 @@ class WorldRenderer : public IRenderer {
     std::optional<smvk::PlanarReflectionSettings> m_planarReflectionSettings;
     tour::HizResources m_mirrorHiz[smvk::limits::MaxFramesInFlight];
     tour::PlanarDrawBounds m_planarDrawBounds;
+    std::optional<uint64_t> m_planarSourceRevision;
     struct PlanarCaptureFrame {
         IRenderer::PushConstants pc{};
         uint32_t placementFlight = 0;

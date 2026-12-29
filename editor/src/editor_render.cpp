@@ -3289,6 +3289,9 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // black. Isolate baked contributions regardless of the Render
     // tab's ambient selection; restore session quality on exit.
     const auto& hierarchy = m_world->m_hierarchy;
+    // The source hierarchy is editable. Gizmos advance the world's transform
+    // revision even during a drag, before the edit becomes an undo command.
+    m_wysiwyg->SetPlanarSourceRevision(m_sceneChangeRevision);
     if (m_previewLights != m_lightRevision ||
         m_lightTransforms != hierarchy.globalTransformRevision) {
         m_previewLights = m_lightRevision;

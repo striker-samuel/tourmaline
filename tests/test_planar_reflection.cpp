@@ -50,6 +50,24 @@ void TestPlanarDrawBounds() {
         if (!rows.empty())
             rows[0] = glm::vec4(12, 3, 5, 2);
     }
+    Check(key.CanCache(true) && !key.CanCache(false), "runtime dynamic draws stay live");
+    key.sourceRevision = 0;
+    Check(key.CanCache(false) && cache.Begin(key).empty(), "first source revision starts cold");
+    rows = cache.Begin(key);
+    if (!rows.empty())
+        rows.front() = glm::vec4(50, 0, 0, 1);
+    rows = cache.Begin(key);
+    Check(!rows.empty() && rows.front().x == 50, "unchanged source retains bounds");
+    ++key.transforms;
+    Check(cache.Begin(key).empty(), "in-progress transform edits discard source bounds");
+    rows = cache.Begin(key);
+    Check(!rows.empty() && rows.front().w < 0.f, "edited source recomputes bounds");
+    ++*key.sourceRevision;
+    Check(cache.Begin(key).empty(), "same-size source changes discard cached rows");
+    cache.Begin(key);
+    key.sourceRevision.reset();
+    Check(cache.Begin(key).empty() && !key.CanCache(false), "disable tracking before runtime use");
+    cache.Begin(key);
     --key.drawCount;
     Check(cache.Begin(key).empty(), "changed draw count invalidates the table");
 }

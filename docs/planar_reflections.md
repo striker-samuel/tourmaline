@@ -64,7 +64,7 @@ clip planes cover small changes to the reflected camera. New planes must
 stay inside the measured rotation and translation bounds before the list
 can be reused. A range or flag-list change rebuilds it. Topology, transform,
 mesh bounds, residency and chart changes invalidate the spheres too.
-Moving items and unvisited rows beyond the previous cap remain candidates.
+Untracked moving items and rows past the previous cap remain candidates.
 Every candidate still takes the exact live distance, frustum, material and
 draw-budget tests.
 
@@ -83,6 +83,32 @@ The dedicated capture shader uses base color and emissive textures, directional 
 | Compute-filtered | Same direct traversal; does not read main-view Hi-Z |
  
 This deliberately shares one capture path across main backends rather than requiring four new culling implementations. Parity depends on every relevant resident mesh being directly drawable; validate streaming and GPU ownership with the matrix below. The capture does not change the main backend selection.
+
+### Editable scene bounds
+
+The main editor viewport passes its source revision to
+`WorldRenderer::SetPlanarSourceRevision` because source objects can be
+edited even when they have no static flag. A drag invalidates the
+spheres through the world's transform revision before mouse release.
+Source binding edits also invalidate them. A host that writes matrices
+outside the transform journal should leave this option at its default
+of `std::nullopt`. The runtime then caches only static rows.
+
+In the 405,535-node Highlands source scene on 29 December 2026,
+the reflected camera visited 202,766 uncached items every frame.
+With tracked source bounds, it visited 107,868 candidates and needed
+five mesh lookups instead of 1,101. A diagnostic trace showed a median
+of 0.28 ms for preparing and walking the list, down from 2.94 ms.
+Both recordings issued 21 draws. Moving a mesh by 1.125 m and undoing
+the change each discarded the cached list on the next capture.
+
+A separate six-launch comparison used the [same forest editor setup](gpu_placement.md#reimporting-trees-for-the-live-editor)
+with the rebuilt trees and both task/mesh paths. The first 299-frame
+Lit samples gave p50 / p95 of 13.04 / 14.33 ms before and
+10.15 / 11.07 ms after. The medians of the next two runs were
+12.90 / 13.92 ms before and 10.18 / 11.11 ms after. GPU p95 stayed
+near 7.9 ms. These are elapsed editor frame times including immediate
+presentation. The 8 ms target for the entire frame remains open.
 
 ## External capture API
 

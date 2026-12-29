@@ -13276,13 +13276,15 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
     const auto& indices =
         world.ItemIndicesFor(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
                              tour::IteratorFlagBit_StaticVertexFmt);
-    const auto bounds = self->m_planarDrawBounds.Begin({&world,
-                                                        world.gpuSceneTopologyRevision,
-                                                        world.m_hierarchy.globalTransformRevision,
-                                                        world.meshBoundsRevision,
-                                                        self->m_gpuSceneGeometryRevision,
-                                                        world.lmChartVersion,
-                                                        world.drawItems.size()});
+    const tour::PlanarDrawBounds::Key boundsKey{&world,
+                                                world.gpuSceneTopologyRevision,
+                                                world.m_hierarchy.globalTransformRevision,
+                                                world.meshBoundsRevision,
+                                                self->m_gpuSceneGeometryRevision,
+                                                world.lmChartVersion,
+                                                world.drawItems.size(),
+                                                self->m_planarSourceRevision};
+    const auto bounds = self->m_planarDrawBounds.Begin(boundsKey);
     const auto outside = [&f](const glm::vec3& center, float radius) {
         const glm::vec3 delta = center - f.eye;
         const float limit = f.maxDistance + radius;
@@ -13331,7 +13333,7 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
             const float radius =
                 entry.sphere.w *
                 std::sqrt(std::max({scaleSq(model[0]), scaleSq(model[1]), scaleSq(model[2])}));
-            if (sphere && (item.flags & tour::IteratorFlagBit_Static))
+            if (sphere && boundsKey.CanCache((item.flags & tour::IteratorFlagBit_Static) != 0))
                 *sphere = glm::vec4(center, radius);
             if (outside(center, radius))
                 continue;
