@@ -109,6 +109,39 @@ void TestAffineBounds() {
     Check(b.mn.x == m[3].x && b.mx.x == m[3].x + thin.mx.x, "bounds.thin-at-18km");
 }
 
+void TestRenderFlagLists() {
+    tour::World world;
+    constexpr uint32_t solid = tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                               tour::IteratorFlagBit_StaticVertexFmt;
+    constexpr uint32_t mask = tour::IteratorFlagBit_Masked;
+    constexpr uint32_t extra = 1u << 31;
+    world.itemFlags = {solid | mask,
+                       solid,
+                       solid | mask | extra,
+                       0,
+                       solid | extra,
+                       tour::IteratorFlagBit_Renderable,
+                       solid};
+    using Ids = std::vector<uint32_t>;
+    const auto& all = world.ItemIndicesFor(solid);
+    const auto& plain = world.ItemIndicesFor(solid, mask);
+    Check(plain == Ids{1, 4, 6}, "flags.exclude-mask-in-draw-order");
+    Check(all == Ids{0, 1, 2, 4, 6} && &all == &world.ItemIndicesFor(solid, 0),
+          "flags.include-mask-cache-independent");
+    Check(world.ItemIndicesFor(solid, extra | mask) == Ids{1, 6} &&
+              world.ItemIndicesFor(solid | extra, mask) == Ids{4} &&
+              world.ItemIndicesFor(0, solid | extra) == Ids{3},
+          "flags.multi-bit-high-bit-and-no-required");
+    Check(world.ItemIndicesFor(solid | mask, mask).empty() &&
+              &plain == &world.ItemIndicesFor(solid, mask),
+          "flags.contradiction-and-reuse");
+    world.itemFlags[0] = solid;
+    world.itemFlags[1] |= mask;
+    world.flagLists.clear();
+    Check(world.ItemIndicesFor(solid, mask) == Ids{0, 4, 6},
+          "flags.same-size-material-edit-rebuilds-order");
+}
+
 void TestSelectionBounds() {
     auto page = std::make_unique<tour::WorldPage>(nullptr);
     tour::World world;
@@ -1981,6 +2014,7 @@ void TestWorldAssetService() {
 }
 
 int main() {
+    TestRenderFlagLists();
     TestWorldAssetService();
     {
         using Span = tour::SkinOutputSpan;

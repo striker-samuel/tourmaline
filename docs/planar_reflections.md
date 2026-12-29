@@ -133,6 +133,42 @@ Lit samples gave p50 / p95 of 13.04 / 14.33 ms before and
 near 7.9 ms. These are elapsed editor frame times including immediate
 presentation. The 8 ms target for the entire frame remains open.
 
+### Skipping masked objects before the spatial test
+
+The default solid-only capture excludes `IteratorFlagBit_Masked` from
+`World::ItemIndicesFor`. The draw-list cache keys on both required
+and excluded flags. Otherwise the mirror walks every masked object
+every frame because those objects never populate its sphere cache.
+Changing `includeMasked` selects the matching ordered list. A flag
+rebuild invalidates both lists, including same-size replacements.
+
+A separate Highlands editor test toggled masked geometry at frames
+90 and 150. The forest camera visited 15,092 candidates instead of
+107,868 with the option off. The median time for list lookup, bounds
+preparation and traversal at frames 45, 60 and 75 fell from 272 to
+108 microseconds. The 21 draws stayed in the same order. At a second
+position near the lake, the solid-only pass visited 5,846 instead of
+98,622 candidates. Both versions recorded 411 draws, then reached
+the 512-draw cap with masks enabled, then returned to 411. Ordered
+draw digests matched at every 15-frame sample from 45 through 210.
+The first switch can rebuild the shortlist and populate new bounds.
+
+On a separate 4K benchmark with solid tree task/mesh, vertex-shaded
+grass, 2880 × 1620 internal and linear scaling, each version ran five
+times per route with the shared cache and no pass tracing. The flight
+loop p95 changed from 16.51 to 16.23 ms on the first launch and from
+16.60 to 16.35 ms on the median of four repeats. The walking loop
+p95 changed from 18.99 to 18.41 ms on the first launch and 18.77 to
+18.74 ms on repeat. Walking p99 rose from 19.40 to 19.67 ms on repeat.
+The reflection recording cost fell by about 0.16 ms on both routes.
+The GPU still took 15.74 ms at p95 on foot.
+
+In the 1147 × 860 editor viewport with terrain scatter on task/mesh,
+the first Lit loop p95 was 9.59 ms before and 9.82 ms after. Median
+p95 across two repeat launches fell from 9.71 to 9.46 ms. GPU p95 on
+repeat was 7.22 and 7.20 ms. Both builds used the shared cache and the
+same preview settings.
+
 ## External capture API
 
 The host may still call `MakePlanarReflectionCamera(mainView, mainProjection, mainEye, receiverPlane, reflected)` and render into a sampled RGBA16F HDR image. Use `MakePlanarObliqueProjection(reflected.view, mainProjection, keepPlane, clippedProjection)` if appropriate. Orient keepPlane toward the retained scene (reflected eye on negative side). The oblique projection preserves XY/W but changes far clipping. Reverse winding, exclude the receiver and use independent view resources.

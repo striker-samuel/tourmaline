@@ -13319,9 +13319,13 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
     };
     std::array<MirrorMesh, 256> cache{};
     auto& world = *self->m_world;
-    const auto& indices =
-        world.ItemIndicesFor(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
-                             tour::IteratorFlagBit_StaticVertexFmt);
+    // A solid-only mirror never reads bounds for masked draws. Exclude
+    // them at list creation so they do not remain perpetual unknowns in
+    // the spatial shortlist. Changing the mask also changes its order key.
+    const auto& indices = world.ItemIndicesFor(
+        tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+            tour::IteratorFlagBit_StaticVertexFmt,
+        f.includeMasked ? tour::IteratorFlagBit_None : tour::IteratorFlagBit_Masked);
     const tour::PlanarDrawBounds::Key boundsKey{&world,
                                                 world.gpuSceneTopologyRevision,
                                                 world.m_hierarchy.globalTransformRevision,
@@ -13350,9 +13354,7 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
         if (known && outside(glm::vec3(*sphere), sphere->w))
             continue;
         const auto& item = world.drawItems[index];
-        if (item.mesh >= world.meshLocations.size() ||
-            item.material == tour::World::kInvalidIndex ||
-            (!f.includeMasked && (item.flags & tour::IteratorFlagBit_Masked) != 0))
+        if (item.mesh >= world.meshLocations.size() || item.material == tour::World::kInvalidIndex)
             continue;
         const auto& source = world.meshLocations[item.mesh];
         if (!source.cluster || !source.handle.valid())

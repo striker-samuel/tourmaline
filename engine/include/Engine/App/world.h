@@ -534,18 +534,19 @@ struct World {
     };
     std::vector<PageDrawChunk> pageDrawChunks_;
 
-    // Lazily cooked index lists into drawItems, keyed by the
-    // required-flags combination (call sites use ~3 distinct combos).
+    // Lazily cooked index lists into drawItems. Required flags occupy
+    // the low 32 bits of the key and excluded flags the high 32 bits.
     // Built once per combination by simd::SelectIndices and
     // invalidated whenever flags change (ResolveAndFixup rebuild,
     // Cull). Hot passes then iterate a contiguous, prefiltered
     // uint32 index array: no per-item flag test, no branch
     // mispredicts, and pairs perfectly with the material sort.
-    mutable std::unordered_map<IteratorFlags, std::vector<uint32_t>> flagLists;
+    mutable std::unordered_map<uint64_t, std::vector<uint32_t>> flagLists;
 
-    // Returns the cooked item-index list for a flag combination
-    // (lazily built; see flagLists above).
-    const std::vector<uint32_t>& ItemIndicesFor(IteratorFlags requiredFlags) const;
+    // Require every bit in requiredFlags and none in excludedFlags.
+    // Order matches drawItems, including when a pass caps its draw count.
+    const std::vector<uint32_t>& ItemIndicesFor(IteratorFlags requiredFlags,
+                                                IteratorFlags excludedFlags = 0) const;
 
     // Hot-path iterator over drawItems (see above). `func` takes
     // const RenderItem&. The flag test is resolved through the

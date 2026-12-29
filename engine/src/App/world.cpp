@@ -3955,13 +3955,17 @@ std::vector<uint8_t> World::StaticVisibilityMask(const glm::vec4* planes, int pl
 // SIMD flag-list cooking (see world.h flagLists).
 // ---------------------------------------------------------------------------
 
-const std::vector<uint32_t>& World::ItemIndicesFor(IteratorFlags requiredFlags) const {
-    if (auto it = flagLists.find(requiredFlags); it != flagLists.end())
+const std::vector<uint32_t>& World::ItemIndicesFor(IteratorFlags requiredFlags,
+                                                   IteratorFlags excludedFlags) const {
+    const uint64_t key = (uint64_t{excludedFlags} << 32) | requiredFlags;
+    if (auto it = flagLists.find(key); it != flagLists.end())
         return it->second;
 
     std::vector<uint32_t> indices;
     simd::SelectIndices(itemFlags, requiredFlags, indices);
-    return flagLists.emplace(requiredFlags, std::move(indices)).first->second;
+    if (excludedFlags)
+        std::erase_if(indices, [&](uint32_t i) { return (itemFlags[i] & excludedFlags) != 0; });
+    return flagLists.emplace(key, std::move(indices)).first->second;
 }
 
 } // namespace tour
