@@ -1404,6 +1404,8 @@ void WorldRenderer::ApplyHeadlessVolumetricOverrides() {
     // The fog sun-occlusion A/B pair (see the parse block's note):
     // screen-space god rays on/off + the march's CSM tap on/off -
     // CSM-only / screen-space-only / combined are all capturable.
+    if (const char* stage = std::getenv("TOURMALINE_GODRAYS_DEBUG"))
+        m_godraysDebug = std::clamp(std::atoi(stage), 0, 4);
     if (pins.godrays.has_value())
         m_godraysEnabled = (*pins.godrays == OnOffPin::On);
     if (pins.godraysIntensity.has_value())
@@ -9624,7 +9626,7 @@ bool WorldRenderer::DebugVisualizationActive() const {
     // different image than the player sees (the IsSsgiDiffuseDebugView
     // precedent). The motion view replaces the tonemap's pixels rather
     // than Main's lit fragment path, so the lit path must stay live too.
-    if (!UsesLitScene(m_debugView))
+    if (m_wireframe || !UsesLitScene(m_debugView))
         return true;
     if (m_giDebug != 0 || m_normalFixDebug || m_cubemapDebug != 0)
         return true;
@@ -13632,7 +13634,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     const MainFrame& f = fc.rg->FrameData().Get<MainFrame>(pd.frameSlot);
 
     // Regular scene geometry already wrote 1x depth in the prepass.
-    const smvk::DepthSettings opaqueDepth{
+    smvk::DepthSettings opaqueDepth{
         .depthFunc = smvk::CompareOp::GreaterEqual,
         .writeEnable = f.useMsaa,
         .depthTestEnable = true,
@@ -13652,6 +13654,24 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             r.cullMode = smvk::CullMode::None;
         }
         return r;
+    };
+    // Filled triangles and lines interpolate depth at different locations.
+    // A small positive slope bias pulls the edge towards us in reverse Z.
+    if (f.wireframe) {
+        opaqueDepth.depthBiasEnable = true;
+        opaqueDepth.depthBiasConstantFactor = 2.f;
+        opaqueDepth.depthBiasSlopeFactor = 1.f;
+    }
+    const auto* wireFragment = f.wireframe && self->m_resources.mainWireProgram.shaderCount == 2
+                                   ? &self->m_resources.mainWireProgram.shaders[1]
+                                   : nullptr;
+    smvk::ShaderProgram lineProgram;
+    const auto gpuProgram = [&](smvk::ShaderProgram& source) -> smvk::ShaderProgram& {
+        if (!wireFragment)
+            return source;
+        lineProgram = source;
+        lineProgram.shaders[lineProgram.shaderCount - 1] = *wireFragment;
+        return lineProgram;
     };
     auto wireTwinOf = [&](smvk::ShaderProgram& prog) -> smvk::ShaderProgram& {
         if (!f.wireframe)
@@ -13752,7 +13772,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         return bound;
     };
 
-    if (self->m_passes.skydome && self->m_skyEnabled && self->m_skydome.ShadersValid()) {
+    if (!f.wireframe && self->m_passes.skydome && self->m_skyEnabled &&
+        self->m_skydome.ShadersValid()) {
         // The dome is at reversed-Z zero. Reject covered pixels before
         // evaluating the atmosphere. Leave the depth buffer untouched.
         const smvk::DepthSettings skyDepth{.depthFunc = smvk::CompareOp::GreaterEqual,
@@ -13770,11 +13791,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &f.pc, smvk::ShaderStage::All);
         cmd.Draw(3, 1, 0, 0);
     }
-    const smvk::DepthSettings terrainDepth{
-        .depthFunc = smvk::CompareOp::GreaterEqual,
-        .writeEnable = true,
-        .depthTestEnable = true,
-    };
+    auto terrainDepth = opaqueDepth;
+    terrainDepth.writeEnable = !f.wireframe || !self->m_terrainGeometry.mainLoadsTerrainDepth;
     auto groundPC = f.pc;
     if (!self->m_passes.directionalShadows)
         groundPC.numCascades = 0;
@@ -13827,7 +13845,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                      self->m_terrainHfSteps,
                                      nullptr,
                                      nullptr,
-                                     f.waterReflection);
+                                     f.waterReflection,
+                                     wireFragment);
         if (self->m_showHud)
             cmd.EndPrimitiveCountRegular(TerrainQuerySlot);
     }
@@ -13878,7 +13897,9 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         const bool textured = binding.material != UINT32_MAX;
         auto& draw = textured ? self->m_placementSurfaceDraw : *self->m_gpuPlacementDraw;
         auto depth = tour::PlacementDrawPrograms::OpaqueDepth();
-        if (rt.canopy && self->m_terrainGeometry.mainLoadsTerrainDepth) {
+        if (f.wireframe) {
+            depth = opaqueDepth;
+        } else if (rt.canopy && self->m_terrainGeometry.mainLoadsTerrainDepth) {
             // Same wind, UVs and instance list as the masked depth pass.
             // Reject occluded leaf layers before evaluating sun and fog.
             depth = tour::PlacementDrawPrograms::PrepassedDepth();
@@ -14003,15 +14024,15 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             // and current visibility bits. Only shade covered cutout samples
             // at their winning depth. Keep the shader alpha test for ties.
             auto depth = opaqueDepth;
-            if (cls >= 2u && f.maskedDepthReplay)
+            if (!f.wireframe && cls >= 2u && f.maskedDepthReplay)
                 depth.depthFunc = smvk::CompareOp::Equal;
-            cmd.BindRenderPipeline(program,
+            cmd.BindRenderPipeline(gpuProgram(program),
                                    ::tour::Empty,
                                    depth,
                                    noStencil,
                                    smvk::BlendSettings::Opaque(),
                                    msaa,
-                                   smvk::RasterSettings{.cullMode = cull});
+                                   wireframeRaster(smvk::RasterSettings{.cullMode = cull}));
             cmd.PushConstants(0, sizeof(f.pc), &f.pc, smvk::ShaderStage::All);
             auto push = f.sceneTaskPlan.graphics;
             push.rasterClass = cls;
@@ -14046,7 +14067,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         if (f.sceneRasterTwoSided)
             drawTaskBin(1u, sceneTaskLit, smvk::CullMode::None, msaaSettings);
         const bool taskA2c =
-            !taskPalette && !sceneTaskDbgValid && f.useMsaa && self->m_msaaAlphaToCoverage &&
+            !f.wireframe && !taskPalette && !sceneTaskDbgValid && f.useMsaa &&
+            self->m_msaaAlphaToCoverage &&
             (f.sceneGiVariant == 0u
                  ? self->m_gpuSceneTaskMaskedA2cProgram.shaderCount == 3
                  : self->m_gpuSceneTaskGiA2cPrograms[f.sceneGiVariant].shaderCount == 3);
@@ -14083,13 +14105,14 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                 ? self->m_gpuSceneRasterStdProgram
                 : self->m_gpuSceneRasterProgram;
         cmd.BindStaticVertexFmt();
-        cmd.BindRenderPipeline(sceneIndexedLit,
-                               ::tour::Static,
-                               opaqueDepth,
-                               noStencil,
-                               smvk::BlendSettings::Opaque(),
-                               msaaSettings,
-                               smvk::RasterSettings{.cullMode = smvk::CullMode::Back});
+        cmd.BindRenderPipeline(
+            gpuProgram(sceneIndexedLit),
+            ::tour::Static,
+            opaqueDepth,
+            noStencil,
+            smvk::BlendSettings::Opaque(),
+            msaaSettings,
+            wireframeRaster(smvk::RasterSettings{.cullMode = smvk::CullMode::Back}));
         cmd.PushConstants(0, sizeof(f.pc), &f.pc, smvk::ShaderStage::All);
         cmd.PushConstants(tour::gpu_scene::kRasterVsPushOffset,
                           sizeof(f.sceneRasterVsPush),
@@ -14110,17 +14133,19 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         cmd.BeginPrimitiveCountRegular(0u);
         drawBin(0u);
         if (f.sceneRasterTwoSided) {
-            cmd.BindRenderPipeline(sceneIndexedLit,
-                                   ::tour::Static,
-                                   opaqueDepth,
-                                   noStencil,
-                                   smvk::BlendSettings::Opaque(),
-                                   msaaSettings,
-                                   smvk::RasterSettings{.cullMode = smvk::CullMode::None});
+            cmd.BindRenderPipeline(
+                gpuProgram(sceneIndexedLit),
+                ::tour::Static,
+                opaqueDepth,
+                noStencil,
+                smvk::BlendSettings::Opaque(),
+                msaaSettings,
+                wireframeRaster(smvk::RasterSettings{.cullMode = smvk::CullMode::None}));
             drawBin(1u);
         }
         const bool sceneMaskedA2c =
-            !indexedPalette && !sceneRasterDbgValid && f.useMsaa && self->m_msaaAlphaToCoverage &&
+            !f.wireframe && !indexedPalette && !sceneRasterDbgValid && f.useMsaa &&
+            self->m_msaaAlphaToCoverage &&
             (f.sceneGiVariant == 0u
                  ? self->m_gpuSceneRasterMaskedA2cProgram.shaderCount == 2
                  : self->m_gpuSceneRasterGiA2cPrograms[f.sceneGiVariant].shaderCount == 2);
@@ -14132,65 +14157,71 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         const auto sceneMaskedMsaa =
             sceneMaskedA2c ? smvk::MSAASettings::Count2A2C() : msaaSettings;
         if (f.sceneRasterMasked) {
-            cmd.BindRenderPipeline(sceneMaskedProgram,
-                                   ::tour::Static,
-                                   opaqueDepth,
-                                   noStencil,
-                                   smvk::BlendSettings::Opaque(),
-                                   sceneMaskedMsaa,
-                                   smvk::RasterSettings{.cullMode = smvk::CullMode::Back});
+            cmd.BindRenderPipeline(
+                gpuProgram(sceneMaskedProgram),
+                ::tour::Static,
+                opaqueDepth,
+                noStencil,
+                smvk::BlendSettings::Opaque(),
+                sceneMaskedMsaa,
+                wireframeRaster(smvk::RasterSettings{.cullMode = smvk::CullMode::Back}));
             drawBin(2u);
         }
         if (f.sceneRasterMaskedTwoSided) {
-            cmd.BindRenderPipeline(sceneMaskedProgram,
-                                   ::tour::Static,
-                                   opaqueDepth,
-                                   noStencil,
-                                   smvk::BlendSettings::Opaque(),
-                                   sceneMaskedMsaa,
-                                   smvk::RasterSettings{.cullMode = smvk::CullMode::None});
+            cmd.BindRenderPipeline(
+                gpuProgram(sceneMaskedProgram),
+                ::tour::Static,
+                opaqueDepth,
+                noStencil,
+                smvk::BlendSettings::Opaque(),
+                sceneMaskedMsaa,
+                wireframeRaster(smvk::RasterSettings{.cullMode = smvk::CullMode::None}));
             drawBin(3u);
         }
         if (f.sceneRasterProjectLit) {
             auto& projectProgram = (indexedPalette || sceneRasterDbgValid)
                                        ? sceneIndexedLit
                                        : self->m_gpuSceneRasterProjectLitProgram;
-            cmd.BindRenderPipeline(projectProgram,
-                                   ::tour::Static,
-                                   opaqueDepth,
-                                   noStencil,
-                                   smvk::BlendSettings::Opaque(),
-                                   msaaSettings,
-                                   smvk::RasterSettings{.cullMode = smvk::CullMode::Back});
+            cmd.BindRenderPipeline(
+                gpuProgram(projectProgram),
+                ::tour::Static,
+                opaqueDepth,
+                noStencil,
+                smvk::BlendSettings::Opaque(),
+                msaaSettings,
+                wireframeRaster(smvk::RasterSettings{.cullMode = smvk::CullMode::Back}));
             drawBin(4u);
             if (f.sceneRasterTwoSided) {
-                cmd.BindRenderPipeline(projectProgram,
-                                       ::tour::Static,
-                                       opaqueDepth,
-                                       noStencil,
-                                       smvk::BlendSettings::Opaque(),
-                                       msaaSettings,
-                                       smvk::RasterSettings{.cullMode = smvk::CullMode::None});
+                cmd.BindRenderPipeline(
+                    gpuProgram(projectProgram),
+                    ::tour::Static,
+                    opaqueDepth,
+                    noStencil,
+                    smvk::BlendSettings::Opaque(),
+                    msaaSettings,
+                    wireframeRaster(smvk::RasterSettings{.cullMode = smvk::CullMode::None}));
                 drawBin(5u);
             }
             if (f.sceneRasterMasked) {
-                cmd.BindRenderPipeline(projectProgram,
-                                       ::tour::Static,
-                                       opaqueDepth,
-                                       noStencil,
-                                       smvk::BlendSettings::Opaque(),
-                                       msaaSettings,
-                                       smvk::RasterSettings{.cullMode = smvk::CullMode::Back});
+                cmd.BindRenderPipeline(
+                    gpuProgram(projectProgram),
+                    ::tour::Static,
+                    opaqueDepth,
+                    noStencil,
+                    smvk::BlendSettings::Opaque(),
+                    msaaSettings,
+                    wireframeRaster(smvk::RasterSettings{.cullMode = smvk::CullMode::Back}));
                 drawBin(6u);
             }
             if (f.sceneRasterMaskedTwoSided) {
-                cmd.BindRenderPipeline(projectProgram,
-                                       ::tour::Static,
-                                       opaqueDepth,
-                                       noStencil,
-                                       smvk::BlendSettings::Opaque(),
-                                       msaaSettings,
-                                       smvk::RasterSettings{.cullMode = smvk::CullMode::None});
+                cmd.BindRenderPipeline(
+                    gpuProgram(projectProgram),
+                    ::tour::Static,
+                    opaqueDepth,
+                    noStencil,
+                    smvk::BlendSettings::Opaque(),
+                    msaaSettings,
+                    wireframeRaster(smvk::RasterSettings{.cullMode = smvk::CullMode::None}));
                 drawBin(7u);
             }
         }
@@ -21265,7 +21296,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         ((m_gpuSceneRasterMaskedBackCount + m_gpuSceneRasterMaskedDoubleSidedCount) == 0 ||
          (m_gpuSceneRasterMaskedDepthProgram.shaderCount == 2 &&
           m_gpuSceneRasterMaskedGbufferProgram.shaderCount == 2)) &&
-        !ShaderLodActive() && !m_wireframe &&
+        !ShaderLodActive() &&
         // RT world replaces pixels at tonemap. Keep the underlying scene
         // on GPU raster instead of submitting every instance on the CPU.
         (UsesLitScene(m_debugView) || RayCamera() || m_debugView == ViewMode::Cubemap ||
@@ -23572,8 +23603,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             return "direct (GPU scene off, U)";
         if (s_gpuSceneValidate)
             return "direct (validation)";
-        if (m_wireframe)
-            return "direct (wireframe)";
         if (ShaderLodActive())
             return "direct (shader LOD)";
         if (!m_gpuSceneRasterEligible)
@@ -28613,15 +28642,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // composite's fog-in-front modulation consumes it.
             const float authoredFogDensity =
                 m_world ? m_world->m_hierarchy.defaultEnvironment.volumetricDensity : 0.015f;
-            // The debug-view selector (TOURMALINE_GODRAYS_DEBUG,
-            // env-only - the FOG_GI_DEBUG discipline): 1 the raw
-            // mask, 2 the unfiltered radial rays, 3 the filtered
-            // fog-shadow field, 4 the final contribution term; each
-            // replaces the composite (the view IS the diagnostic).
-            const uint32_t godraysDebugMode = [] {
-                const char* e = std::getenv("TOURMALINE_GODRAYS_DEBUG");
-                return e ? uint32_t(std::clamp(std::atoi(e), 0, 4)) : 0u;
-            }();
             smvk::GodraysDesc grDesc = MakeGodraysDesc();
             grDesc.intensity = m_godraysIntensity;
             grDesc.decay = m_godraysDecay;
@@ -28639,7 +28659,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                          m_volumetricMaxDistance,
                          m_volumetricUseSun ? 1u : 0u,
                          grDesc,
-                         godraysDebugMode);
+                         static_cast<uint32_t>(m_godraysDebug));
             // The scene HDR pointer moves: the HDR tail (probe balls,
             // exposure, bloom, tonemap) consumes the ray-composited
             // HDR.

@@ -326,13 +326,14 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     const uint view = frame.surfaceDebugView & 255u;
     if (view != 0u)
     {
-        if (view == VIEW_MESHLETS && TerrainSurfaceMode() == 1u)
+        if (view == VIEW_MESHLETS)
         {
-            uint group = uint(round(IN.crownArea.y));
+            // Heightfield patches have no placement meshlet identity.
+            uint group = TerrainSurfaceMode() == 1u ? uint(round(IN.crownArea.y)) : 0u;
             uint mode = frame.surfaceDebugView >> 8u;
             // Procedural triangle groups have no baked cone. Leave them
             // neutral in cone mode, just like the vertex fallback.
-            float3 color = .45f;
+            float3 color = TerrainSurfaceMode() == 1u ? .45f : .07f;
             if (group && mode == 1u)
                 color = MeshletDebugColor(group);
             if (group && mode == 4u)

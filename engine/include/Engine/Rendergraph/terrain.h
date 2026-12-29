@@ -415,7 +415,8 @@ struct TerrainField {
                           int hfSteps = 32,
                           ShaderProgram* reflectionNear = nullptr,
                           ShaderProgram* reflectionFar = nullptr,
-                          uint32_t waterReflection = UINT32_MAX);
+                          uint32_t waterReflection = UINT32_MAX,
+                          const smvk::Shader* wireFragment = nullptr);
 };
 
 } // namespace smvk::terrain

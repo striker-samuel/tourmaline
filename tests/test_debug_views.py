@@ -124,6 +124,30 @@ class DebugViewTests(unittest.TestCase):
         self.assertIn("m_volumetricEnabled = fog == 2", quality)
         self.assertEqual(len(re.findall(r'Combo\(\s*"Fog mode"', UI)), 1)
 
+    def test_topic_diagnostics_share_live_controls(self):
+        topics = UI.split("const auto drawDiagnostics =", 1)[1].split('BeginTabItem("Quality")', 1)[0]
+        self.assertIn('ImGui::CollapsingHeader("Debug")', UI)
+        self.assertIn("drawDiagnostics(section, true)", UI)
+        self.assertIn("drawDiagnostics(i, false)", UI)
+        for i, control in enumerate(("ClippingShadows", "DdgiClay", "m_cubemapDebug",
+                                     "m_godraysDebug", "ContactShadows", "m_terrainHfShadow",
+                                     "m_wireframe", "m_motionDebugScale")):
+            group = topics.split(f"case {i}:", 1)[1].split("break;", 1)[0]
+            self.assertIn(control, group)
+        self.assertNotIn('Checkbox("River ribbons"', UI)
+
+    def test_wireframe_keeps_gpu_submission_and_replays_terrain(self):
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        terrain = (ROOT / "engine/src/Rendergraph/terrain.cpp").read_text(encoding="utf-8")
+        gate = renderer.split("const bool gpuSceneRasterMode =", 1)[1].split(";", 1)[0]
+        self.assertNotIn("!m_wireframe", gate)
+        for path in ("program", "sceneIndexedLit", "sceneMaskedProgram", "projectProgram"):
+            self.assertTrue(re.search(r"BindRenderPipeline\(\s*gpuProgram\(" + path + r"\)", renderer), path)
+        self.assertIn("!f.wireframe && cls >= 2u", renderer)
+        self.assertIn("wire ? depth : geometry.GroundDepth", terrain)
+        for path in ("shader", "blades", "waterProgram"):
+            self.assertIn(f"surface({path})", terrain)
+
     def test_quality_sections_and_lighting_controls(self):
         quality, world = UI.split('BeginTabItem("Quality")', 1)[1].split('BeginTabItem("World")', 1)
         world, debug = world.split('BeginTabItem("Procedurals")', 1)[0], world.split('BeginTabItem("Debug")', 1)[1]

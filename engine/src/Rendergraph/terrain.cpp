@@ -2396,7 +2396,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                     int hfSteps,
                                     ShaderProgram* reflectionNear,
                                     ShaderProgram* reflectionFar,
-                                    uint32_t waterReflection) {
+                                    uint32_t waterReflection,
+                                    const smvk::Shader* wireFragment) {
     if (!valid || blocks.empty() || !detail || indexBuffer.empty())
         return 0;
     const bool reflection = pass == tour::TerrainPass::Reflection;
@@ -2488,6 +2489,21 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                            surfaceWind};
         cmd.PushConstants(32, sizeof(params), &params, ShaderStage::All);
     };
+    // All surface programs share the frame address, including task/mesh grass.
+    // Replace only the color stage so patch selection and vertex positions match Z.
+    const bool wire = pass == tour::TerrainPass::Main && wireFragment;
+    ShaderProgram lineProgram;
+    const auto surface = [&](ShaderProgram& program) -> ShaderProgram& {
+        if (!wire)
+            return program;
+        lineProgram = program;
+        lineProgram.shaders[lineProgram.shaderCount - 1] = *wireFragment;
+        return lineProgram;
+    };
+    const auto rasterFor = [&](CullMode cull) {
+        return RasterSettings{.polygonMode = wire ? PolygonMode::Line : PolygonMode::Fill,
+                              .cullMode = wire ? CullMode::None : cull};
+    };
     uint32_t drawn = 0;
     // The scene pc rides every bind: pushed AFTER each pipeline bind so
     // the draws never depend on a prior push in the pass. The terrain
@@ -2518,13 +2534,13 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     };
     const auto drawWater = [&]() {
         ShaderProgram depthOnly{.shaders = {waterProgram.shaders[0]}, .shaderCount = 1};
-        cmd.BindRenderPipeline(waterDepth ? depthOnly : waterProgram,
+        cmd.BindRenderPipeline(waterDepth ? depthOnly : surface(waterProgram),
                                ::tour::Empty,
                                depth,
                                stencil,
                                blend,
                                msaa,
-                               RasterSettings{.cullMode = CullMode::None});
+                               rasterFor(CullMode::None));
         pushPcTail(true);
         struct WaterHeader {
             uint64_t roots;
@@ -2600,7 +2616,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     if (geometry.HasGround()) {
         cmd.BindIndexBuffer(indexBuffer, 0);
         auto& shader = geometry.address ? *nearShader : *farShader;
-        const auto groundDepth = geometry.GroundDepth(pass, solid, depth);
+        const auto groundDepth = wire ? depth : geometry.GroundDepth(pass, solid, depth);
         const uint64_t address = geometry.address ? geometry.address : detail->rootAddress;
         const bool indirect = pass == tour::TerrainPass::Main && geometry.drawAddress != 0;
         const uint32_t groups = (geometry.refinements.Instances(geometry.count) + 63u) / 64u;
@@ -2656,13 +2672,13 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                 if (pass == tour::TerrainPass::Main && !solid && !scatterLitPs.empty())
                     fragment.module = scatterLitPs;
                 blades.shaders[blades.shaderCount++] = fragment;
-                cmd.BindRenderPipeline(blades,
+                cmd.BindRenderPipeline(surface(blades),
                                        ::tour::Empty,
                                        groundDepth,
                                        stencil,
                                        blend,
                                        msaa,
-                                       RasterSettings{.cullMode = CullMode::None});
+                                       rasterFor(CullMode::None));
                 pushPcTail(false);
                 const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
                 cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
@@ -2699,14 +2715,13 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         const bool scatterFirst = pass == tour::TerrainPass::Gbuffer;
         if (scatterFirst)
             drawScatter();
-        cmd.BindRenderPipeline(
-            shader,
-            ::tour::Empty,
-            groundDepth,
-            stencil,
-            blend,
-            msaa,
-            RasterSettings{.cullMode = reflection ? CullMode::Front : CullMode::Back});
+        cmd.BindRenderPipeline(surface(shader),
+                               ::tour::Empty,
+                               groundDepth,
+                               stencil,
+                               blend,
+                               msaa,
+                               rasterFor(reflection ? CullMode::Front : CullMode::Back));
         pushPcTail(false);
         cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
@@ -2736,13 +2751,13 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     if (water && !waterDepth && geometry.foamCount) {
         auto overlay = depth;
         overlay.writeEnable = false;
-        cmd.BindRenderPipeline(waterProgram,
+        cmd.BindRenderPipeline(surface(waterProgram),
                                ::tour::Empty,
                                overlay,
                                stencil,
                                BlendSettings::AlphaBlend(),
                                msaa,
-                               RasterSettings{.cullMode = CullMode::None});
+                               rasterFor(CullMode::None));
         pushPcTail(true);
         constexpr uint32_t grid = tour::terrain_lod::ShoreCells |
                                   (tour::terrain_rivers::ShoreAlong << 16u) |

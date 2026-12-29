@@ -2363,6 +2363,7 @@ class WorldRenderer : public IRenderer {
     void SetDebugView(ViewMode v) {
         m_debugView = v;
         m_giDebug = 0;
+        m_godraysDebug = 0;
 #if defined(DS_DEBUG_VIZ)
         m_dsDebugMode = DsDebugViz::Off;
 #endif
@@ -5966,6 +5967,7 @@ class WorldRenderer : public IRenderer {
     // so it runs in PCF and EVSM modes alike - the fog sun-occlusion
     // FALLBACK under EVSM. Subtle intensity by design (an
     // approximation stacked over the fog). ----
+    int m_godraysDebug = 0; // 1 mask, 2 raw, 3 filtered, 4 contribution
     bool m_godraysEnabled = true;
     float m_godraysIntensity = 0.5f;  // the additive strength
     int m_godraysSamples = 32;        // the radial kernel length 4..64
