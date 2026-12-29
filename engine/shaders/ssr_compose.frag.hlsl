@@ -105,6 +105,7 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
 {
     PSOut OUT;
     FrameUniforms frame = cp.frameUniforms.Get();
+    const bool showDelta = frame.surfaceDebugView == 9u; // ViewMode::SsrContribution
     Texture2D blurTex = textures[NonUniformResourceIndex(cp.blurTextureIndex)];
     Texture2D hdrTex = textures[NonUniformResourceIndex(cp.hdrTextureIndex)];
     SamplerState smp = samplers[NonUniformResourceIndex(cp.samplerIndex)];
@@ -119,7 +120,7 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
     if (DofIsBackgroundOrGarbage(d))
     {
         // Sky: nothing to reflect off — keep the base color.
-        OUT.outColor = float4(base, 1.0f);
+        OUT.outColor = float4(showDelta ? 0.f : base, 1.0f);
 #ifdef SSR_DEBUG_CONTRIB
         OUT.outContrib = float4(0.0f, 0.0f, 0.0f, 1.0f);
 #endif
@@ -314,11 +315,21 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
     float edge = max(abs(ndcC.x), abs(ndcC.y));
     float vignette = saturate((1.0f - edge) / max(cp.vignetteWidth, 0.01f));
     outColor = lerp(base, outColor, vignette);
-    OUT.outColor = float4(SanitizeHdr(outColor), 1.0f);
+    float3 display = outColor;
+    [branch] if (showDelta)
+    {
+        // Hits can replace brighter probe lighting. Show both signs of the
+        // actual composite delta. Compress display luminance for dim grass.
+        float change = dot(outColor - base, float3(.2126f, .7152f, .0722f));
+        float exposure = max(frame.exposure, 1.e-6f);
+        float signal = 8.f * sqrt(abs(change) * exposure) / exposure;
+        display = change < 0.f ? float3(signal, 0.f, 0.f) : float3(0.f, signal, 0.f);
+    }
+    OUT.outColor = float4(SanitizeHdr(display), 1.0f);
 #ifdef SSR_DEBUG_CONTRIB
     // The exact add term: post-vignette outColor - base = the reflection
     // contribution actually landing in the HDR (0 at the vignette edge,
-    // 0 on a miss by construction - the add only ever raised outColor).
+    // 0 on a miss). This unsigned dump retains positive RGB deltas.
     OUT.outContrib = float4(SanitizeHdr(outColor - base), 1.0f);
 #endif
     return OUT;

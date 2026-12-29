@@ -530,16 +530,26 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::TextDisabled("Requires contact pass, ray shader and a built TLAS.");
                 }
             };
+            // Check the inputs that would be active in Lit. Testing a
+            // pass's debug-gated output here would lock out other views.
+            const auto selectView = [&](const char* label, ViewMode mode) {
+                const char* reason = DebugViewUnavailable(mode);
+                const bool selected =
+                    m_debugView == mode && !m_giDebug && !m_cubemapDebug && !m_godraysDebug;
+                ImGui::BeginDisabled(reason != nullptr);
+                if (ImGui::Selectable(label, selected)) {
+                    m_wireframe = false;
+                    SetCubemapDebug(0);
+                    SetDebugView(mode);
+                }
+                ImGui::EndDisabled();
+                if (reason && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("%s", reason);
+                return selected;
+            };
             const auto drawDiagnostics = [&](int topic, bool quality) {
                 ImGui::PushID(topic);
-                const auto viewButton = [&](const char* label, ViewMode mode) {
-                    if (ImGui::Selectable(label,
-                                          m_debugView == mode && !m_giDebug && !m_cubemapDebug &&
-                                              !m_godraysDebug)) {
-                        SetCubemapDebug(0);
-                        SetDebugView(mode);
-                    }
-                };
+                const auto& viewButton = selectView;
                 if (quality)
                     viewButton("Lit (F1)", ViewMode::Lit);
                 if (topic == 1 || topic == 4 || topic == 5) {
@@ -643,6 +653,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                 }
                 case 2: {
                     viewButton("SSR mask", ViewMode::SsrMask);
+                    viewButton("SSR contribution", ViewMode::SsrContribution);
                     viewButton("Roughness", ViewMode::PbrRoughness);
                     ImGui::Checkbox("Reflection probe locations", &m_cubemapShowProbes);
                     if (m_cubemapShowProbes)
@@ -777,7 +788,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                      &m_terrainHfShadow,
                                      "Off\0Receive only\0Receive + raymarch\0");
                     viewButton("Unlit", ViewMode::Unlit);
-                    viewButton("Ecotopes", ViewMode::Ecotopes);
+                    viewButton("Placement species", ViewMode::Ecotopes);
                     viewButton("Placement IDs", ViewMode::RandomId);
                     viewButton("Geometry normals", ViewMode::Normals);
                     viewButton("Mapped normals", ViewMode::NormalsMapped);
@@ -1302,6 +1313,9 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                     ImGui::SliderInt("SAO spiral turns", &m_saoSpiralTurns, 1, 16);
                                 }
                             } else if (m_aoMode == AoMode::Cortao) {
+                                if (m_passes.msaa && m_viewportResources.msaaEnabled &&
+                                    m_viewportResources.msaa.Valid())
+                                    ImGui::TextDisabled("MSAA uses depth-based SSAO.");
                                 // CORTAO samples through a packed mip pyramid + a fixed
                                 // 3D occluder LUT; only the compose-side strength is a
                                 // live knob (the radius/bias/sample counts are baked
@@ -2210,8 +2224,9 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "F9 UV0 (base)",
                         "UV1 (lightmap atlas)",
                         "F10 Cubemap (IBL raw)",
-                        "F11 POM (parallax occlusion)",
+                        "F11 Parallax shading (mesh materials)",
                         "SSR mask (receivers)",
+                        "SSR contribution (signed change)",
                         "Normals (world-space)",
                         "SSGI diffuse: confidence",
                         "SSGI diffuse: raw radiance",
@@ -2230,27 +2245,26 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "PBR / Roughness",
                         "PBR / Metalness",
                         "PBR / F0 (specular)",
-                        "PBR / SSS (naive preview)",
-                        "PBR / Hair (naive preview)",
-                        "PBR / Water (naive preview)",
+                        "Mesh preview / Subsurface",
+                        "Mesh preview / Hair",
+                        "Mesh preview / Water",
                         "Gray clay (neutral Lambert)",
                         "Clipping (shadows + highlights)",
                         "Clipping (shadows only)",
                         "Clipping (highlights only)",
-                        "DDGI irradiance (raw probe field)",
+                        "DDGI irradiance (normalized)",
                         "DDGI irradiance on clay",
                         "DDGI cascades",
-                        "Baked DDGI irradiance (raw)",
+                        "Baked DDGI irradiance (normalized)",
                         "Baked DDGI only (lit)",
-                        "Placement ecotopes (prototype palette)",
-                        "Placement random id (stableLow)",
+                        "Placement species (prototype index)",
+                        "Placement instance IDs (stable hash)",
                     };
-                    // Combo index <-> ViewMode mapping (SsrContribution stays
-                    // env-only; UV1 and Normals are combo/env only; the
+                    // Combo index <-> ViewMode mapping. The
                     // Ssgi diffuse views likewise — they render through
                     // the SSGI compose's debugView push, not a fragment
                     // swap, so they need the chain enabled; Depth and
-                    // MotionVectors render through the tonemap's debug branch).
+                    // MotionVectors render through the tonemap's debug branch.
                     static const ViewMode kComboViews[] = {
                         ViewMode::Lit,
                         ViewMode::Unlit,
@@ -2263,6 +2277,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ViewMode::Cubemap,
                         ViewMode::Pom,
                         ViewMode::SsrMask,
+                        ViewMode::SsrContribution,
                         ViewMode::Normals,
                         ViewMode::SsgiConfidence,
                         ViewMode::SsgiRaw,
@@ -2308,16 +2323,19 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             view = i;
                     // SetDebugView: the direct selection takes over
                     // (clears the R/F8 + Y overlay views).
-                    if (ImGui::Combo("Debug view", &view, viewNames, viewCount)) {
-                        SetCubemapDebug(0);
-                        SetDebugView(kComboViews[view]);
+                    if (ImGui::BeginCombo(
+                            "Debug view", viewNames[view], ImGuiComboFlags_HeightLarge)) {
+                        for (int i = 0; i < viewCount; ++i)
+                            if (selectView(viewNames[i], kComboViews[i]))
+                                ImGui::SetItemDefaultFocus();
+                        ImGui::EndCombo();
                     }
+                    if (const char* reason = DebugViewUnavailable(m_debugView))
+                        ImGui::TextWrapped("%s", reason);
 
                     drawRayOptions();
                     drawClipping();
                     drawGiExposure();
-                    if (!m_gfxRenderer.DebugProgramsValid())
-                        ImGui::TextDisabled("Debug programs missing - views disabled");
                 }
 
                 for (int i = 0; i < int(std::size(topics)); ++i)
@@ -3056,22 +3074,23 @@ void WorldRenderer::DrawDebugViewHint() {
             break;
         case ViewMode::Cascades:
             title = "F4 Cascades";
-            lines[0] = "cascade 0 red, 1 green, 2 blue, 3 yellow, beyond magenta;";
-            lines[1] = "brightness = shadow factor (dark = shadowed).";
+            lines[0] = "Red, green, blue and yellow mark the selected cascade.";
+            lines[1] = "Darker means shadowed. The last split extends to the horizon.";
             break;
         case ViewMode::Lods:
             title = "F5 LODs";
             lines[0] = "LOD0 green, 1 yellow, 2 orange, 3 red, 4+ magenta.";
+            lines[1] = "Canopy mesh green, impostor yellow. Scatter stays gray.";
             break;
         case ViewMode::VertexColors:
             title = "F6 Vertex Colors";
             lines[0] = "layered materials: R/G/B/Y = layer 0..3 blend weights;";
-            lines[1] = "legacy materials: raw vertex tint.";
+            lines[1] = "Terrain shows paint. Gray canopy has no vertex tint.";
             break;
         case ViewMode::Uv0:
             title = "F9 UV0 (base)";
-            lines[0] = "base TEXCOORD0 checkers; magenta glow = huge uv";
-            lines[1] = "screen-derivative (a chart corner in the wrong rect).";
+            lines[0] = "Base UVs, canopy atlas and terrain world grid.";
+            lines[1] = "Magenta marks large screen-space UV gradients.";
             break;
         case ViewMode::Uv1:
             title = "UV1 (lightmap atlas)";
@@ -3084,7 +3103,7 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[1] = "shows which probe serves each pixel.";
             break;
         case ViewMode::Pom:
-            title = "F11 POM";
+            title = "F11 Mesh parallax shading";
             lines[0] = "parallax-marched uv + sun self-shadow;";
             lines[1] = "no occlusion map = plain sampling.";
             break;
@@ -3117,7 +3136,8 @@ void WorldRenderer::DrawDebugViewHint() {
             break;
         case ViewMode::SsrContribution:
             title = "SSR contribution";
-            lines[0] = "the reflection layer's exact add term.";
+            lines[0] = "Green brightens, red darkens, black means no change.";
+            lines[1] = "After probe replacement. Display gain 8x on square root.";
             break;
         case ViewMode::RayWorld:
             title = "RT world";
@@ -3132,9 +3152,9 @@ void WorldRenderer::DrawDebugViewHint() {
             break;
         case ViewMode::ContactShadows:
             title = "Sun contact shadows: contribution";
-            lines[0] = "R = contact march, G = CSM/EVSM; green = the march's";
-            lines[1] = "contribution (cascade missed it), red = the march";
-            lines[2] = "missed (tune thickness/res); magenta = not running.";
+            lines[0] = "Green means contact shadow only, red means cascade only.";
+            lines[1] = "Yellow is lit. Blue faces away. Gray skips contact shading.";
+            lines[2] = "Magenta means no contact mask.";
             break;
         case ViewMode::SsgiConfidence:
             title = "SSGI diffuse: confidence";
@@ -3184,8 +3204,8 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[1] = "Confidence weights the light. Misses read black.";
             break;
         case ViewMode::DdgiIrradiance:
-            title = "DDGI irradiance (raw probe field)";
-            lines[0] = "the sampled probe irradiance E (HDR, no albedo);";
+            title = "DDGI irradiance (normalized)";
+            lines[0] = "Probe irradiance relative to sky and sun, before albedo.";
             lines[1] = "MAGENTA = outside every volume / no valid probe.";
             lines[2] = "Select DDGI under GI source to inspect this view.";
             break;
@@ -3196,15 +3216,13 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[2] = "Magenta = outside all grids.";
             break;
         case ViewMode::DdgiBakedIrradiance:
-            title = "Baked DDGI irradiance (raw)";
+            title = "Baked DDGI irradiance (normalized)";
             lines[0] = "Indirect light from baked DDGI probes before surface color.";
-            lines[1] = "Compare with live DDGI to check that sunlight and";
-            lines[2] = "bounce lighting match at a distance.";
+            lines[1] = "Magenta marks receivers outside baked coverage.";
             break;
         case ViewMode::DdgiBakedOnly:
             title = "Baked DDGI only (lit)";
-            lines[0] = "Shows the scene with baked DDGI lighting only.";
-            lines[1] = "Live DDGI is disabled in this view.";
+            lines[0] = "Live probes are off. Direct light and fallback lighting remain.";
             break;
         case ViewMode::PbrHealth:
             title = "PBR material health";
@@ -3232,15 +3250,15 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[0] = "Reflectance at normal incidence. Metals inherit the base tint.";
             break;
         case ViewMode::SssPreview:
-            title = "Subsurface scattering preview";
+            title = "Mesh preview / Subsurface";
             lines[0] = "Inspect light transmitted through backlit surfaces.";
             break;
         case ViewMode::HairPreview:
-            title = "Hair preview";
+            title = "Mesh preview / Hair";
             lines[0] = "Inspect directional highlights along the strand tangent.";
             break;
         case ViewMode::WaterPreview:
-            title = "Water preview";
+            title = "Mesh preview / Water";
             lines[0] = "Inspect wave normals and reflections at grazing angles.";
             break;
         case ViewMode::Clay:
@@ -3248,11 +3266,11 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[0] = "Gray diffuse shading isolates shape under the sun and sky.";
             break;
         case ViewMode::Ecotopes:
-            title = "Placement ecotopes";
+            title = "Placement species";
             lines[0] = "Color identifies the placement prototype. Other geometry stays lit.";
             break;
         case ViewMode::RandomId:
-            title = "Placement random ID";
+            title = "Placement instance IDs";
             lines[0] = "Color identifies the stable per-instance random ID.";
             break;
         default:

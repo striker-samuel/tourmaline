@@ -11,6 +11,7 @@
 #include "canopy_lighting.hlsli"
 #include "local_lighting.hlsli"
 #include "surface_debug.hlsli"
+#include "gpu_scene_palette.hlsli"
 
 struct PSIn {
     float4 pos : SV_Position;
@@ -70,9 +71,11 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
     float3 crown = n;
     float transmission = 0.f;
     float occlusion = 1.f;
+    float roughness = mat.params.z;
     bool snowSolid = canopy && input.color.g >= 2.f;
     bool footing = snowSolid && input.color.g > 3.5f;
     [branch] if (snowSolid) {
+        roughness = .88f;
         albedo = PlacementSnowPigment(n, input.cardOffset, footing);
         occlusion = footing ? lerp(.56f, .95f, smoothstep(.36f, 1.1f, length(input.cardOffset.xz)))
                             : .83f + .13f * n.y;
@@ -83,6 +86,7 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         transmission = .45f * mask;
         if ((asuint(mat.emissiveFactor.w) & MATERIAL_VEGETATION) != 0u && mat.tex.y >= 0) {
             float4 surface = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.y))], uv, sampling);
+            roughness *= surface.g;
             mask = surface.a;
             occlusion = surface.r;
             spray = surface.b;
@@ -98,13 +102,29 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         if (attachment < -.5f)
             occlusion *= .65f;
         float snow = PlacementCrownSnow(frame.snowLine, input.worldPos.y, spray, occlusion, attachment, n, albedo);
+        roughness = lerp(roughness, .88f, snow);
         transmission *= 1.f - .92f * snow;
     }
     // Coverage and tint use the same selected crown as the lit view.
     // Debug draws bypass all lighting and atmospheric composition.
-    float3 debugColor;
-    if (DebugSurfaceColor(frame.surfaceDebugView, albedo, crown, n, frame.exposure, debugColor))
-        return float4(debugColor, 1.f);
+    const uint view = frame.surfaceDebugView & 255u;
+    if (view != 0u)
+    {
+        float3 debugColor;
+        if (DebugResolvedMaterial(view, albedo, roughness, mat.params.y, uv, frame.exposure, debugColor))
+            return float4(debugColor, 1.f);
+        if (DebugSurfaceColor(view, albedo, crown, n, frame.exposure, debugColor))
+            return float4(debugColor, 1.f);
+        if (view == VIEW_LODS || view == VIEW_VERTEX_COLORS || view == VIEW_CONTACT_SHADOWS)
+        {
+            // The canopy draw has two representations. Its packed COLOR is
+            // metadata and the lit crown does not receive contact shadows.
+            float3 color = .18f;
+            if (view == VIEW_LODS && canopy)
+                color = LodPaletteColor(input.color.g < 0.f ? 1u : 0u);
+            return float4(color / max(frame.exposure, 1.e-6f), 1.f);
+        }
+    }
 #ifndef PLACEMENT_PLANAR
     [branch] if (frame.cubemapDebug != 0u)
     {
@@ -134,6 +154,17 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
                       uint(light.shadow_map_index), EVSM_EXPONENT, input.pos.xy)
                 : GetShadowFactorCascadedFromPC(pc.comparisonSamplerId, receiver, crown, light);
         }
+    }
+    if (view == VIEW_CASCADES)
+    {
+        float3 color = .18f;
+        if (pc.numCascades > 0u)
+        {
+            float depth = max(-mul(frame.view, float4(input.worldPos, 1.f)).z, 0.f);
+            color = CascadeDebugColor(SelectCascadeGpu(depth, pc.cascadeBuffer, pc.numCascades))
+                  * (.3f + .7f * visibility);
+        }
+        return float4(color / max(frame.exposure, 1.e-6f), 1.f);
     }
 #endif
     // A front layer can shadow several cards representing the same crown.

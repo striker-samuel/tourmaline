@@ -3025,13 +3025,6 @@ bool WorldRenderer::onAttach() {
             // named member's module — the Holder keeps ownership).
             m_resources.debugFsModules[size_t(slot)] = frag;
         }
-        // SSR contribution debug view (env/UI only): NOT part of the
-        // pairs — its FS declares its own 64B push
-        // (SsrContributionDebugPush, not the scene pc the FS family
-        // shares), so it keeps the classic direct pairing and the
-        // view keeps its legacy no-opaque-leg behavior (see DebugFs).
-        m_resources.ssrContributionDebugProgram =
-            pairVsFs(m_resources.vertShader, m_resources.fragSsrContributionDebugShader);
     }
 
     // Shader-LOD program (farthest level, see ::tour::World::
@@ -7079,6 +7072,108 @@ bool WorldRenderer::BakedDdgiAvailable() const {
             !(m_clockLighting.active && m_settings.TimeOfDay().playing));
 }
 
+// Availability follows the lit configuration even when a diagnostic temporarily
+// suppresses its source. Explicit headless overrides can still force a readout.
+const char* WorldRenderer::DebugViewUnavailable(ViewMode mode) const {
+    if (mode == ViewMode::Lit)
+        return nullptr;
+    if (m_wireframe)
+        return "Turn off wireframe (P) first.";
+    const bool msaa =
+        m_passes.msaa && m_viewportResources.msaaEnabled && m_viewportResources.msaa.Valid();
+    if (const auto slot = DebugFsForView(mode);
+        slot && m_resources.debugPrograms[size_t(*slot)].direct.shaderCount != 2)
+        return "The selected debug shader is unavailable.";
+    if (IsSsgiDiffuseDebugView(mode)) {
+        if (!m_passes.ssgiDiffuse || !m_viewportResources.ssgiDiffuse.Valid())
+            return "The screen-space GI pass is unavailable.";
+        if (!m_ssgiDiffuseEnabled || m_ssgiDiffuseIntensity <= 0.f ||
+            (DdgiRequested() && m_ambientMode != AmbientMode::All))
+            return "Enable screen-space GI in Quality > GI / AO and raise its intensity.";
+    }
+    if (IsSsgiDiffuseDebugView(mode) || IsDdgiFieldView(mode) || mode == ViewMode::SsrMask) {
+        if (msaa)
+            return "Switch off MSAA in Quality > Display to use single-sample normals.";
+        if (!m_viewportResources.ssr.gbuffer.Valid())
+            return "The depth prepass normal buffer is unavailable.";
+    }
+    if (IsDdgiFieldView(mode) || mode == ViewMode::DdgiBakedOnly) {
+        // The inspector program is created on first selection. Check the
+        // lighting inputs here so the first selection is always reachable.
+        if (!DdgiRequested() || m_ddgiStrength <= 0.f)
+            return "Select DDGI in Quality > GI / AO and raise its strength.";
+        if (mode == ViewMode::DdgiBakedIrradiance || mode == ViewMode::DdgiBakedOnly ||
+            !DdgiActive()) {
+            if (!BakedDdgiAvailable())
+                return "No enabled DDGI bake matches the scene and sun.";
+            if (!HasNearbyBakedDdgi())
+                return "No baked DDGI pages within streaming range of this camera.";
+        }
+    }
+    switch (mode) {
+    case ViewMode::Meshlets:
+        if (!m_gfxRenderer.DebugProgramsValid())
+            return "The meshlet palette shader is unavailable.";
+        break;
+    case ViewMode::Cascades:
+        if (!m_passes.directionalShadows || !m_viewportResources.directionalShadows.Valid())
+            return "Directional shadow cascades are unavailable.";
+        break;
+    case ViewMode::Lods:
+        if (!m_lodEnabled && !(m_passes.terrain && m_terrainEnabled && m_terrain.valid))
+            return "Enable geometry LODs or terrain.";
+        break;
+    case ViewMode::Uv1:
+        if (!m_lmLoaded)
+            return "No lightmap atlas loaded for this scene.";
+        break;
+    case ViewMode::Cubemap:
+        if (!ProbeEntryCount())
+            return "Enable cubemap reflections and load a probe.";
+        break;
+    case ViewMode::SsrContribution:
+    case ViewMode::SsrMask:
+        if (!m_passes.ssr || !m_ssrEnabled || m_ssrIntensity <= 0.f ||
+            !m_viewportResources.ssr.Valid())
+            return "Enable screen-space reflections in Quality > Reflections.";
+        break;
+    case ViewMode::MotionVectors:
+        if (!m_passes.motionVectors || !m_viewportResources.motionVectors.Valid())
+            return "The motion-vector pass is unavailable.";
+        break;
+    case ViewMode::ContactShadows:
+        if (!m_passes.contactShadows || !m_viewportResources.contactShadows.Valid() ||
+            !(m_contactShadowsEnabled ||
+              (m_rayTracedSunShadowsEnabled && m_context && m_context->SupportsRayQueries() &&
+               m_viewportResources.contactShadows.RayShadersValid())))
+            return "Enable sun contact shadows or RT sun shadows in Quality > Shadows.";
+        break;
+    case ViewMode::RayWorld:
+        if (!m_world || (m_resources.rayProxyProgram.shaderCount != 2 &&
+                         !(m_context && m_context->SupportsRayQueries())))
+            return "No raster proxy or ray inspection support.";
+        break;
+    case ViewMode::Ecotopes:
+    case ViewMode::RandomId:
+        if (!m_passes.proceduralPlacement || (m_bindingCount == 0 && !m_bakedPlacementReady))
+            return "This scene has no procedural placement layers.";
+        break;
+    default:
+        break;
+    }
+    return nullptr;
+}
+
+bool WorldRenderer::HasNearbyBakedDdgi() const {
+    if (!BakedDdgiAvailable())
+        return false;
+    if (!m_ddgiWindow)
+        return true;
+    const glm::vec3 eye(m_cameraPositioner.cameraPosition_);
+    const auto radius = m_headlessPins.ddgiStreamRadius;
+    return m_ddgiWindow->index.HasCandidate({eye.x, eye.y, eye.z}, radius > 0 ? radius : 128.f);
+}
+
 void WorldRenderer::StreamDdgiPages(uint32_t flight, smvk::ddgi::DdgiParams& params) {
     SMVK_PROFILE_STREAM("DdgiStreaming");
     using Window = gi::DdgiResidency;
@@ -9628,7 +9723,7 @@ bool WorldRenderer::DebugVisualizationActive() const {
     // different image than the player sees (the IsSsgiDiffuseDebugView
     // precedent). The motion view replaces the tonemap's pixels rather
     // than Main's lit fragment path, so the lit path must stay live too.
-    if (m_wireframe || !UsesLitScene(m_debugView))
+    if (m_wireframe || !UsesLitScene(m_debugView) || m_debugView == ViewMode::SsrContribution)
         return true;
     if (m_giDebug != 0 || m_normalFixDebug || m_cubemapDebug != 0)
         return true;
@@ -9649,7 +9744,7 @@ bool WorldRenderer::FlatDebugViewActive() const {
     // all stay live under them.
     if (!DebugVisualizationActive())
         return false;
-    return !IsSsgiDiffuseDebugView(m_debugView);
+    return !IsSsgiDiffuseDebugView(m_debugView) && m_debugView != ViewMode::SsrContribution;
 }
 
 // Bins -> percentile target + damped adapt (tail of UpdateAutoExposure,
@@ -13774,7 +13869,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         return bound;
     };
 
-    if (!f.wireframe && f.debugView != ViewMode::Meshlets && self->m_passes.skydome &&
+    if (!f.wireframe && UsesSceneExposure(f.debugView) && self->m_passes.skydome &&
         self->m_skyEnabled && self->m_skydome.ShadersValid()) {
         // The dome is at reversed-Z zero. Reject covered pixels before
         // evaluating the atmosphere. Leave the depth buffer untouched.
@@ -13910,10 +14005,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         // The canopy VS packs fade, impostor reach and season into COLOR.
         // Only its surface shader can resolve atlas UVs, cutouts and the
         // actual leaf pigment before returning a debug value.
-        const bool crownSurface = textured && rt.canopy && !procWire &&
-                                  (procDbg == DebugFs::Unlit || procDbg == DebugFs::PbrBaseColor ||
-                                   procDbg == DebugFs::PbrDiffuse || procDbg == DebugFs::Normals ||
-                                   procDbg == DebugFs::NormalsMapped || procDbg == DebugFs::Clay);
+        const bool crownSurface = textured && rt.canopy && !procWire && procDbg.has_value();
         auto& placementProgram = crownSurface ? draw.program : placementProgramFor(draw.program);
         const tour::PlacementRaster raster{
             placementProgram,
@@ -14237,9 +14329,6 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     }
 
     ViewMode effView = f.debugView;
-    if (effView == ViewMode::SsrContribution &&
-        self->m_resources.ssrContributionDebugProgram.shaderCount != 2)
-        effView = ViewMode::Lit;
     std::optional<DebugFs> shadingDbgFs = DebugFsForView(effView);
     if (shadingDbgFs) {
         const auto& pair = self->m_resources.debugPrograms[size_t(*shadingDbgFs)];
@@ -14251,7 +14340,6 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     const bool meshletDbg = (effView == ViewMode::Meshlets);
     const bool lodDbg = (effView == ViewMode::Lods);
     const bool shadingDbg = shadingDbgFs.has_value();
-    const bool bypassFilter = effView == ViewMode::SsrContribution;
     static const float kLodPalette[8][3] = {
         {0.20f, 0.90f, 0.30f},
         {0.95f, 0.85f, 0.20f},
@@ -14393,7 +14481,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                 }
             });
     }
-    if (!meshletDbg && !lodDbg && !bypassFilter &&
+    if (!meshletDbg && !lodDbg &&
         (!f.sceneRasterActive || self->m_gpuSceneRasterLegacyCount != 0)) {
         const bool shaderLodOn = self->ShaderLodActive();
         uint32_t boundMaterial = UINT32_MAX;
@@ -26598,10 +26686,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // Debug clear-color override (TOURMALINE_CLEAR_COLOR=R,G,B): paint the
     // background (where no geometry is drawn) a flat color so bg vs geometry
     // is unmistakable. 0,0,0 = the normal black clear.
-    // Give sky gaps in the meshlet palette a distinct, exposure-matched
-    // grey between terrain (.07) and indexed fallback (.45). A physical
-    // sky at the debug exposure saturates even single uncovered samples.
-    glm::vec3 clearRgb(m_debugView == ViewMode::Meshlets && !m_wireframe
+    // A physical sky at unitless debug exposure clips even single uncovered
+    // samples. Separate sky gaps from both black and white palette values.
+    glm::vec3 clearRgb(!UsesSceneExposure(m_debugView) && !m_wireframe
                            ? .18f / std::max(FrameExposure(), 1.e-6f)
                            : 0.f);
     if (const char* cc = std::getenv("TOURMALINE_CLEAR_COLOR"))
@@ -27391,13 +27478,16 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // compose's optional THIRD color attachment), and the emission
     // site after the scene-HDR pointer setup reuses it.
     bool ssgiDiffuseChainOn = false;
+    // The signed SSR readout needs the same HZB, lit color and environment
+    // export as Lit. Suppress post effects after the reflection composite.
+    const bool ssrOn = m_passes.ssr && m_ssrEnabled && m_viewportResources.ssr.Valid() &&
+                       m_ssrIntensity > 0.0f &&
+                       (!DebugVisualizationActive() || m_debugView == ViewMode::SsrContribution) &&
+                       !m_viewportResources.renderDepth.logicalView.empty() &&
+                       m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX;
     {
         SMVK_PROFILE_CATEGORY("SSGI", Optick::Category::Rendering);
         smvk::Ssgi& ssgi = m_viewportResources.ssgi;
-        const bool ssrWantsHzb = m_passes.ssr && m_ssrEnabled && m_viewportResources.ssr.Valid() &&
-                                 m_ssrIntensity > 0.0f && !DebugVisualizationActive() &&
-                                 !m_viewportResources.renderDepth.logicalView.empty() &&
-                                 m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX;
         // CORTAO requires a single-sample normal. On MSAA frames the
         // depth-derived SSAO path is safe and keeps the selected mode intact.
         const bool useCortao =
@@ -27430,7 +27520,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const bool hzbSpdProgramOk = m_ssrHzbSpdProgram.shaderCount == 1;
         const bool hzbSpdLive = m_hzbSpd && !m_hzbSpdVerify && hzbSpdProgramOk && hzbSpdExtentOk;
         const bool ssgiHzbBuilt =
-            (ssrWantsHzb || aoWanted || ssgiDiffuseWantsHzb) &&
+            (ssrOn || aoWanted || ssgiDiffuseWantsHzb) &&
             (hzbSpdLive || m_ssrHzbProgram.shaderCount == 1) &&
             ssgi.hzb.Ensure(*m_context, *m_rendergraph, renderExtent.width, renderExtent.height) &&
             ssgi.hzb.Valid();
@@ -27571,7 +27661,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_viewportResources.ssr.gbuffer.logical,
                 m_viewportResources.ssr.gbuffer.bindlessIndex,
                 frameUniformsAddress);
-            const bool pairSpec = (ssrWantsHzb || ssgiDiffuseChainOn) && ssgi.envSpec.Valid() &&
+            const bool pairSpec = (ssrOn || ssgiDiffuseChainOn) && ssgi.envSpec.Valid() &&
                                   ssgi.envSpecComposed.Valid();
             const bool pairDiffuse = ssgiDiffuseChainOn && pairSpec && ssgi.diffuseAmbient.Valid();
             cortaoEmitted =
@@ -27881,9 +27971,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     //
     // Debug visualization:
     //
-    // SSR is disabled when DebugVisualizationActive is enabled,
-    // since reflections would otherwise composite additively over
-    // the debug visualization output.
+    // Only the SSR delta readout keeps reflections active over a debug
+    // view. It replaces the output in the compose shader.
     //
     // Skipping SSR also invalidates its temporal history.
     //
@@ -27906,10 +27995,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // this field + the temporal-history reset at the frame head.
         ssrDesc.blurMode =
             (m_ssrBlurMode == 1) ? smvk::SsrBlurMode::SeparableHV : smvk::SsrBlurMode::Bilateral2D;
-        const bool ssrOn = m_passes.ssr && m_ssrEnabled && m_viewportResources.ssr.Valid() &&
-                           !m_viewportResources.renderDepth.logicalView.empty() &&
-                           m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
-                           m_ssrIntensity > 0.0f && !DebugVisualizationActive();
         if (ssrOn) {
             // The frozen volume set is rebuilt on world topology changes.
             // Inactive/no-bake scenes keep both addresses zero: the shader

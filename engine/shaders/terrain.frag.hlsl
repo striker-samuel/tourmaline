@@ -249,7 +249,8 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     float2 uv = (IN.worldPos.xz - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
     // Editor inspection reads the same interpolated channels as shading.
     // Keep coverage clipping and terrain relief, bypass soil/rock blending.
-    const uint channel = (pcT.reliefSettings.x >> 8u) & 255u;
+    const uint channel = pcT.frameUniforms.Get().surfaceDebugView == VIEW_LODS
+        ? 6u : (pcT.reliefSettings.x >> 8u) & 255u;
     if (channel != 0u && TerrainSurfaceMode() != 1u)
     {
         // Preserve the actual mesh and holes. Use the authored palette
@@ -342,6 +343,12 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         }
         float3 debugColor;
         float3 geometric = normalize(IN.normal);
+        // The base projection of terrain is the world grid. Grass owns UVs
+        // in reliefSlope. Unwrapped rocks use a triplanar projection.
+        bool scatter = TerrainSurfaceMode() == 1u;
+        float2 baseUv = scatter ? (IN.color.a < 1.5f ? IN.reliefSlope : IN.worldPos.xz * 1.37f) : uv;
+        if (DebugResolvedMaterial(view, albedo, ground.roughness, 0.f, baseUv, frame.exposure, debugColor))
+            return float4(debugColor, 1.f);
         if (DebugSurfaceColor(view, albedo, geometric, N, frame.exposure, debugColor))
             return float4(debugColor, 1.f);
         if (view == VIEW_CLAY)
@@ -353,12 +360,25 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         float gain = 1.f / max(frame.exposure, 1.e-6f);
         if (view == VIEW_VERTEX_COLORS)
             return float4(SanitizeHdr(IN.color.rgb * gain), 1.f);
-        if (view == VIEW_PBR_ROUGHNESS)
-            return float4(SanitizeHdr(ground.roughness.xxx * gain), 1.f);
-        if (view == VIEW_PBR_METALLIC)
-            return float4(0.f, 0.f, 0.f, 1.f);
-        if (view == VIEW_PBR_F0)
-            return float4(SanitizeHdr(float3(.04f, .04f, .04f) * gain), 1.f);
+        if (view == VIEW_LODS) // Scatter has no terrain patch index.
+            return float4(.18f.xxx * gain, 1.f);
+        if (view == VIEW_CASCADES || view == VIEW_CONTACT_SHADOWS)
+        {
+            float csm = TerrainSunVisibility(IN.worldPos, ground.shadowNormal, L, IN.pos.xy);
+            float3 color = .18f;
+            if (view == VIEW_CASCADES && pcT.numCascades > 0u && pcT.hfShadow >= 1u)
+            {
+                float depth = max(-mul(frame.view, float4(IN.worldPos, 1.f)).z, 0.f);
+                color = CascadeDebugColor(SelectCascadeGpu(depth, pcT.cascadeBuffer, pcT.numCascades))
+                      * (.3f + .7f * csm);
+            }
+            if (view == VIEW_CONTACT_SHADOWS && !scatter && pcT.hfShadow >= 1u)
+            {
+                uint slot = pcT.reliefSettings.w != 0xffffffffu ? pcT.reliefSettings.w : frame.contactShadowIndex;
+                color = ContactReadout(dot(N, L), csm, slot, IN.pos.xy * frame.invViewportSize);
+            }
+            return float4(SanitizeHdr(color * gain), 1.f);
+        }
     }
     [branch] if (frame.cubemapDebug != 0u)
     {

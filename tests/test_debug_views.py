@@ -15,10 +15,53 @@ class DebugViewTests(unittest.TestCase):
     def test_selectable_views_have_hints(self):
         combo = UI.split("kComboViews[] = {")[1].split("};", 1)[0]
         selectable = re.findall(r"ViewMode::(\w+)", combo)
-        # SSR contribution has a separate push layout and remains env-only.
-        self.assertCountEqual(set(VIEWS) - {"SsrContribution"}, selectable)
+        self.assertCountEqual(VIEWS.keys(), selectable)
         hint = UI.split("void WorldRenderer::DrawDebugViewHint()")[1].split("\n}", 1)[0]
         self.assertEqual(set(VIEWS) - {"Lit"}, set(re.findall(r"case ViewMode::(\w+):", hint)))
+
+    def test_menu_uses_active_source_and_reports_disabled_reason(self):
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        gate = renderer.split("WorldRenderer::DebugViewUnavailable(", 1)[1].split("\n}", 1)[0]
+        for field in ("m_ssgiDiffuseEnabled", "m_ssrEnabled", "m_contactShadowsEnabled",
+                      "m_passes.motionVectors", "HasNearbyBakedDdgi()", "DdgiRequested()",
+                      "ProbeEntryCount()", "m_lmLoaded", "m_passes.proceduralPlacement",
+                      "m_viewportResources.ssr.gbuffer.Valid()", "msaa"):
+            self.assertIn(field, gate)
+        # Inspection programs load on first use. Checking their handle would
+        # disable every DDGI option before the first selection.
+        self.assertNotIn("m_ddgiInspectProgram", gate)
+        selector = UI.split("const auto selectView =", 1)[1].split("const auto drawDiagnostics", 1)[0]
+        for token in ("DebugViewUnavailable(mode)", "BeginDisabled(reason != nullptr)",
+                      "ImGuiHoveredFlags_AllowWhenDisabled", "SetDebugView(mode)"):
+            self.assertIn(token, selector)
+        self.assertIn("selectView(viewNames[i], kComboViews[i])", UI)
+        self.assertIn("const auto& viewButton = selectView", UI)
+
+    def test_ssr_signed_view_uses_ordinary_compose(self):
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("ssrContributionDebugProgram", renderer)
+        self.assertIn("ViewMode::SsrContribution", HEADER.split("bool UsesLitScene(", 1)[1].split("}", 1)[0])
+        self.assertIn("ViewMode::SsrContribution", renderer.split("const bool ssrOn =", 1)[1].split(";", 1)[0])
+        shader = (SHADERS / "ssr_compose.frag.hlsl").read_text(encoding="utf-8")
+        self.assertIn("frame.surfaceDebugView == " + VIEWS["SsrContribution"] + "u", shader)
+        self.assertIn("showDelta ? 0.f : base", shader)
+        self.assertLess(shader.index("lerp(base, outColor, vignette)"), shader.index("dot(outColor - base"))
+
+    def test_procedural_inspection_uses_resolved_surface(self):
+        ordered = ["Health", "BaseColor", "Diffuse", "Roughness", "Metallic", "F0"]
+        self.assertEqual([int(VIEWS["Pbr" + k]) for k in ordered], list(range(21, 27)))
+        for file in ("placement_surface.frag.hlsl", "terrain.frag.hlsl"):
+            shader = (SHADERS / file).read_text(encoding="utf-8")
+            self.assertIn("DebugResolvedMaterial(", shader)
+            for view in ("VIEW_LODS", "VIEW_CASCADES", "VIEW_CONTACT_SHADOWS"):
+                self.assertIn(view, shader)
+        self.assertIn("VIEW_LODS", (SHADERS / "terrain_grid.hlsli").read_text(encoding="utf-8"))
+        self.assertIn("PbrReadout(ValidatePbrMaterial(e)", (SHADERS / "surface_debug.hlsli").read_text(encoding="utf-8"))
+
+    def test_ao_prepass_uses_each_mip_descriptor_after_resize(self):
+        shader = (SHADERS / "cortao_prepass.cs.hlsl").read_text(encoding="utf-8")
+        self.assertIn("uint4 packedMipIndices[2]", shader)
+        self.assertIn("sp.packedMipIndices[uint(mip) >> 2u][uint(mip) & 3u]", shader)
 
     def test_dedicated_surface_ids(self):
         shader = (SHADERS / "surface_debug.hlsli").read_text(encoding="utf-8")
@@ -112,7 +155,8 @@ class DebugViewTests(unittest.TestCase):
         self.assertIn("case ViewMode::SsgiClay:\n        return 6;", HEADER)
         self.assertIn("cp.debugView == 6u", compose)
         self.assertIn("conf * saturate(cp.intensity) * layer", compose)
-        self.assertIn("procDbg == DebugFs::Clay", renderer)
+        self.assertIn("case ViewMode::Clay:\n        return DebugFs::Clay;", HEADER)
+        self.assertIn("textured && rt.canopy && !procWire && procDbg.has_value()", renderer)
         self.assertIn("VIEW_CLAY", (SHADERS / "placement_surface.frag.hlsl").read_text(encoding="utf-8"))
         self.assertIn("Clay exposure (EV)", UI)
 
@@ -201,8 +245,8 @@ class DebugViewTests(unittest.TestCase):
         self.assertIn("if (SmaaT2xActive())", renderer)
         self.assertIn("SmaaBeginFrame(m_smaaT2x, SmaaT2xActive())", renderer)
         self.assertIn("const bool smaaT2x = SmaaT2xActive();", renderer)
-        self.assertIn("f.debugView != ViewMode::Meshlets && self->m_passes.skydome", renderer)
-        self.assertIn("clearRgb(m_debugView == ViewMode::Meshlets", renderer)
+        self.assertIn("UsesSceneExposure(f.debugView) && self->m_passes.skydome", renderer)
+        self.assertIn("clearRgb(!UsesSceneExposure(m_debugView)", renderer)
 
     def test_palette_is_shared(self):
         for stage in ("gpu_scene_raster.vert.hlsl", "gpu_scene_meshlet.mesh.hlsl"):

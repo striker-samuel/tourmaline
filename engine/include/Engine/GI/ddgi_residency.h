@@ -35,6 +35,12 @@ class DdgiResidency {
         return slots_;
     }
 
+    // UI availability is a spatial query. It must not retire readers or
+    // require the inspection pass to have already uploaded a page.
+    bool HasCandidate(std::array<float, 3> eye, float radius) const {
+        return VisitNearby(eye, radius, [](Hit) { return true; });
+    }
+
     // Only the flight whose previous commands have retired releases a read.
     // Stage at most one new immutable page. The caller commits after upload.
     Request Select(std::array<float, 3> eye, float radius, uint32_t flight) {
@@ -43,27 +49,10 @@ class DdgiResidency {
             s.readers &= ~(1u << flight);
             s.active = false;
         }
-        if (!(radius > 0) ||
-            !std::all_of(eye.begin(), eye.end(), [](float f) { return std::isfinite(f); }))
-            return {};
-        const float reach = std::min(radius, 2048.f);
-        // Include the cell to the left when the eye touches a closed page edge.
-        for (auto z = Cell(eye[2] - reach) - 1; z <= Cell(eye[2] + reach); ++z)
-            for (auto x = Cell(eye[0] - reach) - 1; x <= Cell(eye[0] + reach); ++x) {
-                auto it = cells_.find({x, z});
-                if (it == cells_.end())
-                    continue;
-                for (const auto& page : it->second) {
-                    float distance = 0;
-                    for (int i = 0; i < 3; ++i) {
-                        auto delta =
-                            eye[i] - std::clamp(eye[i], page.lo[i], page.lo[i] + page.size);
-                        distance += delta * delta;
-                    }
-                    if (distance <= reach * reach)
-                        hits_.push_back({distance, page.size, page.id});
-                }
-            }
+        VisitNearby(eye, radius, [&](Hit hit) {
+            hits_.push_back(hit);
+            return false;
+        });
         // Keep the fine page at the eye ahead of coarse fallbacks. Rank
         // spatially first so a distant fine grid cannot starve the near field.
         const auto n = std::min(hits_.size(), slots_.size());
@@ -104,6 +93,31 @@ class DdgiResidency {
         uint32_t page;
         auto operator<=>(const Hit&) const = default;
     };
+    template <class Visitor>
+    bool VisitNearby(std::array<float, 3> eye, float radius, Visitor visit) const {
+        if (!(radius > 0) ||
+            !std::all_of(eye.begin(), eye.end(), [](float f) { return std::isfinite(f); }))
+            return false;
+        const float reach = std::min(radius, 2048.f);
+        // Include the cell to the left when the eye touches a closed page edge.
+        for (auto z = Cell(eye[2] - reach) - 1; z <= Cell(eye[2] + reach); ++z)
+            for (auto x = Cell(eye[0] - reach) - 1; x <= Cell(eye[0] + reach); ++x) {
+                auto it = cells_.find({x, z});
+                if (it == cells_.end())
+                    continue;
+                for (const auto& page : it->second) {
+                    float distance = 0;
+                    for (int i = 0; i < 3; ++i) {
+                        auto delta =
+                            eye[i] - std::clamp(eye[i], page.lo[i], page.lo[i] + page.size);
+                        distance += delta * delta;
+                    }
+                    if (distance <= reach * reach && visit(Hit{distance, page.size, page.id}))
+                        return true;
+                }
+            }
+        return false;
+    }
     static int64_t Cell(double v) {
         return int64_t(std::clamp(std::floor(v / 112.), -2147483648., 2147483647.));
     }

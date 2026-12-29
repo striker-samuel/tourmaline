@@ -146,6 +146,11 @@ int main() {
         assert(r.page == 599);
         cells.Commit(r);
         cells.Publish(0);
+        assert(cells.HasCandidate({-13, 1, 1}, 2));
+        assert(cells.HasCandidate({0, 30, 0}, 2));
+        assert(!cells.HasCandidate({0, 30.1f, 0}, 2));
+        assert(!cells.HasCandidate({0, 0, 0}, 0));
+        assert(cells.Slots()[r.slot].active && cells.Slots()[r.slot].readers == 1);
         const auto next = cells.Select({13, 1, 1}, 2, 1);
         assert(next.page == 600 && r.slot != next.slot);
         cells.Commit(next);

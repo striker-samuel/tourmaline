@@ -4,13 +4,14 @@
 #include "light.hlsli"
 #include "common.hlsli"
 #include "material_coverage.hlsli"
+#include "surface_debug.hlsli"
 
 // Must be defined after common.hlsli symbols
 #include "shadows.hlsli"
 
 // Shadow cascade debug view (F4): flat color per cascade, brightness tracks
 // the shadow factor so shadowed vs lit reads in one glance.
-//   cascade 0 = red, 1 = green, 2 = blue, 3 = yellow, beyond = magenta.
+//   cascade 0 = red, 1 = green, 2 = blue, 3 = yellow. The last split extends to the horizon.
 // Pairs with default.vert.hlsl (same PSIn as default_lit). Alpha cutout +
 // dithered Blend discard match the lit path so silhouettes agree.
 //
@@ -35,15 +36,6 @@ struct PSOut
 {
     float4 outColor : SV_Target;
 };
-
-float3 CascadeDebugColor(int cascade)
-{
-    if (cascade == 0) return float3(1.0f, 0.15f, 0.15f);
-    if (cascade == 1) return float3(0.15f, 1.0f, 0.15f);
-    if (cascade == 2) return float3(0.25f, 0.45f, 1.0f);
-    if (cascade == 3) return float3(1.0f, 0.9f, 0.15f);
-    return float3(1.0f, 0.15f, 1.0f); // beyond / unshadowed
-}
 
 PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
 {

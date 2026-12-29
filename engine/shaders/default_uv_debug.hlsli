@@ -25,6 +25,7 @@
 // black under physical-units exposure. No fog on purpose.
 
 #include "common.hlsli"
+#include "surface_debug.hlsli"
 #include "material_coverage.hlsli"
 
 #ifndef UVDBG_CHANNEL
@@ -89,28 +90,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
                          ditheredTransp, clipPos.xy))
         discard;
 
-    // Checker + gradient + grid lines.
-    const float2 cell = dbgUv * 16.0f;
-    const float2 fl = floor(cell);
-    const float checker = (fmod(fl.x + fl.y, 2.0f) < 1.0f) ? 1.0f : 0.0f;
-    float3 color = lerp(float3(0.16f, 0.18f, 0.22f),
-        float3(0.72f, 0.74f, 0.78f), checker);
-    color += float3(saturate(dbgUv.x), saturate(dbgUv.y), 0.12f) * 0.28f;
-    const float2 grid = abs(frac(cell) - 0.5f)
-        / max(fwidth(cell), float2(1e-4f, 1e-4f));
-    const float gridLine = 1.0f - saturate(min(grid.x, grid.y));
-    color += gridLine * 0.30f;
-
-    // Derivative glow: triangles whose uv spans a huge atlas distance per
-    // pixel (lightmap seam corners interpolating across chart rects) show
-    // up as magenta streaks. Channel 0 tilings legitimately vary, so its
-    // threshold is looser than the atlas-space channel.
-    const float2 duvx = ddx(dbgUv);
-    const float2 duvy = ddy(dbgUv);
-    const float kStretch = (UVDBG_CHANNEL == 1) ? 2.0f : 8.0f;
-    const float stretch = saturate((abs(duvx.x) + abs(duvx.y)
-        + abs(duvy.x) + abs(duvy.y)) * kStretch);
-    color = lerp(color, float3(1.0f, 0.10f, 1.0f), stretch);
+    float3 color = DebugUvGrid(dbgUv, UVDBG_CHANNEL == 1);
 
     // Channel 1 is atlas-space UNORM: out-of-range uv2 is a bug, stripe it.
 #if UVDBG_CHANNEL == 1

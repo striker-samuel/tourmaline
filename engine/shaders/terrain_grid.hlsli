@@ -4,6 +4,7 @@
 #pragma once
 #define TERRAIN_NOPC
 #include "common.hlsli"
+#include "surface_debug.hlsli"
 #include "environment.hlsli"
 #include "terrain_push.hlsli"
 #include "terrain_road.hlsli"
@@ -333,7 +334,8 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     // F5 exits before canopy shading, so its patch-constant index can
     // share this varying. Refined leaves draw 16x16 children. Otherwise
     // the span is 1, 2, 4 or 8 cells. A zero span draws a whole root.
-    [branch] if (((pcT.reliefSettings.x >> 8u) & 255u) == 6u)
+    [branch] if (((pcT.reliefSettings.x >> 8u) & 255u) == 6u ||
+                 pcT.frameUniforms.Get().surfaceDebugView == VIEW_LODS)
     {
         uint span = (leaf.grid >> 8u) & 255u;
         OUT.crownArea.x = (leaf.grid & TERRAIN_REFINED) ? 0.f

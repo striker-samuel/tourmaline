@@ -329,7 +329,7 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
             dbg = 0.72f * 0.96f * conf * saturate(cp.intensity) * layer * cp.debugGain;
         }
         // The four HDR views share ONE diagnostic gain (exp2(+EV),
-        // CPU-supplied — the Debug panel's slider, default +4 EV):
+        // CPU-supplied — the Debug panel's slider, default +2 EV):
         // switching between them preserves their relative brightness,
         // and the confidence view is deliberately excluded (it already
         // normalizes via 1/exposure). This is a pure visualization

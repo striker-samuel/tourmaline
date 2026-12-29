@@ -549,8 +549,7 @@ enum class ViewMode : int {
     Uv0 = 6,          // F9: base UV (TEXCOORD0) checker + gradient (default_uv0_debug)
     Uv1 = 7, // combo/env only: lightmap atlas UV (uv2) checker + seam glow (default_uv1_debug)
     Pom = 8, // F11: parallax occlusion mapping (default_pom)
-    SsrContribution = 9, // env/UI only (no F-key: F-keys exhausted):
-                         // SSR contribution isolated (ssr_contribution_debug)
+    SsrContribution = 9, // signed change to luminance in the real SSR compose
     SsrMask = 10,        // env/UI only: SSR receiver mask by material
                          // (default_ssrmask_debug) - green smooth dielectric,
                          // blue smooth metal, black matte (trace early-outs),
@@ -789,9 +788,7 @@ enum class ViewMode : int {
 // ---------------------------------------------------------------------------
 // Flat shading views share a fragment module across direct, GPU Scene
 // indexed, task/mesh and procedural draws. Each keeps its native vertex path
-// exactly like Lit: same cull chain, same LOD selection, same skinned fetch. SsrContribution is NOT
-// here on purpose: its FS declares its own 64B push layout (not the scene pc the FS family shares),
-// so it keeps its legacy no-opaque-leg behavior until a shader-side rework.
+// exactly like Lit. SSR contribution and SSGI inspect their own compose passes.
 // ---------------------------------------------------------------------------
 enum class DebugFs : int {
     Unlit = 0,      // default_unlit (F2)
@@ -893,7 +890,7 @@ enum class DebugFs : int {
 
 // Placement IDs preserve scene shading but put false colors into HDR.
 [[nodiscard]] inline bool UsesLitScene(ViewMode v) {
-    return CanMeterView(v) || IsPlacementIdView(v);
+    return CanMeterView(v) || IsPlacementIdView(v) || v == ViewMode::SsrContribution;
 }
 
 // Real radiance uses the camera exposure, held while the meter is paused.
@@ -1760,13 +1757,6 @@ struct AppResources {
     // uv (see default_pom.frag.hlsl). Missing module leaves shaderCount 0
     // and the view falls back to Lit.
     smvk::Holder<smvk::ShaderModuleHandle> fragPomShader; // default_pom (F11)
-    // SSR contribution debug view (env/UI only): isolated SSR layer
-    // (ssr_contribution_debug.frag.hlsl). NOT part of debugPrograms: the
-    // FS declares its own push layout (SsrContributionDebugPush), so it
-    // cannot ride the scene-push FS family; the view keeps its legacy
-    // no-opaque-leg behavior.
-    smvk::Holder<smvk::ShaderModuleHandle> fragSsrContributionDebugShader; // ssr_contribution_debug
-    smvk::ShaderProgram ssrContributionDebugProgram;
     // SSR receiver-mask debug view (env/UI only): per-material classification
     // mirroring the thin G-buffer writer + the trace matte gate
     // (default_ssrmask_debug.frag.hlsl). Missing module keeps shaderCount 0
@@ -3227,7 +3217,7 @@ class WorldRenderer : public IRenderer {
     smvk::Holder<smvk::ShaderModuleHandle> m_ddgiInspectVs{}, m_ddgiInspectPs{};
     smvk::ShaderProgram m_ddgiInspectProgram{};
     bool m_giInspectionEmitted = false;
-    float m_giClayEv = 6.f;
+    float m_giClayEv = 2.f;
     uint64_t m_prevGpuSceneTopologyRevision = ~uint64_t(0);
     // True when the GPU-scene sync reconciled any instance this frame (a
     // transform/material/userdata change). Gates the depth-reconstructed
@@ -4999,6 +4989,8 @@ class WorldRenderer : public IRenderer {
         return m_hasDiffuseCaptures || m_ddgiBakedPagesLoaded;
     }
     bool BakedDdgiAvailable() const;
+    bool HasNearbyBakedDdgi() const;
+    const char* DebugViewUnavailable(ViewMode mode) const;
     // Keep baked page publication independent of live capability. Explicit
     // headless source selections retain their legacy behavior.
     DdgiPolicy ActiveDdgiPolicy() const {
@@ -6710,11 +6702,11 @@ class WorldRenderer : public IRenderer {
     // baseline/contribution — IsSsgiHdrDebugView): +EV, pushed as
     // exp2(EV) into SsgiDiffuseComposePush::debugGain. Physical-unit
     // scenes meter at ~0.001 exposure, which tonemaps dim indirect
-    // readouts to near-black; the default +4 EV puts them in a readable
-    // range. Slider in the Debug panel (shown while an HDR view is
+    // readouts to near-black. Start at +2 EV to keep bright meadow
+    // bounces readable. Slider in the Debug panel (shown while an HDR view is
     // active), headless pin TOURMALINE_SSGI_DEBUG_EV. The confidence
     // view never reads it (it self-normalizes via 1/exposure).
-    float m_ssgiDebugEv = 4.0f;
+    float m_ssgiDebugEv = 2.0f;
     // Record-sequence state (the SsrTaaState discipline): parity picks
     // the history slot the next temporal record writes; invalidated on
     // target rebuild and motion-vector loss.
