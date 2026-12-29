@@ -682,6 +682,7 @@ int main(int argc, const char* argv[]) {
         app.SetWindowPlacement([target](SDL_Window* w) { return PlaceOnDesktop(w, target); });
     }
 #endif
+    app.SetHitchLogMs(run.hitchLogMs);
     // The REQUIRED project (checked above): the launcher's pick. Opens at
     // Initialize (replacing the old prefs auto-reopen + the modal).
     app.SetBootProject(projectDir, run);

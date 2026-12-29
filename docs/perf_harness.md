@@ -155,6 +155,18 @@ a graphics session. Its timing cannot establish visible frame pacing.
 Keep the visible run as the player-facing result and use separate runs
 without logging to measure throughput.
 
+Editor and interactive hosts accept the same `TOURMALINE_HITCH_LOG`
+threshold in milliseconds. `[FrameTiming]` splits a slow loop into event
+and input processing, game update and drawing. The `poll` section includes
+input tape playback, the timestep update and the frame arena reset. The
+editor runs its tool update inside drawing. When SDL event polling and
+handling exceed the threshold, match `[PollHitch]`
+on the same frame. `pump` includes all SDL polling calls, including a
+final empty poll. `dispatch` includes ImGui and host event handlers.
+The two maxima show the longest call and handler. The hexadecimal event
+type identifies the slowest handler. No input payload is logged.
+Disable tracing for the final timing runs.
+
 `[HostHitch]` reports host milliseconds for the current draw. The frame
 number includes the ten warmup frames. `fence`, `readback` and `image`
 are parts of `acquire`. Two GPU values describe the older flight that
