@@ -377,7 +377,8 @@ def main(argv=None):
     parser.add_argument("--trace-duration-ms", type=positive, default=10000, help="Maximum Nsight GPU Trace duration in ms")
     parser.add_argument("--ngfx", help="Path to Nsight Graphics ngfx[.exe] for GPU trace")
     parser.add_argument("--ngfx-capture", help="Path to ngfx-capture[.exe] for graphics capture")
-    parser.add_argument("--platform", choices=("Windows", "Linux"), default="Windows" if os.name == "nt" else "Linux")
+    parser.add_argument("--platform", choices=("Windows", "Linux"),
+                        help="Override Nsight's default local target for GPU Trace")
     parser.add_argument("--shader-debug", action="store_true", help="Require CMake shader-debug build evidence")
     parser.add_argument("--baseline", type=Path, help="JSON from previous bench (compare mode)")
     parser.add_argument("--candidate", type=Path, help="JSON from new bench (compare mode)")
@@ -676,13 +677,16 @@ def main(argv=None):
         target_pins = dict(pins)
         if args.scratch_dir is not None:
             target_pins.update({k: str(args.scratch_dir) for k in ("TMP", "TEMP", "TMPDIR")})
-        plan = [{"invocation": [ngfx, '--activity=GPU Trace Profiler', f'--platform={args.platform}',
+        # Let ngfx select the local architecture. When explicitly targeting
+        # Windows use the CLI's actual identifier, not the OS display name.
+        platform = "Windows (x86_64)" if args.platform == "Windows" else args.platform
+        plan = [{"invocation": [ngfx, '--activity=GPU Trace Profiler',
+                                *([f'--platform={platform}'] if platform else []),
                                 f'--exe={args.exe.resolve()}', f'--dir={workdir}',
                                 '--args=' + subprocess.list2cmdline(argv_app[1:]),
                                 f'--output-dir={trace_dir}',
                                 f'--start-after-frames={args.warmup}',
                                 f'--limit-to-frames={args.trace_frames}',
-                                f'--num-frames={args.trace_frames}',
                                 f'--max-duration-ms={args.trace_duration_ms}', '--auto-export',
                                 *(['--env=' + '; '.join(f'{k}={v}' for k, v in target_pins.items())] if target_pins else [])],
                  "env": env, "name": "trace-01.log", "resolution": None}]

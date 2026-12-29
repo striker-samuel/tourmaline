@@ -224,7 +224,16 @@ variables. Use explicit `--env NAME=value` pins or saved scenario settings.
 python tools/perf_harness.py trace --exe out/build/x64-Release-ShaderDebug/App.exe --pak out/build/x64-Release-ShaderDebug/content/paks/bistro.pak --ngfx "C:/Program Files/NVIDIA Corporation/Nsight Graphics/host/windows-desktop-nomad-x64/ngfx.exe" --frames 120 --shader-debug --output out/perf/trace
 ```
 
-This launches NVIDIA's **GPU Trace Profiler** with `--start-after-frames=10`, `--limit-to-frames=1`, and `--auto-export`. Nsight owns its trace report/export location; consult `trace-01.log` to find it. The harness records launch and exit status, **not** fabricated GPU performance counters. A trace captures GPU occupancy, scheduling, stalls, shader activity, etc. GPU Trace hardware/driver support and profiling permissions are required. See [NVIDIA GPU Trace CLI](https://docs.nvidia.com/nsight-graphics/UserGuide/gpu-trace-overview.html).
+The harness starts NVIDIA's **GPU Trace Profiler** after ten presents.
+It passes one frame limit (`--limit-to-frames=10` by default) and
+`--auto-export`. Use `--trace-frames 2` for a short trace. Nsight selects
+the local target by default. An explicit `--platform Windows` selects
+`Windows (x86_64)` in the profiler.
+
+Check `trace-01.log` for the export location or a counter access error.
+The harness reports the process exit status. Inspect the exported trace
+for occupancy, stalls and shader activity, and use a separate uninstrumented
+benchmark for frame times. See [NVIDIA GPU Trace CLI](https://docs.nvidia.com/nsight-graphics/UserGuide/gpu-trace-overview.html).
 
 ## Nsight Graphics frame capture / shader debugging
 
