@@ -445,6 +445,29 @@ Keep indexed as the default. Use the
 [placement switch and counters](gpu_placement.md#task-and-mesh-shaders-for-procedural-trees)
 to compare on other content.
 
+Separate camera diagnostics on the same segmented cook measured
+solid-tree triangles before and after the task shader. The last column
+comes from Vulkan mesh primitive queries in Main. Matching the six
+samples by original frame and layer gives 35.71% rejection across
+22,130,361 input triangles. With camera meshlet culling disabled, all
+six query results matched the input counts exactly.
+
+| Retired frame | Scheduled triangles | Generated triangles |
+| --- | ---: | ---: |
+| 60 | 3,405,870 | 2,654,470 |
+| 120 | 3,570,284 | 2,733,957 |
+| 180 | 3,696,292 | 2,718,225 |
+| 240 | 3,816,416 | 2,638,738 |
+| 300 | 3,657,710 | 2,124,807 |
+| 360 | 3,983,789 | 1,357,850 |
+
+Two additional runs per configuration with diagnostics disabled isolated
+the task shader's spatial tests. With these tests, median GPU time was
+16.27 ms on both runs. Bypassing them for the camera raised it to
+16.56 and 16.59 ms. Bypassing them everywhere raised it to 17.17 and
+17.20 ms. Cascade raster rose from 1.07 and 1.08 ms to 1.68 and 1.69 ms.
+These controls kept mesh dispatch enabled throughout.
+
 The maximum per-channel differences between indexed and task/mesh were
 5, 5 and 5 out of 255 at frames 75, 210 and 340. At frame 340 the
 mean absolute difference was 0.0162. A static ground check with fog,

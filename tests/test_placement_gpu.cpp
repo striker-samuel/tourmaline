@@ -4714,8 +4714,12 @@ int main(int argc, char** argv) {
                 rm.WaitForUploads();
                 const auto& camera = rt->cameraBatches.at(0);
                 const auto& aux = rt->shadowBatches.at(0);
-                rt->CheckPackedDraws(rm, camera, 1, false);
-                rt->CheckPackedDraws(rm, aux, 1, true);
+                const auto mainTaskTriangles = rt->CheckPackedDraws(rm, camera, 1, false);
+                const auto auxTaskTriangles = rt->CheckPackedDraws(rm, aux, 1, true);
+                const bool hasSolidTasks = rt->meshPrograms && !distant;
+                Check((mainTaskTriangles > 0) == (hasSolidTasks && viewIndex == 0) &&
+                          (auxTaskTriangles > 0) == hasSolidTasks,
+                      "gpu.canopy-task-count-excludes-cards-and-indexed");
                 uint32_t draws[2]{}, reflected[2]{};
                 if (camera.tiles.size() != 2 || aux.tiles.size() != 2 ||
                     !rm.DownloadDataFromBuffer(camera.packed, draws, sizeof(draws)) ||

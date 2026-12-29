@@ -5090,6 +5090,11 @@ class WorldRenderer : public IRenderer {
     // Regular primitive query slot 0 belongs to GPU Scene indexed draws.
     static constexpr uint32_t TerrainQuerySlot = 1;
     static constexpr uint32_t PlacementQuerySlot = 2;
+    struct PlacementMeshQuery {
+        uint64_t frame = 0;
+        uint32_t layer = 0;
+    };
+    std::array<PlacementMeshQuery, smvk::limits::MaxFramesInFlight> m_placementMeshQueries{};
     // The debug PANEL (the right-hand "Tourmaline - Debug" sidebar): TAB
     // toggles it (keybind::DEBUG_PANEL_TOGGLE; the window's close X flips
     // the same flag). Defaults OFF — hosts render a clean scene by

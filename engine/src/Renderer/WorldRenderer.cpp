@@ -13580,6 +13580,29 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             return self->m_placementRandomIdProgram;
         return production;
     };
+    // A mesh primitive query cannot span the indexed cards. Sample one
+    // solid layer per diagnostic frame, rotating across eligible layers.
+    tour::PlacementWorldRuntime* measured = nullptr;
+    if (self->m_headlessPins.placementDiag && self->m_headlessPins.placementMesh &&
+        !self->m_inlineOutput && self->m_frameCounter && self->m_frameCounter % 60u == 0 &&
+        self->m_swapchain && self->m_swapchain->PrimitiveCountSupported()) {
+        const auto layers = self->PlacementLayers();
+        const auto eligible = [&](const auto& layer) {
+            return layer.ready && layer.runtime->meshPrograms &&
+                   !layer.runtime->cameraBatches[f.placementFlight].tiles.empty();
+        };
+        if (const auto count = std::ranges::count_if(layers, eligible)) {
+            auto sample = (self->m_frameCounter / 60u - 1u) % count;
+            for (const auto& layer : layers) {
+                if (eligible(layer) && sample-- == 0) {
+                    measured = layer.runtime;
+                    self->m_placementMeshQueries[f.placementFlight] = {self->m_frameCounter,
+                                                                       measured->diagnosticLayer};
+                    break;
+                }
+            }
+        }
+    }
     if (countPlacement)
         cmd.BeginPrimitiveCountRegular(PlacementQuerySlot);
     for (auto& binding : self->PlacementLayers()) {
@@ -13622,7 +13645,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                        f.renderViewsAddress,
                        f.mainRenderView,
                        UINT32_MAX,
-                       &raster);
+                       &raster,
+                       measured == &rt ? PlacementQuerySlot : UINT32_MAX);
     }
     if (self->m_bakedPlacementReady && self->m_gpuPlacementDraw) {
         cmd.BindStaticVertexFmt();
@@ -23199,6 +23223,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // owns separate placement bins, instance buffers and indirect
     // commands. Nothing about the GfxFilter / GPU-scene validator path
     // changes while the feature is absent (the default).
+    // Acquire retired this flight. Join the result to the original batch
+    // frame, even when streaming has since changed the active layers.
+    if (auto& sample = m_placementMeshQueries[fb.frameIndex]; sample.frame) {
+        if (m_swapchain && m_swapchain->PrimitiveCountValid(PlacementQuerySlot))
+            std::fprintf(stderr,
+                         "[PlacementMesh] retired=%llu layer=%u mainGeneratedTriangles=%llu\n",
+                         (unsigned long long)sample.frame,
+                         sample.layer,
+                         (unsigned long long)m_swapchain->GetPrimitiveCount(PlacementQuerySlot));
+        sample = {};
+    }
     const auto recordPlacementCull =
         [&](smvk::LogicalBufferHandle hiz, uint64_t address, uint32_t info) {
             for (auto& binding : PlacementLayers()) {
@@ -23232,6 +23267,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             binding.ready = m_gpuPlacementReady = true;
             auto& rt = *binding.runtime;
             if (rt.requestMesh) {
+                rt.diagnosticLayer = uint32_t(&binding - PlacementLayers().data());
                 const bool wasMesh = rt.meshPrograms != nullptr;
                 rt.PrepareMesh(*m_context,
                                m_gfxRenderer.State(),

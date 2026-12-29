@@ -109,8 +109,18 @@ meshlets keep the full range and filter by vertex in the mesh shader.
 `TOURMALINE_PLACEMENT_DIAG=1` checks the retired counted streams.
 `meshletsFull` counts all solid meshlets in visible draws.
 `meshletsScheduled` counts those left after seasonal selection, before
-the task shader's spatial tests. Neither counter measures rasterized
-triangles. Disable diagnostics for timing.
+the task shader's spatial tests. For solid mesh draws, `taskTriangles`
+counts triangles at the same point, including hidden parts of mixed
+meshlets. `triangles` is the equivalent indexed count including cards.
+
+On devices with mesh primitive queries, standalone Main samples a
+nonempty mesh layer every 60 frames, rotating between eligible layers.
+Match `[PlacementMesh] mainGeneratedTriangles` to `[CanopyBatch] camera=0`
+by `retired` frame and `layer`. The difference from `taskTriangles`
+measures triangles rejected in the task shader. Both counts exclude
+indexed cards, depth replay, shadows and reflection draws. Generated
+triangles can still be clipped or fail pixel coverage. A missing query
+means no measurement. Disable diagnostics for timing.
 
 The renderer borrows GPU Scene's registered topology and vertex heaps.
 Missing or incomplete registration for any solid prototype, oversized

@@ -2390,6 +2390,7 @@ struct PlacementWorldRuntime {
     bool batchCanopy = false;
     bool requestMesh = false;
     bool meshReported = false;
+    uint32_t diagnosticLayer = 0;
     std::array<PlacementMeshSource, kPlacementCrownBins> meshSources{};
     PlacementMeshTable meshTable{};
     const PlacementDrawPrograms* meshPrograms = nullptr;
@@ -2634,6 +2635,7 @@ struct PlacementWorldRuntime {
         uint64_t meshAddress = 0;
         smvk::LogicalBufferHandle meshHz{};
         std::array<PlacementMeshRange, kPlacementCrownBins> diagnosticRanges{};
+        std::array<uint32_t, kPlacementCrownBins> diagnosticFullTriangles{};
         static uint32_t TaskOffset(uint32_t capacity) {
             return 16u + BatchBins * kPlacementIndirectStride * capacity;
         }
@@ -3513,8 +3515,11 @@ struct PlacementWorldRuntime {
                                   batch.tiles.size() * sizeof(ShadowTile) + receiverOffset;
             }
             std::memcpy(batch.work.data() + start, &table, sizeof(table));
-            if (batch.diagnosticFrame)
+            if (batch.diagnosticFrame) {
                 std::copy_n(meshTable.ranges, kPlacementCrownBins, batch.diagnosticRanges.begin());
+                for (uint32_t bin = 0; bin < protoTableCount / 3 * 2; ++bin)
+                    batch.diagnosticFullTriangles[bin] = protoSeedCache[bin].indexCount / 3u;
+            }
             batch.meshAddress = ctx.GetBufferDeviceAddress(batch.table) +
                                 batch.tiles.size() * sizeof(ShadowTile) + start * sizeof(uint32_t);
         }
@@ -3636,7 +3641,8 @@ struct PlacementWorldRuntime {
                      uint64_t renderViews,
                      uint32_t renderViewIndex,
                      uint32_t slice = UINT32_MAX,
-                     const PlacementRaster* state = nullptr) const {
+                     const PlacementRaster* state = nullptr,
+                     uint32_t meshQuery = UINT32_MAX) const {
         const bool lods = CanopyLodFlag() != 0;
         const uint32_t solidBins = lods ? protoTableCount / 3 * 2 : protoTableCount;
         const bool mesh = state && meshPrograms && batchCanopy && lods;
@@ -3671,12 +3677,16 @@ struct PlacementWorldRuntime {
                 cmd.PushConstants(
                     kPlacementVsPushOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
                 if (mesh && !group) {
+                    if (meshQuery != UINT32_MAX)
+                        cmd.BeginPrimitiveCount(meshQuery);
                     cmd.DrawMeshTasksIndirectCount(batch.packed,
                                                    tasks,
                                                    batch.packed,
                                                    base,
                                                    solidBins * slotBudget,
                                                    sizeof(PlacementTaskCommand));
+                    if (meshQuery != UINT32_MAX)
+                        cmd.EndPrimitiveCount(meshQuery);
                     continue;
                 }
                 const uint32_t start = group ? solidBins : 0u;
@@ -4367,15 +4377,17 @@ struct PlacementWorldRuntime {
 
     // The flight has retired. Check every counted draw, including empty
     // ranges, against the corresponding cull output without mapping live data.
-    void CheckPackedDraws(smvk::ResourceManager& ctx,
-                          const ShadowBatch& batch,
-                          uint64_t frame,
-                          bool auxiliary) const {
+    // Returns the triangle count entering the task stage across the checked views.
+    uint64_t CheckPackedDraws(smvk::ResourceManager& ctx,
+                              const ShadowBatch& batch,
+                              uint64_t frame,
+                              bool auxiliary) const {
         const uint32_t views = batch.recordedViews;
         using Cmd = PlacementIndirectCmd;
         const size_t rows = batch.tiles.size();
         if (!rows || !views)
-            return;
+            return 0;
+        uint64_t taskTotal = 0;
         std::vector<glm::uvec4> verdicts;
         if (batch.diagnosticFrame) {
             verdicts.resize(views * BatchRows);
@@ -4396,7 +4408,7 @@ struct PlacementWorldRuntime {
             const auto* base = packed.data() + view * batch.viewStride / sizeof(uint32_t);
             uint32_t used[2]{};
             uint64_t instances = 0, triangles = 0, skipped = 0;
-            uint64_t candidates = 0, scheduled = 0;
+            uint64_t candidates = 0, scheduled = 0, taskTriangles = 0;
             uint32_t rejected[3]{}, tiny = 0;
             for (size_t r = 0; r < rows; ++r) {
                 if (!(batch.work[r] & (1u << view)))
@@ -4426,6 +4438,13 @@ struct PlacementWorldRuntime {
                                                       : range.count;
                         candidates += uint64_t(range.count) * c.instanceCount;
                         scheduled += uint64_t(clusters) * c.instanceCount;
+                        // Mixed meshlets still emit triangles for hidden seasonal parts.
+                        // Only the validated prefix layout shortens the actual dispatch.
+                        const auto full = batch.diagnosticFrame
+                                              ? batch.diagnosticFullTriangles[bin]
+                                              : protoSeedCache[bin].indexCount / 3u;
+                        taskTriangles += uint64_t(c.instanceCount) *
+                                         (range.meshletEnds[0] ? c.indexCount / 3u : full);
                         const PlacementTaskCommand expected{(clusters + 31u) / 32u,
                                                             c.instanceCount,
                                                             1u,
@@ -4457,7 +4476,7 @@ struct PlacementWorldRuntime {
             std::fprintf(stderr,
                          "[CanopyBatch] retired=%llu %s=%u tiles=%zu draws=%u instances=%llu "
                          "triangles=%llu frustum=%u terrainHZB=%u skipped=%llu tiny=%u "
-                         "meshletsScheduled=%llu meshletsFull=%llu\n",
+                         "meshletsScheduled=%llu meshletsFull=%llu taskTriangles=%llu layer=%u\n",
                          (unsigned long long)frame,
                          auxiliary ? "aux" : "camera",
                          view,
@@ -4470,8 +4489,12 @@ struct PlacementWorldRuntime {
                          (unsigned long long)skipped,
                          tiny,
                          (unsigned long long)scheduled,
-                         (unsigned long long)candidates);
+                         (unsigned long long)candidates,
+                         (unsigned long long)taskTriangles,
+                         diagnosticLayer);
+            taskTotal += taskTriangles;
         }
+        return taskTotal;
     }
 
     // ---- THE CULL CHAIN (per view) -------------------------------------
