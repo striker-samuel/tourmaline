@@ -220,6 +220,20 @@ int main() {
         UnsetVar("TOURMALINE_PLACEMENT_CARD_MESH");
         Check(!tour::RunConfig::Parse().placementOpaqueMesh, "settings.placement-opaque-default");
         Check(!tour::RunConfig::Parse().placementCardMesh, "settings.placement-card-default");
+        UnsetVar("TOURMALINE_RAYTRACED_SHADOWS");
+        UnsetVar("TOURMALINE_CANOPY_FULL");
+        Check(!tour::RunConfig::Parse().rayTracedSunShadows.has_value() &&
+                  !tour::RunConfig::Parse().canopyFull.has_value(),
+              "settings.island-defaults");
+        SetVar("TOURMALINE_RAYTRACED_SHADOWS", "1");
+        Check(tour::RunConfig::Parse().rayTracedSunShadows == true, "settings.rt-sun-on");
+        SetVar("TOURMALINE_RAYTRACED_SHADOWS", "0");
+        SetVar("TOURMALINE_CANOPY_FULL", "0");
+        Check(tour::RunConfig::Parse().rayTracedSunShadows == false &&
+                  tour::RunConfig::Parse().canopyFull == false,
+              "settings.rt-off-local-canopy");
+        UnsetVar("TOURMALINE_RAYTRACED_SHADOWS");
+        UnsetVar("TOURMALINE_CANOPY_FULL");
         SetVar("TOURMALINE_PLACEMENT_MESH", "1");
         Check(tour::RunConfig::Parse().placementMesh, "settings.placement-mesh");
         SetVar("TOURMALINE_PLACEMENT_MESH", "0");

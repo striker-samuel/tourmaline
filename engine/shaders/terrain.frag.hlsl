@@ -321,9 +321,22 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
 
     // Direct sun (Lambert 1/PI, the scene convention).
     float3 L = normalize(env.sunDirection.xyz + 1e-9);
-    const uint view = frame.surfaceDebugView;
+    const uint view = frame.surfaceDebugView & 255u;
     if (view != 0u)
     {
+        if (view == VIEW_MESHLETS && pcT.surfaceMode == 1u)
+        {
+            uint group = uint(round(IN.crownArea.y));
+            uint mode = frame.surfaceDebugView >> 8u;
+            // Procedural triangle groups have no baked cone. Leave them
+            // neutral in cone mode, just like the vertex fallback.
+            float3 color = .45f;
+            if (group && mode == 1u)
+                color = MeshletDebugColor(group);
+            if (group && mode == 4u)
+                color = PsoBinColor(IN.color.a < 1.5f ? 3u : 1u);
+            return float4(SanitizeHdr(color / max(frame.exposure, 1.e-6f)), 1.f);
+        }
         float3 debugColor;
         float3 geometric = normalize(IN.normal);
         if (DebugSurfaceColor(view, albedo, geometric, N, frame.exposure, debugColor))

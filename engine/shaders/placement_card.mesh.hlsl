@@ -18,11 +18,14 @@ void mainMS(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex,
     uint triangleBase = vk::RawBufferLoad<uint>(cluster + 64u);
     uint first = gid.x * parent.width;
     uint n = min(parent.width, parent.count - first);
+    uint debugColor = PlacementMeshletColor(parent.cluster, cluster);
     SetMeshOutputCounts(header.w * n, header.y * n);
     for (uint i = lane; i < header.w * n; i += 32u) {
         uint tree = first + i / header.w;
         VSIn input = PlacementMeshVertex(table, header.z + i % header.w);
-        vertices[i] = PlacementVertex(input, parent.instances[tree], parent.slots[tree]);
+        VSOut outV = PlacementVertex(input, parent.instances[tree], parent.slots[tree]);
+        outV.lmChunk = debugColor;
+        vertices[i] = outV;
     }
     for (uint t = lane; t < header.y * n; t += 32u) {
         uint ids = vk::RawBufferLoad<uint>(table.triangles + 4ull * (triangleBase + t % header.y));

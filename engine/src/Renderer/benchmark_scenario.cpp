@@ -286,6 +286,9 @@ void WorldRenderer::ExportBenchmarkScenario() {
     pin("TOURMALINE_GPU_SCENE_INDEXED_MESHLETS", m_gpuSceneIndexedMeshletsRequested);
     // Scenario replay scrubs the environment. Preserve the procedural
     // controls separately so an indexed-scene comparison remains valid.
+    pin("TOURMALINE_RAYTRACED_SHADOWS", m_rayTracedSunShadowsEnabled);
+    if (m_headlessPins.canopyFull)
+        pin("TOURMALINE_CANOPY_FULL", *m_headlessPins.canopyFull);
     pin("TOURMALINE_PLACEMENT_MESH", m_headlessPins.placementMesh);
     pin("TOURMALINE_PLACEMENT_OPAQUE_MESH", m_headlessPins.placementOpaqueMesh);
     pin("TOURMALINE_PLACEMENT_CARD_MESH", m_headlessPins.placementCardMesh);

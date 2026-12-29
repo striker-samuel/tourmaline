@@ -16,6 +16,12 @@ struct CanopyConfig {
     static constexpr uint32_t Node = 1;
     static constexpr uint32_t Side = 192;
     static constexpr float MinScale = .72f, MaxScale = 1.12f;
+    // Highlands used another 2.5 GiB at 512 slots versus 64. Keep the
+    // 8 GiB tier below that allocation, even with multiple views in flight.
+    static constexpr uint32_t ResidentLimit(uint64_t localHeapBytes, uint32_t capacity) {
+        return localHeapBytes && localHeapBytes <= (8ull << 30) ? std::min(capacity, 128u)
+                                                                : capacity;
+    }
     static float TileSize(const smvk::terrain::TerrainMeta& meta) {
         return std::min(meta.hTileSize, 1000.f);
     }
@@ -49,6 +55,10 @@ inline bool CanopyColumnVisible(glm::vec2 center, glm::vec2 half, const glm::vec
     }
     return true;
 }
+
+// On worlds larger than the resident budget, retain the closest painted
+// tiles. Resolve ties by world coordinates, independent of previous ordering.
+void PrioritizeCanopyTiles(std::vector<glm::vec4>& tiles, glm::vec2 eye, size_t budget);
 
 // Enumerate the absolute generation grid once, including the same mask
 // halo and global stride lattice as BuildWorldTileDomain. A zero window

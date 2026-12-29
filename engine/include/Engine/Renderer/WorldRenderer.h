@@ -693,6 +693,7 @@ enum class ViewMode : int {
     Ecotopes = 40, // placement_ecotope_debug (prototype palette)
     RandomId = 41, // placement_randid_debug (stableLow hash)
     Depth = 42,    // logarithmic reverse-Z readout in the tonemap pass
+    RayWorld = 43, // camera rays through the scene TLAS, independent of sun shadows
 };
 
 // GPU Scene palette IDs shared by task/mesh and indexed raster.
@@ -1305,7 +1306,7 @@ struct FrameUniforms {
     // first). APPEND-ONLY tail: every pinned offset above stays put. ----
     uint64_t worldFields = 0;      // 1976 field/page-table BDA (0 = off)
     uint32_t worldFieldCount = 0;  // 1984 live GPU fields
-    uint32_t surfaceDebugView = 0; // 1988 ViewMode for dedicated surface shaders
+    uint32_t surfaceDebugView = 0; // 1988 low byte ViewMode, next byte F3 ScenePaletteMode
     // ---- GI-volume VISIBILITY layers (the through-wall rejection —
     // SgGiVolumeSample in sg_gi_volume.hlsli): 2 RGBA8_UNORM 3D
     // textures per volume (visA = +x,-x,+y,-y obstacle distances; visB
@@ -2344,7 +2345,6 @@ class WorldRenderer : public IRenderer {
     // env-parse pin (TOURMALINE_DEBUGVIEW) assigns the member raw —
     // startup, no overlays exist yet.
     void SetDebugView(ViewMode v) {
-        m_rayCamera = false;
         m_debugView = v;
         m_giDebug = 0;
 #if defined(DS_DEBUG_VIZ)
@@ -2369,8 +2369,7 @@ class WorldRenderer : public IRenderer {
     bool InstallRayGround(std::shared_ptr<const ray_hulls::GroundPage> page);
     void SetRayInspection(int view, bool hulls) {
         if (view >= 0 && view <= 6) {
-            SetDebugView(ViewMode::ContactShadows);
-            m_rayCamera = true;
+            SetDebugView(ViewMode::RayWorld);
             m_rayCameraMode = view;
         } else if (RayCamera()) {
             SetDebugView(ViewMode::Lit);
@@ -4824,6 +4823,11 @@ class WorldRenderer : public IRenderer {
     bool PrepareSortedBlends(uint32_t flight, smvk::RenderPass& pass, MainFrame& frame);
     struct MainFrame {
         IRenderer::PushConstants pc{};
+        // The settings UI can switch views after graph setup but before
+        // recording. Bind only the variants prepared for this frame.
+        ViewMode debugView = ViewMode::Lit;
+        int meshletMode = 0;
+        bool wireframe = false;
         uint32_t waterReflection = UINT32_MAX;
         bool useMsaa = false;
         uint32_t gfxSlot = UINT32_MAX;
@@ -4949,7 +4953,8 @@ class WorldRenderer : public IRenderer {
     }
     bool TerrainScreenShadows() const {
         return m_passes.terrain && m_terrainEnabled && m_terrain.valid &&
-               !RayTracedSunShadowsActive() && m_debugView != ViewMode::ContactShadows;
+               !RayTracedSunShadowsActive() && !RayCamera() &&
+               m_debugView != ViewMode::ContactShadows;
     }
     bool ContactShadowsActive() const {
         return m_passes.contactShadows &&
@@ -4960,7 +4965,8 @@ class WorldRenderer : public IRenderer {
                m_viewportResources.contactShadows.Valid() &&
                m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
                !m_viewportResources.renderDepth.logicalView.empty() &&
-               (!DebugVisualizationActive() || m_debugView == ViewMode::ContactShadows);
+               (!DebugVisualizationActive() || m_debugView == ViewMode::ContactShadows ||
+                RayCamera());
     }
     // The TLAS, tracing passes and lit bindings share the same selection.
     // Capture data opts a scene into near GI independently of terrain SH9.
@@ -6237,7 +6243,7 @@ class WorldRenderer : public IRenderer {
     uint64_t m_hullGeneration{};
     ray_hulls::Plan m_hullPlan;
     ray_hulls::Stats m_hullStats;
-    bool m_hullsEnabled = false, m_hullsFailed = false, m_rayCamera = false;
+    bool m_hullsEnabled = false, m_hullsFailed = false;
     int m_rayCameraMode = 1; // 0 layers, 1 resolved base colour, 2 probe lighting, 3..6 channels
     bool m_rayCameraFallback = false;
     uint32_t m_hullFirst = 0, m_hullLowerCount = 0;
@@ -6246,7 +6252,7 @@ class WorldRenderer : public IRenderer {
     std::vector<std::string> m_hullUris;
     std::vector<uint32_t> m_hullMaterials;
     bool RayCamera() const {
-        return m_rayCamera && m_debugView == ViewMode::ContactShadows;
+        return m_debugView == ViewMode::RayWorld;
     }
     struct RaySceneInputs {
         const tour::World* world = nullptr;

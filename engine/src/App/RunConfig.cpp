@@ -872,7 +872,10 @@ RunConfig RunConfig::Parse() {
     c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
     if (Get("TOURMALINE_CANOPY_MIN_PIXELS"))
         c.canopyMinPixels = nonnegative("TOURMALINE_CANOPY_MIN_PIXELS");
-    c.canopyFull = EnvBoolAtoi(Get("TOURMALINE_CANOPY_FULL"));
+    if (const char* full = Get("TOURMALINE_CANOPY_FULL"))
+        c.canopyFull = EnvBoolAtoi(full);
+    if (const char* shadows = Get("TOURMALINE_RAYTRACED_SHADOWS"))
+        c.rayTracedSunShadows = EnvBoolAtoi(shadows);
     c.canopyCpuCull = ToInt(Get("TOURMALINE_CANOPY_CPU_CULL"), 1) != 0;
     c.canopyBatch = ToInt(Get("TOURMALINE_CANOPY_BATCH"), 1) != 0;
     c.canopyDepthPrepass = EnvBoolAtoi(Get("TOURMALINE_CANOPY_DEPTH_PREPASS"));
@@ -1075,9 +1078,11 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " BISTRO_LIVE_DETAIL=1");
     if (!canopyCpuCull)
         std::fprintf(stderr, " CANOPY_CPU_CULL=0");
-    if (canopyFull || !canopyBatch)
-        std::fprintf(
-            stderr, " CANOPY_FULL=%u CANOPY_BATCH=%u", unsigned(canopyFull), unsigned(canopyBatch));
+    if (canopyFull.has_value() || !canopyBatch)
+        std::fprintf(stderr,
+                     " CANOPY_FULL=%u CANOPY_BATCH=%u",
+                     unsigned(canopyFull.value_or(true)),
+                     unsigned(canopyBatch));
     if (canopyDepthPrepass)
         std::fprintf(stderr, " CANOPY_DEPTH_PREPASS=1");
     if (placementOpaqueMesh)

@@ -257,21 +257,22 @@ struct RunConfig {
     bool bistroLiveDetail = false;                     // host's opt-in packed Bistro adapter
     std::optional<PlacementFieldMode> placementFields; // optional launch override
     float canopyMinPixels = 0.45f;                     // projected tree height in the render target
-    bool canopyFull = false;                           // stress all painted terrain tiles
-    bool canopyCpuCull = true;                         // broad phase before resolving roots
-    bool canopyBatch = true;                           // resident culling and draw batching
-    bool canopyDepthPrepass = false;                   // separate alpha mask from G-buffer shading
-    bool placementOpaqueMesh = false;                  // opt in to counted static placement batches
-    bool placementCardMesh = false;                    // opt in to octahedral canopy mesh batches
-    bool placementMesh = true;                         // task/mesh for batched procedural canopies
-    bool placementDiag = false;       // sampled camera bin readback, diagnostic only
-    bool bistroTerrain = false;       // GPU scatter over the 40 km test scene
-    std::string probeSweep;           // offline capture plan for a rendered static world
-    bool forestDescent = false;       // use the cooked course and camera
-    float descentStart = 0.f;         // deterministic seek in simulation seconds
-    bool bistroTerrainShadows = true; // directional shadows from placed shells
-    bool bistroTerrainZones = false;  // enable cooked ecotope placement
-    bool lodKilled = false;           // LOD=0 pins LOD0
+    std::optional<bool> canopyFull; // auto selects the painted set within the device budget
+    std::optional<bool> rayTracedSunShadows; // unset keeps the authored setting (default off)
+    bool canopyCpuCull = true;               // broad phase before resolving roots
+    bool canopyBatch = true;                 // resident culling and draw batching
+    bool canopyDepthPrepass = false;         // separate alpha mask from G-buffer shading
+    bool placementOpaqueMesh = false;        // opt in to counted static placement batches
+    bool placementCardMesh = false;          // opt in to octahedral canopy mesh batches
+    bool placementMesh = true;               // task/mesh for batched procedural canopies
+    bool placementDiag = false;              // sampled camera bin readback, diagnostic only
+    bool bistroTerrain = false;              // GPU scatter over the 40 km test scene
+    std::string probeSweep;                  // offline capture plan for a rendered static world
+    bool forestDescent = false;              // use the cooked course and camera
+    float descentStart = 0.f;                // deterministic seek in simulation seconds
+    bool bistroTerrainShadows = true;        // directional shadows from placed shells
+    bool bistroTerrainZones = false;         // enable cooked ecotope placement
+    bool lodKilled = false;                  // LOD=0 pins LOD0
     bool lodFullKilled = false;
     bool shaderLodKilled = false;
     bool splitKilled = false; // SPLIT=0 legacy prepass flow

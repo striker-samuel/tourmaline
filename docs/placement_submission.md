@@ -247,8 +247,9 @@ The regular harness compares the two full-coverage cases with matching
 settings. The script reports stock separately because its radius differs.
 
 `TOURMALINE_CANOPY_CPU_CULL=0` disables the new CPU view filter and keeps
-GPU culling. `TOURMALINE_CANOPY_FULL=1` requests all painted tiles
-within the 512-slot limit. The regular radius remains the launch default.
+GPU culling. The default requests all painted tiles within the
+[device budget](gpu_placement.md#canopy-residency-and-visibility). Use `TOURMALINE_CANOPY_FULL=0` to
+reproduce the earlier camera radius.
 Set `TOURMALINE_PLACEMENT_DIAG=1` only for correctness captures.
 The extended readback in the bundle builds a separate instrumented
 executable from the same Ninja commands. It is excluded from FPS runs.

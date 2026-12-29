@@ -7,6 +7,7 @@
 // ViewMode values for surfaces that do not use the scene material table.
 // Keep coverage, alpha and deformation in the caller, including swash and dust.
 static const uint VIEW_UNLIT = 1u;
+static const uint VIEW_MESHLETS = 2u;
 static const uint VIEW_VERTEX_COLORS = 5u;
 static const uint VIEW_NORMALS = 12u;
 static const uint VIEW_NORMALS_MAPPED = 18u;

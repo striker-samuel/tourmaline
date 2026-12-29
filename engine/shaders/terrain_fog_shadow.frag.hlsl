@@ -25,7 +25,7 @@ struct TerrainFogPush
     float invRange;
     int2 firstTile;
     uint pad;
-    uint slots[16];
+    uint slots[32];
 };
 GPU_PUSH(TerrainFogPush, terrainFog);
 
@@ -71,7 +71,7 @@ float mainPS(float4 position : SV_Position) : SV_Target0
             if (any(uint2(tile) >= 8u))
                 break;
             uint cell = uint(tile.y * 8 + tile.x);
-            uint slot = (terrainFog.slots[cell >> 2] >> ((cell & 3u) * 8u)) & 255u;
+            uint slot = (terrainFog.slots[cell >> 1] >> ((cell & 1u) * 16u)) & 65535u;
             if (!slot)
                 continue;
             uint2 xy = min(uint2(frac(p) * 192.0f), 191u);

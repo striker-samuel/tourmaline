@@ -128,8 +128,15 @@ The source bake and the indexed geometry stay unchanged.
 
 Enable **RT placement hulls** in App or set `TOURMALINE_RAY_HULLS=1`.
 The default is off. The activation switch alone does not request any rays.
-Enable hardware sun shadows, DDGI or **RT world (camera rays)**. The
-renderer loads the prepared indexed geometry once when needed. It has no
+Hardware sun shadows default to off. Enable them explicitly in the
+shadow settings or with `TOURMALINE_RAYTRACED_SHADOWS=1`. A value of
+`0` disables an authored override. DDGI and **Tab → Debug → Debug view
+→ RT world (camera rays)** can still request the ray scene independently.
+For headless inspection use `TOURMALINE_DEBUGVIEW=rtworld`. Choose
+**RT hit view** inside that view and use **F1** to return to Lit.
+The contact-shadow contribution view remains separate.
+
+The renderer loads the prepared indexed geometry once when needed. It has no
 placement baker, opening slider or camera-driven retessellation. To
 change the result, rebuild and save it in Editor and repack the world.
 The device still builds acceleration structures for submitted geometry.

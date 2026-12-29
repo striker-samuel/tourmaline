@@ -94,6 +94,26 @@ struct VSIn
     uint instanceID : SV_InstanceID;
 };
 #ifdef PLACEMENT_MESH
+#include "gpu_scene_palette.hlsli"
+
+// No lightmap on instanced placements. In F3 only, carry packed RGB
+// in the flat lmChunk varying. Indexed draws keep the no-ID sentinel.
+uint PlacementMeshletColor(uint clusterId, uint64_t cluster)
+{
+    uint mode = (pcPV.cullFlags >> 24u) & 7u;
+    [branch] if (!mode)
+        return 0xffffffffu;
+    float3 color;
+    [branch] if (mode == 3u)
+        color = ConeHeatColor(vk::RawBufferLoad<float>(cluster + 44u)); // GsCluster.c.w
+    else if (mode == 4u)
+        color = PsoBinColor((pcPV.cullFlags & 0x80000000u) ? 3u : 1u);
+    else
+        color = MeshletDebugColor(clusterId);
+    uint3 rgb = uint3(round(saturate(color) * 255.f));
+    return rgb.x | (rgb.y << 8u) | (rgb.z << 16u);
+}
+
 VSIn PlacementMeshVertex(PlacementMeshTable table, uint index)
 {
     uint v = vk::RawBufferLoad<uint>(table.vertices + 4ull * index);

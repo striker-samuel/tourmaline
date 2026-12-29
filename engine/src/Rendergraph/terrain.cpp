@@ -505,7 +505,7 @@ static bool LoadScatterPair(ResourceManager& ctx,
         auto mesh = ctx.CreateShaderModule(tour::Read(kGrassMesh), "terrainGrassMesh");
         if (task.empty() || mesh.empty())
             return false;
-        if (retired && terrain.ScatterMeshReady()) {
+        if (retired && !terrain.grassTask.empty() && !terrain.grassMesh.empty()) {
             retired->reserve(retired->size() + 2);
             retired->push_back(terrain.grassTask.release());
             retired->push_back(terrain.grassMesh.release());
@@ -518,6 +518,12 @@ static bool LoadScatterPair(ResourceManager& ctx,
         std::fprintf(stderr, "[terrain] scatter pair unavailable: %s\n", e.what());
         return false;
     }
+}
+
+void TerrainField::SetScatterMesh(ResourceManager& ctx, bool enabled) {
+    scatterMesh = enabled;
+    if (ecotopes && grass && enabled && !grassVs.empty() && !ScatterMeshReady())
+        LoadScatterPair(ctx, *this);
 }
 
 static constexpr const char* kTerrainCull = "content/shaders/terrain_cull.cs.hlsl.spv";
@@ -577,8 +583,7 @@ bool TerrainField::EnsureShaders(ResourceManager& ctx,
             std::fprintf(stderr, "[terrain] grass unavailable: %s\n", e.what());
         }
     }
-    if (ecotopes && grass && scatterMesh && !grassVs.empty() && !ScatterMeshReady())
-        LoadScatterPair(ctx, *this);
+    SetScatterMesh(ctx, scatterMesh);
     // A missing optional variant leaves the lit programs available.
     const auto ensurePair = [&](const char* path,
                                 const char* name,
@@ -662,7 +667,7 @@ bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleH
     bool any = false;
     if (ecotopes && grass) {
         any |= SwapShaderModule(ctx, kGrassVs, "terrainGrass", grassVs, retired);
-        if (ScatterMeshReady())
+        if (!grassTask.empty() && !grassMesh.empty())
             any |= LoadScatterPair(ctx, *this, &retired);
     }
     any |= SwapShaderModule(ctx, kTerrainCull, "terrainCull", cullModule, retired);

@@ -1082,23 +1082,31 @@ void WorldRenderer::LoadTerrainPlacement() {
         rt.haloMeters = tour::WorldTileHaloMeters(0, meta.hTileSize / float(meta.hRes));
         const auto side = uint32_t(std::ceil(meta.worldSize / rt.tileSize));
         rt.minHeightPixels = m_headlessPins.canopyMinPixels;
-        rt.fullCanopy = m_headlessPins.canopyFull;
-        rt.slotBudget = rt.fullCanopy ? rt.BatchRows : std::min(64u, side * side);
+        // Keep the local path on devices lacking counted draws or on a
+        // single-LOD map. Small grids already fit in the local window.
+        uint64_t localHeap = 0;
+        if (m_context && !m_headlessPins.canopyFull.has_value())
+            for (const auto& heap : m_context->GetGpuMemoryInfo())
+                if (heap.deviceLocal)
+                    localHeap = std::max(localHeap, heap.heapSizeBytes);
+        // The generation grid is world-aligned. Partial tiles at both
+        // edges may require one more row and column than ceil(world/tile).
+        const auto capacity = std::min(CanopyConfig::ResidentLimit(localHeap, rt.BatchRows),
+                                       (side + 1u) * (side + 1u));
+        rt.fullCanopy = side > 8 && m_headlessPins.canopyFull.value_or(true) && lods &&
+                        m_headlessPins.canopyBatch &&
+                        smvk::CountedIndirectLimit() >= capacity * tour::kPlacementCrownBins;
+        rt.slotBudget = rt.fullCanopy ? capacity : std::min(64u, side * side);
         rt.batchCanopy = lods && m_headlessPins.canopyBatch &&
                          smvk::CountedIndirectLimit() >= rt.slotBudget * 16;
         // The extra command stream is allocated once per flight and view.
         // Leave it out entirely when counted mesh draws cannot cover a batch.
-        rt.requestMesh =
-            rt.batchCanopy && m_headlessPins.placementMesh &&
-            smvk::CountedMeshIndirectLimit() >= rt.slotBudget * tour::kPlacementCrownBins;
-        rt.requestCardMesh = rt.requestMesh && m_headlessPins.placementCardMesh;
+        rt.requestMesh = rt.batchCanopy && smvk::CountedMeshIndirectLimit() >=
+                                               rt.slotBudget * tour::kPlacementCrownBins;
+        rt.requestCardMesh = rt.requestMesh;
         if (rt.batchCanopy && m_headlessPins.placementMesh && !rt.requestMesh)
             std::fprintf(stderr,
                          "[PlacementMesh] solid=indexed-fallback cards=indexed reason=device\n");
-        if (rt.fullCanopy && !rt.batchCanopy)
-            throw std::runtime_error("full canopy requires counted indirect LOD batching");
-        if (rt.fullCanopy && rt.stampCrowns)
-            std::fprintf(stderr, "[Placement] full canopy skips 8-bit fog crown stamps\n");
         std::fprintf(stderr,
                      "[CanopyBatch] active=%u slots=%u bins=%u minHeightPixels=%.3f\n",
                      unsigned(rt.batchCanopy),
@@ -1855,6 +1863,8 @@ bool WorldRenderer::onAttach() {
         // visibility against the CSM/EVSM factor, channel-coded).
         else if (dv == "contact" || dv == "contact_shadows" || dv == "contactshadows")
             m_debugView = ViewMode::ContactShadows;
+        else if (dv == "rtworld" || dv == "rt_world")
+            m_debugView = ViewMode::RayWorld;
         // PBR ::tour::Material Validation Debugger (the six validation/readout
         // views; green = passes the configured checks, see the ViewMode
         // block in WorldRenderer.h).
@@ -2083,14 +2093,9 @@ bool WorldRenderer::onAttach() {
             m_sdsmEnabled = true;
     }
     std::fprintf(stderr, "[Shadows] SDSM=%s\n", m_sdsmEnabled ? "on" : "off");
-    // Hardware KHR ray-query sun shadows override (TOURMALINE_RAYTRACED_SHADOWS=1):
-    // the headless/impostor-test path; the UI checkbox is the interactive one.
-    // Requires a ray-query device — the renderer still gates on
-    // SupportsRayQueries() before building the TLAS.
-    if (const char* rtEnv = std::getenv("TOURMALINE_RAYTRACED_SHADOWS")) {
-        if (std::atoi(rtEnv) != 0)
-            m_rayTracedSunShadowsEnabled = true;
-    }
+    // Ray inspection borrows the TLAS without changing this lighting preference.
+    if (m_headlessPins.rayTracedSunShadows)
+        m_rayTracedSunShadowsEnabled = *m_headlessPins.rayTracedSunShadows;
     // Opt-in EVSM atlas dump (TOURMALINE_EVSM_DUMP=<frame>): see header.
     if (const char* dumpEnv = std::getenv("TOURMALINE_EVSM_DUMP")) {
         m_evsmDumpAtFrame = std::atoi(dumpEnv);
@@ -3261,7 +3266,7 @@ bool WorldRenderer::onAttach() {
         streamCfg.evictCooldownFrames = 60;
         streamCfg.preferFullCutouts =
             m_opacityMicromapsEnabled && m_context->SupportsOpacityMicromaps() &&
-            (m_rayTracedSunShadowsEnabled || LiveDdgiRequested() || BakeBusy());
+            (m_rayTracedSunShadowsEnabled || RayCamera() || LiveDdgiRequested() || BakeBusy());
         // RunConfig::texstreamMipBias (ApplyRunConfig ran before
         // attach): the scaling study's asset-quality pin.
         streamCfg.mipBias = m_texstreamMipBias;
@@ -3430,7 +3435,6 @@ bool WorldRenderer::onAttach() {
         auto& placement = *binding.runtime;
         if (!placement.canopy && !placement.Valid()) {
             placement.requestMesh =
-                m_headlessPins.placementMesh && m_headlessPins.placementOpaqueMesh &&
                 binding.material != UINT32_MAX && placement.layer &&
                 binding.seedCount <= placement.meshSources.size() &&
                 tour::CanBatchOpaque(std::span(placement.meshSources).first(binding.seedCount),
@@ -7716,6 +7720,8 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     // debug-view gain.
     data.exposure = FrameExposure();
     data.surfaceDebugView = static_cast<uint32_t>(m_debugView);
+    if (m_debugView == ViewMode::Meshlets)
+        data.surfaceDebugView |= ScenePaletteMode(m_debugView, m_debugMeshletMode) << 8u;
     // AO (DORMANT since the SSGI rework): the lighting pass no longer
     // samples AO - Main exports the AO-sensitive lighting through the
     // aoTerm MRT target and the SSGI compose pass applies it (see
@@ -13475,14 +13481,14 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         f.useMsaa ? smvk::MSAASettings::Count2() : smvk::MSAASettings::Count1();
 
     auto wireframeRaster = [&](smvk::RasterSettings r) {
-        if (self->m_wireframe) {
+        if (f.wireframe) {
             r.polygonMode = smvk::PolygonMode::Line;
             r.cullMode = smvk::CullMode::None;
         }
         return r;
     };
     auto wireTwinOf = [&](smvk::ShaderProgram& prog) -> smvk::ShaderProgram& {
-        if (!self->m_wireframe)
+        if (!f.wireframe)
             return prog;
         if (self->IsMainLitProgram(prog) || self->IsFarSpecProgram(prog)) {
             return self->m_resources.mainWireProgram.shaderCount == 2
@@ -13566,7 +13572,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             if (noCull)
                 raster.cullMode = smvk::CullMode::None;
         }
-        const bool useA2c = !self->m_wireframe && f.useMsaa && self->m_msaaAlphaToCoverage &&
+        const bool useA2c = !f.wireframe && f.useMsaa && self->m_msaaAlphaToCoverage &&
                             maskedCutout && progA2c.shaderCount == 2;
         smvk::ShaderProgram& bound = useA2c ? progA2c : prog;
         (void)writeStencilClass;
@@ -13625,19 +13631,19 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     // debug FS; wireframe swaps to the wire FS + line raster. Both null out
     // under Lit/wireframe-off, so the production path is byte-for-byte
     // untouched (the debug twins are built lazily and only when armed).
-    const std::optional<DebugFs> procDbg = DebugFsForView(self->m_debugView);
+    const std::optional<DebugFs> procDbg = DebugFsForView(f.debugView);
     const bool procDbgValid =
         procDbg && self->m_placementDebugPrograms[size_t(*procDbg)].shaderCount == 2;
     const bool procMeshDbgValid =
         procDbg && self->m_meshParticleDebugPrograms[size_t(*procDbg)].shaderCount == 2;
-    const bool procWire = self->m_wireframe && self->m_placementWireProgram.shaderCount == 2;
-    const bool procMeshWire = self->m_wireframe && self->m_meshParticleWireProgram.shaderCount == 2;
+    const bool procWire = f.wireframe && self->m_placementWireProgram.shaderCount == 2;
+    const bool procMeshWire = f.wireframe && self->m_meshParticleWireProgram.shaderCount == 2;
     // Placement-only identity views (Ecotopes / RandomId): color the
     // placement instances by prototype/species or stableLow. These do not
     // ride DebugFsForView (the scene stays Lit), so the selection is
     // separate; mesh particles (a different VS without a placement id)
     // keep their surface program under these views.
-    const std::optional<PlacementIdMode> procId = PlacementIdModeForView(self->m_debugView);
+    const std::optional<PlacementIdMode> procId = PlacementIdModeForView(f.debugView);
     const bool procEcotope =
         procId == PlacementIdMode::Ecotope && self->m_placementEcotopeProgram.shaderCount == 2;
     const bool procRandomId =
@@ -13698,7 +13704,10 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                        f.mainRenderView,
                        UINT32_MAX,
                        &raster,
-                       measured == &rt ? PlacementQuerySlot : UINT32_MAX);
+                       measured == &rt ? PlacementQuerySlot : UINT32_MAX,
+                       f.debugView == ViewMode::Meshlets && !procWire
+                           ? ScenePaletteMode(f.debugView, f.meshletMode)
+                           : 0u);
     }
     if (self->m_bakedPlacementReady && self->m_gpuPlacementDraw) {
         cmd.BindStaticVertexFmt();
@@ -13814,12 +13823,11 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                       1u,
                                       sizeof(tour::gpu_scene::TaskMeshIndirectCommand));
         };
-        const std::optional<DebugFs> sceneTaskDbg = DebugFsForView(self->m_debugView);
+        const std::optional<DebugFs> sceneTaskDbg = DebugFsForView(f.debugView);
         const bool sceneTaskDbgValid =
             sceneTaskDbg &&
             self->m_gpuSceneTaskDebugPrograms[size_t(*sceneTaskDbg)].shaderCount == 3;
-        const bool taskPalette =
-            self->m_debugView == ViewMode::Meshlets || self->m_debugView == ViewMode::Lods;
+        const bool taskPalette = f.debugView == ViewMode::Meshlets || f.debugView == ViewMode::Lods;
         auto& sceneTaskLit =
             taskPalette
                 ? self->m_gpuSceneTaskDebugProgram
@@ -13854,12 +13862,12 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     }
     if (f.sceneRasterActive && f.sceneRasterCommandCount > 0 &&
         gpu_scene::NeedsIndexedRaster(f.sceneTaskActive, f.sceneNativeSuffix)) {
-        const std::optional<DebugFs> sceneRasterDbg = DebugFsForView(self->m_debugView);
+        const std::optional<DebugFs> sceneRasterDbg = DebugFsForView(f.debugView);
         const bool sceneRasterDbgValid =
             sceneRasterDbg &&
             self->m_resources.debugPrograms[size_t(*sceneRasterDbg)].indexed.shaderCount == 2;
         const bool indexedPalette =
-            self->m_debugView == ViewMode::Meshlets || self->m_debugView == ViewMode::Lods;
+            f.debugView == ViewMode::Meshlets || f.debugView == ViewMode::Lods;
         auto& sceneIndexedLit =
             indexedPalette        ? self->m_gpuSceneIndexedPaletteProgram
             : sceneRasterDbgValid ? self->m_resources.debugPrograms[size_t(*sceneRasterDbg)].indexed
@@ -13988,7 +13996,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         }
     }
 
-    ViewMode effView = self->m_debugView;
+    ViewMode effView = f.debugView;
     if (effView == ViewMode::SsrContribution &&
         self->m_resources.ssrContributionDebugProgram.shaderCount != 2)
         effView = ViewMode::Lit;
@@ -14090,7 +14098,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                     if (heatSkinned)
                         coneCutoff = -2.0f;
                     float rgba[4];
-                    GfxRenderer::DebugClusterColor(gc, coneCutoff, self->m_debugMeshletMode, rgba);
+                    GfxRenderer::DebugClusterColor(gc, coneCutoff, f.meshletMode, rgba);
                     dp.color[0] = rgba[0] * f.debugGain;
                     dp.color[1] = rgba[1] * f.debugGain;
                     dp.color[2] = rgba[2] * f.debugGain;
@@ -18811,6 +18819,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             auto* rt = binding.runtime;
             if (!rt->hfield && m_terrain.valid)
                 rt->hfield = &m_terrain.hfield;
+            if (rt->fullCanopy)
+                rt->canopyEye = glm::vec2(interest.position.x, interest.position.z);
             if (!m_passes.proceduralPlacement || !rt->layer || !rt->hfield || !rt->masks) {
                 binding.provider.SetFrameSource(false, glm::vec4(0));
                 continue;
@@ -20707,6 +20717,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_context->GetBufferDeviceAddress(m_resources.frameUniforms) +
         fb.frameIndex * sizeof(FrameUniforms);
     if (terrainActive) {
+        // Change scatter stages before declaring the graph's buffer reads.
+        // Toggling in the UI must not change a draw already queued for recording.
+        if (m_terrain.scatterMesh != m_headlessPins.terrainScatterMesh)
+            m_terrain.SetScatterMesh(*m_context, m_headlessPins.terrainScatterMesh);
         m_terrain.SelectBlocks(m_terrainGeometry,
                                frameData.viewProj,
                                frameData.cameraPos,
@@ -21001,7 +21015,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
          (m_gpuSceneRasterMaskedDepthProgram.shaderCount == 2 &&
           m_gpuSceneRasterMaskedGbufferProgram.shaderCount == 2)) &&
         !ShaderLodActive() && !m_wireframe &&
-        (UsesLitScene(m_debugView) || m_debugView == ViewMode::Cubemap ||
+        // RT world replaces pixels at tonemap. Keep the underlying scene
+        // on GPU raster instead of submitting every instance on the CPU.
+        (UsesLitScene(m_debugView) || RayCamera() || m_debugView == ViewMode::Cubemap ||
          (paletteMode != 0u && m_gpuSceneIndexedPaletteProgram.shaderCount == 2) ||
          m_debugView == ViewMode::DdgiIrradiance || m_debugView == ViewMode::DdgiCascades ||
          m_debugView == ViewMode::DdgiBakedIrradiance || m_debugView == ViewMode::DdgiBakedOnly ||
@@ -23355,18 +23371,24 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 rt.diagnosticLayer = uint32_t(&binding - PlacementLayers().data());
                 const bool wasMesh = rt.meshPrograms != nullptr;
                 const bool wasCardMesh = rt.MeshCards();
+                const bool enabled = m_headlessPins.placementMesh &&
+                                     (rt.canopy || m_headlessPins.placementOpaqueMesh);
                 rt.PrepareMesh(*m_context,
                                m_gfxRenderer.State(),
                                m_placementSurfaceDraw,
                                m_context->GetBufferDeviceAddress(
                                    smvk::staticVertexFmtHeap.m_staticVertexPosBuffer),
                                m_context->GetBufferDeviceAddress(
-                                   smvk::staticVertexFmtHeap.m_staticVertexShadingBuffer));
+                                   smvk::staticVertexFmtHeap.m_staticVertexShadingBuffer),
+                               enabled,
+                               m_headlessPins.placementCardMesh);
                 if (!rt.meshReported || wasMesh != (rt.meshPrograms != nullptr) ||
                     wasCardMesh != rt.MeshCards()) {
                     std::fprintf(stderr,
                                  "[PlacementMesh] solid=%s cards=%s bins=%u layer=%u\n",
-                                 rt.meshPrograms ? "task/mesh" : "indexed-fallback",
+                                 rt.meshPrograms ? "task/mesh"
+                                 : enabled       ? "indexed-fallback"
+                                                 : "indexed",
                                  rt.MeshCards()       ? "task/mesh"
                                  : rt.CanopyLodFlag() ? "indexed"
                                                       : "none",
@@ -24790,8 +24812,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                    frameUniformsAddress,
                                                    pointSampler,
                                                    csDesc,
-                                                   hardwareRay ? "HardwareRayTracedSunShadows"
-                                                               : "SunContactShadows",
+                                                   hardwareRay && RayCamera() ? "RayWorld"
+                                                   : hardwareRay ? "HardwareRayTracedSunShadows"
+                                                                 : "SunContactShadows",
                                                    hardwareRay);
     };
     // Camera depth and the dedicated Hi-Z seed share geometry. Only the
@@ -26611,6 +26634,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
 
     MainFrame& mainFrame = m_rendergraph->PassFrameData<MainFrame>(mainPass);
     mainFrame.pc = pc;
+    mainFrame.debugView = m_debugView;
+    mainFrame.meshletMode = m_debugMeshletMode;
+    mainFrame.wireframe = m_wireframe;
     mainFrame.waterReflection =
         waterMirror && internalPlanarCapture ? internalPlanarCapture->bindlessIndex : UINT32_MAX;
     mainFrame.useMsaa = useMsaa;

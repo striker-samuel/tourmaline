@@ -17,7 +17,11 @@ void mainMS(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex,
     SurfaceLayer layer = vk::RawBufferLoad<SurfaceLayer>(pcT.surfaceAddress);
     for (uint i = lane; i < n; i += 32u) {
         uint index = base + i;
-        vertices[i] = GrassVertex(index % pcT.vertexCount, layer, work.sites[index / pcT.vertexCount]);
+        VSOut v = GrassVertex(index % pcT.vertexCount, layer, work.sites[index / pcT.vertexCount]);
+        // Each dispatch compacts up to 32 sites. Keep fade in x, use the
+        // spare y for one nonzero tag shared by all vertices in this group.
+        v.crownArea.y = float(1u + ((work.sites[0].seed + gid.x) & 65535u));
+        vertices[i] = v;
     }
     if (lane < n / 3u)
         triangles[lane] = lane * 3u + uint3(0, 1, 2);

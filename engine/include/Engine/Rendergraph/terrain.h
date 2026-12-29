@@ -308,6 +308,7 @@ struct TerrainField {
     uint32_t grassAlphaSize = 0;
     bool scatterMesh = false;
     Holder<ShaderModuleHandle> grassVs, grassTask, grassMesh;
+    void SetScatterMesh(ResourceManager& ctx, bool enabled);
     [[nodiscard]] bool ScatterMeshReady() const {
         return scatterMesh && !grassTask.empty() && !grassMesh.empty();
     }

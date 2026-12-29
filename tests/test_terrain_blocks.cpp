@@ -606,11 +606,13 @@ int main() {
         Check(crowns.firstX == -5 && crowns.firstZ == -5 && crowns.cellSize < crowns.pitch &&
                   crowns.cellSize * 254.f >= 1450,
               "fog.canopy-negative-tile-and-coverage");
-        Check(crowns.SetTile(-5, -5, 0) && crowns.SetTile(-2, -5, 63) && crowns.SetTile(2, 2, 62) &&
-                  crowns.slots[0] == 0x40000001u && crowns.slots[15] == 0x3f000000u,
+        Check(crowns.SetTile(-5, -5, 0) && crowns.SetTile(-4, -5, 511) &&
+                  crowns.SetTile(2, 2, 255) && crowns.slots[0] == 0x02000001u &&
+                  crowns.slots[31] == 0x01000000u,
               "fog.canopy-packed-window");
-        Check(!crowns.SetTile(3, 2, 0) && !crowns.SetTile(-6, 1, 0) && !crowns.SetTile(1, 1, 255) &&
-                  crowns.SetTile(-5, -5, 2) && crowns.slots[0] == 0x40000003u,
+        Check(!crowns.SetTile(3, 2, 0) && !crowns.SetTile(-6, 1, 0) &&
+                  !crowns.SetTile(1, 1, 65535) && crowns.SetTile(-5, -5, 2) &&
+                  crowns.slots[0] == 0x02000003u,
               "fog.canopy-replacement-and-bounds");
         const auto p = make(3, 5, 4, 0);
         Check(p.heightSlot == 5 && p.steps == 32 && Near(p.reach, 800.0f) && Near(p.dirX, 0.6f) &&

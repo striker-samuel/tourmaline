@@ -637,6 +637,22 @@ bool BuildWorldTileDomain(const smvk::terrain::TerrainHField& field,
     return true;
 }
 
+void PrioritizeCanopyTiles(std::vector<glm::vec4>& tiles, glm::vec2 eye, size_t budget) {
+    if (tiles.size() <= budget)
+        return;
+    const auto distance = [eye](glm::vec4 rect) {
+        const auto d = glm::vec2(rect.x + rect.z, rect.y + rect.w) * .5f - eye;
+        return glm::dot(d, d);
+    };
+    std::partial_sort(
+        tiles.begin(), tiles.begin() + budget, tiles.end(), [&](glm::vec4 a, glm::vec4 b) {
+            const auto da = distance(a), db = distance(b);
+            if (da != db)
+                return da < db;
+            return a.x != b.x ? a.x < b.x : a.y < b.y;
+        });
+}
+
 bool CollectCanopyTiles(const smvk::terrain::TerrainMeta& meta,
                         const WorldMaskGrid& masks,
                         float haloMeters,

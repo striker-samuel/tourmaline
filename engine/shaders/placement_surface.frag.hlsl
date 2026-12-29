@@ -20,6 +20,7 @@ struct PSIn {
     [[vk::location(3)]] float3 normal : TEXCOORD2;
     [[vk::location(4)]] float4 tangent : TANGENT;
     [[vk::location(5)]] float3 cardOffset : TEXCOORD3;
+    [[vk::location(6)]] nointerpolation uint meshletColor : TEXCOORD4;
     // 7/8 are the standard meshMaterial/ditherCloseup debug channels
     // (unconsumed here); the crown atlases moved up to 9/10/11.
     [[vk::location(9)]] float2 alternateB : TEXCOORD8;
@@ -48,6 +49,14 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         if (canopy && !PlacementCrownCovered(mat, texel.a, input.uv, input.color, input.pos, input.cardOffset))
             discard;
         albedo *= texel.rgb;
+    }
+    // Keep the lit cutout and card LOD fade, even for indexed fallback.
+    [branch] if ((frame.surfaceDebugView & 255u) == VIEW_MESHLETS) {
+        uint packed = input.meshletColor;
+        float3 rgb = float3(uint3(packed, packed >> 8u, packed >> 16u) & 255u) / 255.f;
+        if (packed == 0xffffffffu)
+            rgb = .45f;
+        return float4(SanitizeHdr(rgb / max(frame.exposure, 1.e-6f)), 1.f);
     }
     float3 n = normalize(input.normal) * (frontFace || canopy ? 1.0f : -1.0f);
     float3 l = normalize(env.sunDirection.xyz + 1e-9);

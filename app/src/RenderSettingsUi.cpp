@@ -835,32 +835,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                               : "Awaiting ray tracing. Rebuild hulls in Editor.");
                         }
                     }
-                    bool rayCamera = RayCamera();
-                    if (ImGui::Checkbox("RT world (camera rays)", &rayCamera)) {
-                        SetDebugView(rayCamera ? ViewMode::ContactShadows : ViewMode::Lit);
-                        m_rayCamera = rayCamera;
-                    }
-                    if (rayCamera) {
-                        const char* modes[] = {"Hull layers + edges",
-                                               "RT base color",
-                                               "Probe lighting",
-                                               "Diffuse reflectance",
-                                               "Metallic",
-                                               "Roughness factor",
-                                               "Emissive radiance"};
-                        ImGui::Combo("RT hit view", &m_rayCameraMode, modes, 7);
-                        if (!m_rayCameraMode || m_rayCameraFallback)
-                            ImGui::TextDisabled(
-                                "Grey: scene | Orange: lower | Green: upper | Black: miss");
-                        if (m_rayCameraFallback)
-                            ImGui::TextDisabled("Hit buffers unavailable. Showing layers.");
-                        else if (m_rayCameraMode)
-                            ImGui::TextDisabled(
-                                "Probe material: coarse texture mips and hit factors.");
-                        if (!m_passes.contactShadows || !RayTracedSunShadowsActive())
-                            ImGui::TextDisabled(
-                                "Requires contact pass, ray shader and a built TLAS.");
-                    }
                     ImGui::Checkbox("Hardware ray-traced sun shadows (KHR ray query)",
                                     &m_rayTracedSunShadowsEnabled);
                     if (!raySupported) {
@@ -1355,6 +1329,31 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
             // Procedurals: particles + decals (live content authoring).
             // ---------------------------------------------------------
             if (ImGui::BeginTabItem("Procedurals")) {
+                ImGui::SeparatorText("GPU placement");
+                ImGui::Checkbox("Task/mesh shaders", &m_headlessPins.placementMesh);
+                ImGui::BeginDisabled(!m_headlessPins.placementMesh);
+                ImGui::Checkbox("Fitted canopy cards", &m_headlessPins.placementCardMesh);
+                ImGui::Checkbox("Opaque mesh layers", &m_headlessPins.placementOpaqueMesh);
+                ImGui::EndDisabled();
+                unsigned meshLayers = 0, meshCards = 0, activeLayers = 0;
+                for (const auto& layer : PlacementLayers()) {
+                    if (!layer.ready)
+                        continue;
+                    ++activeLayers;
+                    meshLayers += layer.runtime->UsesMeshDraws();
+                    meshCards += layer.runtime->MeshCards();
+                }
+                ImGui::TextDisabled("Task/mesh: %u of %u layers, %u card layers",
+                                    meshLayers,
+                                    activeLayers,
+                                    meshCards);
+                ImGui::Checkbox("Terrain scatter task/mesh", &m_headlessPins.terrainScatterMesh);
+                if (m_terrainGeometry.meshCount)
+                    ImGui::TextDisabled("Grass and ground scatter: %s",
+                                        m_terrain.UsesScatterMesh(m_terrainGeometry) ? "task/mesh"
+                                                                                     : "vertex");
+                ImGui::TextWrapped("F3 colors meshlets and scatter groups. Indexed and vertex "
+                                   "fallbacks are gray.");
                 ImGui::SeparatorText("Particles & Decals");
                 {
                     ImGui::Checkbox("Enable particles (F)", &m_particlesEnabled);
@@ -1586,6 +1585,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "Depth (logarithmic)",
                         "Motion vectors (V)",
                         "Sun contact shadows (contribution)",
+                        "RT world (camera rays)",
                         "PBR / Material Health",
                         "PBR / Base Color",
                         "PBR / Diffuse Reflectance",
@@ -1634,6 +1634,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ViewMode::Depth,
                         ViewMode::MotionVectors,
                         ViewMode::ContactShadows,
+                        ViewMode::RayWorld,
                         ViewMode::PbrHealth,
                         ViewMode::PbrBaseColor,
                         ViewMode::PbrDiffuse,
@@ -1668,6 +1669,27 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     // (clears the R/F8 + Y overlay views).
                     if (ImGui::Combo("Debug view", &view, viewNames, viewCount))
                         SetDebugView(kComboViews[view]);
+                    if (RayCamera()) {
+                        const char* modes[] = {"Hull layers + edges",
+                                               "RT base color",
+                                               "Probe lighting",
+                                               "Diffuse reflectance",
+                                               "Metallic",
+                                               "Roughness factor",
+                                               "Emissive radiance"};
+                        ImGui::Combo("RT hit view", &m_rayCameraMode, modes, 7);
+                        if (!m_rayCameraMode || m_rayCameraFallback)
+                            ImGui::TextDisabled(
+                                "Grey: scene | Orange: lower | Green: upper | Black: miss");
+                        if (m_rayCameraFallback)
+                            ImGui::TextDisabled("Hit buffers unavailable. Showing layers.");
+                        else if (m_rayCameraMode)
+                            ImGui::TextDisabled(
+                                "Probe material: coarse texture mips and hit factors.");
+                        if (!m_passes.contactShadows || !RayTracedSunShadowsActive())
+                            ImGui::TextDisabled(
+                                "Requires contact pass, ray shader and a built TLAS.");
+                    }
                     // Clipping-view thresholds (display-encoded SDR
                     // luma): the sliders only show while a clipping
                     // view is active.
@@ -2625,7 +2647,7 @@ void WorldRenderer::DrawDebugViewHint() {
         case ViewMode::Meshlets:
             if (m_debugMeshletMode == 0) {
                 title = "F3 Meshlets (random)";
-                lines[0] = "random hue per meshlet.";
+                lines[0] = "Meshlet ID hues include procedural task/mesh draws.";
                 lines[1] = "Gray = indexed draw without meshlet IDs.";
             } else if (m_debugMeshletMode == 1) {
                 title = "F3 Meshlets (cone heat)";
@@ -2701,6 +2723,13 @@ void WorldRenderer::DrawDebugViewHint() {
         case ViewMode::SsrContribution:
             title = "SSR contribution";
             lines[0] = "the reflection layer's exact add term.";
+            break;
+        case ViewMode::RayWorld:
+            title = "RT world";
+            lines[0] =
+                RayTracedSunShadowsActive() && ContactShadowsActive()
+                    ? "Camera rays through the TLAS. Choose a hit view in Debug."
+                    : "Unavailable. Requires the contact pass, ray queries and a built TLAS.";
             break;
         case ViewMode::ContactShadows:
             title = "Sun contact shadows: contribution";

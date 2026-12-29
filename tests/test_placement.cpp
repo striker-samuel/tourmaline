@@ -2843,6 +2843,16 @@ void TestWorldBridge() {
                       std::vector<glm::vec4>{
                           {-4, -4, 0, 0}, {0, -4, 4, 0}, {-4, 0, 0, 4}, {0, 0, 4, 4}},
               "place.canopy-full-cross-mask-halo");
+        Check(tour::CanopyConfig::ResidentLimit(8ull << 30, 512) == 128 &&
+                  tour::CanopyConfig::ResidentLimit(16ull << 30, 512) == 512 &&
+                  tour::CanopyConfig::ResidentLimit(8ull << 30, 64) == 64,
+              "canopy.device-tier-budget");
+        std::vector<glm::vec4> painted{{1, 0, 2, 1}, {-1, 0, 0, 1}, {0, 0, 1, 1}};
+        tour::PrioritizeCanopyTiles(painted, {.5f, .5f}, 2);
+        Check(painted.size() == 3 && painted[0].x == 0 && painted[1].x == -1,
+              "canopy.nearest-painted-stable-tie");
+        tour::PrioritizeCanopyTiles(painted, {2.f, .5f}, 2);
+        Check(painted[0].x == 1 && painted[1].x == 0, "canopy.nearest-revisit");
         Check(!tour::CollectCanopyTiles(field.meta, {}, 0.f, rects) && rects.empty(),
               "place.canopy-full-invalid-source");
     }
@@ -3720,13 +3730,15 @@ static void TestCanopyAnchor() {
         Check(match && next && next < cells && next == hits.size(), "canopy.inspect-query-parity");
         source.eco.weights.assign(4, 0.f);
         Check(InspectCanopyCell(source, tile, 2, 0, decision) && !decision.accepted &&
-                  decision.threshold == 0.f, "canopy.inspect-rejection");
+                  decision.threshold == 0.f,
+              "canopy.inspect-rejection");
         source.eco.channels = 4;
         source.eco.weights.assign(16, 0.f);
         std::fill_n(source.eco.weights.begin() + 4, 4, 1.f);
         source.stands.clear();
         Check(InspectCanopyCell(source, tile, 2, 0, decision) && decision.accepted &&
-                  decision.channel == 1 && decision.stand == 0, "canopy.inspect-green-fallback");
+                  decision.channel == 1 && decision.stand == 0,
+              "canopy.inspect-green-fallback");
         source.stands.push_back(1);
         Check(!InspectCanopyCell(source, tile, 2, 0, decision), "canopy.inspect-malformed-stands");
     }

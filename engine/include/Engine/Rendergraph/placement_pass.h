@@ -2477,6 +2477,8 @@ struct PlacementWorldRuntime {
     bool canopy = false;
     bool fullCanopy = false;
     bool batchCanopy = false;
+    // Allocation capabilities are fixed at creation. PrepareMesh picks
+    // this flight's path without invalidating previously recorded work.
     bool requestMesh = false;
     bool requestCardMesh = false;
     bool MeshCards() const {
@@ -2510,10 +2512,12 @@ struct PlacementWorldRuntime {
                      const StaticGeometry& gfx,
                      PlacementDrawPrograms& programs,
                      uint64_t positions,
-                     uint64_t shading) {
+                     uint64_t shading,
+                     bool enableMesh,
+                     bool enableCardMesh) {
         meshPrograms = nullptr;
         meshTable.cardCount = 0;
-        if (!requestMesh || !Batched() || !positions || !shading ||
+        if (!enableMesh || !requestMesh || !Batched() || !positions || !shading ||
             uint64_t(slotBudget) * SolidBins() > smvk::CountedMeshIndirectLimit() ||
             !gfx.indexedRangesResident || gfx.clusterLogical.empty() ||
             gfx.meshletVertexLogical.empty() || gfx.meshletTriangleLogical.empty() ||
@@ -2540,7 +2544,8 @@ struct PlacementWorldRuntime {
                 return;
         meshInputs = {gfx.clusterLogical, gfx.meshletVertexLogical, gfx.meshletTriangleLogical};
         meshPrograms = &programs;
-        if (!requestCardMesh || !CanopyLodFlag() || protoTableCount > protoSeedCache.size())
+        if (!enableCardMesh || !requestCardMesh || !CanopyLodFlag() ||
+            protoTableCount > protoSeedCache.size())
             return;
         const uint32_t cards = protoTableCount - solid;
         if (!cards || cards > kPlacementCardBins || cards * 2u != solid)
@@ -2560,6 +2565,7 @@ struct PlacementWorldRuntime {
     float minHeightPixels = 0.f;
     glm::vec2 prototypeY[8]{}; // actual high-detail mesh range, without culling margins
     std::vector<glm::vec4> canopyTiles;
+    glm::vec2 canopyEye{}, coverageCell{};
     DependencyVersions canopyRevision{};
     bool coverageReady = false;
     // Set before Create. Changing a benchmark arm requires a fresh runtime.
@@ -3249,7 +3255,7 @@ struct PlacementWorldRuntime {
                         ctx, rg, desc.maxInstancesPerTile * (CanopyLodFlag() ? 2 : 1), count))
                     return false;
         }
-        if (canopy && stampCrowns && slotBudget <= 255 && !layer->spline &&
+        if (canopy && stampCrowns && slotBudget <= 65535 && !layer->spline &&
             layer->config.minSpacing <= 0 && layer->config.candidatesPerTile == CrownCells &&
             maxInstancesPerTile >= CrownCells && layer->prototypes.size() <= 8) {
             crownBuffer = ctx.CreateBuffer(uint64_t(slotBudget) * CrownCells * sizeof(float),
@@ -3784,7 +3790,8 @@ struct PlacementWorldRuntime {
                      uint32_t renderViewIndex,
                      uint32_t slice = UINT32_MAX,
                      const PlacementRaster* state = nullptr,
-                     uint32_t meshQuery = UINT32_MAX) const {
+                     uint32_t meshQuery = UINT32_MAX,
+                     uint32_t meshletPalette = 0) const {
         const bool lods = CanopyLodFlag() != 0;
         const uint32_t solidBins = SolidBins();
         const bool mesh = state && UsesMeshDraws();
@@ -3810,14 +3817,15 @@ struct PlacementWorldRuntime {
                 constexpr uint32_t batchDraw = 0x20000000u;
                 const uint64_t tasks = base + (group ? ShadowBatch::CardTaskOffset(slotBudget)
                                                      : ShadowBatch::TaskOffset(slotBudget));
-                const PlacementVsPush tail{
-                    batch.meshAddress,
-                    task ? ctx.GetBufferDeviceAddress(batch.packed) + tasks : 0,
-                    renderViews,
-                    renderViewIndex,
-                    batchDraw | (group ? 0xc0000000u : (canopy ? 0x80000000u : 0u)),
-                    ctx.GetBufferDeviceAddress(batch.table),
-                    ground[view].contacts};
+                const PlacementVsPush tail{batch.meshAddress,
+                                           task ? ctx.GetBufferDeviceAddress(batch.packed) + tasks
+                                                : 0,
+                                           renderViews,
+                                           renderViewIndex,
+                                           batchDraw | ((meshletPalette & 7u) << 24u) |
+                                               (group ? 0xc0000000u : (canopy ? 0x80000000u : 0u)),
+                                           ctx.GetBufferDeviceAddress(batch.table),
+                                           ground[view].contacts};
                 cmd.PushConstants(
                     kPlacementVsPushOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
                 if (task) {
@@ -4131,9 +4139,27 @@ struct PlacementWorldRuntime {
         std::vector<PlacementSystem::ActivationRequest> acts;
         std::vector<glm::vec4> boundedInterests;
         if (fullCanopy) {
-            // The complete grid is camera independent. Skip the quadratic
-            // interest deduplication while all its published tokens are fresh.
-            if (coverageReady && canopyRevision == deps) {
+            const bool refresh = !coverageReady || canopyRevision != deps;
+            if (refresh) {
+                if (!CollectCanopyTiles(hfield->meta, *masks, haloMeters, canopyTiles))
+                    throw std::runtime_error("cannot read the full canopy density grid");
+                coverageReady = true;
+                canopyRevision = deps;
+                std::fprintf(stderr,
+                             "[CanopyCoverage] painted=%zu slots=%u tile=%.0f world=%.0f%s\n",
+                             canopyTiles.size(),
+                             slotBudget,
+                             tileSize,
+                             hfield->meta.worldSize,
+                             canopyTiles.size() > slotBudget ? " nearest painted tiles" : "");
+            }
+            // Only oversized worlds depend on the camera. Quantize to a
+            // tile so walking does not churn the far edge every frame.
+            const glm::vec2 cell = glm::floor(canopyEye / tileSize);
+            if (canopyTiles.size() > slotBudget && (refresh || cell != coverageCell)) {
+                coverageCell = cell;
+                PrioritizeCanopyTiles(canopyTiles, (cell + .5f) * tileSize, slotBudget);
+            } else if (!refresh) {
                 size_t current = 0;
                 for (const auto& tile : active) {
                     if (!tile.published)
@@ -4143,22 +4169,8 @@ struct PlacementWorldRuntime {
                         t->deps == deps)
                         ++current;
                 }
-                if (current == canopyTiles.size())
+                if (current == std::min<size_t>(canopyTiles.size(), slotBudget))
                     return;
-            }
-            if (!coverageReady || canopyRevision != deps) {
-                if (!CollectCanopyTiles(hfield->meta, *masks, haloMeters, canopyTiles))
-                    throw std::runtime_error("cannot read the full canopy density grid");
-                if (canopyTiles.size() > slotBudget)
-                    throw std::runtime_error("full canopy exceeds its 512-tile budget");
-                coverageReady = true;
-                canopyRevision = deps;
-                std::fprintf(stderr,
-                             "[CanopyCoverage] painted=%zu slots=%u tile=%.0f world=%.0f\n",
-                             canopyTiles.size(),
-                             slotBudget,
-                             tileSize,
-                             hfield->meta.worldSize);
             }
         } else {
             BudgetTileInterests(interests,
@@ -4168,7 +4180,10 @@ struct PlacementWorldRuntime {
                                 boundedInterests,
                                 layer->spline);
         }
-        const auto& wanted = fullCanopy ? canopyTiles : boundedInterests;
+        const std::span<const glm::vec4> wanted =
+            fullCanopy ? std::span<const glm::vec4>(canopyTiles)
+                             .first(std::min<size_t>(slotBudget, canopyTiles.size()))
+                       : std::span<const glm::vec4>(boundedInterests);
         system.UpdateResidency(layer->programId,
                                tileSize,
                                wanted.data(),

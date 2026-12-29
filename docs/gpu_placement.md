@@ -62,13 +62,17 @@ ranges. Bistro hides its source shell at the origin while retaining its mesh.
 ### Canopy residency and visibility
 
 The renderer accepts up to eight procedural layers. Ordinary layers share
-128 tile slots, including up to 64 for a normal canopy. One full canopy
-can use a separate 512-row allocation with `TOURMALINE_CANOPY_FULL=1`.
-This requests all potentially painted tiles, including the sampling halo.
-It requires LODs, `TOURMALINE_CANOPY_BATCH=1` (the default) and a device
-counted-indirect limit of at least 16 times the slot budget. Full mode
-fails if batching is unavailable or the painted set exceeds 512 tiles.
-It skips the 8-bit fog crown stamps.
+128 tile slots. A batched three-LOD canopy defaults to a separate pool of
+up to 512 painted tiles across the terrain, including the sampling halo.
+If the paint exceeds capacity, the nearest painted tiles win, with stable
+ties and a new selection only when the camera crosses a tile or the source
+changes. Devices with up to 8 GiB of local memory default to 128
+painted tiles. On Highlands at 4K the 512-slot path used about 2.5 GiB
+more local memory than the 64-slot path. Set `TOURMALINE_CANOPY_FULL=1`
+to request the full pool explicitly, or `0` for the 64-slot camera window.
+Small grids and devices without counted indirect batching also use the
+local path. The volumetric fog pass addresses resident crown stamps through
+a local 8 × 8 grid with 16-bit slot entries.
 
 Check for `[CanopyBatch] active=1` and compare `published` with `required`
 in `[CanopyCoverage]`. The [Forest Descent run](placement_submission.md)
@@ -204,6 +208,21 @@ frames. The meadow starts at `1757,573.4,-9628` facing
 `11254.88,33.55,-4487.30` facing `-0.9781,-0.085,-0.2079` for
 265 frames. The local Highlands assets are not distributed with the engine.
 
+### Live procedural raster controls
+
+Open **Tab → Procedurals → GPU placement**. **Task/mesh shaders**
+switches solid canopy draws and enables the options for **Fitted canopy
+cards** and **Opaque mesh layers**. **Terrain scatter task/mesh** controls
+grass, ground cards and small terrain meshes independently. Actual path
+counts reflect the last prepared frame. Turning a switch off reuses
+indexed or vertex draws without unloading the map.
+
+Use **F3** and select the palette under **Debug**. Cooked placements use
+the same cluster IDs, cone cutoffs and raster classes as GPU Scene. Scatter
+uses emitted triangle groups for the random palette and stays neutral in
+cone mode because it has no baked cones. Indexed placements and vertex
+scatter stay gray. The shaders keep the original alpha and fade tests.
+
 ### Task and mesh shaders for procedural trees
 
 The two solid canopy LODs default to task/mesh when counted mesh draws
@@ -219,11 +238,12 @@ For a separate card experiment, set `TOURMALINE_PLACEMENT_CARD_MESH=1`
 and check for `[PlacementMesh] solid=task/mesh cards=task/mesh`. It
 requires counted solid draws and one complete meshlet per card prototype.
 If any card fails the check, the entire card group stays indexed while
-solids can still use mesh shaders. The card buffer is allocated only on
-request. Reimport older canopy sources with meshlets enabled before
-testing this option in a loose project. The importer bakes even the
+solids can still use mesh shaders. A capable batch reserves the task
+command range for live switching. Reimport older canopy sources with
+meshlets enabled before testing this option in a loose project. The importer bakes even the
 smallest tagged canopy prototypes. The floor for generating LODs and
-for baking ordinary meshes stays at 64 triangles. The pack shader retains the indexed commands and writes a parallel
+for baking ordinary meshes stays at 64 triangles. The pack shader
+retains the indexed commands and writes a parallel
 task stream with the same compact count and ordering. One task group
 gathers up to 32 grounded trees of the same species. A mesh group repeats
 the cooked strip, bounded by 64 vertices and 128 triangles, including
@@ -280,8 +300,8 @@ diagnostics and validation for timing.
 Procedural solids and GPU Scene share one registration of the cooked
 meshlets and vertex heaps. Either can request the registration. For example,
 `TOURMALINE_GPU_SCENE_TASK_MESH=0` keeps scene surfaces on the indexed
-path while eligible procedural trees still use task/mesh. With both
-backends on ordinary indexed draws the extra streams are omitted.
+path while eligible procedural trees still use task/mesh. Eligible layers
+keep the registration while drawing indexed so a live switch can reuse it.
 Missing or incomplete registration for any solid prototype, oversized
 dispatches, unavailable mesh programs or missing device features select
 `indexed-fallback`. The device must support task and mesh shaders,
