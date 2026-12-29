@@ -10,6 +10,7 @@
 // engine runtime, tour:: = the renderer layer.
 
 #include "AssetManager.h" // World-owned runtime asset service
+#include "BenchGpuFrames.h"
 #include "BistroLiveDetail.h"
 #include "BistroTerrain.h"
 #include "DeployCheck.h"
@@ -27,9 +28,9 @@
 
 #include <Engine/Asset/appmanifest.h>
 #include <Engine/Asset/candidate_notes.h>
-#include <Engine/ImGui/WorldNotes.h>
 #include <Engine/Asset/cluster_serializer.h> // ListPakScenes (the discovery lane's entry pick)
 #include <Engine/Asset/pak_pager.h>
+#include <Engine/ImGui/WorldNotes.h>
 #include <Engine/Memory/memory.h>
 #include <Engine/Profile/profile.h>
 #include <Engine/WorldPartition/env_tile_pak.h>
@@ -59,35 +60,48 @@ namespace {
 // substitutes for the tail still in flight. No extra GPU waits.
 class BenchPassRecorder final : public tour::IAppElement {
   public:
-    explicit BenchPassRecorder(tour::App& host) : m_host(host) {}
+    BenchPassRecorder(tour::App& host, bool detailed)
+        : m_host(host), m_detailed(detailed), m_gpu(uint32_t(host.GetFrameBudget())) {}
     const char* ElementName() const override {
         return "BenchPassRecorder";
     }
     bool onAttach() override {
-        if (auto* swap = m_host.GetSwapchain())
-            swap->SetDetailedGpuPassTiming(true);
+        if (auto* swap = m_host.GetSwapchain(); swap && m_detailed)
+            m_previous = swap->SetDetailedGpuPassTiming(true);
         return true;
     }
     void onResize(smvk::Extent2D) override {
-        m_submitted.clear();
+        m_gpu.InvalidateFlights();
     }
     void onRender(tour::ElementFrame& frame) override {
         if (!m_host.BenchMeasuring())
             return;
         auto& swap = *frame.fb->swapchain;
-        const size_t slot = frame.fb->frameIndex;
-        if (slot >= m_submitted.size())
-            m_submitted.resize(slot + 1);
-        if (m_submitted[slot] && swap.HasGpuTiming()) {
+        const double ms = swap.GetRetiredGpuFrameMs();
+        const auto retired = m_gpu.Record(frame.fb->frameIndex, ms);
+        if (m_detailed && retired) {
             auto passes = swap.GetGpuPassTimings();
             if (!passes.empty())
-                m_frames.push_back({m_submitted[slot], swap.GetGpuFrameMs(), std::move(passes)});
+                m_frames.push_back({retired, ms, std::move(passes)});
         }
-        m_submitted[slot] = ++m_measured;
     }
     void onDetach() override {
-        if (auto* swap = m_host.GetSwapchain())
-            swap->SetDetailedGpuPassTiming(false);
+        if (auto* swap = m_host.GetSwapchain(); swap && m_detailed)
+            swap->SetDetailedGpuPassTiming(m_previous);
+        if (m_gpu.Measured() == uint32_t(m_host.GetFrameBudget())) {
+            const auto stats = m_gpu.Finish();
+            std::printf("[perf] gpu retired %zu/%u", stats.count, m_gpu.Measured());
+            if (stats.count)
+                std::printf(" ms mean %.6f p50 %.6f p95 %.6f p99 %.6f max %.6f",
+                            stats.mean,
+                            stats.p50,
+                            stats.p95,
+                            stats.p99,
+                            stats.maximum);
+            std::printf("\n");
+        }
+        if (!m_detailed)
+            return;
         // Keep formatting and stdout traffic outside the benchmark window.
         // Preserve repeated names (e.g. cascades), missing data and pass order.
         for (const auto& frame : m_frames) {
@@ -99,8 +113,9 @@ class BenchPassRecorder final : public tour::IAppElement {
                 {"frame", frame.number}, {"gpu_ms", frame.gpuMs}, {"passes", std::move(passes)}};
             std::printf("[gpu-passes] %s\n", row.dump().c_str());
         }
-        std::printf(
-            "[gpu-pass-coverage] %zu/%u measured frames retired\n", m_frames.size(), m_measured);
+        std::printf("[gpu-pass-coverage] %zu/%u measured frames retired\n",
+                    m_frames.size(),
+                    m_gpu.Measured());
     }
 
   private:
@@ -110,8 +125,9 @@ class BenchPassRecorder final : public tour::IAppElement {
         std::vector<smvk::GpuPassTiming> passes;
     };
     tour::App& m_host;
-    uint32_t m_measured = 0;
-    std::vector<uint32_t> m_submitted;
+    bool m_detailed = false;
+    bool m_previous = false;
+    BenchGpuFrames m_gpu;
     std::vector<Sample> m_frames;
 };
 
@@ -634,7 +650,9 @@ int RunPakApp(PakAppConfig cfg) {
                     const auto focus = r.UiModeHint() ? ImGui::GetMousePos() : vp->GetCenter();
                     tour::notes::draw(*ImGui::GetBackgroundDrawList(),
                                       {r.OverlayViewProjection(), vp->Pos, vp->Size},
-                                      *notes, focus, reading);
+                                      *notes,
+                                      focus,
+                                      reading);
                 }
             });
         // Snapshot the COOKED launch identity, not the editor's live
@@ -1231,8 +1249,8 @@ int RunPakApp(PakAppConfig cfg) {
             app.AddElement(std::make_shared<app::ProbeSweep>(renderer, cfg.run.probeSweep));
         else if (descent)
             app.AddElement(descent);
-        if (cfg.cli.benchPasses)
-            app.AddElement(std::make_shared<BenchPassRecorder>(app));
+        if (benchFrames > 0)
+            app.AddElement(std::make_shared<BenchPassRecorder>(app, cfg.cli.benchPasses));
         // App owns the lab; reverse detach order protects the World.
         auto fixtureUi = std::make_shared<app::RuntimeProcedurals>(app, renderer, worldHandle);
         renderer.SetExtraUi([weak = std::weak_ptr<app::RuntimeProcedurals>(fixtureUi)]() {

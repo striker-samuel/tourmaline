@@ -64,6 +64,63 @@ CULL_DUMP_WROTE = re.compile(r"\[CullDump\] wrote (\S+)")
 CULL_DUMP_FAILED = re.compile(r"\[CullDump\] FAILED: (.*)")
 
 
+_MS = r"([0-9]+(?:\.[0-9]+)?)"
+LOOP = re.compile(r"\[perf\] loop ms p50 " + _MS + " p95 " + _MS + " p99 " + _MS +
+                  " max " + _MS + r" over60 (\d+)/(\d+)")
+GPU = re.compile(r"\[perf\] gpu retired (\d+)/(\d+)(?: ms mean " + _MS + " p50 " +
+                 _MS + " p95 " + _MS + " p99 " + _MS + " max " + _MS + ")?")
+
+
+def frame_metrics(log, frames):
+    """Keep wall and retired GPU distributions distinct from the HUD's EMA."""
+    metrics = {}
+    for kind, prefix, pattern in (("loop", "[perf] loop ms", LOOP),
+                                  ("gpu", "[perf] gpu retired", GPU)):
+        rows = [s.strip() for s in log.splitlines() if s.startswith(prefix)]
+        if not rows:  # Older executables may only report a frame average.
+            continue
+        row = pattern.fullmatch(rows[0])
+        if len(rows) != 1 or not row:
+            raise ValueError(f"expected a single valid {kind} timing summary")
+        if kind == "loop":
+            values = row.groups()[:4]
+            count, total = map(int, row.groups()[4:])
+            metrics["over60_frames"] = count
+        else:
+            count, total = map(int, row.groups()[:2])
+            metrics["gpu_retired_frames"] = count
+            if bool(count) != bool(row[3]):
+                raise ValueError("GPU timestamp count and timings disagree")
+            values = row.groups()[3:]
+        if total != frames or count > total:
+            raise ValueError(f"invalid {kind} sample count")
+        if kind == "gpu" and not count:
+            continue
+        times = list(map(float, values))
+        if times != sorted(times) or not math.isfinite(times[-1]):
+            raise ValueError(f"invalid {kind} timing distribution")
+        stats = dict(zip(("p50", "p95", "p99", "max"), times))
+        if kind == "gpu":
+            stats["mean"] = float(row[3])
+            if stats["mean"] > stats["max"]:
+                raise ValueError("GPU mean exceeds maximum")
+        metrics[kind + "_ms"] = stats
+    return metrics
+
+
+def summarize(runs):
+    samples = [run["avg_frame_ms"] for run in runs]
+    summary = {"median_ms": statistics.median(samples), "mean_ms": statistics.mean(samples),
+               "min_ms": min(samples), "max_ms": max(samples),
+               "estimated_fps": 1000 / statistics.median(samples)}
+    for key in ("loop_ms", "gpu_ms"):
+        if all(key in run for run in runs):
+            summary["median_" + key] = {
+                stat: statistics.median(run[key][stat] for run in runs) for stat in runs[0][key]
+            }
+    return summary
+
+
 def cull_baseline_compare(dump, baseline_path, update):
     """Record or compare a cull dump against its tracked baseline.
 
@@ -757,6 +814,12 @@ def main(argv=None):
                 sections = SECTIONS.findall(log)
                 if rc == 0 and len(matches) == 1 and int(matches[0][1]) == args.frames:
                     item["avg_frame_ms"] = float(matches[0][0])
+                    try:
+                        item.update(frame_metrics(log, args.frames))
+                    except ValueError as exc:
+                        failed = True
+                        item["error"] = str(exc)
+                        item.pop("avg_frame_ms", None)
                     if sections:
                         item["sections_ms"] = dict(zip(("poll", "game", "draw"), map(float, sections[-1])))
                 else:
@@ -786,11 +849,6 @@ def main(argv=None):
             if failed:
                 break
         if args.mode == "bench" and not failed:
-            def summarize(runs):
-                samples = [run["avg_frame_ms"] for run in runs]
-                return {"median_ms": statistics.median(samples), "mean_ms": statistics.mean(samples),
-                        "min_ms": min(samples), "max_ms": max(samples),
-                        "estimated_fps": 1000 / statistics.median(samples)}
             if resolutions:
                 # Per-resolution groups + the scaling table (the study's
                 # deliverable: how render time grows with the extent).

@@ -615,10 +615,11 @@ hull bake, shared pipeline cache, 10 warmup frames and 356 measured frames.
 The camera, pass settings and resolution match the coverage test above.
 The walk starts at (-305, 930.5, -8875) facing (0.9659, 0.12, 0.2588)
 with `--bench-move=2.45 --bench-turn=0.3`. This is a hidden-window
-renderer test. The loop includes presentation. GPU average comes from
-the summary timer over the measured run. All times are milliseconds.
+renderer test. The loop includes presentation. The historical GPU column is the final
+exponential moving average (EMA) of the timer with weight 0.08 per
+retired frame. It emphasizes the end of the route. All times are milliseconds.
 
-| Route | Tree path | First loop p50 / p95 | First GPU average | Repeat loop p50 / p95 / p99 | Repeat GPU average | Worst of four repeats |
+| Route | Tree path | First loop p50 / p95 | First GPU EMA | Repeat loop p50 / p95 / p99 | Repeat GPU EMA | Worst of four repeats |
 | --- | --- | --- | ---: | --- | ---: | ---: |
 | Walk | Indexed | 22.47 / 23.52 | 19.16 | 22.20 / 23.34 / 24.01 | 19.38 | 25.00 |
 | Walk | Task/mesh | 18.56 / 19.69 | 15.28 | 18.40 / 19.73 / 20.32 | 15.39 | 21.63 |
@@ -641,7 +642,7 @@ terrain and canopy changes. The new build used task/mesh and separate
 cutout coverage. The earlier build rendered its indexed trees in one
 coverage pass.
 
-| Flight build | First loop p50 / p95 | First GPU average | Repeat loop p50 / p95 / p99 | Repeat GPU average | Worst of four repeats |
+| Flight build | First loop p50 / p95 | First GPU EMA | Repeat loop p50 / p95 / p99 | Repeat GPU EMA | Worst of four repeats |
 | --- | --- | ---: | --- | ---: | ---: |
 | December 28 | 29.15 / 30.82 | 21.93 | 28.94 / 30.29 / 30.79 | 22.10 | 42.90 |
 | December 29 | 14.99 / 16.17 | 12.88 | 15.13 / 16.26 / 16.84 | 12.95 | 19.73 |
@@ -798,6 +799,34 @@ This improvement depends on light and camera orientation. Matched
 3840 × 2160 captures on the same nine frames as the preceding comparison
 differed by at most 2 levels in snow, 5 on foot and 1 in flight per 8-bit
 RGB channel. The light bound adds no dispatch, pipeline or readback.
+
+#### Production defaults across three routes, 29 December 2026
+
+This comparison uses the same spatially clustered tree package for all
+45 launches. It isolates the default renderer changes between f3eba4b62
+and a060873a2, then switches only `TOURMALINE_PLACEMENT_MESH=0` on
+a060873a2 to isolate solid tree task/mesh. Grass stays on the vertex
+path. The optional canopy depth pass is off. Each run covers the same
+356 moving frames after warmup, with the shared cache, uncapped
+immediate presentation, 2880 × 1620 linear upscale to 3840 × 2160,
+AA off, live DDGI, ray shadows, hulls and volumetrics. No pass tracing.
+
+| Route | Build and tree path | First loop p95 (ms) | Median loop p50 / p95 / p99 of four repeats (ms) |
+| --- | --- | ---: | --- |
+| Flight | Dec 28 indexed | 30.70 | 29.00 / 30.58 / 31.22 |
+| Flight | Dec 29 indexed | 18.27 | 17.10 / 18.16 / 18.58 |
+| Flight | Dec 29 task/mesh | 16.83 | 15.88 / 16.83 / 17.18 |
+| Walk | Dec 28 indexed | 33.60 | 32.09 / 34.03 / 35.18 |
+| Walk | Dec 29 indexed | 23.28 | 22.14 / 23.34 / 23.96 |
+| Walk | Dec 29 task/mesh | 19.35 | 17.99 / 18.97 / 19.64 |
+| Snow | Dec 28 indexed | 29.50 | 27.25 / 28.62 / 29.09 |
+| Snow | Dec 29 indexed | 19.66 | 18.62 / 19.66 / 20.10 |
+| Snow | Dec 29 task/mesh | 18.21 | 17.04 / 18.21 / 18.58 |
+
+Task/mesh saves the most on foot (4.38 ms at p95). The other improvements
+are visible even with indexed trees. None reaches an 8 ms loop at this
+resolution. These timings include presentation. The older end-of-run
+GPU display reports a moving average and cannot supply GPU percentiles.
 
 ### Required hardware checks before promotion
 

@@ -83,6 +83,27 @@ python tools/perf_harness.py bench --exe out/build/x64-Release/App.exe --pak out
 
 After a run begins, writes `result.json` and one `bench-NN.log` per invocation. The JSON contains the command, environment pins, raw per-run timings, median/mean/min/max frame milliseconds, and estimated FPS. Exit is nonzero if App fails, times out, or doesn't emit the expected `[perf]` line; agents must never treat empty results as success. Do not benchmark under a debugger, a capture tool, or with different shader optimization flags and compare as if the measurements were equivalent.
 
+The per-run `loop_ms` object records wall-clock p50, p95, p99 and max
+including presentation. `over60_frames` counts frames slower than
+1000/60 ms. The GPU timer reports a separate `gpu_ms` distribution
+with a mean and the same percentiles. `gpu_retired_frames` shows how
+many measured frames actually retired with a fresh timestamp. For
+example, a run of 356 frames with two still in flight normally has
+354 GPU samples. Warmup submissions, missing measurements and frames
+still in flight are excluded. With zero valid samples, the count is
+zero and `gpu_ms` is absent.
+
+The host uses the existing per-flight timestamps without enabling
+per-pass instrumentation. The `[perf] cpu … wait … gpu …` line is
+the final HUD moving average. Use `[perf] gpu retired` for the
+distribution over the route. The host prints both after timing ends.
+
+When all repeats include a distribution, `summary.median_loop_ms`
+and `summary.median_gpu_ms` give the median of each reported statistic
+across runs. Each run has equal weight. For example, the median GPU
+p95 is calculated from one p95 per run. Older logs can omit these
+fields. The `compare` threshold still applies to `summary.median_ms`.
+
 Use the *same* scene, camera, workload pins, GPU, and build flavor when benchmarking A/B changes; record hardware and driver information separately.
 
 ```powershell

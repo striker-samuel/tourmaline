@@ -37,6 +37,7 @@
 #include "AssetManager.h"
 #include "AssetStore.h"
 #include "AudioRuntime.h"
+#include "BenchGpuFrames.h"
 #include "BistroValley.h"
 #include "DeployCheck.h"
 #include "DescentNodes.h"
@@ -80,6 +81,31 @@ void Check(bool cond, const char* name) {
         ++g_failures;
         std::cout << "FAIL " << name << "\n";
     }
+}
+
+void TestBenchGpuFrames() {
+    app::BenchGpuFrames gaps(9);
+    Check(!gaps.Record(0, 100.) && !gaps.Record(1, 200.) && !gaps.Finish().count,
+          "bench.gpu.omit-warmup-and-tail");
+    Check(gaps.Record(1, 2.) == 2 && !gaps.Record(0, -1.) && gaps.Record(1, 7.) == 3,
+          "bench.gpu.retire-by-flight");
+    Check(!gaps.Record(0, std::numeric_limits<double>::quiet_NaN()) && gaps.Record(0, 3.) == 6,
+          "bench.gpu.missing-advances-slot");
+    gaps.InvalidateFlights();
+    Check(!gaps.Record(0, 9.) && !gaps.Record(1, 1.) && gaps.Measured() == 9,
+          "bench.gpu.resize-forgets-submissions");
+    const auto sample = gaps.Finish();
+    Check(sample.count == 3 && sample.mean == 4. && sample.p50 == 3. && sample.p95 == 7. &&
+              sample.p99 == 7. && sample.maximum == 7.,
+          "bench.gpu.valid-only");
+    app::BenchGpuFrames sorted(101);
+    sorted.Record(0, 9.);
+    for (int i = 100; i > 0; --i)
+        sorted.Record(0, double(i));
+    const auto full = sorted.Finish();
+    Check(full.count == 100 && full.mean == 50.5 && full.p50 == 50. && full.p95 == 95. &&
+              full.p99 == 99. && full.maximum == 100.,
+          "bench.gpu.nearest-rank");
 }
 
 // ---- CLI parsing (app::ParsePakAppArgs -> app::ViewerOptions) ----
@@ -2595,6 +2621,7 @@ int main() {
     // CTest captures stdout through a pipe: flush each check so a Linux
     // crash identifies the last completed assertion in the job log.
     std::cout << std::unitbuf;
+    TestBenchGpuFrames();
     // The pscenes/scene tests load hand-built paks WITHOUT the cooked
     // static-cull BVH section; the strict fail-on-open gate (added for the
     // deployment/launch path) would abort them. Opt this test process into

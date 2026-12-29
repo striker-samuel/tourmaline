@@ -1596,6 +1596,9 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     double GetLastGpuMs() const {
         return lastGpuMs_;
     }
+    double GetRetiredGpuFrameMs() const {
+        return freshGpuTiming_ ? lastGpuMs_ : -1.0;
+    }
     bool HasGpuTiming() const {
         return gpuTimingValid_;
     }

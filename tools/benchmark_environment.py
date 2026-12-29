@@ -109,6 +109,9 @@ def sample_environment():
             return snapshot
         script = (
             "$ErrorActionPreference='Stop'; "
+            # A parent pwsh can export its modules ahead of Windows PowerShell's
+            # own Get-Counter/CIM bindings. Prefer the child host's modules here.
+            "$env:PSModulePath=$PSHOME+'\\Modules;'+$env:PSModulePath; "
             "$cpu=(Get-Counter '\\Processor(_Total)\\% Processor Time').CounterSamples[0].CookedValue; "
             "$os=Get-CimInstance Win32_OperatingSystem; "
             "$gpu=@((Get-Counter '\\GPU Engine(*)\\Utilization Percentage').CounterSamples "
