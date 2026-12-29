@@ -2436,11 +2436,9 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
 
     const auto& lodBlocks = geometry.lodBlocks;
     const auto& wetBlocks = geometry.wetBlocks;
-    // The damp band uses the same waterline in Main and the G-buffer.
-    // Depth-only passes also need the opaque surface, especially with
-    // MSAA where Main's transient depth cannot feed fog and motion.
-    // The G-buffer path keeps the terrain's normal and material.
-    const bool shoreline = waterLevel && waterProgram.shaderCount == 2 && !wetBlocks.empty();
+    // Visibility only controls drawing water. With an ocean but no wet
+    // tiles in view, Main draws a plane while the G-buffer does not.
+    // Using that decision for displacement breaks the equal-depth replay.
     const bool plane = waterLevel && (geometry.ocean || !wetBlocks.empty());
     const bool waterDepth = pass == tour::TerrainPass::Depth;
     const bool water = (pass == tour::TerrainPass::Main || waterDepth) &&
@@ -2449,7 +2447,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         return 0;
 
     // Shared tail words (atlas + world mapping + shadow mode).
-    TerrainBlockPush tail{};
+    TerrainBlockPush tail(waterLevel);
     tail.atlasSlot = atlasSlot;
     tail.shadowHeightSlot = shadowHeightSlot;
     tail.occlusionSlot = occlusionSlot;
@@ -2465,10 +2463,6 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     tail.blockSize = hfield.meta.gBlock;
     tail.blocksPerAxis = blocksPerAxis;
     tail.invAtlasRes = 1.0f / static_cast<float>(atlasRes);
-    if (shoreline || (water && plane) ||
-        (waterLevel && channelView == tour::TerrainChannelView::Albedo)) {
-        tail.waterLevel = *waterLevel;
-    }
     // The pixel shader routes this slot to either the level ribbon or the
     // main plane. A ribbon can have a mirror even without a water plane.
     if (water)

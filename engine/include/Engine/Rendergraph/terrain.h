@@ -216,6 +216,11 @@ inline constexpr uint32_t kDefaultBlocksPerAxis = 16;
 // Per-draw tail @192 for all LODs, mirrored by terrain_push.hlsli.
 // firstInstance selects the block record at every LOD.
 struct TerrainBlockPush {
+    // All geometry passes use the authored datum, even inland. The same
+    // soil blend moves both displaced vertices and scatter roots.
+    explicit TerrainBlockPush(std::optional<float> seaLevel) noexcept
+        : waterLevel(seaLevel.value_or(-3.4e38f)) {}
+
     uint32_t atlasSlot = 0xFFFFFFFFu; // R16 height-atlas bindless slot
     float originX = 0.0f;             // world origin (atlas uv00)
     float originZ = 0.0f;
@@ -233,7 +238,7 @@ struct TerrainBlockPush {
     // * hRes): the far VS's central-difference normal taps.
     float invAtlasRes = 1.0f / 4096.0f;
     uint32_t shadowHeightSlot = 0xFFFFFFFFu; // atlasSlot or ground + baked meshes
-    float waterLevel = -3.4e38f;
+    float waterLevel;
     uint32_t waterReflection = UINT32_MAX;
     uint32_t ecotopes = 0; // Low byte selects palette, bits 8..17 carry TSF6 tile sizes.
 };

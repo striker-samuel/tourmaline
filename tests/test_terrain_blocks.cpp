@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
+#include <type_traits>
 #include <vector>
 
 #include <Engine/Renderer/ray_ground_bake.h>
@@ -842,6 +843,17 @@ int main() {
             Check(mainView.lodBlocks[lod] == std::vector<uint32_t>{lod}, "blocks.camera-lod");
         Check(mainView.wetBlocks == std::vector<uint32_t>{5}, "blocks.water-separate");
         field.SelectBlocks(mirror, vp, {}, false, 3, 5.0f, 2);
+        // Inland views can still have an ocean plane in Main. G-buffer
+        // and reflection passes skip that draw but must use the same
+        // sea-relative altitude for soil displacement and grass roots.
+        static_assert(!std::is_default_constructible_v<TerrainBlockPush>);
+        static_assert(std::is_trivially_copyable_v<TerrainBlockPush>);
+        const TerrainBlockPush inland(field.waterLevel);
+        Check(mirror.wetBlocks.empty() && inland.waterLevel == 0.f,
+              "ground.inland-ocean-keeps-zero-datum");
+        Check(TerrainBlockPush(-32.5f).waterLevel == -32.5f &&
+                  TerrainBlockPush(std::nullopt).waterLevel < -1.e30f,
+              "ground.negative-datum-distinct-from-absent");
         Check(mirror.wetBlocks.empty() && mirror.lodBlocks[3] == std::vector<uint32_t>{0, 1} &&
                   mainView.lodBlocks[3] == std::vector<uint32_t>{3},
               "blocks.mirror-independent-budget");
