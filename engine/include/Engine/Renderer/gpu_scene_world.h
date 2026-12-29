@@ -776,6 +776,7 @@ class WorldSynchronizer {
             userDataRevision_ = world.userDataRevision;
             geometryRevision_ = geometryRevision;
             if (rebuildLeaves) {
+                leafIndex_.Clear();
                 leafRegistry_.Clear(db);
                 (void)registry_.TakeDeltas();
                 for (size_t node = 0; node < nodeKeyCount_; ++node) {
@@ -853,6 +854,7 @@ class WorldSynchronizer {
         userDataBindings_.clear();
         db.hierarchyInstances = {};
         db.hierarchyTransforms = {};
+        leafIndex_.Clear();
         leafRegistry_.Clear(db);
         registry_.Clear(db);
         (void)registry_.TakeDeltas();
@@ -875,6 +877,11 @@ class WorldSynchronizer {
     // Borrowed until the next Synchronize or Reset.
     [[nodiscard]] std::span<const LeafTicket> PublishedLeafTickets(const RenderDatabase& db) {
         return leafRegistry_.PublishedTickets(db);
+    }
+    [[nodiscard]] FrameCandidateSelection SelectPublishedLeaves(const RenderDatabase& db,
+                                                                const RelativeFrustum& view,
+                                                                uint32_t maxCandidates) {
+        return leafIndex_.Select(db, leafRegistry_, view, MaxPassedLeafRanges, maxCandidates);
     }
     [[nodiscard]] size_t LeafCount() const {
         return leafRegistry_.LeafCount();
@@ -1111,6 +1118,7 @@ class WorldSynchronizer {
     }
 
     LeafRegistry leafRegistry_;
+    PublishedLeafIndex leafIndex_;
     HierarchySpatialIndex hierarchyIndex_;
     std::vector<uint32_t> hierarchySources_;
     struct BlockNode {

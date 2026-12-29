@@ -198,10 +198,8 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
         // covers its entire visible set on every frame.
         const std::span<const tour::gpu_scene::LeafTicket> batchSpan(tickets);
         const auto selectStart = std::chrono::steady_clock::now();
-        const auto selected = tour::gpu_scene::SelectPassedInstanceRangesFrame(
-            m_gpuSceneDatabase, batchSpan, unionFrustum,
-            tour::gpu_scene::CandidateMode::Frustum, tour::gpu_scene::MaxPassedLeafRanges,
-            tour::gpu_scene::MaxShadowBatchCandidates);
+        const auto selected = m_gpuSceneSync.SelectPublishedLeaves(
+            m_gpuSceneDatabase, unionFrustum, tour::gpu_scene::MaxShadowBatchCandidates);
         const double selectMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - selectStart)
                 .count();

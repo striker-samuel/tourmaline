@@ -22104,17 +22104,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (m_gpuSceneCullProgram.shaderCount == 1) {
             SMVK_PROFILE_CATEGORY("GpuSceneBuild", Optick::Category::Rendering);
             const auto& frustum = cameraFrustum;
-            // Coarse CPU selection touches spatial leaves, not individual
-            // drawItems. Tickets, duplicate-check scratch and ranges all
-            // come from FrameArena and are consumed before frame reset.
-            const auto tickets = leafTickets();
-            const auto selected = tour::gpu_scene::SelectPassedInstanceRangesFrame(
-                m_gpuSceneDatabase,
-                tickets,
-                frustum,
-                tour::gpu_scene::CandidateMode::Frustum,
-                65536,
-                gpuSceneRasterMode ? 1048576u : 32768u);
+            const auto selected = m_gpuSceneSync.SelectPublishedLeaves(
+                m_gpuSceneDatabase, frustum, gpuSceneRasterMode ? 1048576u : 32768u);
             // No passed spatial candidates means no GPU raster commands.
             // This is an owned empty Main pass, not a failed admission:
             // avoid rebuilding all CPU GfxFilter draws for an empty view.
