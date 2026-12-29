@@ -4637,14 +4637,30 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
     // Keep the frame/ticket ring separate. Classify by total aligned bytes
     // of the table, so thousands of small copies can still stream as one
     // large batch. A custom maximum <= 16 MiB needs only one bank.
-    VkDeviceSize capacity = BulkCapacity(copies, bulkRingCapacity_);
-    if (!capacity)
+    const auto plan = PlanBulk(copies, bulkRingCapacity_);
+    if (!plan.bytes)
         return;
-    const bool useCompact = bulkRingCapacity_ > kSmallBulkBytes && capacity == kSmallBulkBytes;
+    VkDeviceSize capacity = plan.capacity;
+    const bool small = bulkRingCapacity_ > kSmallBulkBytes && capacity == kSmallBulkBytes;
     const auto shard = CurrentPoolShard();
-    ThreadUploadState& ust = bulk_[shard + (useCompact ? kSmallBulkBase : 0)];
+    auto& compact = bulk_[kSmallBulkBase + shard];
+    auto& large = bulk_[shard];
+    // A compact table can wrap into a still-reading transfer (e.g. positions,
+    // shading, then indices). Only borrow an already free contiguous tail.
+    // Never allocate, grow, flush a texture batch or wrap the large ring for it.
+    const auto alignOffset = [](VkDeviceSize n) { return (n + 15) & ~VkDeviceSize(15); };
+    const auto tail = alignOffset(large.ring.offset);
+    const bool useTail =
+        small && !compact.pendingRanges.empty() &&
+        alignOffset(compact.ring.offset) + plan.bytes > kSmallBulkBytes && !large.hasPending &&
+        tail + plan.bytes <= large.ring.capacity &&
+        !m_transfer->isReady(compact.pendingRanges.back().handle) &&
+        std::none_of(large.pendingRanges.begin(), large.pendingRanges.end(), [=](const auto& r) {
+            return r.end > tail && r.start < tail + plan.bytes;
+        });
+    ThreadUploadState& ust = small && !useTail ? compact : large;
     UploadShardActiveGuard shardGuard{ust.active};
-    if (!useCompact) {
+    if (!small) {
         // Only grow for overlap when a second batch would wrap into an
         // outstanding transfer. One-off uploads keep their original size.
         // Leave room for both versions under the configured budget.
@@ -4658,8 +4674,8 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
     }
     if (!ensureRing(ust,
                     capacity,
-                    useCompact ? "UploadStreamer Ring (small bulk)"
-                               : "UploadStreamer Ring (large bulk)"))
+                    small ? "UploadStreamer Ring (small bulk)"
+                          : "UploadStreamer Ring (large bulk)"))
         return;
     VkDeviceSize chunkBytes = 0; // staged bytes in the current blob
     VkDeviceSize chunkDstMin = std::numeric_limits<VkDeviceSize>::max();

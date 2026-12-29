@@ -591,26 +591,30 @@ struct UploadStreamer {
     // Each copy starts on the same 16-byte boundary as allocFromRing.
     // Count padding, skip empty entries and saturate before adding an
     // untrusted size. A non-power-of-two budget still caps the last step.
-    static constexpr VkDeviceSize BulkCapacity(std::span<const BufferBulkCopy> copies,
-                                               VkDeviceSize limit) noexcept {
+    struct BulkPlan {
+        VkDeviceSize bytes; // end after aligning each entry start, saturated at the limit
+        VkDeviceSize capacity;
+    };
+    static constexpr BulkPlan PlanBulk(std::span<const BufferBulkCopy> copies,
+                                       VkDeviceSize limit) noexcept {
         VkDeviceSize end = 0;
         for (const auto& c : copies) {
             if (!c.size)
                 continue;
             const auto padding = (16 - (end & 15)) & VkDeviceSize(15);
             if (padding >= limit - end || c.size >= limit - end - padding)
-                return limit;
+                return {limit, limit};
             end += padding + c.size;
         }
         if (!end)
-            return 0;
+            return {};
         VkDeviceSize capacity = kSmallBulkBytes;
         while (capacity < end) {
             if (capacity > limit / 2)
-                return limit;
+                return {end, limit};
             capacity *= 2;
         }
-        return capacity < limit ? capacity : limit;
+        return {end, capacity < limit ? capacity : limit};
     }
     UploadRingMemory ringMemory() const noexcept;
     // Diagnostic for this shard only. Zero denotes an unallocated tier.

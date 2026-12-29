@@ -153,12 +153,10 @@ struct WorldPage {
     std::vector<HierarchyInstanceRecord> hierarchyInstances;
 
     WorldPageStaticMeshHandle UploadMesh(const MeshData& data);
-    // Batched UploadMesh: identical semantics per entry (heap
-    // range allocation, pool entry, uri/lod registration happen at the
-    // CALLER), but the AoS->SoA conversion packs ONE blob per heap and
-    // the GPU upload is three BulkCopyBuffer calls (table-driven; the
-    // RHI stages 512 MB blobs — one memcpy pass + one submit + one
-    // barrier set per blob instead of three streamer calls per mesh).
+    // UploadMeshes packs one buffer per populated heap and calls
+    // BulkCopyBuffer for positions, shading and any lightmap or index data.
+    // The RHI selects staging capacity per table. Callers register URIs
+    // and LODs as they do with UploadMesh.
     // Handles return in input order. All-or-nothing: {} when ANY entry
     // fails (degenerate mesh, heap full) — nothing is staged to the GPU
     // in that case. Cook mode / retainUploads mirror the single path.
@@ -167,7 +165,7 @@ struct WorldPage {
     // are packed-SoA stream subranges of ONE blob (`content` — the
     // loaded pak image) addressed by byte offsets, so the upload is
     // pure offset math: per entry heap range allocation + pool entry,
-    // then THREE BulkCopyBuffer calls take the {srcOffset, dstOffset,
+    // then one call per populated heap takes the {srcOffset, dstOffset,
     // size} tables straight from `content`. No AoS parse, no
     // per-vertex CPU conversion, no intermediate packed vectors. The
     // caller attaches cooked meta (sphere, lod, lightmap chunk,

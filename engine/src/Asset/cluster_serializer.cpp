@@ -3434,14 +3434,10 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
         matByPakId.push_back(h);
     }
 
-    // --- Meshes (vertex/index payloads re-uploaded via the standard path) --
-    // Two phases: parse ALL blobs first (a malformed blob now fails before
-    // ANY upload is staged — the old loop could fail mid-way with half the
-    // meshes already queued in the streamer), then ONE batched upload:
-    // UploadMeshes packs a single SoA blob per heap and issues three
-    // BulkCopyBuffer calls (table-driven; 512MB blobs internally — one
-    // memcpy pass + one submit + one barrier set per blob instead of three
-    // streamer calls per mesh). The caller issues ctx.FlushUploads().
+    // Validate the mesh blobs before queuing any of their GPU copies.
+    // UploadStaticMeshesDirect addresses cooked streams in the pak image,
+    // with one copy table per populated heap. The RHI selects staging
+    // capacity per table and submits each chunk with its own barriers.
     const auto meshEntries = reader.BlobsOfKind(::tour::PakAssetKind::Mesh);
     // The scene's blob + the referenced-mesh set (the shared blob pool): a
     // partitioned multi-scene pak writes each mesh once and each scene
@@ -3860,7 +3856,7 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
             }
             deferredByPakId.emplace_back();
             const ::tour::WorldPageStaticMeshHandle h = handles[up++];
-            // UploadMeshes fills AABB only; restore the cooked sphere
+            // The direct upload fills AABB only; restore the cooked sphere
             // and the lightmap chunk (rides the draw ring to the lit
             // fragment).
             if (::tour::StaticMesh* m = cluster->staticMeshes.get(h)) {

@@ -160,10 +160,9 @@ std::vector<StaticGeometryUpload> UploadStaticGeometry(
     }
 
     // =========================================================================
-    // 3. THREE table-driven bulk uploads straight from `content` — the
-    //    sources are packed-SoA subranges of one blob (the loaded pak
-    //    image), so this is pure offset math: no AoS parse, no
-    //    conversion, no intermediate vectors.
+    // 3. Build one copy table per populated heap. Positions and shading
+    //    are always paired. Lightmap and index streams are optional.
+    //    Source offsets address the cooked image directly.
     // =========================================================================
     std::vector<BufferBulkCopy> posCopies;
     std::vector<BufferBulkCopy> shadeCopies;
@@ -178,9 +177,10 @@ std::vector<StaticGeometryUpload> UploadStaticGeometry(
         if (src.vertexCount == 0)
             continue; // degenerate empty mesh: nothing to copy
         const MeshRange& r = ranges[i];
-        posCopies.push_back(BufferBulkCopy{size_t(src.posSrc),
-                                           size_t(r.vertexBase) * sizeof(::tour::PackedVertexPosition),
-                                           size_t(src.vertexCount) * sizeof(::tour::PackedVertexPosition)});
+        posCopies.push_back(
+            BufferBulkCopy{size_t(src.posSrc),
+                           size_t(r.vertexBase) * sizeof(::tour::PackedVertexPosition),
+                           size_t(src.vertexCount) * sizeof(::tour::PackedVertexPosition)});
         shadeCopies.push_back(
             BufferBulkCopy{size_t(src.shadeSrc),
                            size_t(r.vertexBase) * sizeof(::tour::PackedVertexShading),

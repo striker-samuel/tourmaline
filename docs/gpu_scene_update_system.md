@@ -170,6 +170,13 @@ fit within the limit. This keeps the CPU copying while the GPU reads
 the earlier batch. Subsequent tables reuse that high-water allocation.
 Empty tables allocate nothing. Host-mappable targets use direct writes.
 
+If a compact table would wrap while the GPU is still reading the ring,
+the producer can put that whole table into unused space at the end of
+its existing large ring. The space must fit every aligned copy and have
+no outstanding reads or open batch. This never allocates or grows a
+large ring for a small request. When neither ring has space, normal
+range synchronization protects the compact bytes.
+
 Both allocations are staging memory. They are separate from the resident
 geometry and texture pools and from the 32 MiB frame and upload-ticket
 ring. The 16 and 512 MiB limits are per producer, so a busy producer can

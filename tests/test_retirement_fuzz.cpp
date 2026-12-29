@@ -381,21 +381,23 @@ void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
     using Upload = smvk::UploadStreamer;
     static_assert(Upload::kSmallBulkBytes == boundary);
     constexpr smvk::BufferBulkCopy edge[] = {{0, 0, boundary - 4}, {0, 0, 4}};
-    static_assert(Upload::BulkCapacity(edge, 512 * mib) == 32 * mib); // second start needs padding
+    static_assert(Upload::PlanBulk(edge, 512 * mib).capacity ==
+                  32 * mib); // second start needs padding
+    static_assert(Upload::PlanBulk(edge, 512 * mib).bytes == boundary + 4);
     constexpr smvk::BufferBulkCopy exact[] = {{0, 0, boundary}, {0, 0, 0}};
-    static_assert(Upload::BulkCapacity(exact, 512 * mib) == boundary);
+    static_assert(Upload::PlanBulk(exact, 512 * mib).capacity == boundary);
     constexpr smvk::BufferBulkCopy huge[] = {{0, 0, SIZE_MAX}};
-    static_assert(Upload::BulkCapacity(huge, 512 * mib) == 512 * mib);
-    const size_t maxBytes = benchmark ? 64 * mib : 3 * boundary + mib + 8;
+    static_assert(Upload::PlanBulk(huge, 512 * mib).capacity == 512 * mib);
+    constexpr size_t maxBytes = 64 * mib;
     auto buffer = rm.CreateBuffer(maxBytes, smvk::BufferType_Storage, "bulk boundary");
     check(buffer.valid(), "device allocation");
     std::vector<uint32_t> payload(maxBytes / 4);
     for (size_t i = 0; i < payload.size(); ++i)
         payload[i] = uint32_t(i * 127u + (i >> 7));
     std::vector<uint32_t> result(payload.size());
-    static_assert(Upload::BulkCapacity(edge, 21 * mib) == 21 * mib);
-    static_assert(Upload::BulkCapacity(exact, 8 * mib) == 8 * mib);
-    static_assert(Upload::BulkCapacity({}, 512 * mib) == 0);
+    static_assert(Upload::PlanBulk(edge, 21 * mib).capacity == 21 * mib);
+    static_assert(Upload::PlanBulk(exact, 8 * mib).capacity == 8 * mib);
+    static_assert(Upload::PlanBulk({}, 512 * mib).capacity == 0);
     auto* vctx = static_cast<smvk::VulkanResourceManager*>(rm.GetVulkanOpaque());
     auto* uploads = vctx->GetStreamer();
     check(uploads != nullptr, "streamer");
@@ -517,7 +519,9 @@ void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
         // Hold the GPU behind a known graphics dependency while the CPU
         // records both generations. A watchdog releases it even if a
         // regression introduces a wait in the recording path.
-        const bool gate = !direct && beforeWrap[1] == 32 * mib && largeCapacity >= 96 * mib &&
+        const bool grow = beforeWrap[1] == 32 * mib && largeCapacity >= 96 * mib;
+        const bool fixed = beforeWrap[1] == largeCapacity && largeCapacity >= 96 * mib;
+        const bool gate = !direct && (grow || fixed) &&
                           vctx->GetTransferSubmitter() != vctx->GetGraphicsSubmitter();
         const auto device = vctx->VkDeviceHandle();
         VkSemaphore hold = VK_NULL_HANDLE;
@@ -540,10 +544,15 @@ void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
             vctx->NotifyGraphicsSubmit(hold, 1);
         }
         cursor = 0;
-        // With the GPU held, two 16 MiB + 4 byte tables overlap.
-        // Otherwise force growth with a table too large for 32 MiB.
+        // Fill the compact bank, then fit a small table in the free tail of
+        // the large bank while both transfers are held. Waiting for compact
+        // reuse would trip the watchdog. A final large table forces growth
+        // when enabled, testing the lifetime of the borrowed tail as well.
         const size_t second = gate ? boundary + 4 : 2 * boundary + 4;
-        for (size_t bytes : {boundary + 4, mib, second}) {
+        for (size_t bytes :
+             {boundary + 4, gate ? boundary : mib, gate ? 8 * mib : size_t{0}, second}) {
+            if (!bytes)
+                continue;
             ++payload[cursor / 4];
             const smvk::BufferBulkCopy region[] = {{cursor, cursor, bytes}};
             check(rm.BulkCopyBuffer(buffer,
@@ -564,17 +573,22 @@ void TestBulkTiers(smvk::ResourceManager& rm, bool benchmark) {
                 counter < last.value;
             const auto held = rm.GetUploadRingMemory();
             recorded.set_value();
-            check(held.retiringBytes >= 32 * mib && held.largeBytes >= 64 * mib,
-                  "old and new backing accounted separately");
             check(signal.get() && waiting, "expected outstanding, non-blocking transfer");
-            check(uploads->bulkRingBytes()[1] == 64 * mib, "overlap growth");
+            if (grow) {
+                check(held.retiringBytes >= 32 * mib && held.largeBytes >= 64 * mib,
+                      "old and new backing accounted separately");
+                check(uploads->bulkRingBytes()[1] == 64 * mib, "overlap growth");
+            } else {
+                check(uploads->bulkRingBytes() == beforeWrap, "fixed tail must not grow");
+            }
             vctx->NotifyGraphicsSubmit(VK_NULL_HANDLE, 0);
         }
         rm.WaitForUploads();
         if (gate) {
             check(rm.GetUploadRingMemory().retiringBytes == 0, "drain released previous backing");
             vkDestroySemaphore(device, hold, nullptr);
-            std::puts("[bulk-rings] recorded across growth with transfers held");
+            std::puts(grow ? "[bulk-rings] recorded across growth with transfers held"
+                           : "[bulk-rings] reused fixed tail with transfers held");
         }
         check(rm.DownloadDataFromBuffer(buffer, result.data(), cursor) &&
                   std::memcmp(result.data(), payload.data(), cursor) == 0,
