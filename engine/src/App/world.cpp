@@ -900,10 +900,7 @@ bool World::SetMaterialUserData(uint32_t materialIndex, uint32_t userData) {
     if (materialUserData[materialIndex] == userData)
         return true; // unchanged: no GPU-scene re-publication
     materialUserData[materialIndex] = userData;
-    // The GPU-scene Instance rows carry the RESOLVED userData. Re-run the
-    // topology reconciliation so every instance of this material republishes
-    // its per-instance userData (a no-op for instances that already match).
-    ++gpuSceneTopologyRevision;
+    MarkUserDataChanged(materialIndex);
     return true;
 }
 
@@ -951,7 +948,7 @@ bool World::DestroyMaterialInstance(MaterialInstanceHandle handle) {
     // fall back to the base default — no dangling state.
     inst.alive = false;
     if (inst.overridesUserData)
-        ++gpuSceneTopologyRevision;
+        MarkUserDataChanged(handle.value);
     inst.baseOwner = nullptr;
     inst.base = {};
     inst.userData = 0;
@@ -996,8 +993,7 @@ bool World::SetMaterialInstanceUserData(MaterialInstanceHandle instance, uint32_
         return true; // unchanged
     inst.userData = userData;
     inst.overridesUserData = true;
-    // See SetMaterialUserData: republish resolved per-instance userData.
-    ++gpuSceneTopologyRevision;
+    MarkUserDataChanged(instance.value);
     return true;
 }
 
@@ -1009,7 +1005,7 @@ bool World::ClearMaterialInstanceUserDataOverride(MaterialInstanceHandle instanc
         return true; // already inheriting
     inst.overridesUserData = false;
     inst.userData = 0;
-    ++gpuSceneTopologyRevision;
+    MarkUserDataChanged(instance.value);
     return true;
 }
 
@@ -1032,10 +1028,14 @@ uint32_t World::ResolvedItemUserData(const RenderItem& item) const {
 bool World::SetMaterialShaderFamily(uint32_t materialIndex, tour::MaterialShaderFamily family) {
     if (materialIndex >= materialLocations.size())
         return false;
+    if (ShaderFamilyOf(materialIndex) == family)
+        return true;
     if (materialShaderFamily.size() < materialLocations.size())
-        materialShaderFamily.assign(materialLocations.size(),
+        materialShaderFamily.resize(materialLocations.size(),
                                     uint8_t(tour::MaterialShaderFamily::StandardLit));
     materialShaderFamily[materialIndex] = uint8_t(family);
+    // Unlike the pulse value, a family change moves work between raster bins.
+    ++gpuSceneTopologyRevision;
     return true;
 }
 

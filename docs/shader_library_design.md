@@ -107,6 +107,16 @@ Material instances **inherit** shader family, textures, PBR factors, alpha mode 
 
 The resolved `userData` is consumed while constructing draw requests, preferably without GPU material reupload. A change becomes visible on the next frame/build. Avoid editing a draw buffer that may still be read by an in-flight GPU frame.
 
+GPU Scene updates the instance payload separately from topology. Each renderer
+tracks a cursor through the last 128 material and override writes per world.
+A base edit finds affected instances through the sorted material ranges.
+An override uses the full generational handle. A view that misses more than
+128 writes refreshes final values once. Only changed rows enter the per-flight
+upload journal. Changing the shader family still invalidates raster admission
+because it changes the pipeline bin. Pulse values leave geometry registrations,
+leaf bounds and the ray scene intact.
+
+
 ## 5. Shader family versus runtime userdata
 
 A **shader family** is code identity; **userdata** is runtime value. This separation is fundamental:

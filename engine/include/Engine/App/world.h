@@ -392,6 +392,19 @@ struct World {
     // Monotonic per-World owner registration identity; never use a
     // recycled WorldPage* address as the permanent GPU scene key.
     uint64_t gpuSceneTopologyRevision = 0;
+
+    // Project shader payloads affect only Instance.userData. Each renderer
+    // tracks its own cursor so a second viewport cannot miss a drained edit.
+    // Plain material slots fit in 32 bits. A material instance handle always
+    // has a nonzero generation in the upper half, including on destruction.
+    static constexpr size_t kUserDataHistory = 128;
+    std::array<uint64_t, kUserDataHistory> userDataChanges{};
+    uint64_t userDataRevision = 0;
+    void MarkUserDataChanged(uint64_t key) {
+        userDataChanges[userDataRevision % kUserDataHistory] = key;
+        ++userDataRevision;
+    }
+
     // CPU material mutation journal. Mutable GetMaterial implies edit intent;
     // direct long-lived pointers must call MarkMaterialDirty after each edit.
     // Renderer drains once per update, independently of the GPU per-flight

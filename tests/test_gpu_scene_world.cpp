@@ -923,6 +923,76 @@ int main() {
         const auto topology = sync.Synchronize(world, snapshot, 2);
         CHECK(topology.topologyReconciled);
     }
+    // An animated material is not a geometry edit. Exercise independent
+    // view cursors, repeated writes, stale handles and a sleeping view.
+    {
+        tour::World world{};
+        auto page = std::make_unique<tour::WorldPage>(nullptr);
+        page->SetOfflineMode(true);
+        const auto mesh = page->staticMeshes.create(tour::StaticMesh{});
+        const auto mat = page->materials.create(tour::Material{});
+        for (int i = 0; i < 3; ++i) {
+            const int node = addNode(page->m_hierarchy, -1, 0);
+            CHECK(SetMesh(page->m_hierarchy, uint32_t(node), mesh.index()));
+            CHECK(SetMaterial(page->m_hierarchy, uint32_t(node), mat.index()));
+        }
+        world.RegisterPage(std::move(page));
+        world.ResolveAndFixup_pages();
+        CHECK(world.drawItems.size() == 3);
+        const auto slot = world.drawItems[0].material;
+        auto instance = world.CreateMaterialInstance(slot);
+        CHECK(instance);
+        world.drawItems[0].materialInstance = instance.value;
+        RenderDatabase db{}, other{};
+        WorldSynchronizer a{}, b{};
+        CHECK(a.Synchronize(world, db).created == 3);
+        CHECK(b.Synchronize(world, other).created == 3);
+        const auto id = a.Find(a.SourceForNode(world.drawItems[0].node));
+        const auto peer = b.Find(b.SourceForNode(world.drawItems[0].node));
+        const auto leaf = a.LeafForInstance(id);
+        const auto leaves = db.leaves.Revision();
+        const auto topology = world.gpuSceneTopologyRevision;
+        const auto discard = [](size_t, const void*, size_t) { return true; };
+        CHECK(db.instances.Publish(0, true, discard));
+        CHECK(world.SetMaterialInstanceUserData(instance, 73));
+        CHECK(world.SetMaterialInstanceUserData(instance, 74));
+        const auto update = a.Synchronize(world, db);
+        CHECK(!update.topologyReconciled && !update.geometryRefreshed && update.updated == 0);
+        CHECK(update.userDataUpdated == 1 && db.instances.Get(id)->userData == 74);
+        CHECK(db.instances.PendingRows(0) == 1);
+        CHECK(other.instances.Get(peer)->userData == 0);
+        CHECK(b.Synchronize(world, other).userDataUpdated == 1);
+        CHECK(other.instances.Get(peer)->userData == 74);
+        CHECK(world.SetMaterialUserData(slot, 16));
+        CHECK(a.Synchronize(world, db).userDataUpdated == 2);
+        CHECK(db.instances.Get(id)->userData == 74);
+        const auto revision = world.userDataRevision;
+        CHECK(world.SetMaterialUserData(slot, 16));
+        CHECK(world.userDataRevision == revision);
+        CHECK(world.ClearMaterialInstanceUserDataOverride(instance));
+        CHECK(a.Synchronize(world, db).userDataUpdated == 1);
+        CHECK(db.instances.Get(id)->userData == 16);
+        CHECK(world.SetMaterialInstanceUserData(instance, 83));
+        CHECK(a.Synchronize(world, db).userDataUpdated == 1);
+        CHECK(world.DestroyMaterialInstance(instance));
+        auto replacement = world.CreateMaterialInstance(slot);
+        CHECK(replacement && replacement.value != instance.value);
+        CHECK(world.SetMaterialInstanceUserData(replacement, 200));
+        CHECK(a.Synchronize(world, db).userDataUpdated == 1);
+        CHECK(db.instances.Get(id)->userData == 16);
+        for (unsigned i = 0; i <= tour::World::kUserDataHistory; ++i)
+            CHECK(world.SetMaterialUserData(slot, 404 + i));
+        CHECK(b.Synchronize(world, other).userDataUpdated == 3);
+        CHECK(other.instances.Get(peer)->userData == 404 + tour::World::kUserDataHistory);
+        CHECK(a.Synchronize(world, db).userDataUpdated == 3);
+        CHECK(a.LeafForInstance(id) == leaf && db.leaves.Revision() == leaves);
+        CHECK(world.gpuSceneTopologyRevision == topology);
+        CHECK(world.SetMaterialShaderFamily(slot, tour::MaterialShaderFamily::ProjectLit));
+        CHECK(world.SetMaterialShaderFamily(slot, tour::MaterialShaderFamily::ProjectLit));
+        CHECK(world.gpuSceneTopologyRevision == topology + 1);
+        CHECK(a.Synchronize(world, db).topologyReconciled);
+        CHECK((db.instances.Get(id)->refs.w & InstanceFlagProjectLit) != 0u);
+    }
     // Gameplay-owned nodes are not in pageMergedNodes, but must be
     // reconciled into GPU Scene using stable World-owned identities.
     // The fixture uses the resolved World mesh row directly; gameplay's

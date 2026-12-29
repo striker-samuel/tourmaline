@@ -89,6 +89,7 @@ struct SyncStats {
     bool topologyReconciled = false;
     bool geometryRefreshed = false;
     uint32_t geometryMeshesVisited = 0;
+    uint32_t userDataUpdated = 0;
 };
 
 // Conservative readiness gate for *future* draw consumers. An alive
@@ -560,6 +561,7 @@ class WorldSynchronizer {
                                  maxRecords * sizeof(MeshSourceEntry), alignof(MeshSourceEntry)))
                            : nullptr;
             size_t recordCount = 0;
+            userDataBindings_.clear();
             hasVegetation_ = false;
             size_t meshCount = 0;
             // Diagnostic (TOURMALINE_PHYSICAL_DIAG=1): count the draw items whose
@@ -607,6 +609,8 @@ class WorldSynchronizer {
                 record.globalModel = tour::GlobalTransformDouble(world.m_hierarchy, item.node);
                 record.material = item.material; // interim World index
                 record.userData = world.ResolvedItemUserData(item);
+                if (item.materialInstance != 0)
+                    userDataBindings_.push_back({item.materialInstance, item.node, item.material});
                 // Closeup fades need a discarding MASK depth pass, even if the
                 // authored material is opaque. The FS applies the distance
                 // factor every frame, so no per-camera CPU publication is
@@ -699,6 +703,9 @@ class WorldSynchronizer {
                                         {nodeInstances_, nodeKeyCount_});
             std::destroy_n(records, recordCount);
             stats.topologyReconciled = true;
+            std::sort(userDataBindings_.begin(),
+                      userDataBindings_.end(),
+                      [](const auto& a, const auto& b) { return a.handle < b.handle; });
             // Read-only hierarchical-instancing diagnostic (TOURMALINE_GRID_DIAG=1):
             // report the repeated-subtree (grid cell) reduction, no DB mutation.
             if (const char* e = std::getenv("TOURMALINE_GRID_DIAG"); e && std::atoi(e) != 0) {
@@ -766,6 +773,7 @@ class WorldSynchronizer {
                 return stats;
             const bool meshPublicationChanged = geometryRevision_ != geometryRevision;
             revision_ = world.gpuSceneTopologyRevision;
+            userDataRevision_ = world.userDataRevision;
             geometryRevision_ = geometryRevision;
             if (rebuildLeaves) {
                 leafRegistry_.Clear(db);
@@ -796,6 +804,8 @@ class WorldSynchronizer {
                 return stats; // keep prior revision; retry before any GPU upload
             geometryRevision_ = geometryRevision;
         }
+        if (userDataRevision_ != world.userDataRevision)
+            RefreshUserData(world, db, stats);
         // The scene queues each changed node once until we drain the journal.
         // Consume its final transform via the topology's generational handle.
         // UpdateRow also rejects redundant writes. Leaf publication sorts
@@ -840,6 +850,7 @@ class WorldSynchronizer {
         hierarchySources_.clear();
         hierarchyIndex_.Rebuild({});
         blockNodes_.clear();
+        userDataBindings_.clear();
         db.hierarchyInstances = {};
         db.hierarchyTransforms = {};
         leafRegistry_.Clear(db);
@@ -1103,6 +1114,75 @@ class WorldSynchronizer {
     };
     std::vector<BlockNode> blockNodes_;
     const World* world_ = nullptr;
+    struct UserDataBinding {
+        uint64_t handle;
+        uint32_t node;
+        uint32_t material;
+    };
+    std::vector<UserDataBinding> userDataBindings_;
+    uint64_t userDataRevision_ = 0;
+
+    // Material defaults use the world's already sorted PSO ranges. Individual
+    // overrides only visit their bound nodes. The database handles per-flight
+    // dirty rows. Neither change moves an instance or invalidates its leaf.
+    void RefreshUserData(const World& world, RenderDatabase& db, SyncStats& stats) {
+        const auto refresh = [&](const World::RenderItem& item) {
+            if (item.node >= nodeKeyCount_)
+                return;
+            const auto id = nodeInstances_[item.node];
+            const auto* old = db.instances.Get(id);
+            if (!old || old->refs.z != item.material)
+                return;
+            const uint32_t value = world.ResolvedItemUserData(item);
+            if (value != old->userData) {
+                Instance next = *old;
+                next.userData = value;
+                if (db.instances.Update(id, next))
+                    ++stats.userDataUpdated;
+            }
+        };
+        const auto count = world.userDataRevision - userDataRevision_;
+        const auto& bins = world.psoBinOffset_;
+        if (count > World::kUserDataHistory || bins.back() != world.drawItems.size()) {
+            // A sleeping view or a burst can overrun the history. Resolve
+            // the final values once without rebuilding geometry or bounds.
+            for (const auto& item : world.drawItems)
+                refresh(item);
+        } else {
+            std::array<uint64_t, World::kUserDataHistory> keys;
+            for (size_t i = 0; i < count; ++i)
+                keys[i] = world.userDataChanges[(userDataRevision_ + i) % keys.size()];
+            std::sort(keys.begin(), keys.begin() + count);
+            for (size_t i = 0; i < count; ++i) {
+                const auto key = keys[i];
+                if (i && key == keys[i - 1])
+                    continue;
+                if (key > UINT32_MAX) {
+                    auto it = std::lower_bound(
+                        userDataBindings_.begin(),
+                        userDataBindings_.end(),
+                        key,
+                        [](const auto& row, uint64_t value) { return row.handle < value; });
+                    for (; it != userDataBindings_.end() && it->handle == key; ++it)
+                        refresh(
+                            {.node = it->node, .material = it->material, .materialInstance = key});
+                    continue;
+                }
+                for (size_t bin = 1; bin < bins.size(); ++bin) {
+                    const auto end = world.drawItems.begin() + bins[bin];
+                    auto it = std::lower_bound(
+                        world.drawItems.begin() + bins[bin - 1],
+                        end,
+                        key,
+                        [](const auto& item, uint64_t value) { return item.material < value; });
+                    for (; it != end && it->material == key; ++it)
+                        refresh(*it);
+                }
+            }
+        }
+        userDataRevision_ = world.userDataRevision;
+    }
+
     uint64_t revision_ = ~uint64_t(0);
     uint64_t geometryRevision_ = ~uint64_t(0);
     struct MeshSourceEntry {
