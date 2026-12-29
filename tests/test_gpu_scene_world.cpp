@@ -1090,6 +1090,10 @@ int main() {
         CHECK(!MotionOwnsGpuSources(false, false, true, false, 1));
         CHECK(MotionOwnsGpuSources(true, false, true, true, 0));
         CHECK(MotionOwnsGpuSources(false, true, true, false, 1));
+        CHECK(!NeedsIndexedProjectLit(0, false));
+        CHECK(NeedsIndexedProjectLit(1, false));
+        CHECK(!NeedsIndexedProjectLit(1, true));
+        CHECK(!NeedsIndexedProjectLit(0, true));
         CHECK(CanCompactIndexedMeshlets(0, false));
         CHECK(!CanCompactIndexedMeshlets(1, false));
         CHECK(!CanCompactIndexedMeshlets(0, true));

@@ -3471,6 +3471,7 @@ class WorldRenderer : public IRenderer {
     // Per-renderer startup choice. Camera motion can empty a candidate set
     // without changing the configured GPU backend.
     bool m_gpuSceneTaskMeshRequested = true;
+    bool m_gpuSceneTaskMeshForced = false;
     bool m_gpuSceneIndexedMeshletsRequested = false;
     bool GpuSceneCookedMeshletsWanted() const;
     std::string_view m_gpuScenePathLabel = "pending";

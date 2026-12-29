@@ -1652,6 +1652,7 @@ bool WorldRenderer::onAttach() {
     m_gpuSceneTaskMeshRequested =
         (taskPin ? std::strcmp(taskPin, "0") != 0 : !m_headlessPins.bistroTerrain) &&
         !m_gpuSceneIndexedMeshletsRequested;
+    m_gpuSceneTaskMeshForced = taskPin && m_gpuSceneTaskMeshRequested;
     // The host booted before attaching (::tour::App::Run: Initialize then
     // onAttach): resolve the borrowed graphics members off it. The
     // rendergraph + world below are the ELEMENT's own.
@@ -20335,6 +20336,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_gpuSceneRasterDoubleSidedCount = snapshotValid ? doubleSidedCount : 0u;
             m_gpuSceneRasterMaskedBackCount = snapshotValid ? maskedBackCount : 0u;
             m_gpuSceneRasterMaskedDoubleSidedCount = snapshotValid ? maskedDoubleSidedCount : 0u;
+            if (snapshotValid && m_gpuSceneTaskMeshRequested && !m_gpuSceneRasterProjectLitCount &&
+                gpu_scene::NeedsIndexedProjectLit(projectLitCount, m_gpuSceneTaskMeshForced))
+                std::fprintf(stderr,
+                             "[GpuScene] ProjectLit materials require eight-bin indexed raster\n");
             m_gpuSceneRasterProjectLitCount = snapshotValid ? projectLitCount : 0u;
             // Four-way publication split (Epoch S0). A streaming-late instance is
             // HELD: not drawn (no GPU, no CPU), not aborted — it retries next
@@ -22150,7 +22155,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // indexed-raster fallback is the intended behavior there, not a
                 // silent degradation to abort on.
                 const bool g_taskMeshOn =
-                    m_gpuSceneTaskMeshRequested && smvk::SupportsMeshShaders();
+                    m_gpuSceneTaskMeshRequested && smvk::SupportsMeshShaders() &&
+                    !gpu_scene::NeedsIndexedProjectLit(m_gpuSceneRasterProjectLitCount,
+                                                       m_gpuSceneTaskMeshForced);
                 const bool g_rasterMode = gpuSceneRasterMode;
                 const bool g_workReady = workReady && rasterReady;
                 const bool g_geoIds = m_gpuSceneTaskGeometryIdsCompatible;

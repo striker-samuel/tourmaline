@@ -122,6 +122,13 @@ struct RasterIndirectCommand {
     return taskMotion || indexedMotion || (rasterActive && !taskActive && commandCapacity == 0);
 }
 
+// Only eight-bin indexed raster carries the ProjectLit family bit. An
+// explicit task request still runs the strict admission diagnostics.
+[[nodiscard]] constexpr bool NeedsIndexedProjectLit(uint32_t projectLitCount,
+                                                    bool forceTaskMesh) noexcept {
+    return projectLitCount != 0 && !forceTaskMesh;
+}
+
 // The compact kernel only emits the four StandardLit classes and cannot
 // address native geometry appended after the cooked meshlet table.
 [[nodiscard]] constexpr bool CanCompactIndexedMeshlets(uint32_t projectLitCount,
