@@ -13294,8 +13294,10 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
         return glm::dot(delta, delta) > limit * limit ||
                !smvk::RenderViewIntersectsSphere(f.cullView, center, radius);
     };
+    const auto candidates =
+        self->m_planarDrawBounds.Candidates(indices, f.eye, f.maxDistance, f.cullView.m_viewPlanes);
     uint32_t boundMaterial = UINT32_MAX;
-    for (uint32_t index : indices) {
+    for (uint32_t index : candidates) {
         if (draws >= f.maxDraws)
             break;
         // Reject before chasing the item, page, LOD or transform. The same

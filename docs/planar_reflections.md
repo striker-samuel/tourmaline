@@ -58,9 +58,24 @@ For a bounded receiver, clip its conservative enclosing square in homogeneous cl
 
 The internal pass creates its own reduced-resolution HDR color and depth targets, appends a custom reflected RenderView before the view slab upload, reverses material culling and applies biased reversed-Z oblique clipping. The unbiased reflected VP is used for receiver sampling (identical projected XY/W). It traverses resident static render items independently of the main view, selects the coarsest available cooked LOD, sphere-culls against the receiver-cropped reflected frustum, rejects distant objects and caps submitted surface draws. It reuses the shared static vertex/index heaps and flight-local material/light/view publications. It does not consume or write main-view indirect commands, temporal culling or Hi-Z.
 
+For large stable lists, the CPU retains static spheres and narrows the next
+walk to an ordered list of possible draws. A padded distance and six padded
+clip planes cover small changes to the reflected camera. New planes must
+stay inside the measured rotation and translation bounds before the list
+can be reused. A range or flag-list change rebuilds it. Topology, transform,
+mesh bounds, residency and chart changes invalidate the spheres too.
+Moving items and unvisited rows beyond the previous cap remain candidates.
+Every candidate still takes the exact live distance, frustum, material and
+draw-budget tests.
+
+Procedural canopy uses a separate visibility stream for the reflected
+view. Its solid draws can use task and mesh shaders when enabled and
+eligible. Distant octahedral cards stay indexed. These draws bypass the
+static CPU list. See [GPU placement](gpu_placement.md#task-and-mesh-shaders-for-procedural-trees).
+
 The dedicated capture shader uses base color and emissive textures, directional sun and constant material ambient. Layered materials choose their dominant layer. Opaque static geometry is the default; masked geometry is optional. Terrain is captured using the L3 far grid (L2 fallback), with the same cropped frustum and distance limit, cheap sun/sky shading, holes preserved, reversed culling and no heightfield raymarch/shadows. Terrain blocks count against the shared draw cap before mesh draws. Transparent, skinned, particles, GPU-only instances without direct render items and nonresident geometry are not captured. Uncovered pixels retain the existing SSR/IBL/main HDR result using coverage alpha. No independent sky draw is needed for that fallback. The fullscreen composite is still full resolution and the CPU traversal is O(resident items), even after the draw cap. The cap uses traversal order, not a nearest-object priority queue. The simplified radiance will differ from full PBR. No temporal reuse is implemented; a visible receiver updates each frame.
 
-| Main geometry route | Internal capture |
+| Main geometry route | Internal capture of static mesh items |
 | --- | --- |
 | CPU indirect / direct | Separate direct reflected draw traversal |
 | GPU scene indexed | Same direct traversal; does not read main GPU commands |

@@ -9,6 +9,8 @@
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
+#include <numeric>
+#include <random>
 
 namespace {
 int checks = 0;
@@ -50,6 +52,107 @@ void TestPlanarDrawBounds() {
     }
     --key.drawCount;
     Check(cache.Begin(key).empty(), "changed draw count invalidates the table");
+}
+
+void TestPlanarDistanceCandidates() {
+    tour::PlanarDrawBounds cache;
+    tour::PlanarDrawBounds::Key key{};
+    key.drawCount = 8192;
+    std::vector<uint32_t> ids(4096);
+    for (uint32_t i = 0; i < ids.size(); ++i)
+        ids[i] = i;
+    glm::vec4 planes[6]{};
+    const auto walk = [&](float x, float limit) {
+        cache.Begin(key);
+        return cache.Candidates(ids, {x, 0, 0}, limit, planes);
+    };
+    Check(walk(0, 80).size() == ids.size(), "first mirror walk stays live");
+    auto bounds = cache.Begin(key);
+    Check(cache.Candidates(ids, {}, 80, planes).size() == ids.size(), "warm unknown spheres");
+    for (auto& sphere : bounds)
+        sphere = {300, 0, 0, 1};
+    bounds[333] = {86, 0, 0, 1};
+    bounds[111] = {1, 0, 0, 1};
+    bounds[444] = {400, 0, 0, -1};
+    bounds[7777] = {0, 0, 0, 0};
+    const auto compact = walk(0, 80);
+    Check(compact.size() == 3 && compact[0] == 111 && compact[1] == 333 && compact[2] == 444,
+          "preserve order, guard band, uncached rows");
+    const auto edge = walk(5, 80);
+    Check(edge.size() == 3 && edge[1] == 333, "touching sphere survives camera translation");
+    ids[20] = 7777;
+    const auto changed = walk(5, 80);
+    Check(changed.size() == 4 && changed[0] == 7777, "same-size changed index list");
+    Check(walk(5, 310).size() == ids.size(), "extended range reveals distant rows");
+    Check(walk(0, 80).size() == 4 && walk(300, 80).size() == ids.size() - 3,
+          "crossing guard boundary rebuilds candidates");
+    planes[0] = glm::vec4(-1, 0, 0, 10);
+    Check(walk(0, 80).size() == 3, "distant plane rejects static rows only");
+    planes[0].w += 3;
+    Check(walk(0, 80).size() == 3, "clip translation inside the guard");
+    planes[0].w = 88;
+    Check(walk(0, 80).size() == 4, "moving clip plane reveals rejected sphere");
+    planes[0].w = 0;
+    planes[0].x = 1;
+    Check(walk(0, 80).size() == 4, "turn reveals original candidates");
+    ++key.transforms;
+    Check(walk(0, 80).size() == ids.size(), "transform edit clears distance candidates");
+}
+
+// Exercise cache hits, turns and rebuilds against the direct walk. The draw
+// cap makes order observable even if two walks otherwise find the same rows.
+void TestPlanarMovingView() {
+    tour::PlanarDrawBounds cache;
+    tour::PlanarDrawBounds::Key key{};
+    key.drawCount = 8192;
+    (void)cache.Begin(key);
+    const auto bounds = cache.Begin(key);
+    std::vector<uint32_t> ids(key.drawCount);
+    std::iota(ids.begin(), ids.end(), 0u);
+    std::mt19937 rng(228);
+    std::uniform_real_distribution<float> pos(-5000, 5000);
+    std::uniform_real_distribution<float> size(0, 150);
+    const glm::vec3 origin(-244, -1020, -9030);
+    for (auto& sphere : bounds)
+        sphere = {origin + glm::vec3(pos(rng), pos(rng), pos(rng)), size(rng)};
+    glm::vec4 planes[6]{};
+    bool match = true;
+    for (int step = 0; step < 128; ++step) {
+        cache.Begin(key);
+        const auto eye = origin + glm::vec3(16.f * step, .1f * step, -3.f * step);
+        const float angle = step * .021f;
+        const glm::vec3 forward(std::sin(angle), 0, std::cos(angle));
+        const glm::vec3 right(forward.z, 0, -forward.x);
+        const glm::vec3 up(0, 1, 0);
+        const glm::vec3 edges[] = {right, -right, up, -up};
+        for (size_t i = 0; i < 4; ++i) {
+            const auto normal = glm::normalize(forward + edges[i]);
+            planes[i] = {normal, -glm::dot(normal, eye)};
+        }
+        planes[4] = {0, 1, 0, 3.f * step};
+        const float distance = step < 74 ? 4500.f : 2700.f;
+        const auto select = [&](std::span<const uint32_t> rows) {
+            std::vector<uint32_t> selected;
+            for (auto id : rows) {
+                const auto sphere = bounds[id];
+                const glm::vec3 center(sphere);
+                const auto delta = eye - center;
+                const float reach = distance + sphere.w;
+                if (glm::dot(delta, delta) > reach * reach)
+                    continue;
+                bool outside = false;
+                for (auto p : planes)
+                    outside |= glm::dot(glm::vec3(p), center) + p.w < -sphere.w;
+                if (!outside)
+                    selected.push_back(id);
+                if (selected.size() >= (step % 3 ? 512u : 7u))
+                    break;
+            }
+            return selected;
+        };
+        match &= select(ids) == select(cache.Candidates(ids, eye, distance, planes));
+    }
+    Check(match, "moving mirror preserves exact visible order and draw caps");
 }
 
 void TestReflectionCamera() {
@@ -194,6 +297,8 @@ void TestInvalidPlane() {
 
 int main() {
     TestPlanarDrawBounds();
+    TestPlanarDistanceCandidates();
+    TestPlanarMovingView();
     TestReflectionCamera();
     TestInvalidPlane();
     TestObliqueProjection();
