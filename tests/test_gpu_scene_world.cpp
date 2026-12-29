@@ -716,6 +716,50 @@ int main() {
                                     CHECK(h.MayCast(glm::dvec3(u, v, d) - t * dir, 0.0));
                 }
 
+        // Looking down the sunlight direction, every point can project
+        // into the *unbounded* camera cone. The tile's real clip depth
+        // still limits how far a receiver can be along that ray.
+        auto sunTile = camera;
+        sunTile.planes[5] = {0, 0, -2, 64};
+        const auto finalHull = [&]() {
+            return MakeHierarchyReceiverHull(camera, {0, 0, 1}, depth, 10, true, 0, 9, &sunTile);
+        };
+        CHECK(make({0, 0, 1}, true).MayCast({40, 0, 8}, 1));
+        CHECK(!finalHull().MayCast({40, 0, 8}, 1));
+        CHECK(finalHull().MayCast({31, 0, 8}, 0));
+        CHECK(finalHull().MayCast({33, 0, 8}, 1));
+        CHECK(finalHull().MayCast({0, 0, 32}, 0));
+        std::swap(sunTile.planes[4], sunTile.planes[5]);
+        CHECK(!finalHull().MayCast({40, 0, 8}, 1));
+        CHECK(finalHull().MayCast({31, 0, 8}, 0));
+        sunTile.originWorld.x += 1;
+        CHECK(finalHull().MayCast({40, 0, 8}, 1));
+        sunTile.originWorld = camera.originWorld;
+        sunTile.planes[4].w = NAN;
+        CHECK(finalHull().MayCast({40, 0, 8}, 1));
+        sunTile.planes[4] = {0, 0, 0, 1e30};
+        CHECK(finalHull().MayCast({40, 0, 8}, 1));
+        // Sweep every corner of an in-frame receiver back to the sun,
+        // including a grazing intersection with a normal-biased tile.
+        for (const glm::dvec3 d : {glm::dvec3(1, 0, 1.001),
+                                   glm::dvec3(0, -1, 1),
+                                   glm::dvec3(-1, -1, 1),
+                                   glm::dvec3(1, 0, -1),
+                                   glm::dvec3(1, 1, 0)}) {
+            const auto ray = glm::normalize(d);
+            for (double z : {9., 10., 32.})
+                for (double x : {-z, 0., z})
+                    for (double y : {-z, 0., z}) {
+                        const glm::dvec3 receiver{x, y, z};
+                        sunTile.planes[4] = glm::dvec4(-ray, glm::dot(ray, receiver) - 0.5);
+                        const auto h =
+                            MakeHierarchyReceiverHull(camera, ray, depth, 10, true, 1, 9, &sunTile);
+                        CHECK(h.count && h.count <= h.planes.size());
+                        for (double t : {0., 1., 10000.})
+                            CHECK(h.MayCast(receiver - (t + 0.6) * ray, 0));
+                    }
+        }
+
         // Test a camera-only, a shadow-only and a rejected placement.
         std::array<Row<HierarchyInstance>, 3> cells{};
         const glm::dvec3 offsets[] = {{0, 0, 12}, {0, 80, 5}, {0, -80, 5}};

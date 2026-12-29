@@ -180,8 +180,14 @@ permanent prefix in a [snowy forest](rt_placement_hulls.md#snowy-forest-29-decem
 comparison](rt_placement_hulls.md#tree-root-culling-29-december-2026).
 The main camera reuses the current depth pyramid when available. It
 declares that read on the task stage. Cascades instead test the receiver
-volume swept toward the sun. This keeps off-camera casters. Cards, seasonal attachments and ground
-contacts retain the larger whole-tree bound during instance culling.
+volume swept toward the sun. This keeps off-camera casters. The last
+cascade can serve receivers beyond its nominal camera split. In PCF
+mode both surface shading and fog reject receivers outside the light
+tile's depth range. The sweep uses the outgoing light depth plane,
+expanded before projection for normal bias. It keeps the unbounded
+fallback when the tile is missing, invalid or in a different origin.
+Cards, seasonal attachments and ground contacts retain the larger
+whole-tree bound during instance culling.
 
 Cook with meshlets enabled. Partitioned canopy geometry gets separate
 meshlet ranges for the permanent, sheltered, winter and litter parts.

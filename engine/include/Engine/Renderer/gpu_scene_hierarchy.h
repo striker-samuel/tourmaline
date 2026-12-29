@@ -103,7 +103,8 @@ static_assert(sizeof(HierarchyRange) == 8);
 // A negative slope sets an upper bound on t. Pairing it with each positive
 // slope eliminates t and gives the silhouette planes of the swept volume.
 // Only a guaranteed earlier sample can exclude the near side.
-// The last cascade can be sampled beyond its split, so it has no depth cap.
+// The last cascade can be sampled beyond its camera split, but PCF
+// receivers still have to fall inside the light tile's clip depth.
 struct HierarchyReceiverHull {
     // At most six input planes. With k non-positive slopes there are at
     // most k original and k*(6-k) silhouette planes, at most 12 in total.
@@ -131,13 +132,15 @@ struct HierarchyCullGpuView {
 static_assert(offsetof(HierarchyCullGpuView, receivers) == 128);
 static_assert(sizeof(HierarchyCullGpuView) == 336);
 
-[[nodiscard]] inline HierarchyReceiverHull MakeHierarchyReceiverHull(const RelativeFrustum& camera,
-                                                                     glm::dvec3 lightDir,
-                                                                     glm::dvec4 viewDepth,
-                                                                     double splitEnd,
-                                                                     bool lastCascade,
-                                                                     double guardWorld,
-                                                                     double coveredDepth = 0.0) {
+[[nodiscard]] inline HierarchyReceiverHull MakeHierarchyReceiverHull(
+    const RelativeFrustum& camera,
+    glm::dvec3 lightDir,
+    glm::dvec4 viewDepth,
+    double splitEnd,
+    bool lastCascade,
+    double guardWorld,
+    double coveredDepth = 0.0,
+    const RelativeFrustum* tile = nullptr) {
     HierarchyReceiverHull out{};
     const double length = glm::length(lightDir);
     if (!camera.Valid() || !std::isfinite(length) || length < 1e-6 || !std::isfinite(guardWorld) ||
@@ -147,8 +150,24 @@ static_assert(sizeof(HierarchyCullGpuView) == 336);
     lightDir /= length;
     auto bounds = camera.planes;
     int n = 4;
-    if (!lastCascade)
+    if (!lastCascade) {
         bounds[n++] = glm::dvec4(0, 0, 0, splitEnd) - viewDepth;
+    } else if (tile && tile->originWorld == camera.originWorld && tile->Valid()) {
+        // Both SampleCascadeTile and SampleFogSunCSM reject z outside
+        // (0,w). Use the plane that ends the ray, also for reversed Z.
+        // Expand it BEFORE the sweep: a receiver just beyond it can
+        // sample after normal bias. At grazing angles a small bias can
+        // move the silhouette by much more than the filter footprint.
+        for (int i : {4, 5}) {
+            auto p = tile->planes[i];
+            const double norm = glm::length(glm::dvec3(p));
+            if (norm > 1e-8 && glm::dot(glm::dvec3(p), lightDir) < 0.0) {
+                p.w += guardWorld * norm;
+                bounds[n++] = p;
+                break;
+            }
+        }
+    }
     if (coveredDepth > 0.0 && std::isfinite(coveredDepth) &&
         (lastCascade || coveredDepth < splitEnd))
         bounds[n++] = viewDepth - glm::dvec4(0, 0, 0, coveredDepth);

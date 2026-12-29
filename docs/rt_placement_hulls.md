@@ -770,6 +770,35 @@ median went from 10.29 to 9.88 ms, with GPU p95 down from 7.40 to
 7.25 ms. Unlit with procedural detail was nearly unchanged at 5.87
 and 5.86 ms. The editor and 4K game figures cover different workloads.
 
+#### Final sun cascade receiver bounds, 29 December 2026
+
+The last PCF tile can cover receivers past its camera split. In the
+snow route the old sweep reached indefinitely along the sun direction
+and could reject no casters in that cascade. The tile's outgoing depth
+plane places a finite limit on the sweep. The normal-bias margin applies
+before projection so a grazing ray can still reach a biased sample.
+
+At frame 240, layer zero, the last tile went from 23,852,746 requested
+and emitted solid triangles to 15,983,336 requested and 14,458,105
+emitted. The latter is a 39.4% reduction in emitted primitives. The walk
+still emitted 12,102,488 out of 16,361,421. These counts come from
+separate Vulkan validation runs with the mesh query enabled.
+
+Both Release executables used the same shader package, spatially
+clustered trees and single-pass canopy coverage. The 356-frame snow
+route used the same settings as above. Each row gives the first
+measured run and then the median of four repeats in milliseconds.
+
+| Receiver sweep | First p95 | Repeat p50 / p95 / p99 | GPU p50 / p95 | Sun raster p50 |
+| --- | ---: | --- | --- | ---: |
+| Open | 18.37 | 17.60 / 18.48 / 18.84 | 14.76 / 15.54 | 3.00 |
+| Light tile | 18.21 | 17.23 / 18.24 / 18.76 | 14.32 / 15.28 | 2.55 |
+
+This improvement depends on light and camera orientation. Matched
+3840 × 2160 captures on the same nine frames as the preceding comparison
+differed by at most 2 levels in snow, 5 on foot and 1 in flight per 8-bit
+RGB channel. The light bound adds no dispatch, pipeline or readback.
+
 ### Required hardware checks before promotion
 
 - Build App, EngineScene_shaders and RendergraphContractTests. Run the

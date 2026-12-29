@@ -21055,7 +21055,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                                        tile.splitEnd,
                                                                        ci + 1 == NUM_CASCADES,
                                                                        guard,
-                                                                       coveredDepth);
+                                                                       coveredDepth,
+                                                                       &views[viewCount]);
                         // PCF blends the next tile over the last 10% of the
                         // current split. A miss can also fall through earlier.
                         const double start = ci ? dirLight.cascades[ci - 1].splitEnd : 0.0;
