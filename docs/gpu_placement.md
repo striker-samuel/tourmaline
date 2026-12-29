@@ -201,7 +201,17 @@ by `retired` frame and `layer`. The difference from `taskTriangles`
 measures triangles rejected in the task shader. Both counts exclude
 indexed cards, depth replay, shadows and reflection draws. Generated
 triangles can still be clipped or fail pixel coverage. A missing query
-means no measurement. Disable diagnostics for timing.
+means no measurement.
+
+The same standalone diagnostic uses a separate mesh query for sun
+shadows. It samples cascades 0, 1, 2 and 3 on frames 60, 120, 180 and
+240 respectively, then advances to the next eligible casting layer.
+Join `shadowGeneratedTriangles` and `taskTriangles` by `retired`, `layer`
+and `cascade=N` / `aux=N`. Only the final batch of a cascade draws the
+procedural stream. Mirrors and indexed cards are excluded. Compare
+individual samples against the same frame on a repeat run. Adding up
+these four counts would combine four different view positions. Disable
+diagnostics and validation for timing.
 
 The renderer borrows GPU Scene's registered topology and vertex heaps.
 Missing or incomplete registration for any solid prototype, oversized

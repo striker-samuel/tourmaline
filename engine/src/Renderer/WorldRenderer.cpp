@@ -12664,6 +12664,35 @@ void WorldRenderer::HintGpuCascade(smvk::RenderPass& pass, const GpuCascadeSubmi
     for (const auto& extra : sub.additional)
         HintGpuCascade(pass, extra);
 }
+tour::PlacementWorldRuntime* WorldRenderer::SelectPlacementMeshQuery(uint32_t flight,
+                                                                     uint32_t cascade) {
+    if (!m_headlessPins.placementDiag || !m_headlessPins.placementMesh || m_inlineOutput)
+        return nullptr;
+    const bool shadow = cascade != UINT32_MAX;
+    const auto sample = shadow ? tour::PlacementMeshSample(m_frameCounter, cascade, NUM_CASCADES)
+                               : tour::PlacementMeshSample(m_frameCounter, 0, 1);
+    if (sample == UINT64_MAX || !m_swapchain || !m_swapchain->PrimitiveCountSupported())
+        return nullptr;
+    const auto eligible = [&](const PlacementBinding& layer) {
+        if (!layer.ready || !layer.runtime->meshPrograms || !layer.runtime->batchCanopy ||
+            !layer.runtime->CanopyLodFlag())
+            return false;
+        return shadow ? layer.casts && !layer.runtime->shadowBatches[flight].tiles.empty()
+                      : !layer.runtime->cameraBatches[flight].tiles.empty();
+    };
+    auto layers = PlacementLayers();
+    if (const auto count = std::ranges::count_if(layers, eligible)) {
+        auto ordinal = sample % uint64_t(count);
+        for (const auto& layer : layers) {
+            if (eligible(layer) && ordinal-- == 0) {
+                auto& samples = shadow ? m_placementShadowQueries : m_placementMeshQueries;
+                samples[flight] = {m_frameCounter, layer.runtime->diagnosticLayer, cascade};
+                return layer.runtime;
+            }
+        }
+    }
+    return nullptr;
+}
 void WorldRenderer::RecordShadowCascade(smvk::CommandBuffer& cmd,
                                         const smvk::FrameContext& fc,
                                         const smvk::PassData& pd) {
@@ -12684,6 +12713,11 @@ void WorldRenderer::RecordShadowCascade(smvk::CommandBuffer& cmd,
                                         /*skipFiltered=*/false,
                                         msaa,
                                         f.gpuCascade.ready || f.gpuCascade.culledAll);
+    // Only the final batch of a real cascade owns the placement stream.
+    const auto* measured =
+        f.placementCascade == UINT32_MAX
+            ? nullptr
+            : self->SelectPlacementMeshQuery(f.placementFlight, f.placementCascade);
     for (auto& binding : self->PlacementLayers()) {
         if (f.placementCascade == UINT32_MAX || !binding.casts)
             continue;
@@ -12712,7 +12746,9 @@ void WorldRenderer::RecordShadowCascade(smvk::CommandBuffer& cmd,
                                      f.cascadePC.renderViews,
                                      f.casterViewIndex,
                                      f.placementCascade,
-                                     &placementRaster);
+                                     &placementRaster,
+                                     measured == binding.runtime ? PlacementShadowQuerySlot
+                                                                 : UINT32_MAX);
     }
     if (f.tsEnd)
         cmd.WriteStageTimestamp(stage, /*begin=*/false);
@@ -13591,27 +13627,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     };
     // A mesh primitive query cannot span the indexed cards. Sample one
     // solid layer per diagnostic frame, rotating across eligible layers.
-    tour::PlacementWorldRuntime* measured = nullptr;
-    if (self->m_headlessPins.placementDiag && self->m_headlessPins.placementMesh &&
-        !self->m_inlineOutput && self->m_frameCounter && self->m_frameCounter % 60u == 0 &&
-        self->m_swapchain && self->m_swapchain->PrimitiveCountSupported()) {
-        const auto layers = self->PlacementLayers();
-        const auto eligible = [&](const auto& layer) {
-            return layer.ready && layer.runtime->meshPrograms &&
-                   !layer.runtime->cameraBatches[f.placementFlight].tiles.empty();
-        };
-        if (const auto count = std::ranges::count_if(layers, eligible)) {
-            auto sample = (self->m_frameCounter / 60u - 1u) % count;
-            for (const auto& layer : layers) {
-                if (eligible(layer) && sample-- == 0) {
-                    measured = layer.runtime;
-                    self->m_placementMeshQueries[f.placementFlight] = {self->m_frameCounter,
-                                                                       measured->diagnosticLayer};
-                    break;
-                }
-            }
-        }
-    }
+    const auto* measured = self->SelectPlacementMeshQuery(f.placementFlight);
     if (countPlacement)
         cmd.BeginPrimitiveCountRegular(PlacementQuerySlot);
     for (auto& binding : self->PlacementLayers()) {
@@ -23270,6 +23286,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                          (unsigned long long)sample.frame,
                          sample.layer,
                          (unsigned long long)m_swapchain->GetPrimitiveCount(PlacementQuerySlot));
+        sample = {};
+    }
+    if (auto& sample = m_placementShadowQueries[fb.frameIndex]; sample.frame) {
+        if (m_swapchain && m_swapchain->PrimitiveCountValid(PlacementShadowQuerySlot))
+            std::fprintf(
+                stderr,
+                "[PlacementMesh] retired=%llu layer=%u cascade=%u shadowGeneratedTriangles=%llu\n",
+                (unsigned long long)sample.frame,
+                sample.layer,
+                sample.cascade,
+                (unsigned long long)m_swapchain->GetPrimitiveCount(PlacementShadowQuerySlot));
         sample = {};
     }
     const auto recordPlacementCull =

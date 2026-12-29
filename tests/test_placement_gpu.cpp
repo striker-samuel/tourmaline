@@ -4792,6 +4792,20 @@ int main(int argc, char** argv) {
             Check(checkBatch(0, eye, false), "gpu.canopy-batch-near");
             // All hardware can exercise the compute producer, even without
             // mesh shaders. The fixture never issues a graphics draw.
+            Check(tour::PlacementMeshSample(0, 0, 1) == UINT64_MAX &&
+                      tour::PlacementMeshSample(59, 0, 4) == UINT64_MAX &&
+                      tour::PlacementMeshSample(60, 0, 0) == UINT64_MAX &&
+                      tour::PlacementMeshSample(60, 4, 4) == UINT64_MAX,
+                  "gpu.canopy-query-skips-empty-and-mirror");
+            bool onePerView = true;
+            for (unsigned sample = 0; sample < 12; ++sample) {
+                const auto frame = 60u * (sample + 1);
+                onePerView &= tour::PlacementMeshSample(frame, 0, 1) == sample;
+                for (unsigned view = 0; view < 4; ++view)
+                    onePerView &= tour::PlacementMeshSample(frame, view, 4) ==
+                                  (sample % 4 == view ? sample / 4 : UINT64_MAX);
+            }
+            Check(onePerView, "gpu.canopy-query-rotates-cascades-then-layers");
             tour::StaticGeometry meshGeometry;
             meshGeometry.worldMeshMap = {0};
             meshGeometry.meshes.push_back({1, 33});

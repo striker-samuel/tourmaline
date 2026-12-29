@@ -84,4 +84,14 @@ inline bool ResolvePlacementMeshRange(const StaticGeometry& geometry,
     return true;
 }
 
+// Share one diagnostic primitive query across views. Visit every view of
+// an eligible layer before advancing to the next layer. Frame zero and
+// unscheduled views never claim the query (including parallel recording).
+constexpr uint64_t PlacementMeshSample(uint64_t frame, uint32_t view, uint32_t views) {
+    if (!frame || frame % 60u || view >= views)
+        return UINT64_MAX;
+    const auto sample = frame / 60u - 1u;
+    return sample % views == view ? sample / views : UINT64_MAX;
+}
+
 } // namespace tour
