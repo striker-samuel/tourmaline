@@ -71,6 +71,22 @@ bool ShadowColumnVisible(uint view, float4 canopyBounds)
 }
 
 #ifdef PLACEMENT_BATCH
+// Histogram each camera draw independently. Pad the row so adjacent
+// prototype lanes can scan the same column without sharing one LDS bank.
+static const uint DepthBuckets = 32u;
+groupshared uint depthOffsets[BIN_COUNT][DepthBuckets + 1u];
+
+uint CameraBucket(float3 position)
+{
+    // One exponent and the high mantissa bit give four intervals per
+    // doubling of distance. Start at 2 m (16 eighth-metres), saturate
+    // the tails. Use the same uncorrected pivot as PlacementDrawBins.
+    uint d2 = PlacementDistanceSquared(position, pc.camPos);
+    const uint start = asuint(256.f) >> 22u;
+    uint key = asuint(float(d2)) >> 22u;
+    return min(max(key, start) - start, DepthBuckets - 1u);
+}
+
 groupshared uint tileVerdict;
 groupshared uint tileInside;
 groupshared uint tileFar;
@@ -244,6 +260,7 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     const uint view = slice < pc.cascadeCount ? pc.viewBase + slice : pc.mirrorView;
     // A rejected slice must still clear all its indirect commands.
 #ifdef PLACEMENT_BATCH
+    const bool nearFirst = (pc.flags & PLACEMENT_CULL_NEAR_FIRST) != 0u;
     // HierarchyReceiverHull: 12 float4 planes, count and three padding words.
     // The existing group barrier publishes all planes before the instance loop.
     const bool receiver = slice < pc.cascadeCount && pc.receiverOffset != 0u;
@@ -279,6 +296,12 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         mask[base / 32u + lane] = 0;
     if (lane < PLACEMENT_CROWN_BINS)
         crownTier[lane] = 0;
+#ifdef PLACEMENT_BATCH
+    if (nearFirst && live) {
+        for (uint p = lane; p < pc.protoCount * DepthBuckets; p += SHADOW_THREADS)
+            depthOffsets[p / DepthBuckets][p % DepthBuckets] = 0u;
+    }
+#endif
     for (uint p = lane; p < pc.protoCount; p += SHADOW_THREADS)
         bins[p] = 0;
     GroupMemoryBarrierWithGroupSync();
@@ -290,6 +313,9 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         }
         PlacementRenderInstance inst = GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot];
         const uint3 draws = TileDrawBins(inst);
+#ifdef PLACEMENT_BATCH
+        const float3 pivot = inst.position;
+#endif
         inst.position.y = PlacementRootY(tile.roots, slot, inst.position.y);
         const PlacementProtoRow row = pc.protoTable.Get().rows[draws.x];
         uint flags = pc.flags;
@@ -319,6 +345,13 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
                 if (draws.z && draws.y < PLACEMENT_CROWN_BINS)
                     InterlockedMax(crownTier[draws.y], tier);
             }
+#ifdef PLACEMENT_BATCH
+            if (nearFirst) {
+                uint key = CameraBucket(pivot);
+                InterlockedAdd(depthOffsets[draws.x][key], 1u);
+                if (draws.z) InterlockedAdd(depthOffsets[draws.y][key], 1u);
+            }
+#endif
             InterlockedAdd(bins[draws.x], 1u);
             if (draws.z) InterlockedAdd(bins[draws.y], 1u);
         }
@@ -362,18 +395,41 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         }
     }
     GroupMemoryBarrierWithGroupSync();
+#ifdef PLACEMENT_BATCH
+    // Both conditions are uniform across this tile and slice. All lanes
+    // participate in the barrier before consuming the per-draw cursors.
+    if (nearFirst && live) {
+        if (lane < pc.protoCount) {
+            uint cursor = bins[lane];
+            [unroll] for (uint b = 0; b < DepthBuckets; ++b) {
+                uint n = depthOffsets[lane][b];
+                depthOffsets[lane][b] = cursor;
+                cursor += n;
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+#endif
 
     for (uint slot = lane; slot < live; slot += SHADOW_THREADS) {
         if ((mask[slot / (SHADOW_THREADS * 32u) * SHADOW_THREADS + lane] &
              (1u << ((slot / SHADOW_THREADS) & 31u))) == 0)
             continue;
-        const uint3 draws = TileDrawBins(
-            GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot]);
+        PlacementRenderInstance inst = GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot];
+        const uint3 draws = TileDrawBins(inst);
+#ifdef PLACEMENT_BATCH
+        uint key = nearFirst ? CameraBucket(inst.position) : 0u;
+#endif
         uint stride = capacity * ((pc.flags & PLACEMENT_CULL_CANOPY_LODS) != 0u ? 2u : 1u);
         [unroll] for (uint j = 0; j < 2; ++j) {
             if (j == 0 || draws.z) {
                 uint index;
-                InterlockedAdd(bins[draws[j]], 1u, index);
+#ifdef PLACEMENT_BATCH
+                if (nearFirst)
+                    InterlockedAdd(depthOffsets[draws[j]][key], 1u, index);
+                else
+#endif
+                    InterlockedAdd(bins[draws[j]], 1u, index);
                 GPU_PTR_WRITE(BatchIndices)(tile.visible).Get().v[slice * stride + index]
                     = PlacementVisibleSlot(slot, draws.z, j);
             }

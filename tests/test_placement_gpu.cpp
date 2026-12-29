@@ -34,6 +34,7 @@
 #include <Engine/Renderer/spirv_reflection.h>
 #include <Engine/Renderer/vertex_layouts.h>
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -4844,6 +4845,81 @@ int main(int argc, char** argv) {
                                   : std::memcmp(draws, reflected, sizeof(draws)) == 0);
             };
             Check(checkBatch(0, eye, false), "gpu.canopy-batch-near");
+            // View zero is also the mirror. It has the same frustum and
+            // never sorts, so it supplies an independent membership oracle
+            // including the packed incoming LOD bit and coverage byte.
+            auto cameraOrder = [&](glm::vec3 origin, bool requireFade) {
+                const auto& camera = rt->cameraBatches.at(0);
+                const auto& aux = rt->shadowBatches.at(0);
+                const auto stride = rt->VisibleStride();
+                bool crossedBucket = false, fading = false;
+                uint32_t row = 0;
+                for (uint32_t slot = 0; slot < rt->active.size(); ++slot) {
+                    const auto& tile = rt->active[slot];
+                    if (!tile.published || !(tile.viewMask & 1u))
+                        continue;
+                    if (row >= camera.tiles.size() || row >= aux.tiles.size() ||
+                        aux.tiles[row].instances != camera.tiles[row].instances)
+                        return false;
+                    std::vector<tour::RenderInstance> source;
+                    if (rt->pass.DownloadTile(rm, slot, source, rt->maxInstancesPerTile) ==
+                        UINT32_MAX)
+                        return false;
+                    const auto readSlice = [&](const auto& batch,
+                                               uint32_t view,
+                                               auto& cmds,
+                                               auto& visible) {
+                        size_t slice = row * batch.slices + view;
+                        return rm.DownloadDataFromBuffer(batch.raw,
+                                                         cmds,
+                                                         sizeof(cmds),
+                                                         slice * rt->BatchBins * sizeof(cmds[0])) &&
+                               rm.DownloadDataFromBuffer(batch.visible,
+                                                         visible.data(),
+                                                         stride * sizeof(uint32_t),
+                                                         slice * stride * sizeof(uint32_t));
+                    };
+                    tour::PlacementIndirectCmd draws[9]{}, reflected[9]{};
+                    std::vector<uint32_t> mainIds(stride), mirrorIds(stride);
+                    if (!readSlice(camera, 0, draws, mainIds) ||
+                        !readSlice(aux, 4, reflected, mirrorIds))
+                        return false;
+                    uint32_t offset = 0;
+                    for (size_t bin = 0; bin < 9; ++bin) {
+                        const auto count = draws[bin].instanceCount;
+                        if (count != reflected[bin].instanceCount || count > stride - offset)
+                            return false;
+                        uint32_t prev = 0;
+                        for (uint32_t i = 0; i < count; ++i) {
+                            uint32_t packed = mainIds[offset + i], id = packed & 65535u;
+                            if (id >= source.size())
+                                return false;
+                            fading |= (packed >> 24u) != 0;
+                            auto delta = source[id].position - origin;
+                            auto q = glm::ivec3(delta * 8.f);
+                            float d2 = float(q.x * q.x + q.y * q.y + q.z * q.z);
+                            uint32_t key = std::bit_cast<uint32_t>(std::max(256.f, d2)) >> 22u;
+                            if (i && key < prev)
+                                return false;
+                            crossedBucket |= i && key > prev;
+                            prev = key;
+                        }
+                        auto a = mainIds.begin() + offset, b = mirrorIds.begin() + offset;
+                        std::sort(a, a + count);
+                        std::sort(b, b + count);
+                        if (!std::equal(a, a + count, b) ||
+                            std::adjacent_find(a, a + count) != a + count)
+                            return false;
+                        offset += count;
+                    }
+                    ++row;
+                }
+                return row == 2 && (requireFade ? fading : crossedBucket);
+            };
+            Check(cameraOrder(eye, false), "gpu.camera-canopy-ordered-source-slots");
+            const glm::vec3 transitionEye = eye + glm::vec3(48, 0, 0);
+            Check(checkBatch(0, transitionEye, false) && cameraOrder(transitionEye, true),
+                  "gpu.camera-canopy-ordered-crossfade-preserves-both-tiers");
             // All hardware can exercise the compute producer, even without
             // mesh shaders. The fixture never issues a graphics draw.
             Check(tour::PlacementMeshSample(0, 0, 1) == UINT64_MAX &&

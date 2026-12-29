@@ -3619,6 +3619,8 @@ struct PlacementWorldRuntime {
         frame.program = &shadowProgram;
         frame.tileCount = uint32_t(batch.tiles.size());
         frame.viewCount = cascades + uint32_t(mirror);
+        if (camera && CanopyLodFlag())
+            flags |= kPlacementCullNearFirst;
         frame.push = {ctx.GetBufferDeviceAddress(batch.table),
                       viewsAddress,
                       ctx.GetBufferDeviceAddress(protoTableBuffer),

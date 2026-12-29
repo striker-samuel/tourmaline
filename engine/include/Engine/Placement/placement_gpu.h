@@ -440,6 +440,8 @@ inline constexpr uint32_t kPlacementCullDiagnostic = 8;
 inline constexpr uint32_t kPlacementCullCanopyLods = 16;
 // Stable per-site density fade over the last fifth of a finite draw range.
 inline constexpr uint32_t kPlacementCullDistanceFade = 32;
+// Camera canopy batches only. Changes order within draws, never eligibility.
+inline constexpr uint32_t kPlacementCullNearFirst = 64;
 
 // Must match placement_cull.hlsli PlacementCullPush (120 bytes, dx-layout).
 // The kernels SELF-BOUND the live count from the count buffer

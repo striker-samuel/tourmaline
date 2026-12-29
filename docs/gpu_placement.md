@@ -88,6 +88,40 @@ groups. Field selection below controls generation independently.
 
 ### Camera depth and material coverage
 
+Camera culling also orders the survivors of each batched tree draw
+from near to far, so nearer cutouts can reject more distant fragments.
+Each workgroup counts 32 distance buckets per prototype in shared
+memory and converts them to offsets within the existing visible range.
+Both stages use the same source pivot, before render-only root correction.
+A fading tree contributes to each of its two draws. Order inside one
+bucket is unspecified. The number of indirect commands, their instance
+counts and the packed fade values stay the same. Shadow, reflection and
+ordinary opaque placement draws skip this ordering.
+
+On an RTX 5070 Ti at 3840 × 2160 from 2880 × 1620 with linear scaling,
+the same Highlands routes used hardware sun shadows, DDGI, SSR and fog.
+Each run had ten warmup frames and 356 measured frames. The table shows
+loop p95 in milliseconds, with one first launch per build and the median
+of four further launches using the shared cache. Both builds used
+task/mesh for solid trees and indexed impostors.
+
+| Camera | First, original | First, near first | Repeat, original | Repeat, near first |
+|---|---:|---:|---:|---:|
+| Flight | 16.31 | 16.33 | 16.23 | 16.25 |
+| Forest walk | 18.59 | 18.55 | 18.71 | 18.57 |
+| Snow | 17.78 | 17.97 | 17.90 | 17.60 |
+
+The clearest GPU improvement was on foot, where median GPU time fell
+from 15.22 to 15.01 ms. Flight loop p95 was essentially unchanged.
+Three matched frames per route differed by at most 5/255 in any RGB
+channel. Only two pixels across the nine pairs exceeded 4/255, one
+each on walking frames 191 and 344.
+
+In a separate editor replay, Lit loop p95 at 1147 × 860 changed from
+9.44 to 9.35 ms and GPU p95 from 7.24 to 7.17 ms. Unlit loop p95
+with detail at 75% scale changed from 5.79 to 5.65 ms. These are
+medians of two repeats per build, after one initial launch each.
+
 Set `TOURMALINE_CANOPY_DEPTH_PREPASS=1` to try separate coverage on
 indexed or task/mesh draws. The default is a single pass. On terrain
 with G-buffer receivers, textured batched trees then use
