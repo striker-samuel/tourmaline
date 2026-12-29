@@ -171,7 +171,7 @@ struct PakAppConfig {
     // --project launch (the manifest adopted, every listed pak's
     // backend adopted as the preloads resolve, the loose discovery
     // tree registered as an override) and on the multi-pak discovery
-    // lane, NULL on the legacy single-pak lane. A game element builds
+    // lane as well as the single-pak lane. A game element builds
     // its layers over IT (the scene-aware audio rides the shared
     // images + the shared provider selection — no second package
     // universe re-reading the archives).

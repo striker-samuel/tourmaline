@@ -23,7 +23,7 @@ namespace app {
 // consumes it on the render thread once the context exists. `backend` is
 // null on any failure (error filled).
 struct PakPreload {
-    std::string scenePak; // display name (also the VFS mount name)
+    std::string scenePak; // provider key for registry adoption and VFS mounts
     std::string openPath; // resolved host path (empty = not found)
     std::shared_ptr<const tour::PakImage> image;
     std::shared_ptr<tour::PakBackend> backend;
@@ -47,6 +47,7 @@ enum class PakPreloadMode { DirectoryOnly, EntryScene };
 std::future<PakPreload> KickPakPreload(const std::string& pakPath,
                                        glm::vec3 cameraPos = {},
                                        glm::vec3 viewDir = {},
-                                       PakPreloadMode mode = PakPreloadMode::DirectoryOnly);
+                                       PakPreloadMode mode = PakPreloadMode::DirectoryOnly,
+                                       const std::string& providerName = {});
 
 } // namespace app

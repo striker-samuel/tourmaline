@@ -350,11 +350,11 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
                 return nullptr;
             }
             world->ResolveAndFixup_pages();
+            if (!session.AdoptPakBackend(pre.scenePak, pre.backend)) {
+                std::cerr << "[App] unknown terrain provider '" << pre.scenePak << "'\n";
+                return nullptr;
+            }
             contentVfs.Mount(pre.backend, 10, pre.scenePak);
-            // The shared-image lane: the backend adopts into the
-            // session's registry too (every later read rides the same
-            // image + the same provider selection).
-            session.AdoptPakBackend(pre.scenePak, pre.backend);
             return world;
         }
         std::cerr << "[App] no loadable scenes: " << lerr << "\n";
@@ -430,8 +430,11 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
     // the shared-image lane. The anim resolution + every later
     // read ride the session's provider selection; the overlay is
     // no longer a content source on any runtime path.
+    if (!session.AdoptPakBackend(pre.scenePak, pre.backend)) {
+        std::cerr << "[App] unknown scene provider '" << pre.scenePak << "'\n";
+        return nullptr;
+    }
     contentVfs.Mount(pre.backend, 10, pre.scenePak);
-    session.AdoptPakBackend(pre.scenePak, pre.backend);
     PostLoadTail(*world, StemOf(pre.scenePak), session);
     // Prespecified baked placement instancers: the authored PointInstancer
     // clouds the cook embedded as BakedPlacement blobs. The renderer
@@ -471,9 +474,11 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
     // the audio element's sound decodes, game ReadAsset calls)
     // serves through the same images + the same provider selection.
     for (const PakPreload& p : preloads) {
+        if (session && !session->AdoptPakBackend(p.scenePak, p.backend)) {
+            std::cerr << "[App] unknown project provider '" << p.scenePak << "'\n";
+            return nullptr;
+        }
         contentVfs.Mount(p.backend, 10, p.scenePak);
-        if (session)
-            session->AdoptPakBackend(p.scenePak, p.backend);
     }
 
     const PakPreload& entry = preloads[entryPakIndex];

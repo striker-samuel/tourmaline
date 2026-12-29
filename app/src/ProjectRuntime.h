@@ -55,10 +55,9 @@ class ProjectRuntime {
     // legacy form, `requireIdentityBlob` false — so a viewer launch
     // over pre-identity content still resolves cross-pak paths).
     // The manifest stays EMPTY: the provider table is the authority
-    // (PakNames() reflects it), the compiled-catalog/compiled-plans
-    // gates do not apply (no deployment manifest to validate against),
-    // and the entry point is the HOST's choice (a --scene name, the
-    // first scene-bearing pak).
+    // (PakNames() reflects it). The host can validate a compiled catalog
+    // against discovered records. Direct inputs need distinct basenames.
+    // The host chooses the entry by scene name or first scene-bearing pak.
     [[nodiscard]] static std::optional<ProjectRuntime> OpenDiscovered(
         const std::vector<std::string>& pakPaths,
         std::string& err,
@@ -221,7 +220,7 @@ class ProjectRuntime {
     // first. No-op when the cache already carries the pak. The backend
     // must be a PakBackend opened over the pak the manifest names
     // (the caller's mount of that name guarantees it).
-    void AdoptPakBackend(const std::string& pakFile, std::shared_ptr<tour::PakBackend> backend);
+    bool AdoptPakBackend(const std::string& pakFile, std::shared_ptr<tour::PakBackend> backend);
 
     // Convenience: the manifest-relative (or absolute) pak path for a
     // row's pak file.

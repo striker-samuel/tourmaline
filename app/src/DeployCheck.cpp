@@ -2,18 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 // The deployment validation gate (see DeployCheck.h). Runs BEFORE
-// any graphics/window work: the manifest's paks prove themselves
+// any graphics/window work: all launch paks prove themselves
 // (existence + a valid image + the content-addressed NAME matching
 // the actual bytes) and an engine shader source exists. A broken
 // deployment fails loud + actionable; it never reaches app init.
 
 #include "DeployCheck.h"
 
-#include <cstdio>
 #include <filesystem>
-#include <fstream>
 
-#include <artifact_cache/artifact_cache.h> // HashBytes (the name digests)
+#include <artifact_cache/artifact_cache.h> // HashFileBytes
 
 #include <Engine/Asset/asset_plan.h>
 #include <Engine/Asset/pak.h>
@@ -21,43 +19,26 @@
 
 namespace app {
 
-namespace {
-
 namespace fs = std::filesystem;
-
-std::vector<uint8_t> ReadAllBytes(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        return {};
-    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    return std::vector<uint8_t>(bytes.begin(), bytes.end());
-}
-
-} // namespace
 
 bool ValidatePakFile(const std::string& pakPath, std::string& err) {
     err.clear();
     std::error_code ec;
     if (!fs::is_regular_file(fs::path(pakPath), ec)) {
         err = "pak missing from the deployment: '" + pakPath +
-              "' — the manifest lists it; recook/redeploy the project"
-              " or fix the manifest";
+              "' — check the launch path or redeploy";
         return false;
     }
-    const std::vector<uint8_t> image = ReadAllBytes(pakPath);
-    if (image.empty()) {
+    const auto size = fs::file_size(pakPath, ec);
+    if (ec || size == 0) {
         err = "pak unreadable or empty: '" + pakPath + "'";
         return false;
     }
-    // The image proof (magic/sizes/TOC — the same gate the runtime's
-    // PakBackend::Open runs) PLUS the EXPLICIT FULL-VERIFICATION
-    // policy: the deployment gate hashes every page (the runtime's
-    // mount is TOC-only by design — pages verify lazily at fetch, the
-    // selective-startup contract — so THIS is where a corrupt page
-    // surfaces pre-launch; never inside the game).
+    // Validate stored pages with one reusable page buffer. A multi-GB
+    // terrain package must not require another full image at startup.
     {
         std::string openErr;
-        auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), openErr);
+        auto reader = tour::PakReader::OpenFile(pakPath, openErr);
         if (!reader) {
             err = "pak failed its integrity check: '" + pakPath + "' (" + openErr +
                   ") — the file is corrupt or"
@@ -79,7 +60,11 @@ bool ValidatePakFile(const std::string& pakPath, std::string& err) {
     const std::string name = fs::path(pakPath).filename().generic_string();
     const std::string digest = tour::PakContentDigest(name);
     if (!digest.empty()) {
-        const std::string actual = smvk::cache::HashBytes(image.data(), image.size());
+        const std::string actual = smvk::cache::HashFileBytes(pakPath, size);
+        if (actual.empty()) {
+            err = "could not read pak for content-address check: '" + pakPath + "'";
+            return false;
+        }
         if (actual != digest) {
             err = "content-address mismatch: '" + name + "' names digest " + digest +
                   " but the file hashes to " + actual +
