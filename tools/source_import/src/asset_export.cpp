@@ -3082,6 +3082,8 @@ smvk::TextureHandle ImportTextureAssetToCluster(tour::WorldPage& cluster,
     // cook passthrough-embeds these bytes (RGBA8/BCn payloads never need
     // a cook-time transcode; a Basis-family KTX2 source still rides the
     // cook's per-semantic transcode + pink-error fallback).
+    if (force && standing.valid())
+        cluster.UnregisterStreamedTexture(standing);
     cluster.SetTextureSource(uri, std::move(payload));
     // THE FORCE LANE's replace tail: the fresh entry stands (uri +
     // sampler + stash upserted onto it above). Destroy the standing

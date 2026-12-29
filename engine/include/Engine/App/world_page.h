@@ -4,6 +4,7 @@
 #pragma once
 
 #include <Engine/Memory/linear_vector.h>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -32,6 +33,8 @@ namespace tour {
 // FULLY QUALIFIED (smvk::) - no broad using-directive (R6-gated).
 
 struct World;
+struct TextureStreamRegistry;
+class TextureStreamer;
 
 class PakImage; // pak.h (forward: PinPakImage / pakImagePin_ need only the pointer)
 
@@ -606,6 +609,8 @@ struct WorldPage {
     void SetTextureSource(smvk::StringViewT uri, std::vector<uint8_t> bytes);
     const std::vector<uint8_t>* GetTextureSource(smvk::StringViewT uri) const;
     void ReleaseTextureSources();
+    // Call before replacing an image. Page destruction drops the remaining registrations.
+    void UnregisterStreamedTexture(smvk::TextureHandle handle);
     // Pins the loaded pak image for BORROWED texture payloads (the v4
     // fast-load path: the texture streamer registers ktx spans owned
     // by the pak image instead of per-texture owned copies). The pin
@@ -707,6 +712,9 @@ struct WorldPage {
     smvk::UriMap<WorldPageDecalHandle> decalByUri_;
     smvk::UriMap<smvk::TextureHandle> textureByUri_;
     smvk::UriMap<smvk::TextureSamplerDesc> textureSamplers_;
+    friend class TextureStreamer;
+    std::weak_ptr<TextureStreamRegistry> textureStreams_;
+    void UnregisterStreamedTextures(const void* source = nullptr);
     smvk::UriMap<std::vector<uint8_t>> textureSources_;
     smvk::UriMap<smvk::LodInfo> meshLods_;
     smvk::UriMap<smvk::CookedMeshlets> meshMeshlets_;

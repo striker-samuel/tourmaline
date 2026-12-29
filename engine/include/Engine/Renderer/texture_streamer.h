@@ -63,6 +63,9 @@ class ResourceManager; // the RHI upload context (fwd-decl: RHI-owned)
 
 namespace tour {
 
+struct WorldPage;
+struct TextureStreamRegistry;
+
 // A stream of coarse requests still counts as activity, but it must not
 // pin the sharpest mip visited since launch. Keep only the recent peak.
 // Subtraction in uint32_t also handles wrap of the renderer frame index.
@@ -214,6 +217,10 @@ class TextureStreamer {
                           uint32_t residentBase,
                           const MipTails* tails = nullptr,
                           bool opacityInput = false);
+
+    // Associate the page on the loading thread before its first streamed upload.
+    // The page can outlive the streamer or be dropped by a cancelled load.
+    void TrackPage(WorldPage& page);
 
     // Drop a texture from the budget (call before destroying its holder).
     void Unregister(smvk::TextureHandle handle);
@@ -376,17 +383,11 @@ class TextureStreamer {
 
     smvk::ResourceManager& ctx_;
     TextureStreamerConfig config_;
-    std::unordered_map<uint64_t, Entry> entries_;
-    // Guards entries_ across the parallel texture-load path (one shard per
-    // worker, same contract as LoadKtxTexturesParallelMemory). Update() and
-    // the frame loop never contend: loads join before frames start.
-    mutable std::mutex mutex_;
-    uint64_t slotMetaEpoch_ = 1; // bumps on register/unregister (see SlotMetaEpoch)
+    friend struct TextureStreamRegistry;
+    struct Decodes;
+    std::shared_ptr<TextureStreamRegistry> registry_;
     uint32_t statsUpgrades_ = 0;
     uint32_t statsDowngrades_ = 0;
-    // Destroy before entries_ so workers finish with borrowed source bytes.
-    struct Decodes;
-    std::unique_ptr<Decodes> decodes_;
 };
 
 } // namespace tour

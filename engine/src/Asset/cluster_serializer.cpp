@@ -3263,6 +3263,7 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
                 opacityInputs.contains(t.uri),
             });
         }
+        streamer->TrackPage(*cluster);
         digestHolders = LoadStreamingTailTexturesParallel(
             ctx, jobs, streamer, {}, &digestStats, textureMaxThreads);
         if (digestStats.failed > 0)

@@ -730,6 +730,7 @@ smvk::TextureHandle SourceSceneImporter::loadTextureForImage(int imageIndex, int
             const std::vector<uint8_t>* stored = cluster.GetTextureSource(identity);
             if (!stored || stored->empty())
                 return {};
+            textureStreamer_->TrackPage(cluster);
             auto holder = textureStreamer_->StreamTexture(stored->data(), stored->size(), identity);
             if (!holder.valid())
                 return {};
@@ -1486,6 +1487,7 @@ void SourceSceneImporter::preloadTextures() {
     // on workers, registration back on this thread. The pool joins before
     // return, so no frames can interleave (same contract as full-res).
     if (textureStreamer_ != nullptr && cluster.ctx_ != nullptr) {
+        textureStreamer_->TrackPage(cluster);
         const auto t0 = std::chrono::steady_clock::now();
         for (Pending& p : pendings) {
             if (!p.identity.empty())
@@ -3334,6 +3336,7 @@ size_t BuildFromMeshAsset(
             const std::vector<uint8_t>* stored = cluster.GetTextureSource(identity);
             if (!stored || stored->empty())
                 return {};
+            streamer->TrackPage(cluster);
             auto holder = streamer->StreamTexture(stored->data(), stored->size(), identity);
             if (!holder.valid())
                 return {};

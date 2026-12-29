@@ -32,6 +32,7 @@ tour::WorldPage::~WorldPage() {
     materials.clear();
 
     // textures own holders, when cleared holders go.
+    UnregisterStreamedTextures();
     textures.clear();
 }
 

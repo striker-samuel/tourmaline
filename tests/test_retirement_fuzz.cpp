@@ -54,6 +54,8 @@
 #include <Engine/App/world_page.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/mesh.h>
+#include <Engine/Renderer/texture_streamer.h>
+#include <ktx.h>
 
 #include <SDL3/SDL.h>
 
@@ -274,6 +276,82 @@ void CheckNewSlot(uint32_t slot, uint32_t iter, const char* op) {
         }
 }
 
+// Small real tail images. Request the full chain and drop the page on
+// the very first poll, while the worker still owns the decode or its result.
+void TestStreamedPageRetirement(smvk::ResourceManager& rm) {
+    const auto check = [](bool ok, const char* message) {
+        if (!ok)
+            Fail("streamed page", 0, "retire", message);
+        ++g_checks;
+    };
+    ktxTextureCreateInfo ci{};
+    ci.vkFormat = VK_FORMAT_R8G8B8A8_UNORM;
+    ci.baseWidth = ci.baseHeight = 256;
+    ci.baseDepth = ci.numLayers = ci.numFaces = 1;
+    ci.numDimensions = 2;
+    ci.numLevels = 9;
+    ktxTexture2* raw{};
+    check(ktxTexture2_Create(&ci, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &raw) == KTX_SUCCESS, "create");
+    std::memset(raw->pData, 115, raw->dataSize);
+    check(ktxTexture2_DeflateZstd(raw, 3) == KTX_SUCCESS, "compress");
+    ktx_uint8_t* bytes{};
+    ktx_size_t size{};
+    check(ktxTexture_WriteToMemory(ktxTexture(raw), &bytes, &size) == KTX_SUCCESS, "encode");
+    ktxTexture_Destroy(ktxTexture(raw));
+    std::unique_ptr<ktx_uint8_t, decltype(&std::free)> encoded(bytes, std::free);
+    auto streamer = std::make_unique<tour::TextureStreamer>(rm);
+    auto page = std::make_unique<tour::WorldPage>(&rm);
+    const auto attach = [&](tour::WorldPage& target) {
+        streamer->TrackPage(target);
+        target.SetTextureSource("leaf", std::vector<uint8_t>(bytes, bytes + size));
+        auto* source = target.GetTextureSource("leaf");
+        smvk::ImageCreateInfo tail{};
+        tail.type = smvk::ImageType::Image2D;
+        tail.extent = {2, 2, 1};
+        tail.format = smvk::Format::RGBA8_UNorm;
+        tail.usage = smvk::ImageUsage::Sampled;
+        tail.name = "streamed page tail";
+        auto image = rm.CreateTexture(tail, nullptr);
+        smvk::TextureHandle h = image;
+        target.textures.create(std::move(image));
+        target.RegisterTextureUri("leaf", h);
+        check(source && streamer->RegisterExisting(
+                            h, source->data(), source->size(), "leaf", 9, 256, 256, 1, 7),
+              "register");
+        return h;
+    };
+    const auto first = attach(*page);
+    const auto initial = streamer->GetStats().residentBytes;
+    check(initial > 0, "charged tail");
+    {
+        auto dropping = std::make_unique<tour::WorldPage>(&rm);
+        const auto second = attach(*dropping);
+        check(streamer->GetStats().residentBytes == initial * 2, "independent owners");
+        streamer->RequestMip(second, 0, 40);
+        streamer->Update(40);
+    }
+    const auto epoch = streamer->SlotMetaEpoch();
+    check(streamer->GetStats().residentBytes == initial && streamer->GetStats().textureCount == 1,
+          "late page dropped");
+    page->SetTextureSource("leaf", {1, 2, 3});
+    check(streamer->GetStats().textureCount == 0 && streamer->SlotMetaEpoch() == epoch + 1,
+          "source replaced");
+    page->UnregisterStreamedTexture(first);
+    check(streamer->SlotMetaEpoch() == epoch + 1, "double unregister");
+    attach(*page);
+    page->ReleaseTextureSources();
+    check(!streamer->GetStats().residentBytes, "sources released");
+    attach(*page);
+    page->UnregisterUri("leaf");
+    check(!streamer->GetStats().textureCount, "URI removed");
+    const auto last = attach(*page);
+    streamer->RequestMip(last, 0, 80);
+    streamer->Update(80);
+    streamer.reset();
+    page.reset();
+    std::printf("[fuzz] streamed page cancellation, replacement and teardown passed\n");
+}
+
 } // namespace
 
 int main() {
@@ -335,6 +413,8 @@ int main() {
     auto cluster = std::make_unique<tour::WorldPage>(&rm);
     auto* vctx = static_cast<smvk::VulkanResourceManager*>(rm.GetVulkanOpaque());
     const VkDevice dev = vctx->VkDeviceHandle();
+
+    TestStreamedPageRetirement(rm);
 
     // Resize stress can fill the image-view shard before the image or
     // bindless shard. A failed view must not leak a parent reference or
