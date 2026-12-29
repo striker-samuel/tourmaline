@@ -533,6 +533,10 @@ static constexpr const char* kTerrainDepthPs = "content/shaders/terrain_depth.fr
 
 static constexpr const char* kTerrainGbufferPs = "content/shaders/terrain_gbuffer.frag.hlsl.spv";
 
+static constexpr const char* kScatterLitPs = "content/shaders/terrain_scatter.frag.hlsl.spv";
+static constexpr const char* kScatterGbufferPs =
+    "content/shaders/terrain_scatter_gbuffer.frag.hlsl.spv";
+
 static constexpr const char* kTerrainSolidPs = "content/shaders/terrain_solid.frag.hlsl.spv";
 
 bool TerrainField::EnsureShaders(ResourceManager& ctx,
@@ -608,6 +612,17 @@ bool TerrainField::EnsureShaders(ResourceManager& ctx,
     ensurePair(kTerrainDepthPs, "terrainDepth", depthPsModule, depthProgram, farDepthProgram);
     ensurePair(
         kTerrainGbufferPs, "terrainGbuffer", gbufferPsModule, gbufferProgram, farGbufferProgram);
+    if (ecotopes && grass) {
+        try {
+            if (scatterGbufferPs.empty())
+                scatterGbufferPs =
+                    ctx.CreateShaderModule(tour::Read(kScatterGbufferPs), "scatterGbuffer");
+            if (scatterLitPs.empty())
+                scatterLitPs = ctx.CreateShaderModule(tour::Read(kScatterLitPs), "scatterLit");
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "[terrain] shared scatter shader fallback: %s\n", e.what());
+        }
+    }
     ensurePair(kTerrainSolidPs, "terrainSolid", solidPsModule, solidProgram, farSolidProgram);
     return ok;
 }
@@ -661,12 +676,17 @@ void TerrainField::DestroyShaders() {
     farVsModule = {};
     depthPsModule = {};
     gbufferPsModule = {};
+    scatterGbufferPs = {};
+    scatterLitPs = {};
     solidPsModule = {};
 }
 
 bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleHandle>& retired) {
     bool any = false;
     if (ecotopes && grass) {
+        any |=
+            SwapShaderModule(ctx, kScatterGbufferPs, "scatterGbuffer", scatterGbufferPs, retired);
+        any |= SwapShaderModule(ctx, kScatterLitPs, "scatterLit", scatterLitPs, retired);
         any |= SwapShaderModule(ctx, kGrassVs, "terrainGrass", grassVs, retired);
         if (!grassTask.empty() && !grassMesh.empty())
             any |= LoadScatterPair(ctx, *this, &retired);
@@ -2057,6 +2077,30 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     for (unsigned i = 0; i < refinements.count; ++i)
         patches[refinements.parents[i]].grid |= refinements.Boundary(i) << 20;
     rt.peakSubcells = std::max(rt.peakSubcells, refinements.count * lod::Refinements::Children);
+    // Front-to-back near scatter. Each record carries the cell seed and
+    // site ordinal, so sorting changes neither placement nor layer budgets.
+    // Keep the fine-only prefix and far suffix separate.
+    if (grassBatches.size() > 1) {
+        std::array<uint32_t, 64> offsets{};
+        const auto band = [&](const GrassBatch& b) {
+            const auto& r = patches[b.patch].region;
+            const float dx = r.x + (float(b.cell & 15u) + .5f) * (r.z / 16.f) - eye.x;
+            const float dz = r.y + (float((b.cell >> 4) & 15u) + .5f) * (r.z / 16.f) - eye.z;
+            return uint32_t(std::min(63.f, std::sqrt(dx * dx + dz * dz) * .5f));
+        };
+        for (const auto& b : grassBatches)
+            ++offsets[band(b)];
+        uint32_t start = 0;
+        for (auto& count : offsets) {
+            const uint32_t size = count;
+            count = start;
+            start += size;
+        }
+        std::vector<GrassBatch> sorted(grassBatches.size());
+        for (const auto& b : grassBatches)
+            sorted[offsets[band(b)]++] = b;
+        grassBatches.swap(sorted);
+    }
     const auto groundBatches = uint32_t(grassBatches.size());
     const auto tail = std::min(farBatches.size(), GrassCapacity - grassBatches.size());
     grassBatches.insert(grassBatches.end(), farBatches.begin(), farBatches.begin() + tail);
@@ -2557,15 +2601,6 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         cmd.BindIndexBuffer(indexBuffer, 0);
         auto& shader = geometry.address ? *nearShader : *farShader;
         const auto groundDepth = geometry.GroundDepth(pass, solid, depth);
-        cmd.BindRenderPipeline(
-            shader,
-            ::tour::Empty,
-            groundDepth,
-            stencil,
-            blend,
-            msaa,
-            RasterSettings{.cullMode = reflection ? CullMode::Front : CullMode::Back});
-        pushPcTail(false);
         const uint64_t address = geometry.address ? geometry.address : detail->rootAddress;
         const bool indirect = pass == tour::TerrainPass::Main && geometry.drawAddress != 0;
         const uint32_t groups = (geometry.refinements.Instances(geometry.count) + 63u) / 64u;
@@ -2599,6 +2634,80 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             pass != tour::TerrainPass::Main                   ? UINT32_MAX
             : channelView == tour::TerrainChannelView::MatCap ? matCap.Pack()
                                                               : geometry.screenVisibility};
+        const auto drawScatter = [&] {
+            if (!reflection && geometry.grassCount && geometry.meshCount && !grassVs.empty()) {
+                const auto layers = std::span(geometry.meshDraws).first(geometry.meshCount);
+                const bool tasks = UsesScatterMesh(geometry);
+                ShaderProgram blades{};
+                if (tasks) {
+                    blades.shaders[0] = {
+                        .module = grassTask, .entryPoint = "mainAS", .stage = ShaderStage::Task};
+                    blades.shaders[1] = {
+                        .module = grassMesh, .entryPoint = "mainMS", .stage = ShaderStage::Mesh};
+                    blades.shaderCount = 2;
+                } else {
+                    blades.shaders[0] = {
+                        .module = grassVs, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
+                    blades.shaderCount = 1;
+                }
+                auto fragment = shader.shaders[1];
+                if (pass == tour::TerrainPass::Gbuffer && !scatterGbufferPs.empty())
+                    fragment.module = scatterGbufferPs;
+                if (pass == tour::TerrainPass::Main && !solid && !scatterLitPs.empty())
+                    fragment.module = scatterLitPs;
+                blades.shaders[blades.shaderCount++] = fragment;
+                cmd.BindRenderPipeline(blades,
+                                       ::tour::Empty,
+                                       groundDepth,
+                                       stencil,
+                                       blend,
+                                       msaa,
+                                       RasterSettings{.cullMode = CullMode::None});
+                pushPcTail(false);
+                const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
+                cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
+                for (const auto& mesh : layers) {
+                    if (!mesh.Sites())
+                        continue;
+                    if (tasks) {
+                        // The terrain draw pointer is unused for scatter. Pass
+                        // exact tail bounds beside the unchanged texture slot.
+                        const uint32_t stream[] = {
+                            mesh.Sites(), mesh.vertices, mesh.surfaceTexture};
+                        static_assert(offsetof(Header, draws) == 8 &&
+                                      offsetof(Header, firstVisible) == 16);
+                        cmd.PushConstants(
+                            offsetof(Header, draws), sizeof(stream), stream, ShaderStage::All);
+                    } else {
+                        cmd.PushConstants(offsetof(Header, firstVisible),
+                                          sizeof(mesh.surfaceTexture),
+                                          &mesh.surfaceTexture,
+                                          ShaderStage::All);
+                    }
+                    // At most 64 lanes. The upper 24 bits hold the graph seed.
+                    pushLayer(mesh.address, mesh.candidates | (mesh.siteSeed << 8u));
+                    if (tasks)
+                        cmd.DrawMeshTasks(mesh.TaskGroups(), 1, 1);
+                    else
+                        cmd.Draw(mesh.vertices, mesh.Sites(), 0, 0);
+                    ++drawn;
+                }
+            }
+        };
+        // Resolve front-to-back cutouts before evaluating expensive ground
+        // parallax behind them. Main tests against the same primed depth.
+        const bool scatterFirst = pass == tour::TerrainPass::Gbuffer;
+        if (scatterFirst)
+            drawScatter();
+        cmd.BindRenderPipeline(
+            shader,
+            ::tour::Empty,
+            groundDepth,
+            stencil,
+            blend,
+            msaa,
+            RasterSettings{.cullMode = reflection ? CullMode::Front : CullMode::Back});
+        pushPcTail(false);
         cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
             if (indirect) {
@@ -2617,58 +2726,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                     ++drawn;
                 });
         }
-        if (!reflection && geometry.grassCount && geometry.meshCount && !grassVs.empty()) {
-            const auto layers = std::span(geometry.meshDraws).first(geometry.meshCount);
-            const bool tasks = UsesScatterMesh(geometry);
-            ShaderProgram blades{};
-            if (tasks) {
-                blades.shaders[0] = {
-                    .module = grassTask, .entryPoint = "mainAS", .stage = ShaderStage::Task};
-                blades.shaders[1] = {
-                    .module = grassMesh, .entryPoint = "mainMS", .stage = ShaderStage::Mesh};
-                blades.shaderCount = 2;
-            } else {
-                blades.shaders[0] = {
-                    .module = grassVs, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
-                blades.shaderCount = 1;
-            }
-            blades.shaders[blades.shaderCount++] = shader.shaders[1];
-            cmd.BindRenderPipeline(blades,
-                                   ::tour::Empty,
-                                   groundDepth,
-                                   stencil,
-                                   blend,
-                                   msaa,
-                                   RasterSettings{.cullMode = CullMode::None});
-            pushPcTail(false);
-            const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
-            cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
-            for (const auto& mesh : layers) {
-                if (!mesh.Sites())
-                    continue;
-                if (tasks) {
-                    // The terrain draw pointer is unused for scatter. Pass
-                    // exact tail bounds beside the unchanged texture slot.
-                    const uint32_t stream[] = {mesh.Sites(), mesh.vertices, mesh.surfaceTexture};
-                    static_assert(offsetof(Header, draws) == 8 &&
-                                  offsetof(Header, firstVisible) == 16);
-                    cmd.PushConstants(
-                        offsetof(Header, draws), sizeof(stream), stream, ShaderStage::All);
-                } else {
-                    cmd.PushConstants(offsetof(Header, firstVisible),
-                                      sizeof(mesh.surfaceTexture),
-                                      &mesh.surfaceTexture,
-                                      ShaderStage::All);
-                }
-                // At most 64 lanes. The upper 24 bits hold the graph seed.
-                pushLayer(mesh.address, mesh.candidates | (mesh.siteSeed << 8u));
-                if (tasks)
-                    cmd.DrawMeshTasks(mesh.TaskGroups(), 1, 1);
-                else
-                    cmd.Draw(mesh.vertices, mesh.Sites(), 0, 0);
-                ++drawn;
-            }
-        }
+        if (!scatterFirst)
+            drawScatter();
     }
     if (water && !waterFirst)
         drawWater();

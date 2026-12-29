@@ -14,10 +14,12 @@ void mainPS(float4 pos : SV_Position,
     // Dither dissolve (matches TerrainGroundSurface): the depth pass must
     // discard the same pixels as the gbuffer/lit passes so a fading site's
     // depth and colour disappear together.
-    if (pcT.surfaceMode == 1u)
-        ClipScatter(pos.xy, crownArea.x);
     if (pcT.surfaceMode == 1u && color.a < 1.5f)
-        ClipGrass(detail, true);
+        ClipGrass(detail, pos.xy, crownArea.x, true);
     else
+    {
+        if (pcT.surfaceMode == 1u)
+            ClipScatter(pos.xy, crownArea.x);
         ClipTerrain(color);
+    }
 }

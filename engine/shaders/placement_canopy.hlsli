@@ -3,6 +3,7 @@
 #pragma once
 #include "terrain_snow.hlsli"
 #include "terrain_grain.hlsli"
+#include "foliage_atlas.hlsli"
 
 // Low-frequency blue bounce on the overhang, whiter exposed shoulders.
 // The local offset stays attached to the load as the tree sways.
@@ -77,19 +78,48 @@ float PlacementCrownSnow(float snowLine, float elevation, float leaf,
 }
 
 
-// The task/mesh path emits only solid geometry. Cards always use the
-// indexed path. Specialize at pipeline creation so solid fragments need
-// no interpolation of the two alternate atlas coordinates.
+// The solid task/mesh variant needs no alternate atlas coordinates.
+// Indexed draws and the optional card mesh variant can select captures.
 [[vk::constant_id(35)]] const uint placementSolidMesh = 0u;
 
-// All four lanes of a raster quad must select the same capture. Otherwise
-// implicit mip gradients can cross a whole atlas and pull in other species.
-float2 CrownSelect(float2 uv, float2 b, float2 c, float2 split, float2 pixel)
+struct CrownSampling
 {
-    if (placementSolidMesh != 0u || split.y == 0.f)
+    float4 gradients;
+    float bias;
+};
+
+// Different captures have different roll. Take derivatives separately
+// before choosing one per pixel. Differentiating the selected coordinates
+// instead would read across the atlas or force 2 x 2 blocks of identical noise.
+float2 CrownSelect(float2 uv, float2 b, float2 c, float4 split, float2 pixel, int albedo,
+                   out float4 gradients)
+{
+    gradients = 0.f;
+    if (placementSolidMesh != 0u || split.z == 0.f)
         return uv;
-    float noise = frac(52.982f * frac(dot(floor(pixel * .5f), float2(.00583715f, -.06711056f))));
-    return noise < split.x ? c : noise < split.y ? b : uv;
+    gradients = float4(ddx(uv), ddy(uv));
+    if (split.y > 0.f)
+    {
+        float4 db = float4(ddx(b), ddy(b));
+        float4 dc = float4(ddx(c), ddy(c));
+        float noise = frac(52.982f * frac(dot(floor(pixel), float2(.00583715f, -.06711056f))));
+        gradients = noise < split.x ? dc : noise < split.y ? db : gradients;
+        uv = noise < split.x ? c : noise < split.y ? b : uv;
+    }
+    // The importer accepts non-power-of-two capture sizes. The default
+    // 96 px cell has a corrected 6 px level, followed by uncorrected 3 px.
+    // Stop earlier if halving would merge cells (cutout_mips.cpp).
+    uint cell = 4u;
+    if (albedo >= 0)
+    {
+        uint width, height;
+        textures[NonUniformResourceIndex(uint(albedo))].GetDimensions(width, height);
+        cell = max(4u, uint(round(float(width) / split.z)));
+    }
+    uint last = min(uint(firstbitlow(cell)), uint(firstbithigh(cell)) - 2u);
+    float maxSpan = float(1u << last) / float(cell);
+    BoundFoliageAtlas(split.zw, float(cell), maxSpan, uv, gradients);
+    return uv;
 }
 
 // Draw flags overlay prevModel at byte 220. Only the two solid
@@ -124,10 +154,12 @@ float CrownMipBias(float2 uv, float3 color, float3 cardOffset)
     return needles ? log2(max(scale, 1.f / 65536.f)) : 0.f;
 }
 
-float4 SampleCrown(Texture2D tex, float2 uv, float mipBias)
+float4 SampleCrown(Texture2D tex, float2 uv, CrownSampling sampling)
 {
     [branch] if (CrownSolidDraw())
-        return tex.SampleBias(samplers[0], uv, mipBias);
+        return tex.SampleBias(samplers[0], uv, sampling.bias);
+    [branch] if (placementSolidMesh == 0u && (asuint(pc.prevModel[1].w) & 0x40000000u) != 0u)
+        return tex.SampleGrad(samplers[0], uv, sampling.gradients.xy, sampling.gradients.zw);
     return tex.Sample(samplers[0], uv);
 }
 
@@ -187,11 +219,11 @@ bool PlacementCrownCovered(MaterialValues mat, float alpha, float2 uv,
 // The layered cards carry an outward crown normal, independent of which
 // side of a quad is visible. Both placement passes use that same frame.
 float3 PlacementCrownNormal(MaterialValues mat, float3 n, float4 tangent, float2 uv,
-                            float mipBias, bool card)
+                            CrownSampling sampling, bool card)
 {
     if (mat.tex.z < 0)
         return n;
-    float3 texel = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.z))], uv, mipBias).xyz;
+    float3 texel = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.z))], uv, sampling).xyz;
     if (card) {
         float3 local = texel * 2.f - 1.f;
         float3 axisX = tangent.xyz;

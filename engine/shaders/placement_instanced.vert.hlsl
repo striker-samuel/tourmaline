@@ -152,7 +152,7 @@ struct VSOut
     [[vk::location(8)]] nointerpolation uint ditherCloseup : TEXCOORD7;
     [[vk::location(9)]] float2 alternateB : TEXCOORD8;
     [[vk::location(10)]] float2 alternateC : TEXCOORD9;
-    [[vk::location(11)]] nointerpolation float2 split : TEXCOORD10;
+    [[vk::location(11)]] nointerpolation float4 split : TEXCOORD10; // thresholds, atlas grid
     // Placement-identity readout for the placement-only debug views
     // (placement_ecotope_debug / placement_randid_debug): .x = prototype/
     // species index (the ecotope canopy palette), .y = the per-instance
@@ -353,7 +353,7 @@ VSOut PlacementVertex(VSIn IN)
         // Triangular interpolation. Adjacent cells share the same ordering
         // along their common edge, so no change of random phase at a seam.
         float2 f = smoothstep(.16f, .84f, address - tile);
-        OUT.split = float2(min(f.x,f.y), max(f.x,f.y));
+        OUT.split = float4(min(f.x,f.y), max(f.x,f.y), 13.f * float2(pages));
         float ringA, ringB, ringC;
         float3 localRight = CrownRight(tile, localView, ringA);
         float3 localUp = cross(localView, localRight);

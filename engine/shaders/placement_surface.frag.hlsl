@@ -25,7 +25,7 @@ struct PSIn {
     // (unconsumed here); the crown atlases moved up to 9/10/11.
     [[vk::location(9)]] float2 alternateB : TEXCOORD8;
     [[vk::location(10)]] float2 alternateC : TEXCOORD9;
-    [[vk::location(11)]] nointerpolation float2 split : TEXCOORD10;
+    [[vk::location(11)]] nointerpolation float4 split : TEXCOORD10;
 };
 
 // Water mirrors have one HDR target. The camera has two additional
@@ -43,10 +43,12 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
     MaterialValues mat = pc.bMats.Get().mats[pc.materialId];
     float3 albedo = mat.diffuse.rgb;
     bool canopy = input.color.r < 0;
-    float2 uv = CrownSelect(input.uv, input.alternateB, input.alternateC, input.split, input.pos.xy);
-    float mipBias = CrownMipBias(uv, input.color, input.cardOffset);
+    CrownSampling sampling;
+    float2 uv = CrownSelect(input.uv, input.alternateB, input.alternateC, input.split, input.pos.xy,
+                            mat.tex.x, sampling.gradients);
+    sampling.bias = CrownMipBias(uv, input.color, input.cardOffset);
     if (mat.tex.x >= 0) {
-        float4 texel = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.x))], uv, mipBias);
+        float4 texel = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.x))], uv, sampling);
         if (canopy && !PlacementCrownCovered(mat, texel.a, uv, input.color, input.pos, input.cardOffset))
             discard;
         albedo *= texel.rgb;
@@ -80,7 +82,7 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         float spray = mask;
         transmission = .45f * mask;
         if ((asuint(mat.emissiveFactor.w) & MATERIAL_VEGETATION) != 0u && mat.tex.y >= 0) {
-            float4 surface = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.y))], uv, mipBias);
+            float4 surface = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.y))], uv, sampling);
             mask = surface.a;
             occlusion = surface.r;
             spray = surface.b;
@@ -89,7 +91,7 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         float accent;
         albedo = PlacementCrownTint(albedo, input.color.b, mask, pc.frameUniforms, accent);
         transmission = min(spray, transmission * (1.f + .22f * accent));
-        n = PlacementCrownNormal(mat, n, input.tangent, uv, mipBias, input.color.g < 0.f);
+        n = PlacementCrownNormal(mat, n, input.tangent, uv, sampling, input.color.g < 0.f);
         if (input.color.g < 0.f)
             crown = n;
         float attachment = input.color.g >= 0.f ? input.cardOffset.x : 0.f;

@@ -32,6 +32,15 @@
 #define TERRAIN_BATCH_SUN
 #include "terrain_shadow.hlsli"
 
+uint TerrainSurfaceMode()
+{
+#ifdef TERRAIN_SCATTER_ONLY
+    return 1u;
+#else
+    return pcT.surfaceMode;
+#endif
+}
+
 static const float PI = 3.14159265359f;
 
 // Estimate the reflected skyline across three bands of the same height
@@ -104,7 +113,7 @@ float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceT
     float viewLimit = pcT.frameUniforms.Get().terrainShadowViewDistance;
     if (viewLimit > 0.f)
         limit = min(limit, viewLimit);
-    if (!pcT.tracks || pcT.surfaceMode == 1u || distanceToEye >= limit ||
+    if (!pcT.tracks || TerrainSurfaceMode() == 1u || distanceToEye >= limit ||
         horizontal < 1e-4f || L.y <= 0.f)
         return 1.f;
     float amount = vk::RawBufferLoad<float>(pcT.tracks + 8u);
@@ -241,7 +250,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Editor inspection reads the same interpolated channels as shading.
     // Keep coverage clipping and terrain relief, bypass soil/rock blending.
     const uint channel = (pcT.reliefSettings.x >> 8u) & 255u;
-    if (channel != 0u && pcT.surfaceMode != 1u)
+    if (channel != 0u && TerrainSurfaceMode() != 1u)
     {
         // Preserve the actual mesh and holes. Use the authored palette
         // before any triplanar textures, parallax, wetness or lighting.
@@ -286,7 +295,11 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         // frame exposure to HDR input, including this overlay.
         return float4(tint * shade / max(pcT.frameUniforms.Get().exposure, 1e-6), 1.0);
     }
+#ifdef TERRAIN_SCATTER_ONLY
+    TerrainSurface ground = TerrainScatterSurface(IN);
+#else
     TerrainSurface ground = TerrainGroundSurface(IN, uv);
+#endif
     float3 N = ground.normal;
     float3 albedo = ground.albedo;
     FrameUniforms frame = pcT.frameUniforms.Get();
@@ -298,7 +311,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Resolve subpixel groves into their mean diffuse colour at vista
     // distances. The same density and projected crown area drive placement
     // and light transmission. Leave bare scree and open snow alone.
-    if (pcT.surfaceMode > 1u && IN.color.g > 0.f && frame.terrainGroveDistance > 0.f &&
+    if (TerrainSurfaceMode() > 1u && IN.color.g > 0.f && frame.terrainGroveDistance > 0.f &&
         viewDepth > frame.terrainGroveDistance * (650.f / 2150.f))
     {
         float cover = 1.f - exp(-crownArea.x * IN.color.g);
@@ -313,7 +326,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     const uint view = frame.surfaceDebugView & 255u;
     if (view != 0u)
     {
-        if (view == VIEW_MESHLETS && pcT.surfaceMode == 1u)
+        if (view == VIEW_MESHLETS && TerrainSurfaceMode() == 1u)
         {
             uint group = uint(round(IN.crownArea.y));
             uint mode = frame.surfaceDebugView >> 8u;
@@ -360,7 +373,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Forward transmission through cutout leaves and seed heads.
     // The existing sun, cloud and shadow terms attenuate this lobe too.
     // Solid scatter carries an alpha tag >= 2 and stays opaque.
-    if (pcT.surfaceMode == 1u && IN.color.a < 1.5f)
+    if (TerrainSurfaceMode() == 1u && IN.color.a < 1.5f)
     {
         float3 ray = (IN.worldPos-frame.cameraPos.xyz)/max(.001f,viewDepth);
         float forward = saturate(dot(ray,L));
@@ -398,7 +411,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         // Mirrored views pass hfShadow=0 and must never sample this screen.
         uint visibilitySlot = pcT.reliefSettings.w != 0xffffffffu
             ? pcT.reliefSettings.w : frame.contactShadowIndex;
-        if (visibilitySlot != 0xffffffffu && pcT.surfaceMode != 1u)
+        if (visibilitySlot != 0xffffffffu && TerrainSurfaceMode() != 1u)
         {
             float2 screen = IN.pos.xy * frame.invViewportSize;
             float visibility = textures[NonUniformResourceIndex(visibilitySlot)]
@@ -420,7 +433,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // mask controls the GPU placement probability. Estimate projected
     // crown overlap along the light direction with a porous canopy model.
     // Use min at the handoff so real tree shadows never double-darken.
-    [branch] if (pcT.surfaceMode > 1u && pcT.hfShadow >= 2 && IN.color.g > 0.f && L.y > 0.f)
+    [branch] if (TerrainSurfaceMode() > 1u && pcT.hfShadow >= 2 && IN.color.g > 0.f && L.y > 0.f)
     {
         float projected = length(crownArea * float2(1.f, length(L.xz) / max(.3f, L.y)));
         float transmittance = exp(-min(2.f, saturate(IN.color.g) * projected));
@@ -433,7 +446,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Grass stores paint density, not projected crown area. Recover the
     // same units as the terrain with the view mean, avoiding a texture
     // fetch for every grass fragment.
-    float cover = pcT.surfaceMode == 1u
+    float cover = TerrainSurfaceMode() == 1u
         ? saturate(2.5f * (IN.color.a - (IN.color.a < 1.5f ? 1.f : 2.f)) * frame.canopyArea)
         : saturate(IN.color.g * crownArea.x);
     float bounce = CanopyShadowWeight(cover, crownShadow, viewDepth);
@@ -452,7 +465,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Estimate sky access beyond the range of contact shadows. Opposite
     // taps cancel the slope of a plane, leaving open ridges and sheltered
     // gullies. Use the same height source at every mesh LOD.
-    [branch] if (pcT.surfaceMode != 1u && frame.terrainRidgeDistance > 0.f &&
+    [branch] if (TerrainSurfaceMode() != 1u && frame.terrainRidgeDistance > 0.f &&
         viewDepth > frame.terrainRidgeDistance * (180.f / 600.f))
     {
         float radius = max(135.f, 4.f * pcT.invAtlasRes / pcT.invWorldSize);
@@ -479,7 +492,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // The solar disc, shadowed sunlight and snow glints remain direct.
     float3 ambient = albedo * skyE * ground.ambientVisibility;
     // Add after solar extinction and snow redistribution, before wet film and fog.
-    float transmission = (pcT.surfaceMode == 1u && IN.color.a < 1.5f) ? .35f : 0.f;
+    float transmission = (TerrainSurfaceMode() == 1u && IN.color.a < 1.5f) ? .35f : 0.f;
     diffuse += LocalDiffuseIrradiance(frame, pcT.fpLights, pcT.fpLightCount,
         (uint2)IN.pos.xy, IN.worldPos, N, transmission);
     float3 color = albedo * diffuse / PI + ambient;

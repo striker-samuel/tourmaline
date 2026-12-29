@@ -290,7 +290,7 @@ struct TerrainField {
     ShaderProgram farProgram{}; // far VS + the SAME terrain frag
     Holder<ShaderModuleHandle> depthPsModule;
     ShaderProgram depthProgram{}, farDepthProgram{};
-    Holder<ShaderModuleHandle> gbufferPsModule;
+    Holder<ShaderModuleHandle> gbufferPsModule, scatterGbufferPs, scatterLitPs;
     ShaderProgram gbufferProgram{}, farGbufferProgram{};
     // Solid-color debug variant (TOURMALINE_TERRAIN_SOLID=1): uniform gray,
     // same VS/displacement, no shading — reveals culling holes as clean gaps.
