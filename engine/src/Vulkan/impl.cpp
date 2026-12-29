@@ -3579,10 +3579,12 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
     // The ray slot remains reserved on devices without ray queries.
     VkDescriptorSetLayoutBinding bindings[kBinding_NumBindings]{};
     for (const auto& slot : smvk::EngineBindingSlots(g_deviceState.caps.rayQueriesSupported)) {
-        bindings[slot.binding] = getDSLBinding(slot.binding,
-                                               DescriptorTypeFor(slot.kind),
-                                               slot.capacity,
-                                               smvk::toVkShaderStageFlags(smvk::BindlessStages));
+        bindings[slot.binding] =
+            getDSLBinding(slot.binding,
+                          DescriptorTypeFor(slot.kind),
+                          slot.capacity,
+                          smvk::toVkShaderStageFlags(smvk::BindingStages(
+                              slot.binding, g_deviceState.caps.meshShaderSupported)));
     }
 
     const uint32_t flags = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT

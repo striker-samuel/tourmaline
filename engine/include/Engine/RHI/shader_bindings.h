@@ -9,7 +9,14 @@ namespace smvk {
 
 // RHI data only. The same records feed descriptor layout creation and
 // CPU-side shader admission. Distinct slots may have the same kind.
-enum class BindingKind : uint8_t { Sampled, Sampler, StorageImage, StorageBuffer, Acceleration, Unknown };
+enum class BindingKind : uint8_t {
+    Sampled,
+    Sampler,
+    StorageImage,
+    StorageBuffer,
+    Acceleration,
+    Unknown
+};
 enum class ImageShape : uint8_t { None, D2, D2Array, D3, Cube, D2MS, Unknown };
 
 struct ShaderResource {
@@ -30,6 +37,15 @@ struct BindingSlot {
 
 inline constexpr ShaderStage BindlessStages =
     ShaderStage::Vertex | ShaderStage::Fragment | ShaderStage::Compute;
+
+// Procedural task and mesh shaders sample the same 2D surface maps as the
+// vertex path. Other slots keep their original visibility. Never advertise
+// extension stages in a device layout without task and mesh support.
+inline constexpr ShaderStage BindingStages(Bindings slot, bool meshShaders) {
+    if (meshShaders && (slot == kBinding_Textures || slot == kBinding_Samplers))
+        return BindlessStages | ShaderStage::Task | ShaderStage::Mesh;
+    return BindlessStages;
+}
 
 inline constexpr std::array<BindingSlot, kBinding_NumBindings> EngineBindingSlots(bool rayQueries) {
     using K = BindingKind;
