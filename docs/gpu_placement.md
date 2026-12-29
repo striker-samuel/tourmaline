@@ -103,6 +103,14 @@ extra raster work paid off above the forest in the Highlands test and
 cost more at walking height. Views without G-buffer receivers and
 unbatched placements retain one depth pass.
 
+In the 1147 × 860 Highlands editor view on an RTX 5070 Ti, first-run
+GPU p95 was 7.25 ms with one pass and 7.54 ms with two. The median
+of two repeats was 7.19 versus 7.70 ms. Loop p95 moved from 9.90 to
+10.20 ms on repeat. A separate trace at frames 120, 180, 240, 300 and
+360 showed median combined placement depth time rising from 1.11 to
+1.60 ms. These six timing runs used the shared cache and task/mesh
+for both solid trees and terrain scatter.
+
 ### Terrain scatter on task and mesh shaders
 
 Set `TOURMALINE_TERRAIN_SCATTER_MESH=1` to try grass, folded ground

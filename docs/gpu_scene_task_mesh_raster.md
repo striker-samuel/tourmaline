@@ -85,6 +85,27 @@ phases build the current survivor set for Main. Indexed whole-submesh
 commands exclude geometry below the task/mesh boundary to prevent
 duplicate draws.
 
+### Diagnosing a slow camera path
+
+For an A/B test of task/mesh visibility use
+`TOURMALINE_GPU_SCENE_TASK_TEMPORAL=0`. The similarly named
+`TOURMALINE_GPU_SCENE_TEMPORAL` controls the indexed path. Check
+`[TaskMeshDiag]` at frame 30 for both readiness and activation, then
+look for the seed and remainder in the GPU pass trace. A task/mesh
+label alone confirms the draw backend, not temporal visibility.
+
+In a six-launch diagnostic on the Highlands forest view, disabling
+task/mesh temporal visibility raised repeat Lit loop p95 from 9.81
+to 29.14 ms. GPU p95 rose from 7.21 to 25.98 ms. At the sampled frames
+of the first launch, Main averaged 0.92 versus 11.19 ms, motion
+vectors 0.19 versus 4.11 ms and combined task depth 0.58 versus 4.99
+ms. The RTX 5070 Ti rendered a 1147 × 860 viewport. The first launch
+of each configuration used the shared cache and had a loop p95 of
+9.67 and 29.21 ms respectively. Repeat results are the median of the
+other two launches. Frame 30 of the earlier slow 4K forest runs had
+the temporal path active. Keep that comparison separate from this
+deliberate opt-out.
+
 ### Switching between editing and Lit views
 
 Main can initialize while a cheap preview has motion vectors disabled.

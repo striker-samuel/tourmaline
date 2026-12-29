@@ -69,7 +69,7 @@ p95 moved by less than 0.1 ms in either direction. The saving is on
 the CPU. In six paired captures the largest absolute 8-bit channel
 differences were 1 in flight and 5 on foot. In a separate editor run
 at 1147 × 860, the median repeat Lit loop p95 went from 9.98 to
-9.70 ms. That editor test used task/mesh for both trees and grass.
+9.69 ms. That editor test used task/mesh for both trees and grass.
 
 ## GPU: deterministic instance visibility verdict
 
