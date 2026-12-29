@@ -390,6 +390,7 @@ struct Action {
         Close,
         Rebuild,
         RebuildCrowns,
+        Graph,
         Ground,
         RebuildGround,
         Save,
@@ -409,7 +410,7 @@ struct Action {
     Knob knob;
     Source source;
     PrototypeRequest prototype;
-    uint64_t moveGraph{}; // Graph: nonzero only for a guarded canvas move
+    uint64_t moveGraph{}; // Guard a graph edit against a change of active graph.
     std::array<uint32_t, 4> stable{};
     std::array<PenContact, maxContacts> contacts{};
     size_t contactCount{};

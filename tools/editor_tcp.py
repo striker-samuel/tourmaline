@@ -419,6 +419,8 @@ def main():
             if name == "graph":
                 paging.add_argument("--move", nargs=4, metavar=("GRAPH", "NODE", "X", "Y"),
                                     help="set an absolute placement node position on the canvas")
+                paging.add_argument("--bundle", nargs=3, metavar=("GRAPH", "NODE", "STEM"),
+                                    help="bind an RT world output to a project crown sample bundle")
         if name == "marquee":
             cmd.add_argument("mode", choices=("replace", "add"))
         if name == "canopy":
@@ -466,7 +468,7 @@ def main():
                 "connect NAME | disconnect | watch WS X Z notify/refresh/ignore | unwatch | "
                 "reserve/exclusive WS X Z TTL | renew WS X Z FENCE TTL | release WS X Z FENCE"))
         elif name == "rayscene":
-            cmd.add_argument("mode", nargs="?", choices=("inspect", "close", "rebuild", "rebuild-crowns", "save", "load", "stats", "ground", "rebuild-ground"))
+            cmd.add_argument("mode", nargs="?", choices=("inspect", "close", "graph", "rebuild", "rebuild-crowns", "save", "load", "stats", "ground", "rebuild-ground"))
             cmd.add_argument("hit", nargs="?", choices=("lit", "layers", "base", "probe", "diffuse", "metallic", "roughness", "emissive"))
             cmd.add_argument("cell", nargs="?", choices=("off", "auto", "2", "4", "8"))
             cmd.add_argument("openings", nargs="?", type=int)
@@ -639,6 +641,12 @@ def main():
             parser.error(str(exc))
     if args.command == "graph" and not 0 <= args.cursor <= 0xffffffff:
         parser.error("graph cursor must be an unsigned 32-bit node ID")
+    if args.command == "graph" and args.bundle:
+        graph, node, stem = args.bundle
+        if not (re.fullmatch("[0-9]{1,20}", graph) and 0 < int(graph) < 1 << 64
+                and re.fullmatch("[0-9]{1,10}", node) and 0 < int(node) < 1 << 32
+                and re.fullmatch("[a-zA-Z0-9_]{1,64}", stem)):
+            parser.error("expected graph and node IDs and a bundle name without a path or extension")
     if args.command == "graph" and args.move:
         try:
             graph, node = map(int, args.move[:2])
@@ -928,7 +936,9 @@ def main():
                         fields.extend(map(str, args.values))
                 if args.command == "wire":
                     fields.extend((str(args.graph), str(args.to), args.input, *args.source))
-                if args.command == "graph" and args.move:
+                if args.command == "graph" and args.bundle:
+                    fields.extend(("bundle", *args.bundle))
+                elif args.command == "graph" and args.move:
                     fields.extend(("move", *map(str, args.move)))
                 elif args.command in ("box", "selection", "children", "graph"):
                     fields.append(str(args.cursor))

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
-#include "editor_ray_crowns.h"
+#include "editor_ray_placement.h"
 #include <Engine/Placement/baked_placement_runtime.h>
 #include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/placement_eval.h>
@@ -33,42 +33,27 @@ struct HullJob {
         return uint32_t(palette.size() - 1);
     }
 
-    bool canopy(const crowns::Library* library, std::string_view contentPrefix) {
-        crowns::Projector projector;
-        std::vector<const crowns::Shape*> samples;
-        const auto& src = world.terrainSource;
-        const auto& collections = src.ecotopeCollections;
-        if (!src.hasTerrain || !collections || collections->canopy.empty())
-            return !library;
-        const auto& field = src.hfield;
-        const auto& meta = field.meta;
-        const float side = tour::CanopyConfig::TileSize(meta);
-        if (!field.valid() || !(side > 0) || !meta.hRes)
-            return false;
-        std::vector<tour::TrunkShape> shapes;
-        std::vector<float> bottom;
-        std::vector<uint32_t> materials;
-        float reach = 0.f;
-        for (const auto id : collections->canopy) {
-            if (id >= collections->assets.size())
+    crowns::Projector projector;
+    const crowns::Library& library;
+    std::string contentPrefix;
+
+    // Measured samples carry their own geometry. Only bounds require a
+    // resident mesh. Imported clouds already carry their own surface bounds.
+    bool prototype(const std::string& uri,
+                   const placement::RayOutput& output,
+                   placement::RayPrototype& proto,
+                   bool cloud = false) {
+        proto.material = material(uri);
+        if (output.shape == placement::RayShape::Isosurface) {
+            proto.samples = crowns::Find(library, uri, contentPrefix);
+            if (!proto.samples) {
+                std::fprintf(
+                    stderr, "[HullBake] Missing isosurface samples for '%s'\n", uri.c_str());
                 return false;
-            const auto& uri = collections->assets[id].uri;
-            if (library) {
-                const auto* shape = crowns::Find(*library, uri, contentPrefix);
-                if (!shape) {
-                    std::fprintf(stderr, "[HullBake] Missing crown asset '%s'\n", uri.c_str());
-                    return false;
-                }
-                samples.push_back(shape);
-                const auto extent = shape->reach * tour::CanopyConfig::MaxScale;
-                if (extent > Plan::Width)
-                    return false;
-                reach = std::max(reach, extent);
             }
-            const auto resolved = world.ResolveMeshAcrossClusters(uri);
-            if (!resolved)
-                return false;
-            const auto count = shapes.size();
+        }
+        const auto resolved = world.ResolveMeshAcrossClusters(uri);
+        if (resolved) {
             for (const auto& item : world.drawItems) {
                 if (item.mesh >= world.meshLocations.size())
                     continue;
@@ -77,17 +62,46 @@ struct HullJob {
                     continue;
                 const auto* mesh = world.GetMesh(item.mesh);
                 const auto* mat = world.GetMaterial(item.material);
-                if (!mesh || mesh->skinned || !mat || mat->alphaMode != tour::AlphaMode::Mask)
+                if (!mesh || mesh->skinned || !mat)
                     continue;
-                const auto& geo = mesh->geometry;
-                const auto size = geo.aabbMax - geo.aabbMin;
-                shapes.push_back({std::max(.1f, (size.x + size.z) * .25f), size.y});
-                reach = std::max(reach, shapes.back().radius * tour::CanopyConfig::MaxScale);
-                bottom.push_back(geo.aabbMin.y);
-                materials.push_back(material(uri));
-                break;
+                if (mat->alphaMode == tour::AlphaMode::Blend) {
+                    proto.material = UINT32_MAX;
+                    return true;
+                }
+                if (!cloud) {
+                    proto.lo = mesh->geometry.aabbMin;
+                    proto.hi = mesh->geometry.aabbMax;
+                }
+                return true;
             }
-            if (shapes.size() == count)
+        }
+        return cloud || proto.samples;
+    }
+
+    bool canopy(placement::RaySelection& selection) {
+        const auto& src = world.terrainSource;
+        const auto& collections = src.ecotopeCollections;
+        if (!src.hasTerrain || !collections || collections->canopy.empty())
+            return false;
+        const auto& field = src.hfield;
+        const auto& meta = field.meta;
+        const float side = tour::CanopyConfig::TileSize(meta);
+        if (!field.valid() || !(side > 0) || !meta.hRes)
+            return false;
+        const auto& output = selection.output;
+        const auto count = collections->canopy.size();
+        if (output.prototype >= int(count))
+            return false;
+        // Keep every row in the selection table. Filtering before the shared
+        // canopy query would change the species chosen for surviving trees.
+        std::vector<tour::TrunkShape> shapes(count);
+        std::vector<placement::RayPrototype> protos(count);
+        for (size_t i = 0; i < count; ++i) {
+            if (!output.matches(uint32_t(i)))
+                continue;
+            const auto id = collections->canopy[i];
+            if (id >= collections->assets.size() ||
+                !prototype(collections->assets[id].uri, output, protos[i]))
                 return false;
         }
         const tour::WorldMaskGrid masks{&src.masks,
@@ -100,7 +114,7 @@ struct HullJob {
         const glm::vec2 origin(meta.originX, meta.originZ);
         const auto center =
             glm::vec2(plan.x, plan.z) * float(Plan::Width) + float(Plan::Width) * .5f;
-        const float half = plan.side() * .5f + reach;
+        const float half = plan.side() * .5f + Plan::Width;
         const auto lo = glm::max(origin, center - half);
         const auto hi = glm::min(origin + float(meta.worldSize), center + half);
         if (lo.x >= hi.x || lo.y >= hi.y)
@@ -119,89 +133,79 @@ struct HullJob {
                 trees.clear();
                 tour::QueryCanopy(data, {x, 0, z}, shapes, lo, hi, trees);
                 for (const auto& tree : trees) {
-                    if (library) {
-                        if (!projector.add(bake,
-                                           plan,
-                                           *samples[tree.species],
-                                           {tree.root.x, tree.root.y, tree.root.z},
-                                           tour::YawFromId(tree.id),
-                                           tree.scale,
-                                           materials[tree.species])) {
-                            bake.overflow = true;
-                            return false;
-                        }
+                    const auto& proto = protos[tree.species];
+                    if (!output.matches(tree.species) || proto.material == UINT32_MAX)
                         continue;
-                    }
-                    const float y = tree.root.y + tree.scale * bottom[tree.species];
-                    bake.Add({tree.root.x,
-                              tree.root.z,
-                              y,
-                              y + tree.height,
-                              tree.radius,
-                              tree.radius,
-                              materials[tree.species],
-                              true},
-                             &plan);
+                    tour::RenderInstance inst;
+                    inst.position = tree.root;
+                    inst.scale = glm::vec3(tree.scale);
+                    inst.prototypeId = tree.species;
+                    inst.stableLow = tree.id.w[0];
+                    const float halfYaw = .5f * tour::YawFromId(tree.id);
+                    inst.rotation = {0, std::sin(halfYaw), 0, std::cos(halfYaw)};
+                    if (!selection.consider(inst, proto))
+                        return false;
                 }
             }
         }
         return true;
     }
 
-    void placed() {
+    bool placed(placement::RaySelection& selection) {
+        bool matched = false;
+        const auto& output = selection.output;
         for (const auto& set : world.BakedPlacementCookedData()) {
-            std::vector<uint32_t> ids(set.protoGeometry.size(), material(""));
-            for (size_t id = 0; id < ids.size() && id < set.protoUris.size(); ++id) {
-                const auto& uri = set.protoUris[id];
-                if (uri.empty())
+            std::vector<placement::RayPrototype> protos(set.protoGeometry.size());
+            for (size_t id = 0; id < protos.size(); ++id) {
+                const auto& p = set.protoGeometry[id];
+                auto& proto = protos[id];
+                if (!p.indexCount || !output.matches(uint32_t(id))) {
+                    proto.material = UINT32_MAX;
                     continue;
-                ids[id] = material(uri);
-                const auto resolved = world.ResolveMeshAcrossClusters(uri);
-                if (!resolved)
-                    continue;
-                for (const auto& item : world.drawItems) {
-                    if (item.mesh >= world.meshLocations.size())
-                        continue;
-                    const auto& loc = world.meshLocations[item.mesh];
-                    if (loc.cluster == resolved->cluster && loc.handle == resolved->handle) {
-                        const auto* mat = world.GetMaterial(item.material);
-                        if (mat && mat->alphaMode == tour::AlphaMode::Blend)
-                            ids[id] = UINT32_MAX;
-                        break;
-                    }
                 }
+                matched = true;
+                proto.lo = p.boundsMin;
+                proto.hi = p.boundsMax;
+                if (!prototype(id < set.protoUris.size() ? set.protoUris[id] : std::string{},
+                               output,
+                               proto,
+                               true))
+                    return false;
             }
             for (const auto& tile : set.tiles) {
-                if (bake.overflow)
-                    return;
-                for (const auto& inst : tile.instances) {
+                for (auto inst : tile.instances) {
                     if (inst.prototypeId >= tile.localProtos.size())
-                        continue;
-                    const auto id = tile.localProtos[inst.prototypeId];
-                    if (id >= ids.size() || ids[id] == UINT32_MAX)
-                        continue;
-                    const auto& p = set.protoGeometry[id];
-                    const auto r = inst.rotation;
-                    if (!p.indexCount || !(glm::dot(r, r) > 1.e-8f))
-                        continue;
-                    const auto rot = glm::mat3_cast(glm::normalize(glm::quat(r.w, r.x, r.y, r.z)));
-                    const auto center =
-                        inst.position + rot * ((p.boundsMin + p.boundsMax) * .5f * inst.scale);
-                    const auto h = glm::abs((p.boundsMax - p.boundsMin) * .5f * inst.scale);
-                    const auto radius =
-                        glm::abs(rot[0]) * h.x + glm::abs(rot[1]) * h.y + glm::abs(rot[2]) * h.z;
-                    bake.Add({center.x,
-                              center.z,
-                              center.y - radius.y,
-                              center.y + radius.y,
-                              radius.x,
-                              radius.z,
-                              ids[id],
-                              false},
-                             &plan);
+                        return false;
+                    inst.prototypeId = tile.localProtos[inst.prototypeId];
+                    if (inst.prototypeId >= protos.size())
+                        return false;
+                    const auto& proto = protos[inst.prototypeId];
+                    if (proto.material != UINT32_MAX && !selection.consider(inst, proto))
+                        return false;
                 }
             }
         }
+        return matched;
+    }
+
+    bool layer(placement::RaySelection& selection,
+               const tour::PrototypeTable& table,
+               std::span<const tour::RenderInstance> instances) {
+        std::vector<placement::RayPrototype> protos(table.size());
+        for (uint32_t i = 0; i < protos.size(); ++i)
+            if (selection.output.matches(i) &&
+                !prototype(table.at(i).assetUri, selection.output, protos[i]))
+                return false;
+        for (const auto& inst : instances) {
+            if (!selection.output.matches(inst.prototypeId))
+                continue;
+            if (inst.prototypeId >= protos.size())
+                return false;
+            const auto& proto = protos[inst.prototypeId];
+            if (proto.material != UINT32_MAX && !selection.consider(inst, proto))
+                return false;
+        }
+        return true;
     }
 };
 } // namespace
@@ -223,8 +227,14 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
         return "lit_required";
     if (m_bakeRunning || m_cookRunning || m_gameSession.Active() ||
         (m_wysiwyg && m_wysiwyg->BakeBusy()) || m_dragVp >= 0 || m_pending.active ||
-        m_gizmoDragging || m_transposeDrag)
+        m_gizmoDragging || m_transposeDrag || m_placement.painting())
         return "busy";
+    if (op == Op::Graph) {
+        if (m_placement.openRayGraph())
+            AutosaveTour();
+        ImGui::SetWindowFocus("Placement Graph");
+        return nullptr;
+    }
     if (op == Op::RebuildGround) {
         const auto start = std::chrono::steady_clock::now();
         const auto& src = m_world->terrainSource;
@@ -274,8 +284,20 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
     const auto vfs = "gi/" + file;
     std::vector<uint8_t> bytes;
     const auto start = std::chrono::steady_clock::now();
-    const bool measured = op == Op::RebuildCrowns;
-    const bool rebuild = op == Op::Rebuild || measured;
+    const bool rebuild = op == Op::Rebuild || op == Op::RebuildCrowns;
+    placement::RayPlan outputs;
+    if (rebuild) {
+        outputs = placement::CompileRayPlan(m_placement.graphs);
+        if (!outputs.error.empty()) {
+            Log(outputs.error);
+            return "invalid_rt_graph";
+        }
+        if (outputs.graphs.empty())
+            return "no_active_rt_outputs";
+        if (op == Op::RebuildCrowns && !outputs.measured)
+            return "select_isosurface_in_graph";
+    }
+    const bool measured = outputs.measured;
     std::error_code ec;
     fs::path path;
     if (measured || !rebuild) {
@@ -283,7 +305,9 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
         if (m_projectRoot.empty() || ec ||
             fs::weakly_canonical(project / "bakes", ec) != project / "bakes" || ec)
             return "project_required";
-        path = project / "bakes" / (measured ? "canopy.crowns" : file);
+        path = project / "bakes";
+        if (!rebuild)
+            path /= file;
         if (fs::weakly_canonical(path, ec) != path || ec)
             return "invalid_bake_path";
     }
@@ -301,27 +325,75 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
         if (!plan.valid())
             return "invalid_hull_plan";
         crowns::Library library;
-        if (measured) {
-            std::ifstream input(path, std::ios::binary | std::ios::ate);
-            const auto size = input.tellg();
-            if (size <= 0 || size > std::streamoff(crowns::MaxBytes))
-                return "missing_crown_library";
-            std::vector<uint8_t> data(static_cast<size_t>(size));
-            input.seekg(0);
-            if (!input.read(reinterpret_cast<char*>(data.data()), size) ||
-                !crowns::Decode(data, library))
-                return "invalid_crown_library";
+        std::string activeBundle;
+        HullJob job{*m_world,
+                    plan,
+                    {},
+                    {},
+                    {},
+                    library,
+                    (fs::path(m_cook.contentDir) / "").generic_string()};
+        for (const auto& [graphId, branches] : outputs.graphs) {
+            std::vector<tour::RenderInstance> instances;
+            std::unique_ptr<placement::PreviewCache> layer;
+            for (const auto& output : branches) {
+                // Only one bounded library is resident at a time. Selection
+                // and all its sample pointers die at the end of the branch.
+                if (output.shape == placement::RayShape::Isosurface &&
+                    activeBundle != output.bundle) {
+                    const auto bundle = path / (output.bundle + ".crowns");
+                    if (fs::weakly_canonical(bundle, ec) != bundle || ec)
+                        return "invalid_bake_path";
+                    std::ifstream input(bundle, std::ios::binary | std::ios::ate);
+                    const auto size = input.tellg();
+                    if (size <= 0 || size > std::streamoff(crowns::MaxBytes)) {
+                        Log("Missing or oversized sample bundle " + output.bundle);
+                        return "missing_crown_library";
+                    }
+                    std::vector<uint8_t> data(static_cast<size_t>(size));
+                    input.seekg(0);
+                    if (!input.read(reinterpret_cast<char*>(data.data()), size) ||
+                        !crowns::Decode(data, library))
+                        return "invalid_crown_library";
+                    activeBundle = output.bundle;
+                }
+                placement::RaySelection selection{output, plan};
+                const auto before = job.bake.stats.stamps;
+                if (output.source == placement::NodeKind::Layer) {
+                    // Private evaluation uses the graph's authored budget and
+                    // all its painted cells, even for an inactive graph.
+                    if (!layer) {
+                        layer = std::make_unique<placement::PreviewCache>();
+                        EvaluatePlacement(graphId, *layer, &instances);
+                        if (!layer->ok) {
+                            Log(layer->error);
+                            return "rt_layer_evaluation_failed";
+                        }
+                    }
+                    if (!job.layer(selection, layer->compiled.prototypes, instances))
+                        return "invalid_rt_prototype";
+                } else if (output.source == placement::NodeKind::Canopy) {
+                    if (!job.canopy(selection))
+                        return "invalid_rt_canopy";
+                } else if (output.source == placement::NodeKind::Clouds) {
+                    if (!job.placed(selection))
+                        return "invalid_rt_cloud";
+                } else {
+                    return "invalid_rt_graph";
+                }
+                if (!selection.emit(job.bake, job.projector))
+                    return "check_hull_extent_or_budget";
+                std::fprintf(
+                    stderr,
+                    "[HullBake] graph=%llu node=%u shape=%d eligible=%zu kept=%zu stamps=%u\n",
+                    static_cast<unsigned long long>(graphId),
+                    output.node,
+                    int(output.shape),
+                    selection.eligible,
+                    selection.kept,
+                    job.bake.stats.stamps - before);
+            }
         }
-        HullJob job{*m_world, plan, {}, {}};
-        job.placed();
-        const auto placed = job.bake.stats.stamps;
-        if (!job.canopy(measured ? &library : nullptr,
-                        (fs::path(m_cook.contentDir) / "").generic_string()))
-            return job.bake.overflow ? "reduce_hull_area"
-                   : measured        ? "incomplete_crown_sources"
-                                     : "missing_canopy_source";
-        if (measured && placed == job.bake.stats.stamps)
-            return "no_crowns_in_area";
         if (!job.bake.stats.stamps)
             return "no_placements_in_area";
         if (!job.bake.Build(plan.lod, plan.openings, plan.x, plan.z) ||
@@ -376,8 +448,13 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
     m_raySettings.cell = state.plan.lod + 1;
     m_raySettings.radius = state.plan.radius;
     m_raySettings.openings = state.plan.openings;
-    if (rebuild)
+    if (rebuild) {
+        m_placement.rememberRayInputs();
         m_pendingHullFile = file;
+    } else {
+        // RHUL stores final triangles, never the source graph.
+        m_placement.forgetRayInputs();
+    }
     m_wysiwyg->InvalidateBakeAll();
     const auto end = std::chrono::steady_clock::now();
     using Ms = std::chrono::duration<double, std::milli>;

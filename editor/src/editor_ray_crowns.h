@@ -100,12 +100,26 @@ class Projector {
         if (shape.columns.empty() || !(scale > 0 && scale * shape.reach <= Plan::Width) ||
             !std::isfinite(yaw) || !plan.valid())
             return false;
+        return project(dest, plan, shape, material, true, [&](Bake& temp) {
+            temp.AddColumns(shape.columns, root, yaw, scale, material, true, &plan);
+            return true;
+        });
+    }
+
+    // The graph path also projects rotated, non-uniformly scaled placements.
+    // Share the sample budget across all outputs of the complete job.
+    template <class Fill>
+    bool project(Bake& dest,
+                 const Plan& plan,
+                 const Shape& shape,
+                 uint32_t material,
+                 bool crown,
+                 Fill fill) {
         visited += shape.columns.size();
-        if (visited > (32u << 20))
+        if (shape.columns.empty() || visited > (32u << 20))
             return false;
         scratch.Reset();
-        scratch.AddColumns(shape.columns, root, yaw, scale, material, true, &plan);
-        if (scratch.overflow)
+        if (!fill(scratch) || scratch.overflow)
             return false;
         tiles.clear();
         // Reach is at most one tile, hence at most nine small grids.
@@ -142,7 +156,7 @@ class Projector {
                                   .5f,
                                   .5f,
                                   material,
-                                  true,
+                                  crown,
                                   true},
                                  &plan);
                 }

@@ -101,10 +101,16 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             };
             const auto kind = it->second.kind;
             out.node = it->first;
-            if (a.moveGraph && m_placement.moveNode(out.node, {p[0], p[1]}, true)) {
-                out.changed = true;
-                AutosaveTour();
+            if (a.moveGraph && a.term[0]) {
+                const auto edit = m_placement.editRayBundle(out.node, a.term.data());
+                if (edit == placement::KnobEdit::Invalid)
+                    return {"invalid_bundle"};
+                out.changed = edit == placement::KnobEdit::Changed;
+            } else if (a.moveGraph) {
+                out.changed = m_placement.moveNode(out.node, {p[0], p[1]}, true);
             }
+            if (out.changed)
+                AutosaveTour();
             out.x = it->second.pos[0];
             out.y = it->second.pos[1];
             out.type = placement::NodeKindName(kind);

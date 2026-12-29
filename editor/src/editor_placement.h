@@ -129,18 +129,20 @@ enum class NodeKind : int {
     PointCloud = 22,  // domain: legacy parented point samples from older scenes
                       // i[0] = source stroke index (-1 means all painted strokes)
                       // append-only ID: never renumber serialized node kinds
-    Count = 23,
+    Canopy = 23,      // Reconstruct the scene ecotope collection offline.
+    Clouds = 24,      // Imported, cooked instance clouds.
+    RayWorld = 25,    // Offline sink for the typed instances output.
+    Count = 26,
 };
 
 const char* NodeKindName(NodeKind k);
 const char* NodeKindCategory(NodeKind k); // Domain | Field | Flow | Output
 // Execution capability badge (spec: compiler reports what blocks GPU).
-// MVP: every kind runs on both backends; the table exists so future
-// BAKE_ONLY kinds plug in with one line.
+// Offline branches never become GPU placement instructions.
 uint32_t NodeKindCapabilities(NodeKind k);
 
 // ---- pins --------------------------------------------------------------
-enum class PinType { Domain, Field, Protos, Xform, Spacing };
+enum class PinType { Domain, Field, Protos, Xform, Spacing, Instances };
 const char* PinTypeName(PinType t);
 struct PinDef {
     const char* name;
@@ -232,6 +234,7 @@ template <typename T> std::optional<T> ReadKnobAs(const PNode& node, const std::
 // Transform, Spacing pre-wired. A new graph compiles and previews
 // immediately.
 void BuildDefaultGraph(GraphDoc& doc);
+void BuildCanopyGraph(GraphDoc& doc);
 
 // ---- serialization (one value per tour editorSetting; see header doc) --
 std::string SerializeNode(const PNode& n);
@@ -248,8 +251,30 @@ bool ParseGraph(const std::string& text, GraphDoc& out);
 // Terrain authoring rides the engine type directly (single implementation
 // shared by preview, viewport mesh and cooker — they agree by
 // construction). See Engine/Placement/placement_terrain.h.
+enum class RayShape { Off, Bounds, Isosurface };
+struct RayOutput {
+    uint32_t node{};
+    NodeKind source{};
+    RayShape shape{};
+    bool crown{};
+    int prototype = -1;
+    float density = 1;
+    int tileLimit{};
+    float trim{};
+    std::string bundle;
+    bool matches(uint32_t row) const {
+        return prototype < 0 || uint32_t(prototype) == row;
+    }
+    bool overlaps(const RayOutput& other) const {
+        return source == other.source &&
+               (prototype < 0 || other.prototype < 0 || prototype == other.prototype);
+    }
+};
+bool ValidRayBundle(std::string_view stem);
 struct CompileResult {
     bool ok = false;
+    bool hasLayer = false;
+    std::vector<RayOutput> rayOutputs;
     bool usesPaintMask = false; // reachable from the output, not merely present on the canvas
     std::string error;          // first error (UI shows it)
     std::string warning;        // non-fatal (defaults applied, preview caps)
@@ -265,10 +290,17 @@ struct CompileResult {
                                        // world node (painted heights)
     tour::DomainKind domainKind = tour::DomainKind::Grid;
     uint64_t seed = 0;
-    bool gpuOk = true;      // MVP: always true; framework for BAKE_ONLY
-    std::string gpuBlocker; // node label that blocks GPU runtime (future)
+    bool gpuOk = true;
+    std::string gpuBlocker;
 };
 CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId);
+
+struct RayPlan {
+    std::map<uint64_t, std::vector<RayOutput>> graphs;
+    bool measured = false;
+    std::string error;
+};
+RayPlan CompileRayPlan(const std::map<uint64_t, GraphDoc>& graphs);
 
 // ---- live preview (rebuilt on dirty) --------------------------------------
 struct PreviewPoint {
@@ -389,7 +421,8 @@ struct SceneScatterPreview {
                 tour::PlacementSystem::LayerBinding layer,
                 bool showRejected,
                 std::vector<PreviewPoint>& accepted,
-                std::vector<PreviewPoint>& rejected);
+                std::vector<PreviewPoint>& rejected,
+                std::vector<tour::RenderInstance>* offline = nullptr);
 
   private:
     // Keep references by index, never pointers into the growing live stroke.
@@ -463,6 +496,16 @@ struct EditorDoc {
     bool showGraph = false;
     bool showOverlay = true;
     bool showRejected = true;
+    std::pair<uint64_t, uint32_t> firstRayOutput() const;
+    bool openRayGraph(); // true if a graph was created
+    KnobEdit editRayBundle(uint32_t node, std::string_view stem);
+    // Session-local authoring provenance. Undo never changes the published geometry.
+    void rememberRayInputs();
+    void forgetRayInputs();
+    bool rayInputsChanged() const;
+    bool rayInputsKnown() const {
+        return rayInputs.has_value();
+    }
     uint32_t previewCap = 4096; // candidate cap for UI responsiveness
     // canvas interaction (per active graph; reset on switch)
     int selected = -1;       // selected node id (-1 = none)
@@ -518,6 +561,12 @@ struct EditorDoc {
     }
 
   private:
+    struct RayInputs {
+        std::map<uint64_t, GraphDoc> graphs;
+        std::map<uint64_t, std::vector<PaintStamp>> paint;
+        mutable std::optional<bool> paintChanged;
+    };
+    std::optional<RayInputs> rayInputs;
     struct Stroke {
         uint64_t graph;
         size_t first;

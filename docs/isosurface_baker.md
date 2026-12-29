@@ -95,10 +95,12 @@ under the output root. Other generators can call
 `isosurface.write_crowns(path, {mesh_uri: field})`. Use the same keys
 as the canopy placement collection, including mesh and primitive suffixes.
 The editor tries the full URI first, then its content-relative form.
-Choose **View → Ray scene**, set the cell size, then use the arrow next
-to **Rebuild hulls** and select **Rebuild with crown samples**. Save the
-result explicitly. Neither moving the camera nor opening the file runs
-the baker. Only the finished `.rayhulls` payload goes into a package.
+Choose **View → Ray scene**, set the cell size and click **New canopy graph**
+or **Edit RT graph**. Select the **RT world** output, choose **Isosurface**
+and enter the sample bundle stem. For `bakes/canopy.crowns`, enter
+`canopy`. Click **Rebuild hulls** and save the result explicitly. Neither
+moving the camera nor opening the file runs the baker. Only the finished
+`.rayhulls` payload goes into a package.
 
 The editor reads the checksummed TCRN v1 bundle only on request. The
 limits are 16 MiB, 4096 mesh keys, 65536 columns per key, 32 m scaled
@@ -128,8 +130,8 @@ sample contributes a circumscribed circle and the full lowest-to-highest
 occupied interval including half-cell margins. Vertical gaps collapse.
 Measured columns bypass the conventional 55% crown crop and height clustering.
 The existing tile budget, quantization and opening controls still apply.
-Check Build before encoding. The default editor bake uses one bounds
-stamp per placed tree. The measured editor path combines the columns
+Check Build before encoding. The **Bounds** output uses one stamp per
+retained placement. The **Isosurface** output combines the columns
 of each tree per target cell before sorting, retaining distinct tree
 materials and separate height intervals between trees. This keeps the
 raw samples out of the shared million-entry budget.

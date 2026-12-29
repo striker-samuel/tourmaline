@@ -1035,8 +1035,10 @@ stays the same.
 | `rayscene S rebuild-ground` | Regenerate the whole terrain preview in an idle Lit viewport. Works with hull cells off. Export cooks saved terrain independently. |
 | `rayscene S stats` | Read the published anchor tile, stamps, occupied cells, holes, splits and triangles. |
 | `rayscene S inspect VIEW CELL OPENINGS [RADIUS]` | Open live ray inspection and set the draft for the next explicit bake. |
-| `rayscene S rebuild` | Force a new offline placement hull bake around the viewport pivot. |
-| `rayscene S rebuild-crowns` | Run the same offline rebuild using the current project’s measured canopy bundle. A missing or invalid source leaves the published result intact. |
+| `rayscene S graph` | Open the first RT world output, creating a canopy graph in the active scene if needed. Requires the live Lit ray panel. |
+| `graph S bundle GRAPH NODE STEM` | Set the RT output's project sample library. The Python CLI uses `graph S --bundle GRAPH NODE STEM`. |
+| `rayscene S rebuild` | Bake all enabled [placement graph outputs](rt_placement_hulls.md#placement-graph-outputs) around the viewport pivot. |
+| `rayscene S rebuild-crowns` | Request the same bake and require an enabled Isosurface output. A missing or invalid source leaves the published result intact. |
 | `rayscene S save` or `rayscene S load` | Save or reload the current world's project bake. Save requires `--editor-tcp-project` and also works after closing inspection. No arbitrary paths. |
 | `rayscene S close` | Leave ray inspection and restore normal rendering. |
 | `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |

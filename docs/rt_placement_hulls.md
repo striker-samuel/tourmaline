@@ -87,17 +87,14 @@ setting for small triangles.
    tile containing the viewport pivot. A footprint outside the square can
    still contribute to an edge tile. The radius controls the authored
    area independently of the camera far plane and streaming distances.
-2. **Rebuild hulls** explicitly runs the CPU baker and uploads the result.
+2. Select **New canopy graph** or **Edit RT graph** and configure the
+   [placement outputs](#placement-graph-outputs). **Rebuild hulls** explicitly
+   runs the CPU baker and uploads the result.
    This can block the editor. It needs a live Lit viewport and an idle
    scene. Finish active edits, GI jobs, cooks and Play first. Draft changes
    leave the published geometry untouched. A rebuild replaces the entire
    region, including any previous unsaved result. Moving the pivot alone
    has no effect until the next rebuild.
-   Use the arrow beside **Rebuild hulls** and select **Rebuild with crown samples**
-   to use [measured canopy columns](isosurface_baker.md#native-placement-hulls).
-   This requires a complete `bakes/canopy.crowns` in the project. The ordinary
-   button always uses mesh bounds. Both commands follow the same idle checks
-   and replace the active hulls only on success.
 3. **Save bake** writes `bakes/world-<id>.rayhulls` in the project. **Load
    bake** restores it and its settings. Reload is disabled with an unsaved
    bake. Switching worlds requires saving or discarding a pending bake
@@ -112,6 +109,85 @@ setting for small triangles.
    oblique rays. **Lit** leaves the chosen hulls enabled for existing RT
    lighting. **Close and restore Lit** leaves inspection and disables
    their contribution in the editor.
+
+### Placement graph outputs
+
+The scene's **Placement Graph** owns these choices. Its named attributes
+and typed links live in `place.graph.*` editor settings in the source
+`.tour`. Save the scene to retain edits. **Save bake** writes the separate
+geometry used by the game. Only explicit rebuilds evaluate these branches.
+Rebuild after editing the graph, terrain, accepted placements or libraries.
+The Ray scene panel and TCP inspection mark changed graph inputs as
+pending, including disabled or deleted outputs. Undoing back to the baked
+values clears that warning. Moving nodes on the canvas is cosmetic. Loaded
+geometry carries no graph provenance, so rebuild to verify it against an
+authored graph. External library changes still require a manual rebuild.
+
+Right-click the canvas to add **RT world**. Connect its **source** to
+one **instances** pin. Rebuild visits every connected active output,
+including graphs other than the one open on screen.
+
+| Source | Input to the offline job |
+| --- | --- |
+| World canopy | Reconstruct the scene ecotope collection with the placement evaluator. Prototype indexes are species rows. |
+| Instance clouds | Resolve each imported cloud's tile-local palette to that cloud's prototype rows. |
+| placement.layer | Evaluate the graph with authored candidates, brush masks, transforms, prototype selection and spacing. Use real prototype mesh URIs. |
+
+Scene terrain layers need painted ecotope masks. The editor's moving
+unpainted preview patch has no fixed footprint to bake. The offline job
+evaluates all painted cells together, including cells outside the
+16-cell preview. Split a layer if it exceeds 256 painted cells or
+1,048,576 candidates. World canopy reconstruction uses the selected
+region plus a one-tile halo.
+
+| Control | TCP knob | Meaning |
+| --- | --- | --- |
+| Representation | `representation` | 0 Off, 1 Bounds, 2 Isosurface. |
+| Layer | `band` | 0 Lower, 1 Upper canopy. The openings filter affects only upper crowns. |
+| Prototype | `prototype` | -1 includes all rows. Select a zero-based row to give one species its own output. Overlapping selections on the same source fail compilation. |
+| Keep fraction | `density` | Stable sampling from 0 to 1 after raster placement acceptance. Zero disables the output. |
+| Max per tile | `tileLimit` | Hard limit from 1 to 65536 retained roots per 32 m world tile per output. Zero leaves the count uncapped. |
+| Base trim | `trim` | Remove 0 to 0.95 of the height from below a bounds stamp. Measured columns already have a lower surface. |
+
+The density filters rank roots by position and stable ID. A cap retains
+the lowest ranks within each root tile. Shuffling source traversal or moving
+the bake centre leaves the ranking intact. Published statistics count
+placements that actually intersect the region. The build log reports
+eligible and retained roots, including the halo, for each output.
+
+**Isosurface** projects [offline samples](isosurface_baker.md#native-placement-hulls)
+from `bakes/<stem>.crowns`. Enter a project bundle stem of up to 64 ASCII
+letters, digits or underscores in **Samples**. Generate the bundle from
+source meshes first. The editor projects each rotated, scaled sample column
+into the selected grid, collapsing vertical gaps. The result is a welded
+envelope. Missing keys, invalid bundles or exhausted budgets abort before
+publication. With no enabled outputs the editor keeps the previous bake.
+Turn off **Hull cells** to inspect the scene without placement hulls.
+
+#### Highlands example
+
+Set the pivot in a forest, choose 4 m cells, radius 7 and 10% openings.
+**New canopy graph** connects World canopy to RT world with upper bounds
+and 0.55 base trim. Compare this with Isosurface using the exported
+`canopy` bundle. Try keep fraction 0.75 and max per tile 16. For mixed
+representations, set the original output to row 0 and connect another
+RT world output to the same source for row 1. Add outputs for all other
+species you want represented. The raster forest remains unchanged.
+
+To repeat the edit over authenticated TCP after exercising the UI, use
+the isolated project copy and substitute the current scene, graph and
+output IDs. The scaffold's output is node 2. Inspect `graph S` and follow
+its node cursor to confirm the IDs before writing.
+
+```text
+v2 rayscene S graph
+v2 graph S bundle G 2 canopy
+v2 knob S G 2 representation 2
+v2 knob S G 2 density 0.75
+v2 knob S G 2 tileLimit 16
+v2 rayscene S rebuild
+v2 rayscene S stats
+```
 
 ### Package and use
 
@@ -195,11 +271,11 @@ visibility during inspection. It runs over background pixels too.
 
 | Stage | Contract | Main source of error |
 | --- | --- | --- |
-| Procedural input | QueryCanopy reconstructs roots from source terrain and ecotope masks in the requested area. Use its species, scale and vertical prototype range. Estimate radius from the average horizontal diameter. | Wind, seasons and later GPU constraint kills are absent. |
-| Authored input | Resolve tile-local palette IDs, rotate scaled bounds and project the world AABB. Use the first draw material matching the mesh URI. | AABB ellipses exaggerate slender rotated objects. Unresolved materials use neutral solid shading. Authored solids keep their entire height. |
+| Procedural input | QueryCanopy reconstructs roots from source terrain and ecotope masks in the requested area. Use its species, scale and yaw. | Wind, seasons and later GPU constraint kills are absent. |
+| Authored input | Resolve tile-local palette IDs or evaluate the graph's Layer. Transform the chosen prototype bounds or sample columns. | AABB ellipses exaggerate slender rotated objects. Unresolved materials use neutral solid shading. |
 | Footprint | Add a stamp to each intersected 32 m tile. Test ellipse versus cell area on a world-aligned XZ grid. | Conservative occupancy expands edges by up to a cell. Very narrow streams can close. |
-| Layer fit | Four iterations of two-means seeded at minimum and maximum object height. Require a gap of at least 2 m and 30% of the taller mean. | A lone outlier can split a tile. Neighbouring tiles can classify a boundary tree differently. |
-| Height and material | Highest top wins within each layer. Keep the top 45% of a crown and the full height of a solid. Quantize vertical bounds outward in quarter-cell increments. | Overhangs, trunks, multiple strata within one band and true foliage density are lost. |
+| Layer fit | Honor the explicit layer on each RT world output. | A mixed prototype table needs a separate output per row to split heights. |
+| Height and material | Highest top wins within each layer. Apply base trim to bounds and quantize vertical bounds outward in quarter-cell increments. | Overhangs, trunks, multiple strata within one band and true foliage density are lost. |
 | Openings | Compare a deterministic grid hash modulo 100 with the slider. Remove an entire upper crown cell before clipping lower overlap. | The slider is an expected area fraction. Individual tiles need not match it. LOD changes resample openings. |
 | Mesh | Weld edge neighbours, fit the roof and underside and close only exposed edges. | A ray originating inside a shell can see a backface. Coarse cells can bridge narrow gaps. |
 | Publication | Group indices by layer and material, upload once through UploadStaticGeometry and append identity transforms to the existing shared ray scene. | Explicit publication and BLAS construction can stall. Edits require a fresh bake. |
@@ -213,7 +289,6 @@ contacts stay independent. The resulting mesh has no wall along matched
 edges. Tile-local layer disagreement can still leave two separate rims.
 
 The roof and underside average incident intervals at each shared vertex.
-For bounds-only trees the sampled top falls toward the crown shoulder.
 Measured columns retain their sampled profile. Exposed crown edges bend
 down and taper toward the underside. An isolated crown gets a centre
 peak. Ordinary quads choose the diagonal with the smaller roof height
@@ -221,10 +296,9 @@ change. Transition cells use a centre fan to meet every split edge.
 The selected cell size controls triangle density. This spends more
 triangles than large flat rectangles on uniform fields.
 
-The fit uses object height above its own base. Two identical trees on
-different terraces should remain in the same class. A weak fit uses crown
-versus solid directly. A strong fit puts shorter trees in the lower class
-and taller solids in the upper class. Solids never receive random holes.
+Graph outputs bypass the native baker's automatic height clustering.
+Two identical trees on different terraces stay in the same layer.
+Lower solids never receive random holes.
 An opening is a geometric decision shared by all rays. There is no noisy
 per-bounce coin flip, extra any-hit shader or opacity micromap requirement
 for the hulls.

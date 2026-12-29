@@ -902,6 +902,10 @@ Request control(Text rest, Text token, bool& authorized) {
             return {bad, {}};
     } else if (cmd == "scatter" && coords(2, 2)) {
         a.verb = Verb::Scatter;
+    } else if (cmd == "graph" && n == 6 && args[2] == "bundle" && number(args[3], a.moveGraph) &&
+               a.moveGraph && number(args[4], a.cursor) && a.cursor > 0 && a.cursor <= UINT32_MAX &&
+               graphName(args[5], a.term)) {
+        a.verb = Verb::Graph;
     } else if (cmd == "graph" && n == 7 && args[2] == "move" && number(args[3], a.moveGraph) &&
                a.moveGraph && number(args[4], a.cursor) && a.cursor > 0 && a.cursor <= UINT32_MAX &&
                coords(5, 2) && std::abs(a.points[0]) <= 1e6f && std::abs(a.points[1]) <= 1e6f) {
@@ -1131,6 +1135,8 @@ Request control(Text rest, Text token, bool& authorized) {
             a.rayOp = Op::Rebuild;
         else if (n == 3 && args[2] == "rebuild-crowns")
             a.rayOp = Op::RebuildCrowns;
+        else if (n == 3 && args[2] == "graph")
+            a.rayOp = Op::Graph;
         else if (n == 3 && args[2] == "ground")
             a.rayOp = Op::Ground;
         else if (n == 3 && args[2] == "rebuild-ground")

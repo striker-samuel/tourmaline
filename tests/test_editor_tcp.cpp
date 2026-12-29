@@ -404,6 +404,10 @@ void nodeProtocol(const auto& action) {
     assert(!action("v2 scatter 1 nan 0").action);
     assert(action("v2 graph 4").action->verb == Verb::Graph);
     const auto layout = action("v2 graph 4 move 7 3 -8 12.5").action;
+    const auto bundle = action("v2 graph 4 bundle 7 3 oak_1").action;
+    assert(bundle && bundle->verb == Verb::Graph && bundle->moveGraph == 7 && bundle->cursor == 3 &&
+           std::string_view(bundle->term.data()) == "oak_1");
+    assert(!action("v2 graph 4 bundle 7 3 ../outside").action);
     assert(layout && layout->verb == Verb::Graph && layout->moveGraph == 7 && layout->cursor == 3 &&
            layout->points[0] == -8 && layout->points[1] == 12.5f);
     for (auto line : {"v2 graph 3 move 0 4 0 0",
@@ -593,6 +597,8 @@ void renderProtocol(const auto& action, const std::string& guid) {
         assert(format(r).size() <= maxReply && format(r).find(" tris=") != std::string::npos);
     }
     assert(action("v2 rayscene 1 rebuild-crowns").action->rayOp == Action::RayOp::RebuildCrowns);
+    assert(action("v2 rayscene 1 graph").action->rayOp == Action::RayOp::Graph);
+    assert(!action("v2 rayscene 1 graph path").action);
     assert(!action("v2 rayscene 1 rebuild-crowns other").action);
     assert(action("v2 rayscene 1 ground").action->rayOp == Action::RayOp::Ground);
     assert(action("v2 rayscene 1 rebuild-ground").action->rayOp == Action::RayOp::RebuildGround);

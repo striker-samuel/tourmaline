@@ -35,10 +35,10 @@ tcp::RayInspectionInfo EditorApp::RayInspectionStatus() const {
     result.groundTriangles = state.groundTriangles;
     result.groundStale = state.groundStale;
     result.groundFailed = state.groundFailed;
-    result.pending =
-        m_raySettings.cell && (!state.loaded || state.plan.lod + 1 != m_raySettings.cell ||
-                               state.plan.openings != m_raySettings.openings ||
-                               state.plan.radius != m_raySettings.radius);
+    result.pending = m_raySettings.cell &&
+                     (!state.loaded || state.plan.lod + 1 != m_raySettings.cell ||
+                      state.plan.openings != m_raySettings.openings ||
+                      state.plan.radius != m_raySettings.radius || m_placement.rayInputsChanged());
     if (state.loaded) {
         result.cell = state.plan.lod + 1;
         result.openings = state.plan.openings;
@@ -108,20 +108,20 @@ void EditorApp::DrawRayInspection() {
             ImGui::Text("Bake %d m square at the viewport pivot", side);
             ImGui::BeginDisabled(!m_wysiwyg || m_wysiwyg->BakeBusy() || m_bakeRunning ||
                                  m_cookRunning || m_gameSession.Active() || m_previewUnlit);
+            const auto [graphId, nodeId] = m_placement.firstRayOutput();
+            if (ImGui::Button(graphId ? "Edit RT graph" : "New canopy graph"))
+                m_hullIssue = HullAction(Op::Graph);
+            if (graphId) {
+                ImGui::SameLine();
+                ImGui::TextDisabled(
+                    "Graph %llu / #%u", static_cast<unsigned long long>(graphId), nodeId);
+            }
+            ImGui::BeginDisabled(!graphId);
             if (ImGui::Button("Rebuild hulls"))
                 m_hullIssue = HullAction(Op::Rebuild);
+            ImGui::SetItemTooltip("Bake all active RT world outputs in this scene.");
+            ImGui::EndDisabled();
             ui::PendingBar(info.pending);
-            ImGui::SameLine(0, 1);
-            if (ImGui::ArrowButton("##hullSources", ImGuiDir_Down))
-                ImGui::OpenPopup("Hull sources");
-            ImGui::SetItemTooltip("Choose the canopy source for this rebuild");
-            if (ImGui::BeginPopup("Hull sources")) {
-                if (ImGui::MenuItem("Rebuild with crown samples"))
-                    m_hullIssue = HullAction(Op::RebuildCrowns);
-                ImGui::SetItemTooltip(
-                    "Use bakes/canopy.crowns from the project. Regular rebuild uses mesh bounds.");
-                ImGui::EndPopup();
-            }
             ImGui::SameLine();
             if (ui::SaveChanges(info.unsaved, "Save bake"))
                 m_hullIssue = HullAction(Op::Save);
@@ -134,8 +134,10 @@ void EditorApp::DrawRayInspection() {
             if (info.pending)
                 ImGui::TextColored(ui::changeColors.pending,
                                    "%s",
-                                   info.generation ? "Settings changed. Showing previous bake."
-                                                   : "Rebuild or load an existing bake.");
+                                   !info.generation ? "Rebuild or load an existing bake."
+                                   : graphId && !m_placement.rayInputsKnown()
+                                       ? "Loaded bake. Rebuild to verify graph settings."
+                                       : "Inputs changed. Showing previous bake.");
         }
         if (m_world && m_world->terrainSource.hasTerrain) {
             ImGui::SeparatorText("Terrain");
@@ -162,13 +164,19 @@ void EditorApp::DrawRayInspection() {
                 code == "invalid_ground_tiles" ? "Check the terrain height and mask tiles."
                 : code == "ground_upload_failed"
                     ? "Ground upload failed. Check the geometry budget."
-                : code == "missing_crown_library" ? "Export bakes/canopy.crowns first."
+                : code == "missing_crown_library" ? "Export the graph's sample bundle under bakes/."
                 : code == "invalid_crown_library" ? "Crown library is damaged. Export it again."
-                : code == "incomplete_crown_sources"
-                    ? "Check crown sizes and mesh URIs in the library."
-                : code == "no_crowns_in_area" ? "No crowns near the pivot."
-                : code == "reduce_hull_area"  ? "Reduce the bake radius or use coarser cells."
-                                              : m_hullIssue;
+                : code == "invalid_rt_graph" ? "Fix the placement graph. See Console for details."
+                : code == "no_active_rt_outputs" ? "Connect and enable an RT world output."
+                : code == "invalid_rt_canopy" ? "Check canopy species, prototype rows and samples."
+                : code == "invalid_rt_cloud"  ? "Check imported instance clouds and sample keys."
+                : code == "invalid_rt_prototype"       ? "Check the layer's prototype mesh URIs."
+                : code == "rt_layer_evaluation_failed" ? "Layer failed. See Console for details."
+                : code == "check_hull_extent_or_budget"
+                    ? "Check the 32 m placement reach or reduce density and bake area."
+                : code == "no_placements_in_area" ? "No retained placements near the pivot."
+                : code == "reduce_hull_area"      ? "Reduce the bake radius or use coarser cells."
+                                                  : m_hullIssue;
             ImGui::PushStyleColor(ImGuiCol_Text, ui::changeColors.conflict);
             ImGui::TextWrapped("%s", message);
             ImGui::PopStyleColor();

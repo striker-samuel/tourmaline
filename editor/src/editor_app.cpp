@@ -891,6 +891,7 @@ void EditorApp::CloseScene() {
     m_imageFocus = UINT32_MAX;
     m_sourceSlots.clear();
     m_placement.finishPaint(true);
+    m_placement.forgetRayInputs();
     m_placement.paintStamps.clear();
     m_placement.graphs.clear();
     m_placement.active = 0;
