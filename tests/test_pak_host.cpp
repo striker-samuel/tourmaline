@@ -42,6 +42,9 @@
 #include "DeployCheck.h"
 #include "DescentNodes.h"
 #include "Host.h"
+#include "PakLaunch.h"
+#include "ProjectSceneResolver.h"
+#include <Engine/Scene/scene.h>
 #include "MountainDescent.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
@@ -1441,6 +1444,74 @@ void TestProjectScenes() {
             {0x2002, smvk::kCatalogKindTexture, lutPath, ""},
             {0x4000, smvk::kCatalogKindSound, "content/audio/bells.wav", ""},
         };
+        // Exercise the same pre-graphics path used by RunPakApp.
+        {
+            app::PakAppConfig cfg;
+            cfg.cli.noVfs = true;
+            const auto one = (tmp / "one.pak").generic_string();
+            const auto two = (tmp / "two.pak").generic_string();
+            std::string why;
+            int calls = 0;
+            cfg.compiledCatalogGate = [&](app::ProjectRuntime& session, std::string& reason) {
+                ++calls;
+                return session.AttachCompiledCatalog(assets, 5, catalogFp, reason);
+            };
+            Check(!app::OpenPakLaunch(cfg, {one}, why) && calls == 1 &&
+                      why.find("compiled catalog rejected") != std::string::npos,
+                  "launch.single-refuses-partial-catalog");
+            cfg.cli.sceneName = "Church";
+            Check(!app::OpenPakLaunch(cfg, {one}, why) && calls == 2,
+                  "launch.named-scene-still-gated");
+            auto direct = app::OpenPakLaunch(cfg, {one, two}, why);
+            Check(direct && direct->CompiledCatalogAttached() && calls == 3,
+                  "launch.multi-validates-once");
+            cfg.cli.project = tapp.generic_string();
+            auto project = app::OpenPakLaunch(cfg, {}, why);
+            Check(project && project->CompiledCatalogAttached() && calls == 4,
+                  "launch.manifest-validates-once");
+            cfg.cli.project.clear();
+            cfg.compiledCatalogGate = {};
+            Check(bool(app::OpenPakLaunch(cfg, {one}, why)), "launch.viewer-no-gate");
+            const auto other = (tmp / "other" / "one.pak").generic_string();
+            Check(!app::OpenPakLaunch(cfg, {one, other}, why) &&
+                      why.find("duplicate pak provider") != std::string::npos &&
+                      why.find(other) != std::string::npos,
+                  "launch.reject-provider-collision");
+
+            for (const auto& session : {direct, project}) {
+                if (!session)
+                    continue;
+                auto pre = app::PreloadProvider(*session, "one.pak",
+                                                app::PakPreloadMode::DirectoryOnly).get();
+                Check(pre.backend && pre.scenePak == "one.pak" &&
+                          fs::path(pre.openPath) == fs::path(one) &&
+                          !session->AdoptPakBackend(one, pre.backend) &&
+                          session->AdoptPakBackend(pre.scenePak, pre.backend) &&
+                          session->OpenPak("one.pak", why) == pre.backend,
+                      "launch.provider-name-and-shared-image");
+            }
+            if (direct) {
+                using Payload = tour::worldpartition::DirectScenePayload;
+                int prepared = 0;
+                const auto backend = direct->Registry().BackendFor("one.pak");
+                auto resolve = app::MakeProjectSceneResolver(
+                    *direct, [&](const tour::ContentRecord& row, const tour::PakReader& reader,
+                                 Payload& out, std::string&) {
+                        ++prepared;
+                        if (!backend || &reader != &backend->Reader() || row.sceneName != "Church")
+                            return false;
+                        out.scene = std::make_shared<tour::TransformHierarchy>();
+                        return true;
+                    });
+                direct.reset();
+                Payload result;
+                Check(!resolve(0x2000, result, why) && !resolve(0xFFFF, result, why) &&
+                          !resolve(0x1001, result, why) && prepared == 0,
+                      "map.reject-non-scene-unknown-or-unavailable");
+                Check(resolve(0x1000, result, why) && result.scene && prepared == 1,
+                      "map.resolve-from-snapshot-after-session-release");
+            }
+        }
         std::string aErr;
         Check(rt.AttachCompiledCatalog(assets, 5, catalogFp, aErr) && aErr.empty() &&
                   rt.CompiledCatalogAttached(),
