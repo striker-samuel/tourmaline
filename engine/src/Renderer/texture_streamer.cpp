@@ -150,6 +150,24 @@ struct TextureStreamRegistry {
     std::mutex mutex;
     std::unordered_map<uint64_t, TextureStreamer::Entry> entries;
     uint64_t slotMetaEpoch = 1;
+    // Mutations already hold mutex. The page cache samples these hints without
+    // waiting for an upload or scanning the texture table on the render thread.
+    std::atomic<uint64_t> resident{0};
+    std::atomic<uint64_t> reserve{0};
+    std::atomic<bool> allocationMiss{false};
+
+    void publish(TextureStreamer::Entry& e, uint32_t base) {
+        const auto oldBytes = e.tails.bytes[e.residentBase];
+        e.residentBase = base;
+        resident.fetch_add(e.tails.bytes[base] - oldBytes, std::memory_order_relaxed);
+    }
+    void add(uint64_t key, TextureStreamer::Entry&& e) {
+        const auto bytes = e.tails.bytes[e.residentBase];
+        if (entries.emplace(key, std::move(e)).second) {
+            resident.fetch_add(bytes, std::memory_order_relaxed);
+            ++slotMetaEpoch;
+        }
+    }
     std::unique_ptr<TextureStreamer::Decodes> decodes =
         std::make_unique<TextureStreamer::Decodes>();
 
@@ -159,6 +177,8 @@ struct TextureStreamRegistry {
         if (it == entries.end() || (source && source != it->second.payloadData))
             return;
         decodes->forget(it->first);
+        resident.fetch_sub(it->second.tails.bytes[it->second.residentBase],
+                           std::memory_order_relaxed);
         entries.erase(it);
         ++slotMetaEpoch;
     }
@@ -401,8 +421,7 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
         e.demand.desiredBase = base;
         e.demand.lastRequestFrame = 0;
         e.lastChangeFrame = 0;
-        registry_->entries.emplace(EntryKey(holder), std::move(e));
-        ++registry_->slotMetaEpoch; // new slot content: gfx meta table re-upload
+        registry_->add(EntryKey(holder), std::move(e));
         return holder;
     } catch (const std::exception& ex) {
         std::cerr << "TextureStreamer: failed to upload " << debugName << " : " << ex.what()
@@ -455,8 +474,7 @@ bool TextureStreamer::RegisterExisting(smvk::TextureHandle handle,
     e.demand.desiredBase = residentBase;
     e.demand.lastRequestFrame = 0;
     e.lastChangeFrame = 0;
-    registry_->entries.emplace(EntryKey(handle), std::move(e));
-    ++registry_->slotMetaEpoch; // new slot content: gfx meta table re-upload
+    registry_->add(EntryKey(handle), std::move(e));
     return true;
 }
 
@@ -758,7 +776,7 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
             return false;
         }
         e.errorPinned = true;
-        e.residentBase = newBase;
+        registry_->publish(e, newBase);
         e.lastChangeFrame = frameIndex;
         return true;
     }
@@ -787,6 +805,7 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
             return false;
         }
     } catch (const std::bad_alloc&) {
+        registry_->allocationMiss.store(true, std::memory_order_relaxed);
         e.allocationBlocked = true;
         e.allocationFailureFrame = frameIndex;
         return false;
@@ -813,7 +832,7 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
         std::fflush(stderr);
     }
 
-    e.residentBase = newBase;
+    registry_->publish(e, newBase);
     e.lastChangeFrame = frameIndex;
     return true;
 }
@@ -870,9 +889,8 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
     // Make room before promoting. With strict admission a policy that
     // waits for oversubscription would never release stale mips at capacity.
     const auto bytes = [](const Entry& e, uint32_t base) { return e.tails.bytes[base]; };
-    uint64_t total = 0;
-    for (const auto& pair : registry_->entries)
-        total += bytes(pair.second, pair.second.residentBase);
+    uint64_t total = registry_->resident.load(std::memory_order_relaxed);
+    registry_->allocationMiss.store(false, std::memory_order_relaxed);
     uint64_t reserve = 0;
     for (size_t i = 0; i < std::min<size_t>(upgrades.size(), config_.maxUpgradesPerFrame); ++i) {
         const Entry& e = *upgrades[i].e;
@@ -906,6 +924,7 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
         }
     }
 
+    const uint64_t beforeUpgrades = total;
     uint32_t upgradesDone = 0;
     {
         SMVK_PROFILE_STREAM("TexStreamer_Upgrades");
@@ -922,6 +941,11 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
             }
         }
     }
+
+    // Published upgrades already count as resident. Only the remaining
+    // request can put pressure on standby. Never reserve for speculation.
+    registry_->reserve.store(reserve - std::min(reserve, total - beforeUpgrades),
+                             std::memory_order_relaxed);
 
     // Collection hints are disposable. Share the demand uploader and staging
     // ceiling, never raise desiredBase or trigger evictions for speculation.
@@ -1014,6 +1038,25 @@ uint32_t TextureStreamer::WarmVisibleMips(const FrameMinDistanceMap& coveragePx,
         e.demand.Request(target, frameIndex, config_.evictCooldownFrames);
     }
     return done;
+}
+
+bool TextureStreamer::CoversPageImages(WorldPage& page) const {
+    if (page.textureStreams_.lock() != registry_)
+        return false;
+    bool covered = true;
+    std::lock_guard lock(registry_->mutex);
+    page.textures.forEach([&](const auto& holder) {
+        covered = covered && registry_->entries.contains(EntryKey(holder));
+    });
+    return covered;
+}
+
+bool TextureStreamer::PageCachePressure() const {
+    const auto budget = config_.budgetBytes;
+    const auto requested = registry_->reserve.load(std::memory_order_relaxed);
+    return registry_->allocationMiss.load(std::memory_order_relaxed) ||
+           registry_->resident.load(std::memory_order_relaxed) >
+               budget - std::min(requested, budget);
 }
 
 TextureStreamingStats TextureStreamer::GetStats() const {

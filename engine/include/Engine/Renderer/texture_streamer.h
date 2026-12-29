@@ -336,6 +336,10 @@ class TextureStreamer {
         return config_;
     }
 
+    // O(1), nonblocking. Includes parked pages and room for demanded upgrades.
+    bool PageCachePressure() const;
+    // Called only on departure of a textured district.
+    bool CoversPageImages(WorldPage& page) const;
     TextureStreamingStats GetStats() const;
     std::vector<TextureStreamEntryDebug> GetEntriesDebug() const;
 

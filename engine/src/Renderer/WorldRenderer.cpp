@@ -1321,7 +1321,12 @@ void WorldRenderer::UpdateEcotopeStreaming(const worldpartition::StreamingIntere
 }
 
 WorldRenderer::WorldRenderer(tour::App& host) : m_host(host) {}
-WorldRenderer::~WorldRenderer() = default;
+WorldRenderer::~WorldRenderer() {
+    // Failed attachment can skip onDetach. The owned world's page workers
+    // borrow m_textureStreamer, which otherwise dies before m_worldOwned.
+    if (m_worldOwned.get())
+        m_worldOwned->SetPageStreamer({});
+}
 
 // Headless volumetric pins (see the header): the Configure snapshot wins
 // over the authored scene seed (the AGENTS.md "scene fog settings lose"
@@ -4216,6 +4221,10 @@ void WorldRenderer::onDetach() {
     // and GPU callback before resources are torn down; onAttach can then
     // register them again without duplicate provider pointers.
     m_worldPartition.ClearProviders();
+    // Join district workers before the upload drain. A borrowed world has
+    // its own host and keeps ownership of its streaming lifetime.
+    if (m_worldOwned.get())
+        m_worldOwned->SetPageStreamer({});
     m_ecotopeStream.reset();
     for (auto& binding : PlacementLayers())
         binding.provider.SetCommitCallback({});

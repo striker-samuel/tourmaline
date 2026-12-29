@@ -51,7 +51,9 @@
 // Hand-rolled runner (no test framework dependency), like the other tests.
 
 #include "Vulkan/detail/vulkan_impl.h"
+#include <Engine/App/scene_page_streamer.h>
 #include <Engine/App/world_page.h>
+#include <Engine/Asset/cluster_serializer.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Renderer/texture_streamer.h>
@@ -60,6 +62,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -323,6 +326,15 @@ void TestStreamedPageRetirement(smvk::ResourceManager& rm) {
     const auto first = attach(*page);
     const auto initial = streamer->GetStats().residentBytes;
     check(initial > 0, "charged tail");
+    auto config = streamer->GetConfig();
+    config.budgetBytes = initial;
+    streamer->SetConfig(config);
+    check(!streamer->PageCachePressure(), "fits exactly");
+    config.budgetBytes = initial - 1;
+    streamer->SetConfig(config);
+    check(streamer->PageCachePressure(), "tail pressure");
+    config.budgetBytes = 1u << 20;
+    streamer->SetConfig(config);
     {
         auto dropping = std::make_unique<tour::WorldPage>(&rm);
         const auto second = attach(*dropping);
@@ -336,6 +348,7 @@ void TestStreamedPageRetirement(smvk::ResourceManager& rm) {
     page->SetTextureSource("leaf", {1, 2, 3});
     check(streamer->GetStats().textureCount == 0 && streamer->SlotMetaEpoch() == epoch + 1,
           "source replaced");
+    check(!streamer->PageCachePressure(), "retirement credit");
     page->UnregisterStreamedTexture(first);
     check(streamer->SlotMetaEpoch() == epoch + 1, "double unregister");
     attach(*page);
@@ -352,9 +365,223 @@ void TestStreamedPageRetirement(smvk::ResourceManager& rm) {
     std::printf("[fuzz] streamed page cancellation, replacement and teardown passed\n");
 }
 
+// A real in-memory multi-scene cook, including the production worker shard,
+// static vertex/index heaps, merge and camera admission. No asset files.
+void TestDistrictStandby(smvk::ResourceManager& rm, bool benchmark) {
+    using Clock = std::chrono::steady_clock;
+    const auto check = [](bool ok, const char* message) {
+        if (!ok)
+            Fail("district", 0, "standby", message);
+        ++g_checks;
+    };
+    auto make = [&](const char* uri, float x) {
+        auto page = std::make_unique<tour::WorldPage>(nullptr);
+        page->SetOfflineMode(true);
+        tour::MeshData mesh;
+        const unsigned int triangles = benchmark ? 16000 : 1;
+        mesh.vertices.resize(triangles * 3);
+        mesh.indices.resize(triangles * 3);
+        for (unsigned int i = 0; i < triangles * 3; ++i) {
+            mesh.indices[i] = i;
+            mesh.vertices[i].pos = {x + float(i % 3 == 1), 0.0f, float(i % 3 == 2)};
+            mesh.vertices[i].normal = {0, 1, 0};
+        }
+        mesh.aabbMin = {x, 0, 0};
+        mesh.aabbMax = {x + 1, 0, 1};
+        const auto m = page->UploadMesh(mesh);
+        page->RegisterMeshUri(uri, m);
+        const int node = tour::addNode(page->m_hierarchy, -1, 0);
+        tour::SetMesh(page->m_hierarchy, node, m.index());
+        tour::MarkSubtreeStatic(page->m_hierarchy, node);
+        return page;
+    };
+    std::string err;
+    auto image = [&]() {
+        auto entry = make("mesh#entry", 0);
+        auto west = make("mesh#west", -100);
+        auto east = make("mesh#east", 100);
+        tour::PakWriter writer;
+        if (!smvk::SerializeClusters({entry.get(), west.get(), east.get()},
+                                     {"entry", "west", "east"},
+                                     writer,
+                                     nullptr,
+                                     &err))
+            Fail("cook", 0, "standby", err.c_str());
+        return tour::PakImage::FromMemory(
+            std::make_shared<const std::vector<uint8_t>>(writer.Finalize()));
+    }();
+    auto backend = tour::PakBackend::Open(image, "test", err);
+    check(bool(backend), "backend");
+    const auto manifest = tour::ReadWorldManifest(backend->Reader(), &err);
+    check(manifest && manifest->sceneCount == 3, "manifest");
+    auto world = std::make_unique<tour::World>();
+    world->LoadPageFromPak(rm, backend->Reader(), 0, nullptr, image, nullptr);
+    rm.FlushUploads();
+    rm.WaitForUploads();
+    world->ResolveAndFixup_pages();
+    tour::TextureStreamer textures(rm);
+    auto session = std::make_shared<int>(0);
+    std::weak_ptr<int> resolverLifetime = session;
+    smvk::ExternalTextureResolver external = [session](tour::WorldPage&, const std::string&) {
+        return smvk::TextureHandle{};
+    };
+    tour::ScenePageStreamer stream(*world, backend, rm, &textures, image, &external, *manifest, 0);
+    session.reset();
+    external = {};
+    check(!resolverLifetime.expired(), "resolver outlives loader");
+    stream.SetRadiusMeters(10);
+    stream.SetMaxLoadedMeshes(2);
+    const glm::vec3 west{-100, 0, 0}, east{100, 0, 0}, away{};
+    bool first = true;
+    auto visit = [&](glm::vec3 eye, uint32_t wanted) {
+        const auto start = Clock::now();
+        double enqueueUs = 0, peakPollUs = 0, foldUs = 0;
+        size_t polls = 0;
+        do {
+            const auto before = Clock::now();
+            stream.Tick(eye);
+            const auto cost =
+                std::chrono::duration<double, std::micro>(Clock::now() - before).count();
+            if (polls++ == 0)
+                enqueueUs = cost;
+            if (stream.SceneLoaded(wanted)) {
+                foldUs = cost;
+                break;
+            }
+            peakPollUs = std::max(peakPollUs, cost);
+            if (Clock::now() - start > std::chrono::seconds(10))
+                break;
+            std::this_thread::yield();
+        } while (true);
+        check(stream.SceneLoaded(wanted) && world->pages.size() == 2, "admit");
+        const auto published = Clock::now();
+        rm.FlushUploads();
+        rm.WaitForUploads();
+        const auto us = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        if (first && benchmark) {
+            const auto cpu = std::chrono::duration<double, std::micro>(published - start).count();
+            std::printf("[cold-district] ticks=%zu enqueue_us=%.2f max_pending_tick_us=%.2f "
+                        "publish_tick_us=%.2f to_publish_us=%.2f drain_us=%.2f\n",
+                        polls,
+                        enqueueUs,
+                        peakPollUs,
+                        foldUs,
+                        cpu,
+                        us - cpu);
+        }
+        first = false;
+        return us;
+    };
+    const auto firstUs = visit(west, 1);
+    auto* original = world->pages.back().get();
+    const auto verts = [] { return smvk::staticVertexFmtHeap.m_staticVertexBlock.Used(); };
+    const auto indices = [] { return smvk::staticVertexFmtHeap.m_staticIndexBlock.Used(); };
+    const auto resident = verts(), residentIndex = indices();
+    check(stream.Tick(away) && stream.SceneStandby(1) && !stream.SceneLoaded(1) &&
+              world->drawItems.size() == 1 && world->pages.size() == 1 &&
+              world->StreamMeshCount() == 1,
+          "hidden, no registration");
+    check(verts() == resident && indices() == residentIndex, "ranges kept");
+    stream.SetMaxLoadedMeshes(1);
+    check(!stream.Tick(west) && stream.SceneStandby(1), "hit respects mesh admission");
+    stream.SetMaxLoadedMeshes(2);
+    const auto oldLimit = world->m_hierarchy.nodeSlotBudget;
+    world->m_hierarchy.nodeSlotBudget = 1;
+    check(!stream.Tick(west) && stream.SceneStandby(1), "hit respects node budget");
+    world->m_hierarchy.nodeSlotBudget = oldLimit;
+    check(stream.Tick(west) && stream.StandbyHits() == 1 && !stream.SceneDispatched(1) &&
+              world->pages.back().get() == original && world->drawItems.size() == 2,
+          "return without reload");
+    check(verts() == resident && indices() == residentIndex, "no additional carve");
+    const auto names = world->m_hierarchy.nodeNames.size();
+    stream.SetStandbyLimit(1);
+    visit(east, 2);
+    check(stream.SceneStandby(1) && world->meshLocations.size() == 2, "slot reuse");
+    visit(west, 1);
+    check(stream.SceneStandby(2) && stream.StandbyHits() == 2, "round trip");
+    check(world->m_hierarchy.nodeNames.size() == names, "name storage reused");
+    stream.SetMaxLoadedVertices(1);
+    stream.Tick(west);
+    check(stream.StandbyCount() == 0 && stream.StandbyEvictions() == 1 && stream.SceneLoaded(1),
+          "evict under pressure");
+    stream.SetMaxLoadedVertices(0);
+    stream.Tick(away);
+    stream.RequestReset();
+    stream.Tick(away);
+    check(!stream.StandbyCount() && world->pages.size() == 1, "reset flush");
+    visit(west, 1);
+    auto& parked = *world->pages.back();
+    smvk::ImageCreateInfo ci{};
+    ci.type = smvk::ImageType::Image2D;
+    ci.extent = {1, 1, 1};
+    ci.format = smvk::Format::RGBA8_UNorm;
+    ci.usage = smvk::ImageUsage::Sampled;
+    ci.name = "district texture";
+    auto holder = rm.CreateTexture(ci, nullptr);
+    textures.TrackPage(parked);
+    check(
+        textures.RegisterExisting(
+            holder, manifest->bytes.data(), manifest->bytes.size(), "standby-only", 1, 1, 1, 1, 0),
+        "resident tail");
+    parked.textures.create(std::move(holder));
+    stream.Tick(away);
+    check(stream.SceneStandby(1) && textures.GetStats().textureCount == 1, "retain tail");
+    auto config = textures.GetConfig();
+    config.budgetBytes = 1;
+    textures.SetConfig(config);
+    stream.Tick(away);
+    check(!stream.StandbyCount() && !textures.GetStats().textureCount &&
+              !textures.PageCachePressure(),
+          "texture pressure reclaims registration");
+    visit(west, 1);
+    world->pages.back()->textures.create(rm.CreateTexture(ci, nullptr));
+    stream.Tick(away);
+    check(!stream.StandbyCount(), "never retain unbudgeted images");
+    // A cold load can complete after the camera leaves. Reuse it on return.
+    stream.Tick(east);
+    if (stream.SceneDispatched(2)) {
+        const auto until = Clock::now() + std::chrono::seconds(10);
+        do {
+            stream.Tick(away);
+            std::this_thread::yield();
+        } while (stream.SceneDispatched(2) && Clock::now() < until);
+        rm.WaitForUploads();
+        check(stream.SceneStandby(2) && !stream.SceneLoaded(2), "late page parked out of view");
+        check(stream.Tick(east) && stream.SceneLoaded(2) && !stream.SceneDispatched(2), "late hit");
+    }
+    if (benchmark) {
+        for (unsigned limit : {0u, 1u, 1u, 0u}) {
+            stream.SetStandbyLimit(limit);
+            visit(west, 1);
+            visit(east, 2);
+            const auto prior = stream.StandbyHits();
+            std::vector<double> samples;
+            for (int i = 0; i < 40; ++i)
+                samples.push_back(i % 2 ? visit(east, 2) : visit(west, 1));
+            const auto hits = stream.StandbyHits() - prior;
+            check(hits == (limit ? samples.size() : 0), "verified returns");
+            check(world->m_hierarchy.nodeNames.size() == names, "steady name storage");
+            std::sort(samples.begin(), samples.end());
+            std::printf("[standby] pages=%u hits=%zu first_us=%.2f p50_us=%.2f p95_us=%.2f "
+                        "p99_us=%.2f page_bytes=%zu\n",
+                        limit,
+                        size_t(hits),
+                        firstUs,
+                        samples[19],
+                        samples[37],
+                        samples[39],
+                        sizeof(tour::WorldPage));
+        }
+    }
+    stream.SetStandbyLimit(0);
+    stream.Tick(away);
+    check(!stream.StandbyCount(), "retention disabled");
+    std::printf("[fuzz] district standby, pressure and re-entry passed\n");
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     const uint64_t seedEnv = std::strtoull(
         std::getenv("TOURMALINE_FUZZ_SEED") ? std::getenv("TOURMALINE_FUZZ_SEED") : "0",
@@ -415,6 +642,7 @@ int main() {
     const VkDevice dev = vctx->VkDeviceHandle();
 
     TestStreamedPageRetirement(rm);
+    TestDistrictStandby(rm, argc > 1 && std::strcmp(argv[1], "--bench-pages") == 0);
 
     // Resize stress can fill the image-view shard before the image or
     // bindless shard. A failed view must not leak a parent reference or

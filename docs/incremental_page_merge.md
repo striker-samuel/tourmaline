@@ -1,6 +1,19 @@
 # Incremental page merge: stable resource addressing
 
-Status: **design note — direction agreed, not implemented.**
+## Current implementation
+
+`ScenePageStreamer` publishes and retires individual districts, then
+rebuilds the derived caches once per settled batch. The implementation uses
+dense world indices with stable surviving rows. Generic unloads leave
+tombstones. `World::DetachStreamedPage` makes the streamed locations
+available for later folds while preserving the original page resources
+when the [standby budget](gpu_scene_update_system.md#returning-to-a-district)
+allows. A return receives a fresh registration. URI hashes are not the
+world location indices.
+
+## Original design discussion
+
+The following discussion records the earlier design and measurements.
 
 Context: `World::ResolveAndFixup_pages` is the multi-page "legacy fold" that
 the camera page streamer (`ScenePageStreamer`) drives. Today every page
@@ -9,7 +22,7 @@ streamed-in page pays O(total nodes) copy + O(meshes log meshes) draw-list
 sort + O(static log static) BVH rebuild. That is why the island's frame time
 climbed to ~2.5 s as pages streamed in, even with only a few resident.
 
-## Why it cannot be incremental yet
+### Why it could not be incremental at the time
 
 A node's resource references are **index-addressed**, not identity-addressed:
 
@@ -20,7 +33,7 @@ A node's resource references are **index-addressed**, not identity-addressed:
   every later resource index — which forces the whole fold (and its sort +
   BVH tails) to re-run.
 
-## Decision: stable URI-hash keying (now)
+### Proposed stable URI-hash keying
 
 Bind a node to its resource by a **stable key**, not a slot index:
 
@@ -45,7 +58,7 @@ This is the foundation for Epoch 4/5 of `docs/world_tile_streaming_epochs.md`
 (stable asset-owned records, remove `pageMergedNodes` + the full
 `ResolveAndFixup_pages` on the streaming path).
 
-## Future work: content-addressed asset IDs
+### Proposed content-addressed asset IDs
 
 `PakHashPath(uri)` is stable per-cook but only unique per-pak. The shared
 blob pool already dedups by URI within a pak, so URI-hash keying gives

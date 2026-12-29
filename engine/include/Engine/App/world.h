@@ -1022,6 +1022,22 @@ struct World {
     // drop its location-table entries) WITHOUT compacting the survivors.
     // The derived caches are rebuilt by the next RebuildDerivedCaches.
     void UnmergePage(tour::WorldPage& page);
+    // Districts release their location slots for later folds. Externally
+    // referenced pages still park in retainedPages and return no ownership.
+    [[nodiscard]] std::unique_ptr<WorldPage> DetachStreamedPage(WorldPage& page);
+    size_t StreamMeshCount() const {
+        return meshLocations.size() - streamSlots_.meshes.size();
+    }
+
+  private:
+    struct StreamSlots {
+        std::vector<uint32_t> meshes, materials, lights, cameras, decals;
+        // One private name string per reused district node slot.
+        std::vector<uint32_t> nameRows;
+    } streamSlots_;
+    std::unique_ptr<WorldPage> UnmergePageImpl(WorldPage& page, bool streaming);
+
+  public:
     // Rebuilds the O(total) derived caches (iterator flags, material-sorted
     // draw list, LOD chains, lightmap charts, static-cull BVH) after a batch
     // of MergePage/UnmergePage deltas. This is the tail of a full resolve.

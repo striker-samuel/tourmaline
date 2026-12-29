@@ -457,6 +457,10 @@ struct WorldPage {
     // semantic otherwise: resolve folds it into the merged scene like
     // any other cluster.
     bool isDynamic = false;
+    // Immutable district materials are translated to world slots on each fold.
+    // Always start with the cooked local indices, including on a cache hit.
+    bool streamedDistrict = false;
+    std::unordered_map<uint32_t, glm::ivec4> districtLayerSources;
     // Empty for legacy paks and partitioned pages sharing one lighting field.
     std::string independentWorldStem;
     // STABLE FOLD ID (assigned once by World::RegisterPage, monotonic,

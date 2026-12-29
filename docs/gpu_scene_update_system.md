@@ -101,40 +101,61 @@ uses; a recycled or legacy-owned slot emits no GPU work.
 
 ## 4. World streaming (partition → GPU scene)
 
-`ScenePageStreamer` (see `scene_page_streamer.h`) is a camera-driven page
-streamer over a partitioned-family world:
+`ScenePageStreamer` manages districts in a partitioned world. The entry
+scene stays pinned. A district enters when its bounding box touches the
+camera radius, with a bias against loading behind the viewer. It leaves
+the scene beyond 1.25 times that radius, regardless of view direction.
+The render thread removes its nodes and draw records immediately.
 
-- **Loads** pages whose world AABB is within the streaming radius of the
-  camera, and **unloads** pages beyond it (the entry scene is pinned).
-- Deserialization runs on dedicated **bin threads** (one pool shard each);
-  the render thread only folds completed pages.
-- Admission is bounded by **two budgets**:
-  - `maxLoadedMeshes_` — the mesh-count ceiling (`kMaxMeshes`), so streaming
-    never oversubscribes the GPU-driven mesh buffer.
-  - `maxLoadedVertices_` — the **resident geometry budget in vertices**
-    (configurable, default 85% of the static vertex arena).
+### Returning to a district
 
-### Heap-capacity admission
+The streamer keeps up to eight inactive pages in order of retirement.
+`SetStandbyLimit(0)` disables retention. The limit also bounds the
+number of extra CPU page objects. Each includes about 6.8 MiB of inline
+storage in x64 Release, plus its variable tables. Inactive pages still
+occupy their original vertex and index ranges, image slots and streamed
+texture working set. Pages owning even one image outside that accounting
+skip standby. They include pages with full unstreamed uploads and
+cross-package images loaded outside the streamer. Inactive pages hold
+no active scene slot. A return reuses
+the page before trimming the oldest entries, so a one-page cache handles
+a trip from A to B and back. A hit still pays for merging nodes and
+rebuilding the derived caches once per changed batch.
 
-The static **vertex** arena (not the mesh count) is the binding budget for
-dense partitioned worlds: the island's ~162k valid meshes fit under
-`kMaxMeshes`, but their vertices overflow the arena. The admission gate:
+The streamer reports `SceneStandby`, `StandbyCount`, `StandbyHits` and
+`StandbyEvictions`. `RequestReset()` flushes standby and rejects worker
+results from the previous generation. A late result from the **current**
+generation can wait in standby when the camera has already moved on.
+Pages pinned by a separate asset owner follow `World::ReleasePage`.
+This policy applies only to immutable districts. Direct Map instances
+use the [separate tile and fence protocol](map_streaming_integrator.md).
 
-```
-used + InFlightVertexEstimate() >= GeometryBudget()
-```
+### Admission and pressure
 
-- `GeometryBudget()` = the configured budget, or 85% of the arena capacity.
-- `InFlightVertexEstimate()` = the vertex cost of pages still queued/being
-  deserialized, estimated as `(dispatched mesh count) × (running per-mesh
-  vertex average observed from the arena)`. This reserves the **async carve
-  burst** — the bins carve ahead of the render-thread gate, so gating on
-  `Used()` alone would let the burst overflow the arena before the next tick.
+- Mesh and hierarchy slots must fit even on a hit. Streamed rows can
+  reuse vacated locations without moving the survivors. Each registration
+  receives a fresh GPU scene identity.
+- Cold loads run on dedicated worker bins when shards are available.
+  The render thread tracks pending vertex counts and index bytes directly
+  from the manifest. Each gate combines arena usage with the matching
+  pending total. Geometry defaults to 85% of each arena. The host can
+  supply a vertex limit.
+- A cold request that needs the space takes priority over standby.
+  Pressure releases one oldest page per tick. Ordinary capacity trims
+  and an explicit reset can release several. Release still follows
+  GPU timeline retirement. The next admission uses actual arena usage.
+- The texture streamer counts resident mip bytes, reserves space for
+  demanded upgrades and reports physical allocation failures. A page
+  keeps its registrations in standby. Actual destruction unregisters
+  images and waits for decodes borrowing their source bytes before
+  dropping those bytes or image holders.
 
-When the gate trips, admission holds until far pages evict (eviction runs
-first each tick and frees their arena ranges via deferred retirement). Pages
-that were already in flight and still overflow fail **gracefully** — the
-deserialize returns null and the page is skipped, never aborting the world.
+`RetirementFuzzTests --bench-pages` adds an optional in-memory Vulkan
+benchmark. It alternates two 48,000-vertex districts with zero and one
+standby page, measuring request through upload completion. It reports
+the first request separately, including the enqueue tick, peak pending
+tick, publication and final upload drain. It checks the hit count. These are service
+latencies, independent of the renderer's frame time.
 
 ---
 
