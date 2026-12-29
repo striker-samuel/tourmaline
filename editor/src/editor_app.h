@@ -11,6 +11,7 @@
 #include "editor_prefab_layers.h"
 #include "editor_stroke.h"
 #include "editor_tcp.h"
+#include "editor_presence.h"
 #include "editor_texture_demand.h"
 #include "scene_terrain.h"
 #include <Engine/App/RunConfig.h>
@@ -899,6 +900,19 @@ class EditorApp : public tour::App {
                                               glm::vec2 start,
                                               glm::vec2 end) const;
     void ApplyBoxSelect(const EditorViewport& vp, glm::vec2 start, glm::vec2 end, bool additive);
+    Presence m_presence;
+    struct WorldNotes {
+        std::string path;
+        tour::notes::List list;
+        tour::notes::Reading reading[kMaxViewports];
+        int selected = -1;
+        glm::vec3 point{};
+        int kind = 0;
+        char text[tour::notes::maxText + 1]{};
+        bool loadError = false, saveError = false;
+    } m_notes;
+    bool m_showNotes = false, m_showMarkers = true, m_showPointers = true;
+    void DrawWorldNotesPanel();
     void DrawViewportChrome(); // borders + labels + box rect (ImGui)
 
     // ---- modal operation (editor_modal.cpp + modal_bindings.h) ----
@@ -2316,7 +2330,8 @@ class EditorApp : public tour::App {
     // overlay.
     void CookToPak(
         bool quickBakes = false,
-        bool cubemapsOnly = false); // save tour + cooker on a worker (cubemapsOnly skips GiBaker)
+        bool cubemapsOnly = false,
+        bool candidate = false); // save tour + cooker on a worker (cubemapsOnly skips GiBaker)
     void PollCookProcess();
     // TEMP tour snapshot shared by the cooker/baker subprocesses (see
     // editor_cook.cpp): outTempTour + definition fingerprint.

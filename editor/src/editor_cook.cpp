@@ -56,6 +56,7 @@ namespace {
 // mechanisms, zero second cooking implementations.
 class EditorStageAdapter final : public smvk::project::StageAdapter {
   public:
+    std::string candidateNotes;
     int Cook(const smvk::project::CookStageArgs& a, std::string&) override {
         cooktool::CookArgs args;
         args.contentDir = a.contentDir;
@@ -82,6 +83,8 @@ class EditorStageAdapter final : public smvk::project::StageAdapter {
         for (const auto& world : a.worlds)
             args.worlds.push_back({world.name, world.scene, world.ddgiPages, world.rayHulls});
         args.outPak = a.outPak;
+        if (!a.tour.empty())
+            args.candidateNotes = candidateNotes;
         args.verify = a.verify;
         args.levelName = a.levelName;
         args.registryDir = a.registryDir;
@@ -156,7 +159,7 @@ void EditorApp::CookCubemapsNow() {
     CookToPak(true, true);
 }
 
-void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
+void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly, bool candidate) {
     // Definition scenes only — with pak opens gone (paks run in the App),
     // every open editor scene is definition-backed; the gate left is
     // content (empty sourceless worlds have nothing to cook — the cooker
@@ -170,6 +173,18 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
         Log("Cook: a Bake GI is running — wait for it to finish (the "
             "loose GI bakes it writes are the ones this cook embeds).");
         return;
+    }
+    // Only the candidate action reads review data. Freeze the saved file on
+    // the UI thread, so edits or scene changes cannot race the cook worker.
+    std::string candidateNotes;
+    if (candidate) {
+        const auto target = TourTarget();
+        tour::notes::List saved;
+        if (target.empty() || !tour::notes::load(target + ".notes", saved) || saved.empty()) {
+            Log("Candidate: save at least one world note first (Window > World notes).");
+            return;
+        }
+        candidateNotes = tour::notes::serialize(saved);
     }
     // TEMP coalesced tour snapshot (shared with Bake GI below).
     std::string tempTourPath, defHash;
@@ -230,6 +245,19 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
         std::snprintf(m_cookOutPakBuf, sizeof(m_cookOutPakBuf), "%s", def.c_str());
     }
     cook.outPak = m_cook.outPak;
+    if (candidate) {
+        namespace fs = std::filesystem;
+        const fs::path release = fs::absolute(cook.outPak);
+        const auto dir = release.parent_path().parent_path() / "review-candidates";
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        if (ec || fs::equivalent(dir, release.parent_path(), ec) || ec) {
+            Log("Candidate: cannot isolate output from the release directory.");
+            fs::remove(tempTourPath, ec);
+            return;
+        }
+        cook.outPak = (dir / release.filename()).generic_string();
+    }
     // FULL GI bake FROM 0 rides the cook (the pak carries its own GI):
     // GiBaker — the tour's authored convex volumes, fresh, nothing
     // reused — minting RANDOM artifacts (a fresh guid per bake; the
@@ -314,6 +342,7 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
     m_fibers.Post(
         quickBakes ? "update-bakes" : "cook",
         [cook,
+         candidateNotes = std::move(candidateNotes),
          feed,
          bakeLog,
          registryDir,
@@ -400,6 +429,7 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
                 opts.registryDir = registryDir;
                 opts.sceneSnapshot = tempTourPath; // EDT-02: never the authored doc
                 EditorStageAdapter adapter;
+                adapter.candidateNotes = candidateNotes;
                 push("cook: executing the plan (Cook -> GiBaker -> Pak:"
                      " verified + policed; import freshness first)");
                 push("cook: stage 1/2 (bakes) starting");
@@ -539,6 +569,7 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
                 if (!registryDir.empty())
                     pargs.registryDir = registryDir;
                 pargs.outPak = cook.outPak;
+                pargs.candidateNotes = candidateNotes;
                 // Level blob (the playable unit; see Engine/Asset/level.h):
                 // every editor cook packs one, keyed by the pak stem — the
                 // LEVEL owns the scene + baked data, the scene-stem bake-file

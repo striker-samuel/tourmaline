@@ -23,6 +23,13 @@ if(WIN32)
 endif()
 add_test(NAME editor_tcp_tests COMMAND EditorTcpTests)
 
+add_executable(WorldNotesTests test_world_notes.cpp ../editor/src/editor_tcp_protocol.cpp)
+target_compile_features(WorldNotesTests PRIVATE cxx_std_20)
+target_include_directories(WorldNotesTests PRIVATE ../editor/src ../tools/pak_cooker
+    ../engine/include ../external/glm)
+target_link_libraries(WorldNotesTests PRIVATE imgui_core Threads::Threads)
+add_test(NAME world_notes_tests COMMAND WorldNotesTests)
+
 add_executable(SettingsRegistryTests test_settings_registry.cpp)
 target_compile_features(SettingsRegistryTests PRIVATE cxx_std_20)
 target_include_directories(SettingsRegistryTests PRIVATE "${TOURMALINE_SOURCE_DIR}/engine/include")

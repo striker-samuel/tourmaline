@@ -823,6 +823,12 @@ void EditorApp::DrawCookPanel() {
             CookToPak();
         }
         ImGui::SameLine();
+        if (ImGui::Button("Cook candidate")) {
+            m_cook.outPak = m_cookOutPakBuf;
+            CookToPak(false, false, true);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Includes saved world notes in review-candidates beside the output directory.");
         if (ImGui::Button("Update bakes (no pak)")) {
             m_cook.outPak = m_cookOutPakBuf;
             CookToPak(true);

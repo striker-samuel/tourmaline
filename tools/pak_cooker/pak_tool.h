@@ -29,6 +29,9 @@ struct PakArgs {
     std::vector<std::string> inVfsList; // processed .geometry artifacts
     std::string inVfs;                  // primary identity (first artifact / tour ref)
     std::string tour;                   // definition tour (editor scene overlay)
+    // Supplied only by the isolated editor candidate cook. Never scan
+    // adjacent files here: release cooks use the same source tours.
+    std::string candidateNotes;
     std::string mapFile;                // optional world-wide .map placement document
     std::string registryDir;            // explicit programmatic registry root
                                         // (editor store); bare CLI packs derive it
