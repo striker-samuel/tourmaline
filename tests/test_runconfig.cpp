@@ -204,6 +204,10 @@ int main() {
         Check(tour::RunConfig::Parse().placementDiag, "settings.placement-diag");
         UnsetVar("TOURMALINE_PLACEMENT_DIAG");
         Check(!tour::RunConfig::Parse().placementDiag, "settings.placement-diag-default-off");
+        SetVar("TOURMALINE_PLACEMENT_MESH", "1");
+        Check(tour::RunConfig::Parse().placementMesh, "settings.placement-mesh");
+        UnsetVar("TOURMALINE_PLACEMENT_MESH");
+        Check(!tour::RunConfig::Parse().placementMesh, "settings.placement-mesh-opt-in");
         using Mode = tour::PlacementFieldMode;
         for (const auto& [name, mode] : {std::pair{"baseline", Mode::Baseline},
                                          std::pair{"Schedule", Mode::Schedule},

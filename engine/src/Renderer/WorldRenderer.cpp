@@ -1020,6 +1020,12 @@ void WorldRenderer::LoadTerrainPlacement() {
                     static_assert(tour::kPlacementCrownBins >=
                                   2 * worldchannels::EcotopeCollections::MaxCanopy);
                     const auto ranges = loc.cluster->CanopyRanges(loc.handle);
+                    if (mesh->meshlets && !mesh->meshlets->empty() &&
+                        surface.indexCount == geo.indexCount)
+                        rt.meshSources[i] = {item.mesh,
+                                             geo.vertexCount,
+                                             ranges.meshletEnds,
+                                             uint32_t(mesh->meshlets->meshlets.size())};
                     rt.seasonal[i] = {
                         ranges.permanent, ranges.sheltered, ranges.winter, surface.indexCount};
                 }
@@ -1076,6 +1082,7 @@ void WorldRenderer::LoadTerrainPlacement() {
         rt.slotBudget = rt.fullCanopy ? rt.BatchRows : std::min(64u, side * side);
         rt.batchCanopy = lods && m_headlessPins.canopyBatch &&
                          smvk::CountedIndirectLimit() >= rt.slotBudget * 16;
+        rt.requestMesh = rt.batchCanopy && m_headlessPins.placementMesh;
         if (rt.fullCanopy && !rt.batchCanopy)
             throw std::runtime_error("full canopy requires counted indirect LOD batching");
         if (rt.fullCanopy && rt.stampCrowns)
@@ -12680,15 +12687,16 @@ void WorldRenderer::RecordShadowCascade(smvk::CommandBuffer& cmd,
                                                         : *self->m_gpuPlacementDraw;
         cmd.BindStaticVertexFmt();
         const bool canopy = binding.runtime->canopy;
-        cmd.BindRenderPipeline(canopy ? programs.cutoutDepth : programs.depthOnly,
-                               tour::Static,
-                               smvk::DepthSettings{.depthFunc = smvk::CompareOp::LessEqual,
-                                                   .writeEnable = true,
-                                                   .depthTestEnable = true},
-                               smvk::StencilSettings{},
-                               smvk::BlendSettings{},
-                               msaa,
-                               smvk::RasterSettings{.cullMode = smvk::CullMode::None});
+        const tour::PlacementRaster placementRaster{
+            canopy ? programs.cutoutDepth : programs.depthOnly,
+            smvk::DepthSettings{.depthFunc = smvk::CompareOp::LessEqual,
+                                .writeEnable = true,
+                                .depthTestEnable = true},
+            smvk::StencilSettings{},
+            smvk::BlendSettings{},
+            msaa,
+            smvk::RasterSettings{.cullMode = smvk::CullMode::None}};
+        placementRaster.Bind(cmd, binding.runtime->meshPrograms);
         if (canopy) {
             auto cutout = f.cascadePC;
             cutout.materialId = binding.material;
@@ -12699,7 +12707,8 @@ void WorldRenderer::RecordShadowCascade(smvk::CommandBuffer& cmd,
                                      f.placementFlight,
                                      f.cascadePC.renderViews,
                                      f.casterViewIndex,
-                                     f.placementCascade);
+                                     f.placementCascade,
+                                     &placementRaster);
     }
     if (f.tsEnd)
         cmd.WriteStageTimestamp(stage, /*begin=*/false);
@@ -13108,15 +13117,16 @@ void RecordPlacementDepth(smvk::CommandBuffer& cmd,
                           const smvk::PassData& pd) {
     const auto& f = fc.rg->FrameData().Get<PlacementDepthFrame>(pd.frameSlot);
     cmd.BindStaticVertexFmt();
-    cmd.BindRenderPipeline(*f.program,
-                           tour::Static,
-                           tour::PlacementDrawPrograms::OpaqueDepth(),
-                           smvk::StencilSettings::DefaultDisabled(),
-                           smvk::BlendSettings::Opaque(),
-                           smvk::MSAASettings::Count1(),
-                           smvk::RasterSettings{.cullMode = smvk::CullMode::None});
+    const tour::PlacementRaster raster{*f.program,
+                                       tour::PlacementDrawPrograms::OpaqueDepth(),
+                                       smvk::StencilSettings::DefaultDisabled(),
+                                       smvk::BlendSettings::Opaque(),
+                                       smvk::MSAASettings::Count1(),
+                                       smvk::RasterSettings{.cullMode = smvk::CullMode::None}};
+    raster.Bind(cmd, f.runtime->meshPrograms);
     cmd.PushConstants(0, sizeof(f.pc), &f.pc, smvk::ShaderStage::All);
-    f.runtime->DrawVisible(*fc.ctx, cmd, fc.frameIndex, f.pc.renderViews, f.pc.mainRenderView);
+    f.runtime->DrawVisible(
+        *fc.ctx, cmd, fc.frameIndex, f.pc.renderViews, f.pc.mainRenderView, UINT32_MAX, &raster);
 }
 
 // P0 depth-reconstructed camera motion (docs/hybrid_motion_vectors.md): a
@@ -13232,14 +13242,15 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
             continue;
         // The mirrored camera flips winding. Use its own indirect lists,
         // omit shadow-map reads and leave the geometry above the clip plane.
-        cmd.BindRenderPipeline(self->m_placementSurfaceDraw.program,
-                               tour::Static,
-                               tour::PlacementDrawPrograms::OpaqueDepth(),
-                               smvk::StencilSettings{},
-                               smvk::BlendSettings::Opaque(),
-                               smvk::MSAASettings::Count1(),
-                               smvk::RasterSettings{.cullMode = smvk::CullMode::None,
-                                                    .frontFace = smvk::FrontFace::Clockwise});
+        const tour::PlacementRaster raster{
+            self->m_placementSurfaceDraw.program,
+            tour::PlacementDrawPrograms::OpaqueDepth(),
+            smvk::StencilSettings{},
+            smvk::BlendSettings::Opaque(),
+            smvk::MSAASettings::Count1(),
+            smvk::RasterSettings{.cullMode = smvk::CullMode::None,
+                                 .frontFace = smvk::FrontFace::Clockwise}};
+        raster.Bind(cmd, binding.runtime->meshPrograms);
         auto placementPC = f.pc;
         placementPC.numCascades = 0;
         placementPC.materialId = binding.material;
@@ -13249,7 +13260,8 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
                                      f.placementFlight,
                                      f.pc.renderViews,
                                      f.pc.mainRenderView,
-                                     binding.mirrorSlice);
+                                     binding.mirrorSlice,
+                                     &raster);
     }
     if (f.placementsOnly || draws >= f.maxDraws)
         return;
@@ -13591,20 +13603,25 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                    procDbg == DebugFs::PbrDiffuse || procDbg == DebugFs::Normals ||
                                    procDbg == DebugFs::NormalsMapped);
         auto& placementProgram = crownSurface ? draw.program : placementProgramFor(draw.program);
-        cmd.BindRenderPipeline(
+        const tour::PlacementRaster raster{
             placementProgram,
-            ::tour::Static,
             depth,
             noStencil,
             smvk::BlendSettings::Opaque(),
             msaaSettings,
-            wireframeRaster(smvk::RasterSettings{.cullMode = smvk::CullMode::None}));
+            wireframeRaster(smvk::RasterSettings{.cullMode = smvk::CullMode::None})};
+        raster.Bind(cmd, rt.meshPrograms);
         auto placementPC = groundPC;
         if (textured)
             placementPC.materialId = binding.material;
         cmd.PushConstants(0, sizeof(placementPC), &placementPC, smvk::ShaderStage::All);
-        rt.DrawVisible(
-            *self->m_context, cmd, f.placementFlight, f.renderViewsAddress, f.mainRenderView);
+        rt.DrawVisible(*self->m_context,
+                       cmd,
+                       f.placementFlight,
+                       f.renderViewsAddress,
+                       f.mainRenderView,
+                       UINT32_MAX,
+                       &raster);
     }
     if (self->m_bakedPlacementReady && self->m_gpuPlacementDraw) {
         cmd.BindStaticVertexFmt();
@@ -23207,6 +23224,23 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (!m_gpuPlacementViewLogical.empty()) {
             binding.ready = m_gpuPlacementReady = true;
             auto& rt = *binding.runtime;
+            if (rt.requestMesh) {
+                const bool wasMesh = rt.meshPrograms != nullptr;
+                rt.PrepareMesh(*m_context,
+                               m_gfxRenderer.State(),
+                               m_placementSurfaceDraw,
+                               m_context->GetBufferDeviceAddress(
+                                   smvk::staticVertexFmtHeap.m_staticVertexPosBuffer),
+                               m_context->GetBufferDeviceAddress(
+                                   smvk::staticVertexFmtHeap.m_staticVertexShadingBuffer));
+                if (!rt.meshReported || wasMesh != (rt.meshPrograms != nullptr)) {
+                    std::fprintf(stderr,
+                                 "[PlacementMesh] solid=%s cards=indexed bins=%u\n",
+                                 rt.meshPrograms ? "task/mesh" : "indexed-fallback",
+                                 rt.protoTableCount / 3 * 2);
+                    rt.meshReported = true;
+                }
+            }
             if (rt.batchCanopy && m_headlessPins.canopyCpuCull) {
                 const bool sun = rt.castDirectionalShadows && m_passes.directionalShadows &&
                                  cascadeViewBase != smvk::RenderViewSet::kInvalidIndex;

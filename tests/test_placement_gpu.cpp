@@ -4692,6 +4692,7 @@ int main(int argc, char** argv) {
             rt->Destroy(rg);
             rt->octahedralMaterial = 1;
             rt->batchCanopy = true;
+            rt->requestMesh = true;
             tour::PlacementIndirectCmd lods[9]{};
             for (size_t i = 0; i < 9; ++i) {
                 lods[i] = seeds2[i % 3];
@@ -4726,6 +4727,43 @@ int main(int argc, char** argv) {
                                   : std::memcmp(draws, reflected, sizeof(draws)) == 0);
             };
             Check(checkBatch(0, eye, false), "gpu.canopy-batch-near");
+            // All hardware can exercise the compute producer, even without
+            // mesh shaders. The fixture never issues a graphics draw.
+            tour::StaticGeometry meshGeometry;
+            meshGeometry.worldMeshMap = {0};
+            meshGeometry.meshes.push_back({1, 33});
+            meshGeometry.clusters.resize(34);
+            meshGeometry.indexedRanges.push_back({0, lods[0].indexCount, 0});
+            meshGeometry.meshMaxVertexIndex.push_back(uint32_t(lods[0].vertexOffset) + 3);
+            tour::PlacementMeshRange window{};
+            smvk::MeshShaderLimits limits{{2, 128, 1}, 256};
+            const auto admitted = [&](uint32_t count) {
+                return tour::ResolvePlacementMeshRange(
+                    meshGeometry, {0, 4, {}, 33}, lods[0], {}, limits, count, window);
+            };
+            Check(admitted(128) && window.first == 1 && window.count == 33 && !admitted(129),
+                  "gpu.canopy-mesh-dispatch-limits");
+            Check(!tour::ResolvePlacementMeshRange(
+                      meshGeometry, {0, 4, {}, 32}, lods[0], {}, limits, 128, window),
+                  "gpu.canopy-mesh-stale-registration");
+            limits.maxTaskWorkGroupTotalCount = 255;
+            Check(!admitted(128), "gpu.canopy-mesh-total-limit");
+            meshGeometry.worldMeshMap[0] = UINT32_MAX;
+            Check(!admitted(1), "gpu.canopy-mesh-no-registration");
+            meshGeometry.worldMeshMap[0] = 0;
+            meshGeometry.indexedRanges[0].indexCount += 3;
+            Check(!admitted(1), "gpu.canopy-mesh-incomplete-topology");
+
+            tour::PlacementDrawPrograms testPrograms;
+            for (uint32_t bin = 0; bin < 6; ++bin)
+                rt->meshTable.ranges[bin] = {100u * bin,
+                                             65u + bin,
+                                             lods[bin].indexCount,
+                                             lods[bin].indexCount,
+                                             lods[bin].indexCount,
+                                             {32u + bin, 32u + bin, 32u + bin}};
+            rt->meshPrograms = &testPrograms;
+            Check(checkBatch(0, eye, false), "gpu.canopy-task-stream-near");
             Check(checkBatch(0, eye + glm::vec3(1000, 0, 0), true), "gpu.canopy-batch-far");
             Check(checkBatch(1, eye, false), "gpu.canopy-batch-empty-rewrites-count");
 
@@ -4763,6 +4801,9 @@ int main(int argc, char** argv) {
                       !rejected[0] && !rejected[1] && mirror[0] && !mirror[1],
                   "gpu.canopy-receiver-keeps-reflection");
             Check(checkBatch(0, eye, false), "gpu.canopy-receiver-reset");
+            rt->meshPrograms = nullptr;
+            Check(checkBatch(0, eye, false) && !rt->cameraBatches.at(0).meshAddress,
+                  "gpu.canopy-task-stream-fallback");
 
             // The previous auxiliary table has a populated mirror. This
             // time the CPU rejects only that slice. Its stale raw commands

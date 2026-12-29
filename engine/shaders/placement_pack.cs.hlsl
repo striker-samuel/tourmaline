@@ -11,6 +11,7 @@
 struct PackPush {
     uint64_t tiles, outputBase;
     uint rows, bins, viewStride, capacity;
+    uint64_t geometry;
 };
 GPU_PUSH(PackPush, pc);
 struct DrawCounts { uint count[2]; };
@@ -53,8 +54,23 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint64_t dst = base + 16u + start * pc.capacity * 20u;
     while (mask) {
         uint bin = firstbitlow(mask);
-        GPU_PTR_WRITE(DrawStream)(dst).Get().cmds[cursor++] =
-            GPU_PTR_READ(BatchCommands)(src).Get().c[group.y * PLACEMENT_BATCH_BINS + bin];
+        PlacementIndirectCmd draw = GPU_PTR_READ(BatchCommands)(src).Get().c[group.y * PLACEMENT_BATCH_BINS + bin];
+        GPU_PTR_WRITE(DrawStream)(dst).Get().cmds[cursor] = draw;
+        // The extra stream shares the compact count and DrawIndex with
+        // solid indexed commands. Cards keep their original commands.
+        if (pc.geometry && !group.x) {
+            PlacementMeshRange r = GPU_PTR_READ(PlacementMeshTable)(pc.geometry).Get().ranges[bin];
+            uint tier = draw.indexCount <= r.permanent ? 0u :
+                        draw.indexCount <= r.sheltered ? 1u :
+                        draw.indexCount <= r.winter ? 2u : 3u;
+            uint clusters = !r.bareEnd || tier == 3u ? r.count :
+                            tier == 0u ? r.bareEnd : tier == 1u ? r.shelteredEnd : r.winterEnd;
+            PlacementTaskCommand dispatch = { (clusters + 31u) / 32u, draw.instanceCount, 1u,
+                draw.firstInstance, r.first, clusters, tier, group.y };
+            uint64_t stream = base + 16u + PLACEMENT_BATCH_BINS * pc.capacity * 20u;
+            GPU_PTR_WRITE(PlacementTaskCommand)(stream + 32u * cursor).Get() = dispatch;
+        }
+        ++cursor;
         mask &= mask - 1u;
     }
 }

@@ -81,6 +81,9 @@ bool SupportsMeshShaders();
 uint32_t IndirectFirstInstanceLimit();
 // Zero unless a GPU-written draw count and nonzero firstInstance are legal.
 uint32_t CountedIndirectLimit();
+// Counted mesh draws using the shader-visible draw index. Zero unless all
+// three optional features (multi-draw, count and draw parameters) are enabled.
+uint32_t CountedMeshIndirectLimit();
 
 // VK_EXT_mesh_shader device limits, queried from
 // VkPhysicalDeviceMeshShaderPropertiesEXT at device creation (all zeros when

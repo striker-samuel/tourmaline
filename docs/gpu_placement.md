@@ -86,6 +86,40 @@ root updates and selected view groups.
 Set `TOURMALINE_CANOPY_CPU_CULL=0` to measure the cost of submitting all
 groups. Field selection below controls generation independently.
 
+### Task and mesh shaders for procedural trees
+
+Set `TOURMALINE_PLACEMENT_MESH=1` to try task/mesh for the two solid
+canopy LODs. Indexed remains the default. Look for
+`[PlacementMesh] solid=task/mesh cards=indexed`. The same selection applies
+to the camera depth and color passes, the sun cascades and the mirror.
+Octahedral cards stay indexed. Other procedural layers are unchanged.
+
+The pack dispatch writes one 32-byte task command for each counted solid
+draw. Each task group shares one grounded transform across at most 32
+meshlets. It tests a wind-expanded bound above the roots on bare trees.
+The main camera reuses the current depth pyramid when available. It
+declares that read on the task stage. Cascades instead test the receiver
+volume swept toward the sun. This keeps off-camera casters. Cards, seasonal attachments and ground
+contacts retain the larger whole-tree bound during instance culling.
+
+Cook with meshlets enabled. Partitioned canopy geometry gets separate
+meshlet ranges for the permanent, sheltered, winter and litter parts.
+The original index buffer and surface ranges do not change. Mixed
+meshlets keep the full range and filter by vertex in the mesh shader.
+`TOURMALINE_PLACEMENT_DIAG=1` checks the retired counted streams.
+`meshletsFull` counts all solid meshlets in visible draws.
+`meshletsScheduled` counts those left after seasonal selection, before
+the task shader's spatial tests. Neither counter measures rasterized
+triangles. Disable diagnostics for timing.
+
+The renderer borrows GPU Scene's registered topology and vertex heaps.
+Missing or incomplete registration for any solid prototype, oversized
+dispatches, unavailable mesh programs or missing device features select
+`indexed-fallback`. The device must support task and mesh shaders,
+shader draw parameters and counted multi-draw. Use
+`TOURMALINE_PLACEMENT_MESH=0` for the indexed comparison so the GPU
+Scene backend stays fixed.
+
 ## Run and verify
 
 For a standalone baseline without a pak, follow [05_grass](../samples/05_grass/README.md).

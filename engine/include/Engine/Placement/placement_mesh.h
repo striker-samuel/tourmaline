@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+
+#pragma once
+
+#include <Engine/Asset/meshlet.h>
+#include <Engine/Placement/placement_gpu.h>
+#include <Engine/Renderer/gpu_scene_static.h>
+
+#include <array>
+#include <cstdint>
+#include <span>
+
+namespace tour {
+
+// Placement owns only the join from a prototype to GPU Scene's immutable
+// cluster window. No copy of vertices, triangles or per-instance transforms.
+struct PlacementMeshRange {
+    uint32_t first = 0, count = 0, permanent = 0, sheltered = 0;
+    uint32_t winter = 0;
+    std::array<uint32_t, 3> meshletEnds{};
+};
+struct PlacementMeshTable {
+    uint64_t positions = 0, shading = 0, clusters = 0, vertices = 0, triangles = 0, receivers = 0;
+    glm::vec3 eye{};
+    uint32_t cascades = 0;
+    uint64_t hiz = 0;
+    uint32_t hizInfo = 0, reserved = 0;
+    PlacementMeshRange ranges[kPlacementCrownBins]{};
+};
+struct PlacementTaskCommand {
+    uint32_t x, y, z, firstInstance;
+    uint32_t firstCluster, count, tier, slice;
+};
+static_assert(kPlacementCrownBins == 16 && sizeof(PlacementMeshRange) == 32);
+static_assert(offsetof(PlacementMeshTable, ranges) == 80 && sizeof(PlacementMeshTable) == 592);
+static_assert(sizeof(PlacementTaskCommand) == 32 &&
+              offsetof(PlacementTaskCommand, firstInstance) == 12);
+static_assert(sizeof(ClusterConstants) == 80 && offsetof(ClusterConstants, triangleOffset) == 64);
+static_assert(smvk::kMeshletMaxVertices <= 64 && smvk::kMeshletMaxTriangles <= 128);
+
+// Only whole, single-surface, cooked prototypes can borrow the GPU Scene
+// topology. A missing species must drop the complete group back to indexed.
+// x = blocks of 32 clusters, y = instances in this tile and prototype bin.
+struct PlacementMeshSource {
+    uint32_t worldMesh = UINT32_MAX;
+    uint32_t vertexCount = 0;
+    std::array<uint32_t, 3> meshletEnds{};
+    uint32_t clusterCount = 0;
+};
+
+inline bool ResolvePlacementMeshRange(const StaticGeometry& geometry,
+                                      PlacementMeshSource source,
+                                      const PlacementIndirectCmd& seed,
+                                      const glm::uvec4& seasonal,
+                                      const smvk::MeshShaderLimits& limits,
+                                      uint32_t capacity,
+                                      PlacementMeshRange& range) {
+    if (!source.vertexCount || source.worldMesh >= geometry.worldMeshMap.size() ||
+        seed.vertexOffset < 0 || !seed.indexCount || !capacity)
+        return false;
+    const auto mesh = geometry.worldMeshMap[source.worldMesh];
+    if (mesh >= geometry.meshes.size() || mesh >= geometry.indexedRanges.size() ||
+        mesh >= geometry.meshMaxVertexIndex.size() ||
+        geometry.indexedRanges[mesh].indexCount != seed.indexCount ||
+        geometry.meshMaxVertexIndex[mesh] - uint32_t(seed.vertexOffset) >= source.vertexCount)
+        return false;
+    const auto& m = geometry.meshes[mesh];
+    if (!m.clusterCount || m.clusterCount != source.clusterCount ||
+        uint64_t(m.clusterStart) + m.clusterCount > geometry.clusters.size())
+        return false;
+    const uint64_t blocks = (uint64_t(m.clusterCount) + 31) / 32;
+    if (blocks > limits.maxTaskWorkGroupCount[0] || capacity > limits.maxTaskWorkGroupCount[1] ||
+        blocks * capacity > limits.maxTaskWorkGroupTotalCount)
+        return false;
+    range = {m.clusterStart, m.clusterCount, seasonal.x, seasonal.y, seasonal.z};
+    const auto& ends = source.meshletEnds;
+    if (seasonal.x && ends[0] && ends[0] <= ends[1] && ends[1] <= ends[2] &&
+        ends[2] <= m.clusterCount)
+        range.meshletEnds = ends;
+    return true;
+}
+
+} // namespace tour

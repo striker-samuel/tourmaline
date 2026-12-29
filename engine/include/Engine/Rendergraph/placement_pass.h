@@ -29,6 +29,7 @@
 #include <Engine/Placement/placement_draw.h>
 #include <Engine/Placement/placement_field_plan.h>
 #include <Engine/Placement/placement_gpu.h>
+#include <Engine/Placement/placement_mesh.h>
 #include <Engine/Placement/placement_terrain.h>
 #include <Engine/Placement/placement_tile.h>
 #include <Engine/RHI/resource_manager.h>
@@ -793,6 +794,31 @@ struct PlacementDrawPrograms {
     static constexpr const char* kCutoutPs = "content/shaders/placement_cutout.frag.hlsl.spv";
     smvk::Holder<smvk::ShaderModuleHandle> cutoutModule;
     smvk::ShaderProgram cutoutDepth{};
+    static constexpr const char* kTaskPath = "content/shaders/placement_instanced.task.hlsl.spv";
+    static constexpr const char* kMeshPath = "content/shaders/placement_instanced.mesh.hlsl.spv";
+    smvk::Holder<smvk::ShaderModuleHandle> taskModule, meshModule;
+    bool meshAttempted = false;
+    bool EnsureMesh(smvk::ResourceManager& ctx) {
+        if (!meshAttempted) {
+            meshAttempted = true;
+            if (smvk::CountedMeshIndirectLimit()) {
+                try {
+                    taskModule = ctx.CreateShaderModule(readFile(kTaskPath), "placementAS");
+                    meshModule = ctx.CreateShaderModule(readFile(kMeshPath), "placementMS");
+                    if (taskModule.empty() || meshModule.empty()) {
+                        smvk::OnResourceExhaustion("placement task/mesh shaders");
+                        taskModule = {};
+                        meshModule = {};
+                    }
+                } catch (...) {
+                    taskModule = {};
+                    meshModule = {};
+                }
+            }
+        }
+        return !taskModule.empty() && !meshModule.empty();
+    }
+
     smvk::Holder<smvk::ShaderModuleHandle> vsModule, psModule, gbufferModule;
     smvk::ShaderProgram program{};
     smvk::ShaderProgram depthOnly{};
@@ -865,6 +891,9 @@ struct PlacementDrawPrograms {
         gbufferModule = {};
         cutoutDepth = smvk::ShaderProgram();
         cutoutModule = {};
+        taskModule = {};
+        meshModule = {};
+        meshAttempted = false;
         vsModule = {};
         psModule = {};
     }
@@ -881,6 +910,10 @@ struct PlacementDrawPrograms {
             ctx, kPlacementInstancedVsPath, "placementInstancedVS", vsModule, retired);
         any |= SwapShaderModule(ctx, psPath, "placementPS", psModule, retired);
         any |= SwapShaderModule(ctx, kGbufferPs, "placementGbuffer", gbufferModule, retired);
+        if (!taskModule.empty() && !meshModule.empty()) {
+            any |= SwapShaderModule(ctx, kTaskPath, "placementAS", taskModule, retired);
+            any |= SwapShaderModule(ctx, kMeshPath, "placementMS", meshModule, retired);
+        }
         if (!cutoutModule.empty())
             any |= SwapShaderModule(ctx, kCutoutPs, "placementCutout", cutoutModule, retired);
         if (!any)
@@ -2326,10 +2359,79 @@ struct PlacementConstraint {
 //     the scatter and the draw is GPU-side, no per-instance CPU work,
 //     no count readback.
 // ---------------------------------------------------------------------------
+struct PlacementRaster {
+    smvk::ShaderProgram& indexed;
+    smvk::DepthSettings depth;
+    smvk::StencilSettings stencil;
+    smvk::BlendSettings blend;
+    smvk::MSAASettings msaa;
+    smvk::RasterSettings raster;
+
+    void Bind(smvk::CommandBuffer& cmd, const PlacementDrawPrograms* mesh = nullptr) const {
+        if (!mesh) {
+            cmd.BindRenderPipeline(indexed, tour::Static, depth, stencil, blend, msaa, raster);
+            return;
+        }
+        smvk::ShaderProgram program;
+        program.shaders[0] = {
+            .module = mesh->taskModule, .entryPoint = "mainAS", .stage = smvk::ShaderStage::Task};
+        program.shaders[1] = {
+            .module = mesh->meshModule, .entryPoint = "mainMS", .stage = smvk::ShaderStage::Mesh};
+        program.shaderCount = 2;
+        if (indexed.shaderCount == 2)
+            program.shaders[program.shaderCount++] = indexed.shaders[1];
+        cmd.BindRenderPipeline(program, tour::Empty, depth, stencil, blend, msaa, raster);
+    }
+};
+
 struct PlacementWorldRuntime {
     bool canopy = false;
     bool fullCanopy = false;
     bool batchCanopy = false;
+    bool requestMesh = false;
+    bool meshReported = false;
+    std::array<PlacementMeshSource, kPlacementCrownBins> meshSources{};
+    PlacementMeshTable meshTable{};
+    const PlacementDrawPrograms* meshPrograms = nullptr;
+    std::array<smvk::LogicalBufferHandle, 3> meshInputs{};
+
+    // The global tables may change on a streaming publish. Resolve at
+    // most 16 windows once per frame before building either visibility list.
+    void PrepareMesh(smvk::ResourceManager& ctx,
+                     const StaticGeometry& gfx,
+                     PlacementDrawPrograms& programs,
+                     uint64_t positions,
+                     uint64_t shading) {
+        meshPrograms = nullptr;
+        if (!requestMesh || !batchCanopy || !positions || !shading ||
+            slotBudget * kPlacementCrownBins > smvk::CountedMeshIndirectLimit() ||
+            !gfx.indexedRangesResident || gfx.clusterLogical.empty() ||
+            gfx.meshletVertexLogical.empty() || gfx.meshletTriangleLogical.empty() ||
+            !programs.EnsureMesh(ctx))
+            return;
+        auto& table = meshTable;
+        table.positions = positions;
+        table.shading = shading;
+        table.clusters = ctx.GetBufferDeviceAddress(gfx.clusterBuffer);
+        table.vertices = ctx.GetBufferDeviceAddress(gfx.meshletVertexBuffer);
+        table.triangles = ctx.GetBufferDeviceAddress(gfx.meshletTriangleBuffer);
+        const uint32_t solid = protoTableCount / 3 * 2;
+        if (!table.clusters || !table.vertices || !table.triangles || !solid ||
+            solid > kPlacementCrownBins || solid > protoSeedCache.size())
+            return;
+        for (uint32_t i = 0; i < solid; ++i)
+            if (!ResolvePlacementMeshRange(gfx,
+                                           meshSources[i],
+                                           protoSeedCache[i],
+                                           seasonal[i],
+                                           smvk::GetMeshShaderLimits(),
+                                           pass.desc.maxInstancesPerTile,
+                                           table.ranges[i]))
+                return;
+        meshInputs = {gfx.clusterLogical, gfx.meshletVertexLogical, gfx.meshletTriangleLogical};
+        meshPrograms = &programs;
+    }
+
     float minHeightPixels = 0.f;
     glm::vec2 prototypeY[8]{}; // actual high-detail mesh range, without culling margins
     std::vector<glm::vec4> canopyTiles;
@@ -2529,6 +2631,12 @@ struct PlacementWorldRuntime {
         uint32_t slices = 0, viewStride = 0, verdictOffset = 0;
         uint64_t diagnosticFrame = 0;
         uint32_t recordedViews = 0;
+        uint64_t meshAddress = 0;
+        smvk::LogicalBufferHandle meshHz{};
+        std::array<PlacementMeshRange, kPlacementCrownBins> diagnosticRanges{};
+        static uint32_t TaskOffset(uint32_t capacity) {
+            return 16u + BatchBins * kPlacementIndirectStride * capacity;
+        }
         void Destroy(smvk::RenderGraph& rg) {
             for (auto handle : {logical, visibleL, rawL, packedL})
                 if (!handle.empty())
@@ -2555,7 +2663,8 @@ struct PlacementWorldRuntime {
             b.table = ctx.CreateBuffer(
                 sizeof(ShadowTile) * slotBudget +
                     (batchCanopy ? (BatchRows + slotBudget * slices + 3u) * sizeof(uint32_t) +
-                                       slices * sizeof(ReceiverHull)
+                                       slices * sizeof(ReceiverHull) +
+                                       (requestMesh ? sizeof(PlacementMeshTable) : 0u)
                                  : 0),
                 smvk::BufferType_Uniform,
                 "placement tile table");
@@ -2567,7 +2676,9 @@ struct PlacementWorldRuntime {
             if (!batchCanopy)
                 continue;
             b.slices = slices;
-            b.viewStride = 16 + BatchBins * kPlacementIndirectStride * slotBudget;
+            b.viewStride = ShadowBatch::TaskOffset(slotBudget);
+            if (requestMesh)
+                b.viewStride += kPlacementCrownBins * slotBudget * sizeof(PlacementTaskCommand);
             b.visible = ctx.CreateBuffer(sizeof(uint32_t) * 2 * pass.desc.maxInstancesPerTile *
                                              slotBudget * slices,
                                          smvk::BufferType_Storage,
@@ -2591,8 +2702,9 @@ struct PlacementWorldRuntime {
     struct PackPush {
         uint64_t tiles, outputBase;
         uint32_t rows, bins, viewStride, capacity;
+        uint64_t geometry;
     };
-    static_assert(sizeof(PackPush) == 32 && offsetof(PackPush, rows) == 16);
+    static_assert(sizeof(PackPush) == 40 && offsetof(PackPush, rows) == 16);
     struct PackFrame {
         smvk::ShaderProgram* program;
         PackPush push;
@@ -3078,6 +3190,8 @@ struct PlacementWorldRuntime {
         protoTableLogical = {};
         protoTableBuffer = {};
         protoTableCount = 0;
+        meshPrograms = nullptr;
+        meshReported = false;
         protoSeedCache.clear();
         protoSeedProtoCount = 0;
         slots.Init(0);
@@ -3381,6 +3495,29 @@ struct PlacementWorldRuntime {
             batch.work.resize(start + receivers.size_bytes() / sizeof(uint32_t));
             std::memcpy(batch.work.data() + start, receivers.data(), receivers.size_bytes());
         }
+        batch.meshAddress = 0;
+        batch.meshHz = {};
+        if (batchCanopy && meshPrograms) {
+            const size_t start = (batch.work.size() + 3u) & ~size_t(3);
+            batch.work.resize(start + sizeof(meshTable) / sizeof(uint32_t));
+            auto table = meshTable;
+            table.eye = eye;
+            if (camera && useHiz) {
+                table.hiz = hizAddress;
+                table.hizInfo = hizInfo;
+                batch.meshHz = hizLogical;
+            }
+            if (receiverOffset) {
+                table.cascades = cascades;
+                table.receivers = ctx.GetBufferDeviceAddress(batch.table) +
+                                  batch.tiles.size() * sizeof(ShadowTile) + receiverOffset;
+            }
+            std::memcpy(batch.work.data() + start, &table, sizeof(table));
+            if (batch.diagnosticFrame)
+                std::copy_n(meshTable.ranges, kPlacementCrownBins, batch.diagnosticRanges.begin());
+            batch.meshAddress = ctx.GetBufferDeviceAddress(batch.table) +
+                                batch.tiles.size() * sizeof(ShadowTile) + start * sizeof(uint32_t);
+        }
         if (batchCanopy) {
             ctx.UploadDataToBuffer(batch.table,
                                    batch.work.data(),
@@ -3426,7 +3563,8 @@ struct PlacementWorldRuntime {
                                 frame.tileCount,
                                 protoTableCount,
                                 batch.viewStride,
-                                slotBudget};
+                                slotBudget,
+                                batch.meshAddress};
             frame.tileCount = uint32_t(batch.work.size()) - BatchRows;
             frame.viewCount = 1;
             auto& pack = rg.AddComputePass(camera ? "CanopyPack" : "CanopyAuxPack");
@@ -3451,12 +3589,28 @@ struct PlacementWorldRuntime {
         smvk::BufferSyncRequest indirectRead{};
         indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
         indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
+        if (meshPrograms) {
+            vertexRead.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex |
+                                                smvk::PipelineStageBit_Task |
+                                                smvk::PipelineStageBit_Mesh;
+            indirectRead.barrierMasks.stageMask =
+                smvk::PipelineStageBit_DrawIndirect | smvk::PipelineStageBit_Task;
+            indirectRead.barrierMasks.accessMask =
+                smvk::AccessFlags::IndirectCommandRead | smvk::AccessFlags::ShaderRead;
+            for (auto handle : meshInputs)
+                drawPass.AddBufferHint(handle, vertexRead);
+        }
         drawPass.AddBufferHint(views, vertexRead);
         if (view < ground.size() && ground[view].address)
             drawPass.AddBufferHint(ground[view].heightsL, vertexRead);
         if (batchCanopy) {
             const auto& batch = (auxiliary ? shadowBatches : cameraBatches)[view];
             if (!batch.tiles.empty()) {
+                if (meshPrograms && !batch.meshHz.empty()) {
+                    auto taskRead = vertexRead;
+                    taskRead.barrierMasks.stageMask = smvk::PipelineStageBit_Task;
+                    drawPass.AddBufferHint(batch.meshHz, taskRead);
+                }
                 drawPass.AddBufferHint(batch.logical, vertexRead);
                 drawPass.AddBufferHint(batch.visibleL, vertexRead);
                 drawPass.AddBufferHint(batch.packedL, indirectRead);
@@ -3481,12 +3635,16 @@ struct PlacementWorldRuntime {
                      uint32_t view,
                      uint64_t renderViews,
                      uint32_t renderViewIndex,
-                     uint32_t slice = UINT32_MAX) const {
+                     uint32_t slice = UINT32_MAX,
+                     const PlacementRaster* state = nullptr) const {
         const bool lods = CanopyLodFlag() != 0;
         const uint32_t solidBins = lods ? protoTableCount / 3 * 2 : protoTableCount;
+        const bool mesh = state && meshPrograms && batchCanopy && lods;
         // The entire near/reduced group shares the caller's material. The
-        // octahedral group only replaces the atlas, keeping the pipeline.
+        // octahedral group always uses the indexed pipeline and card atlas.
         for (unsigned group = 0; group <= unsigned(lods); ++group) {
+            if (group && mesh)
+                state->Bind(cmd);
             if (group)
                 cmd.PushConstants(offsetof(IRenderer::PushConstants, materialId),
                                   sizeof(octahedralMaterial),
@@ -3501,15 +3659,26 @@ struct PlacementWorldRuntime {
                 // PLACEMENT_BATCH_DRAW changes the ground slot to the tile
                 // table BDA. firstInstance carries the row and slice offset.
                 constexpr uint32_t batchDraw = 0x20000000u;
-                const PlacementVsPush tail{0,
-                                           0,
-                                           renderViews,
-                                           renderViewIndex,
-                                           batchDraw | (group ? 0xc0000000u : 0x80000000u),
-                                           ctx.GetBufferDeviceAddress(batch.table),
-                                           ground[view].contacts};
+                const uint64_t tasks = base + ShadowBatch::TaskOffset(slotBudget);
+                const PlacementVsPush tail{
+                    batch.meshAddress,
+                    mesh && !group ? ctx.GetBufferDeviceAddress(batch.packed) + tasks : 0,
+                    renderViews,
+                    renderViewIndex,
+                    batchDraw | (group ? 0xc0000000u : 0x80000000u),
+                    ctx.GetBufferDeviceAddress(batch.table),
+                    ground[view].contacts};
                 cmd.PushConstants(
                     kPlacementVsPushOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
+                if (mesh && !group) {
+                    cmd.DrawMeshTasksIndirectCount(batch.packed,
+                                                   tasks,
+                                                   batch.packed,
+                                                   base,
+                                                   solidBins * slotBudget,
+                                                   sizeof(PlacementTaskCommand));
+                    continue;
+                }
                 const uint32_t start = group ? solidBins : 0u;
                 cmd.DrawIndexedIndirectCount(
                     batch.packed,
@@ -4227,6 +4396,7 @@ struct PlacementWorldRuntime {
             const auto* base = packed.data() + view * batch.viewStride / sizeof(uint32_t);
             uint32_t used[2]{};
             uint64_t instances = 0, triangles = 0, skipped = 0;
+            uint64_t candidates = 0, scheduled = 0;
             uint32_t rejected[3]{}, tiny = 0;
             for (size_t r = 0; r < rows; ++r) {
                 if (!(batch.work[r] & (1u << view)))
@@ -4244,6 +4414,31 @@ struct PlacementWorldRuntime {
                     const uint32_t index = bin < solid ? used[0]++ : solid * slotBudget + used[1]++;
                     if (std::memcmp(base + 4 + index * 5, &c, sizeof(c)) != 0)
                         throw std::runtime_error("canopy indirect command mismatch");
+                    if (bin < solid && batch.meshAddress) {
+                        const auto& range = batch.diagnosticFrame ? batch.diagnosticRanges[bin]
+                                                                  : meshTable.ranges[bin];
+                        const uint32_t tier = c.indexCount <= range.permanent   ? 0u
+                                              : c.indexCount <= range.sheltered ? 1u
+                                              : c.indexCount <= range.winter    ? 2u
+                                                                                : 3u;
+                        const uint32_t clusters = range.meshletEnds[0] && tier < 3
+                                                      ? range.meshletEnds[tier]
+                                                      : range.count;
+                        candidates += uint64_t(range.count) * c.instanceCount;
+                        scheduled += uint64_t(clusters) * c.instanceCount;
+                        const PlacementTaskCommand expected{(clusters + 31u) / 32u,
+                                                            c.instanceCount,
+                                                            1u,
+                                                            c.firstInstance,
+                                                            range.first,
+                                                            clusters,
+                                                            tier,
+                                                            view};
+                        const auto* data = base + ShadowBatch::TaskOffset(slotBudget) / 4u;
+                        if (std::memcmp(
+                                data + index * sizeof(expected) / 4u, &expected, sizeof(expected)))
+                            throw std::runtime_error("canopy task dispatch mismatch");
+                    }
                     instances += c.instanceCount;
                     triangles += uint64_t(c.instanceCount) * (c.indexCount / 3u);
                 }
@@ -4261,7 +4456,8 @@ struct PlacementWorldRuntime {
                 throw std::runtime_error("canopy indirect count mismatch");
             std::fprintf(stderr,
                          "[CanopyBatch] retired=%llu %s=%u tiles=%zu draws=%u instances=%llu "
-                         "triangles=%llu frustum=%u terrainHZB=%u skipped=%llu tiny=%u\n",
+                         "triangles=%llu frustum=%u terrainHZB=%u skipped=%llu tiny=%u "
+                         "meshletsScheduled=%llu meshletsFull=%llu\n",
                          (unsigned long long)frame,
                          auxiliary ? "aux" : "camera",
                          view,
@@ -4272,7 +4468,9 @@ struct PlacementWorldRuntime {
                          rejected[1],
                          rejected[2],
                          (unsigned long long)skipped,
-                         tiny);
+                         tiny,
+                         (unsigned long long)scheduled,
+                         (unsigned long long)candidates);
         }
     }
 

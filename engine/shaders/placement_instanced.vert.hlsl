@@ -58,8 +58,13 @@ struct PlacementVsMainPush
     uint2 _padL4;                                      // 112 fpLights
     uint2 _padL5;                                      // 120 fpTileCounts
     float4x4 _pad2;                                    // 128
+#ifdef PLACEMENT_MESH
+    uint64_t geometry;                                 // 192 shared static meshlet streams
+    uint64_t commands;                                 // 200 counted task dispatches
+#else
     GPU_PTR_READ(PlacementVisibleBuffer) visible;     // 192
     GPU_PTR_READ(PlacementInstanceBuffer) instances;   // 200
+#endif
     GPU_PTR_READ(RenderViewBuffer) renderViews;       // 208
     uint renderViewIndex;  // 216
     uint cullFlags;        // 220 (debug re-test switch; 0 = trust the chain)
@@ -187,13 +192,20 @@ float4 SnowContactPlane(uint64_t table, float2 xz, bool footing, out float cover
     return float4(h,dy*(upper ? -grid.w : grid.w),fade);
 }
 
-VSOut mainVS(VSIn IN)
+// The task shader resolves the tile and grounded transform once for
+// all child meshlets. Indexed instances still use hardware firstInstance.
+#ifdef PLACEMENT_MESH
+VSOut PlacementVertex(VSIn IN, PlacementRenderInstance inst, uint slot)
+#else
+VSOut PlacementVertex(VSIn IN)
+#endif
 {
     VSOut OUT;
     OUT.meshMaterial = pcPV.materialId;
     OUT.ditherCloseup = 0u;
     OUT.alternateB = OUT.alternateC = 0;
     OUT.split = 0;
+#ifndef PLACEMENT_MESH
     // Indirect firstInstance is pre-added to SV_InstanceID by hardware:
     // idx is the position inside the GLOBAL visible list — bin p's draw
     // walks exactly [offsets[p], offsets[p] + counts[p]).
@@ -204,19 +216,22 @@ VSOut mainVS(VSIn IN)
     uint slot;
     PlacementRenderInstance inst;
     uint64_t roots = pcPV.ground;
-    [branch] if (pcPV.cullFlags & PLACEMENT_BATCH_DRAW) {
+    [branch] if (pcPV.cullFlags & PLACEMENT_BATCH_DRAW)
+    {
         uint row = idx >> PLACEMENT_ROW_SHIFT;
         ShadowTile tile = GPU_PTR_READ(ShadowTile)(pcPV.ground + uint64_t(row) * PLACEMENT_TILE_BYTES).Get();
         slot = GPU_PTR_READ(BatchIndices)(tile.visible).Get().v[idx & ((1u << PLACEMENT_ROW_SHIFT) - 1)];
         inst = GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot & 65535u];
         roots = tile.roots;
-    } else {
+    }
+    else {
         slot = pcPV.visible.Get().v[idx];
         inst = pcPV.instances.Get().items[slot & 65535u];
     }
     uint source = slot & 65535u;
-    float fadeCode = -1.f - float(slot >> 16u);
     inst.position.y = PlacementRootY(roots, source, inst.position.y);
+#endif
+    float fadeCode = -1.f - float(slot >> 16u);
     OUT.placementId = uint2(inst.prototypeId, inst.stableLow);
 
     // DEBUG compare switch (PLACEMENT_CULL_DEBUG_RETEST): the legacy
@@ -259,6 +274,7 @@ VSOut mainVS(VSIn IN)
     float season = float((inst.customB & 0x1ffffu) | ((inst.prototypeId & 7u) << 17u));
     RenderView view = pcPV.renderViews.Get().views[pcPV.renderViewIndex];
     bool mainView = (view.m_renderViewFlags & RENDERVIEW_FLAG_MAIN_VIEW) != 0u;
+#ifndef PLACEMENT_MESH
     [branch] if ((pcPV.cullFlags & 0x40000000u) != 0u) {
         // UV magnitudes are radius and layout. Red gives the reference
         // width. Green packs the row and three polar insets. BA stores
@@ -354,6 +370,7 @@ VSOut mainVS(VSIn IN)
         OUT.lmChunk = 0xffffffffu;
         return OUT;
     }
+#endif
     // Snow is part of the near and middle prototypes. Its UV stores
     // the local attachment XZ. The wind height (R) is shared by all
     // vertices in one solid. No separate placement bin or shadow draw.
@@ -475,3 +492,10 @@ VSOut mainVS(VSIn IN)
 
     return OUT;
 }
+
+#ifndef PLACEMENT_MESH
+VSOut mainVS(VSIn IN)
+{
+    return PlacementVertex(IN);
+}
+#endif

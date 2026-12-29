@@ -874,6 +874,7 @@ RunConfig RunConfig::Parse() {
     c.canopyFull = EnvBoolAtoi(Get("TOURMALINE_CANOPY_FULL"));
     c.canopyCpuCull = ToInt(Get("TOURMALINE_CANOPY_CPU_CULL"), 1) != 0;
     c.canopyBatch = ToInt(Get("TOURMALINE_CANOPY_BATCH"), 1) != 0;
+    c.placementMesh = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_MESH"));
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
     if ((v = Get("TOURMALINE_PLACEMENT_FIELDS"))) {
         const auto mode = Trimmed(v);
@@ -1073,6 +1074,8 @@ void RunConfig::Log() const {
     if (canopyFull || !canopyBatch)
         std::fprintf(
             stderr, " CANOPY_FULL=%u CANOPY_BATCH=%u", unsigned(canopyFull), unsigned(canopyBatch));
+    if (placementMesh)
+        std::fprintf(stderr, " PLACEMENT_MESH=1");
     if (placementFields)
         for (const auto& entry : fieldModes)
             if (entry.mode == *placementFields)
@@ -1296,6 +1299,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_DETAIL_RADIUS",
         "TOURMALINE_BISTRO_LIVE_DETAIL",
         "TOURMALINE_PLACEMENT_DIAG",
+        "TOURMALINE_PLACEMENT_MESH",
         "TOURMALINE_PLACEMENT_FIELDS",
         "TOURMALINE_BISTRO_TERRAIN",
         "TOURMALINE_BISTRO_TERRAIN_SHADOWS",

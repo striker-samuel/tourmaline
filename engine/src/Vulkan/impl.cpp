@@ -2767,7 +2767,14 @@ bool smvk::VulkanCore::Init() {
             available12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
             VkPhysicalDeviceFeatures2 countFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
                                                     &available12};
+            VkPhysicalDeviceVulkan11Features available11{
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+            available12.pNext = &available11;
             vkGetPhysicalDeviceFeatures2(physicalDevice_, &countFeatures);
+            deviceFeatures11.shaderDrawParameters =
+                enableMeshShader ? available11.shaderDrawParameters : VK_FALSE;
+            g_deviceState.caps.shaderDrawParameters =
+                deviceFeatures11.shaderDrawParameters != VK_FALSE;
             deviceFeatures12.drawIndirectCount = available12.drawIndirectCount;
             g_deviceState.caps.drawIndirectCount = available12.drawIndirectCount != VK_FALSE;
             deviceFeatures12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
@@ -16252,6 +16259,27 @@ void smvk::CommandBuffer::DrawMeshTasks(uint32_t groupCountX,
     vkCmdDrawMeshTasksEXT(
         reinterpret_cast<VkCommandBuffer>(cmdOpaque_), groupCountX, groupCountY, groupCountZ);
 }
+void smvk::CommandBuffer::DrawMeshTasksIndirectCount(BufferHandle commands,
+                                                     uint64_t offset,
+                                                     BufferHandle count,
+                                                     uint64_t countOffset,
+                                                     uint32_t maxDrawCount,
+                                                     uint32_t stride) {
+    assert(maxDrawCount && maxDrawCount <= CountedMeshIndirectLimit());
+    assert(stride >= sizeof(VkDrawMeshTasksIndirectCommandEXT) && !(stride % 4u));
+    assert(!(offset % 4u) && !(countOffset % 4u));
+    auto& ctx = *static_cast<VulkanResourceManager*>(graph_->ctx_.GetVulkanOpaque());
+    const Buffer* draws = ctx.buffers_.get(commands);
+    const Buffer* counter = ctx.buffers_.get(count);
+    assert(draws && counter && draws->vkBuffer && counter->vkBuffer);
+    vkCmdDrawMeshTasksIndirectCountEXT(reinterpret_cast<VkCommandBuffer>(cmdOpaque_),
+                                       draws->vkBuffer,
+                                       offset,
+                                       counter->vkBuffer,
+                                       countOffset,
+                                       maxDrawCount,
+                                       stride);
+}
 void smvk::CommandBuffer::DrawMeshTasksIndirect(BufferHandle buffer,
                                                 uint64_t offset,
                                                 uint32_t drawCount,
@@ -16544,6 +16572,12 @@ uint32_t smvk::IndirectFirstInstanceLimit() {
 uint32_t smvk::CountedIndirectLimit() {
     return g_deviceState.caps.drawIndirectCount && g_deviceState.caps.multiDrawIndirect
                ? IndirectFirstInstanceLimit()
+               : 0u;
+}
+uint32_t smvk::CountedMeshIndirectLimit() {
+    return SupportsMeshShaders() && g_deviceState.caps.shaderDrawParameters &&
+                   vkCmdDrawMeshTasksIndirectCountEXT != nullptr
+               ? CountedIndirectLimit()
                : 0u;
 }
 bool smvk::SupportsMeshShaders() {
