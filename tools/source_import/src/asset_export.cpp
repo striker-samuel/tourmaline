@@ -2691,9 +2691,10 @@ std::string ImportFingerprintFor(const DeriveConfig& config) {
       << smvk::kMeshletMaxTriangles << "t";
     // Meshlets now preserve the four seasonal index ranges. Older mixed
     // clusters are valid but force every draw to process the entire tree.
-    // Imports that skip meshlets still produce identical artifacts.
+    // Version 3 also bakes sub-threshold canopy prototypes for task
+    // instancing. Imports that skip meshlets still produce identical artifacts.
     if (config.meshlets)
-        s << ";canopyPartition=2";
+        s << ";canopyPartition=3";
     const std::string text = s.str();
     return GuidHexFromBytes(text.data(), text.size());
 }

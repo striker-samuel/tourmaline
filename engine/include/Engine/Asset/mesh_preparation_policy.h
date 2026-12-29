@@ -59,7 +59,9 @@ inline bool EligibleForSpatialDerivatives(const glm::vec3& aabbMin,
 // meshes is a pure cook-time win with no runtime difference (a chair leg
 // does not need four LOD levels).
 //
-// A sub-threshold mesh gets NO meshlet, so at load it registers a native-
+// Source import still builds a meshlet for a tagged canopy prototype.
+// GPU placement batches many copies of these small fitted cards. They
+// keep the ordinary LOD floor. A generic small mesh registers a native-
 // suffix geometry id; the MIXED task/mesh path draws those via indexed
 // raster while meshleted meshes stay on the mesh-shader path (see
 // gpu_scene_raster_geometry.h RegisterNativeIndexedRange and the

@@ -2212,14 +2212,16 @@ SourceSceneImporter::DerivedMesh SourceSceneImporter::deriveMesh(int gltfMeshInd
     if (out.canopy)
         tour::canopy::Partition(out.data);
 
-    // The triangle-count floor shared by the meshlet bake and the LOD chain:
-    // tiny meshes are a single draw anyway (see EligibleForGpuDrivenMesh).
+    // The LOD chain and ordinary meshlets use the same triangle floor.
+    // A fitted canopy card, however, can repeat thousands of times in
+    // one counted placement batch. Even a two-triangle prototype needs
+    // its complete cluster for the card mesh shader.
     const size_t triCount = out.data.indices.size() / 3;
     const bool gpuDriven = smvk::EligibleForGpuDrivenMesh(triCount);
 
     // Meshlet cook path (opt-in): builds from the optimized upload so the
     // meshlet windows match the vertex-cache-friendly triangle order.
-    if (meshletConfig.enabled && gpuDriven && !out.data.vertices.empty() &&
+    if (meshletConfig.enabled && (gpuDriven || out.canopy) && !out.data.vertices.empty() &&
         !out.data.indices.empty()) {
         std::string merr;
         smvk::MeshletStats meshletStats;

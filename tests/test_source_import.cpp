@@ -250,6 +250,46 @@ void TestCanopyIndices() {
     };
     Check(loose(true) && loose(false), "canopy.loose-gltf-material-gate");
 
+    // Same four vertices and two triangles. Only a tagged plant gets a
+    // placement cluster below the ordinary GPU-driven triangle floor.
+    const auto looseCard = [](bool plant, bool enable) {
+        auto p = std::make_unique<tour::WorldPage>(nullptr);
+        p->SetOfflineMode(true);
+        tour::addNode(p->m_hierarchy, -1, 0);
+        smvk::source::Scene scene;
+        scene.nodes.emplace_back().mesh = 0;
+        scene.roots = {0};
+        auto& m = scene.materials.emplace_back();
+        m.vegetation = plant;
+        m.alphaMode = smvk::source::AlphaMode::Mask;
+        auto& prim = scene.meshes.emplace_back().primitives.emplace_back();
+        prim.material = 0;
+        prim.hasColors = prim.hasUv0 = prim.hasTangents = prim.hasNormals = true;
+        prim.indices = {0, 1, 2, 1, 3, 2};
+        for (int i = 0; i < 4; ++i) {
+            auto& v = prim.vertices.emplace_back();
+            v.position = glm::vec3(float(i & 1), float(i >> 1), 0.f);
+            v.color = glm::vec4(1.f);
+            v.uv0 = glm::vec2(v.position) * 2.f - 1.f;
+        }
+        SourceSceneImporter importer(*p, scene, "card.gltf");
+        importer.setModelUriBase("card.gltf");
+        smvk::MeshletConfig cfg{};
+        cfg.enabled = enable;
+        importer.setMeshletConfig(cfg);
+        importer.import(0);
+        if (p->staticMeshes.numObjects() != 1)
+            return false;
+        const auto& clusters = p->staticMeshes.get(p->staticMeshes.getHandle(0))->meshlets;
+        if (!plant || !enable)
+            return !clusters || clusters->empty();
+        return clusters && clusters->meshlets.size() == 1 &&
+               clusters->meshlets[0].triangleCount == 2 && clusters->meshlets[0].vertexCount == 4;
+    };
+    Check(looseCard(true, true), "canopy.small-prototype-has-placement-cluster");
+    Check(looseCard(true, false), "canopy.small-prototype-opt-out");
+    Check(looseCard(false, true), "canopy.small-prop-keeps-ordinary-floor");
+
     smvk::assets::MeshAsset asset;
     asset.nodes = {{-1, 0}, {0, 1}};
     asset.instances = {{1, 0, "tree"}};

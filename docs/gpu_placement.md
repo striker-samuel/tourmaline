@@ -220,7 +220,10 @@ and check for `[PlacementMesh] solid=task/mesh cards=task/mesh`. It
 requires counted solid draws and one complete meshlet per card prototype.
 If any card fails the check, the entire card group stays indexed while
 solids can still use mesh shaders. The card buffer is allocated only on
-request. The pack shader retains the indexed commands and writes a parallel
+request. Reimport older canopy sources with meshlets enabled before
+testing this option in a loose project. The importer bakes even the
+smallest tagged canopy prototypes. The floor for generating LODs and
+for baking ordinary meshes stays at 64 triangles. The pack shader retains the indexed commands and writes a parallel
 task stream with the same compact count and ordering. One task group
 gathers up to 32 grounded trees of the same species. A mesh group repeats
 the cooked strip, bounded by 64 vertices and 128 triangles, including
