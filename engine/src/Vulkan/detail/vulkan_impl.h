@@ -706,12 +706,11 @@ struct UploadStreamer {
     // Submitter timeline are monotonic, so waiting the newest covers
     // every earlier batch on that timeline.
     TimelinePoint lastTransferPoint() const noexcept {
-        return TimelinePoint{m_lastTransferSemaphore,
-                             m_lastTransferValue.load(std::memory_order_acquire)};
+        const uint64_t value = m_lastTransferValue.load(std::memory_order_acquire);
+        return value ? TimelinePoint{m_transferTimeline, value} : TimelinePoint{};
     }
-    // Merge an externally-submitted point on the SAME timeline (the
-    // transfer Submitter's) into the chain — e.g. the async readback
-    // ticket copy. The next submitTransfer waits it, so every
+    // Upload batches and async readbacks publish points on the same
+    // transfer timeline. The next submitTransfer waits on that point, so every
     // transfer-queue submission (upload batches AND downloads) is
     // strictly ordered: per spec, same-queue submissions only respect
     // submission (begin) order and may overlap, which is exactly the
@@ -721,7 +720,7 @@ struct UploadStreamer {
     void chainExternalPoint(const TimelinePoint& tp) noexcept {
         if (!tp.valid())
             return;
-        m_lastTransferSemaphore = tp.semaphore;
+        assert(tp.semaphore == m_transferTimeline);
         uint64_t observed = m_lastTransferValue.load(std::memory_order_relaxed);
         while (tp.value > observed && !m_lastTransferValue.compare_exchange_weak(
                                           observed, tp.value, std::memory_order_release)) {
@@ -836,12 +835,9 @@ struct UploadStreamer {
     Submitter* m_transfer = nullptr;
     Submitter* m_graphics = nullptr;
     bool m_hostCopySupported = false;
-    // Newest transfer-batch timeline point (see lastTransferPoint).
-    // The semaphore is set once (first submit) and is then immutable;
-    // only the value races between shards, and losing a concurrent
-    // SMALLER max is harmless (frame consumers only depend on batches
-    // the render thread itself flushed — those are serialized).
-    VkSemaphore m_lastTransferSemaphore = VK_NULL_HANDLE;
+    // All shards publish onto the same Submitter timeline. Capture its handle
+    // before starting producers so only the high-water value needs an atomic.
+    const VkSemaphore m_transferTimeline = VK_NULL_HANDLE;
     std::atomic<uint64_t> m_lastTransferValue{0};
 
     const VkDeviceSize flushThreshold_ = ::tour::config::Runtime().uploadFlushThreshold;
@@ -892,6 +888,10 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // in-flight command buffer still references the object. Must be called
     // after every successful graphics submit (see EndAndPresentFramebuffer).
     void NotifyGraphicsSubmit(VkSemaphore timelineSemaphore, uint64_t timelineValue);
+    TimelinePoint LastGraphicsPoint() const {
+        std::lock_guard lock(m_graphicsPointMutex);
+        return m_graphicsPoint;
+    }
     // Raw device handle (test support): headless integration tests create
     // their OWN timeline semaphores to drive NotifyGraphicsSubmit /
     // ProcessDeferrredTasks like a swapchain would (see
@@ -1260,10 +1260,11 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // drain (Process/Flush) must not run concurrently with worker
     // submits – in practice FlushUploads joins workers first.
     mutable std::mutex m_deferredMutex;
-    // Latest graphics submit retirement point (swapchain timeline).
-    // Monotonic while the swapchain lives; reset only with the semaphore.
-    VkSemaphore m_lastGraphicsSemaphore = VK_NULL_HANDLE;
-    uint64_t m_lastGraphicsValue = 0;
+    // A depth readback and a swapchain submission can use different
+    // timelines. Workers must see the semaphore and value from one submit.
+    // Never hold this lock while submitting commands or waiting for the GPU.
+    mutable std::mutex m_graphicsPointMutex;
+    TimelinePoint m_graphicsPoint{};
 
     VkDescriptorSetLayout defaultSetLayout{};
     VkPipelineLayout defaultPipeLayout{};

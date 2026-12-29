@@ -3981,7 +3981,8 @@ smvk::VulkanResourceManager::~VulkanResourceManager() {
 smvk::UploadStreamer::UploadStreamer(VulkanResourceManager* rm,
                                      Submitter* transfer,
                                      Submitter* graphics)
-    : m_rm(rm), m_transfer(transfer), m_graphics(graphics) {
+    : m_rm(rm), m_transfer(transfer), m_graphics(graphics),
+      m_transferTimeline(transfer ? transfer->nextSignalPoint().semaphore : VK_NULL_HANDLE) {
     if (rm)
         m_hostCopySupported = rm->m_hostImageCopySupported;
 }
@@ -4221,12 +4222,10 @@ smvk::TimelinePoint smvk::UploadStreamer::submitTransfer(CommandSubmitHandle h) 
     // so waiting the newest point orders the whole chain.
     const TimelinePoint chainPrev = lastTransferPoint();
     TimelinePoint tp{};
-    if (m_transfer != m_graphics && m_rm->m_lastGraphicsSemaphore != VK_NULL_HANDLE &&
-        m_rm->m_lastGraphicsValue != 0) {
-        const TimelineWait waits[2]{
-            {TimelinePoint{m_rm->m_lastGraphicsSemaphore, m_rm->m_lastGraphicsValue},
-             VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT},
-            {chainPrev, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT}};
+    const auto graphics = m_transfer != m_graphics ? m_rm->LastGraphicsPoint() : TimelinePoint{};
+    if (graphics.valid()) {
+        const TimelineWait waits[2]{{graphics, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT},
+                                    {chainPrev, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT}};
         const uint32_t waitCount = chainPrev.valid() ? 2 : 1;
         tp = m_transfer->submit(h, std::span<const TimelineWait>(waits, waitCount));
     } else if (chainPrev.valid()) {
@@ -4238,13 +4237,7 @@ smvk::TimelinePoint smvk::UploadStreamer::submitTransfer(CommandSubmitHandle h) 
     // Publish the newest transfer point for lastTransferPoint() — the
     // swapchain's G1/G2/main submits wait it so uploaded data is a
     // semaphore-ordered dependency (same-queue submissions may overlap).
-    if (tp.valid()) {
-        m_lastTransferSemaphore = tp.semaphore;
-        uint64_t observed = m_lastTransferValue.load(std::memory_order_relaxed);
-        while (tp.value > observed && !m_lastTransferValue.compare_exchange_weak(
-                                          observed, tp.value, std::memory_order_release)) {
-        }
-    }
+    chainExternalPoint(tp);
     return tp;
 }
 void smvk::UploadStreamer::submitState(ThreadUploadState& ust, bool waitOldestIfFull) {
@@ -6088,15 +6081,11 @@ uint64_t smvk::VulkanResourceManager::SubmitAsyncDownloadDataFromBuffers(
     const TimelinePoint chainPrev = m_streamer ? m_streamer->lastTransferPoint() : TimelinePoint{};
     TimelinePoint tp{};
     {
-        const bool waitGraphics = queue != m_submitter &&
-                                  m_lastGraphicsSemaphore != VK_NULL_HANDLE &&
-                                  m_lastGraphicsValue != 0;
+        const auto graphics = queue != m_submitter ? LastGraphicsPoint() : TimelinePoint{};
         TimelineWait waits[2]{};
         uint32_t waitCount = 0;
-        if (waitGraphics) {
-            waits[waitCount++] =
-                TimelineWait{TimelinePoint{m_lastGraphicsSemaphore, m_lastGraphicsValue},
-                             VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+        if (graphics.valid()) {
+            waits[waitCount++] = TimelineWait{graphics, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
         }
         if (chainPrev.valid()) {
             waits[waitCount++] = TimelineWait{chainPrev, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
@@ -6487,8 +6476,7 @@ uint64_t smvk::VulkanResourceManager::SubmitDepthPixelDownload(ImageHandle src,
     // Direct RHI submissions must participate in the same retirement gate
     // as rendergraph submissions so an extent change cannot free the source
     // depth image before this readback has finished.
-    m_lastGraphicsSemaphore = submitted.semaphore;
-    m_lastGraphicsValue = submitted.value;
+    NotifyGraphicsSubmit(submitted.semaphore, submitted.value);
     return submitted.value;
 }
 
@@ -8827,8 +8815,7 @@ bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
     // The next graphics submit waits on this transfer timeline point and
     // the retirement margin covers it. During bootstrap there is no such
     // point yet, so leave the synchronous drain in place.
-    if (m_lastGraphicsSemaphore != VK_NULL_HANDLE && m_lastGraphicsValue != 0 &&
-        m_streamer->hasAnyPending())
+    if (LastGraphicsPoint().valid() && m_streamer->hasAnyPending())
         m_streamer->flush();
 
     // Retire the old backing lazily: in-flight frames may still sample
@@ -9689,8 +9676,8 @@ void smvk::VulkanResourceManager::FlushDeferredTasks() {
     }
 }
 void smvk::VulkanResourceManager::NotifyGraphicsSubmit(VkSemaphore semaphore, uint64_t value) {
-    m_lastGraphicsSemaphore = semaphore;
-    m_lastGraphicsValue = value;
+    std::lock_guard lock(m_graphicsPointMutex);
+    m_graphicsPoint = {semaphore, value};
 }
 VkDevice smvk::VulkanResourceManager::VkDeviceHandle() const {
     // Test support only (see the header contract): the device handle itself
@@ -9733,8 +9720,8 @@ void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task
     // graphics point the margin above already covers submitted work, so
     // resizing a draw buffer need not wait for unrelated frame uploads.
     // Keep the full drain for non-buffer resources and inline destruction.
-    const bool inlineDestroy =
-        m_lastGraphicsSemaphore == VK_NULL_HANDLE || m_lastGraphicsValue == 0;
+    const auto graphics = LastGraphicsPoint();
+    const bool inlineDestroy = !graphics.valid();
     if (m_streamer && m_streamer->hasAnyPending(inlineDestroy ? VK_NULL_HANDLE : retiringBuffer))
         m_streamer->waitAll();
     if (inlineDestroy) {
@@ -9744,9 +9731,9 @@ void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task
     // Retire values are monotonic, so the FIFO pairing (destroy-then-free
     // at the same keyed point - see ReleaseTargetHeapClaim /
     // ReleaseTransientPlacement / the mesh heap frees) stays correct.
-    AddDeferredTask(std::move(task),
-                    TimelinePoint{m_lastGraphicsSemaphore,
-                                  m_lastGraphicsValue + smvk::limits::MaxFramesInFlight});
+    AddDeferredTask(
+        std::move(task),
+        TimelinePoint{graphics.semaphore, graphics.value + smvk::limits::MaxFramesInFlight});
     // TOURMALINE_DEFER_DIAG=1: the deferred-queue drain census (why do
     // the editor's target-heap range frees never land while 03_fuzz's
     // claims mode cycles? the marching-offsets signature).
@@ -9761,19 +9748,18 @@ void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task
             if (enq % 10 == 1) {
                 uint64_t counterNow = 0;
                 const VkResult rq =
-                    m_lastGraphicsSemaphore != VK_NULL_HANDLE
-                        ? vkGetSemaphoreCounterValue(device_, m_lastGraphicsSemaphore, &counterNow)
+                    graphics.semaphore != VK_NULL_HANDLE
+                        ? vkGetSemaphoreCounterValue(device_, graphics.semaphore, &counterNow)
                         : VK_ERROR_INITIALIZATION_FAILED;
-                std::fprintf(
-                    stderr,
-                    "[DEFER-DIAG] enqueue #%u keyed at value %llu "
-                    "(lastGraphics=%llu sem=%p counterNow=%llu rq=%d)\n",
-                    enq,
-                    (unsigned long long)(m_lastGraphicsValue + smvk::limits::MaxFramesInFlight),
-                    (unsigned long long)m_lastGraphicsValue,
-                    (void*)m_lastGraphicsSemaphore,
-                    (unsigned long long)counterNow,
-                    int(rq));
+                std::fprintf(stderr,
+                             "[DEFER-DIAG] enqueue #%u keyed at value %llu "
+                             "(lastGraphics=%llu sem=%p counterNow=%llu rq=%d)\n",
+                             enq,
+                             (unsigned long long)(graphics.value + smvk::limits::MaxFramesInFlight),
+                             (unsigned long long)graphics.value,
+                             (void*)graphics.semaphore,
+                             (unsigned long long)counterNow,
+                             int(rq));
             }
         }
     }

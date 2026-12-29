@@ -1128,6 +1128,36 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // No queue submissions while the test alternates a mock graphics point
+    // and a reset. An upload worker must never observe half of either pair.
+    {
+        const auto transfer = vctx->GetStreamer()->lastTransferPoint();
+        vctx->NotifyGraphicsSubmit(VK_NULL_HANDLE, 0);
+        std::promise<void> start;
+        auto ready = start.get_future();
+        auto observer = std::async(std::launch::async, [&] {
+            start.set_value();
+            for (unsigned i = 0; i < 16384; ++i) {
+                const auto point = vctx->LastGraphicsPoint();
+                if (point.semaphore == VK_NULL_HANDLE
+                        ? point.value != 0
+                        : point.semaphore != gpuTimeline || point.value != 1)
+                    return false;
+            }
+            return true;
+        });
+        ready.wait();
+        for (unsigned i = 0; i < 8192; ++i) {
+            vctx->NotifyGraphicsSubmit(gpuTimeline, 1);
+            vctx->NotifyGraphicsSubmit(VK_NULL_HANDLE, 0);
+        }
+        const auto after = vctx->GetStreamer()->lastTransferPoint();
+        if (!observer.get() || vctx->LastGraphicsPoint().valid() || transfer.value != after.value ||
+            transfer.semaphore != after.semaphore)
+            Fail("graphics", 0, "publication", "inconsistent timeline point");
+        ++g_checks;
+    }
+
     FuzzModel& m = g_model;
     std::mt19937_64 rng(g_seed);
     // The content blob for UploadStaticMeshesDirect: sources address
