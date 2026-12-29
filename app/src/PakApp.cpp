@@ -13,10 +13,10 @@
 #include "BenchGpuFrames.h"
 #include "BistroLiveDetail.h"
 #include "BistroTerrain.h"
-#include "DeployCheck.h"
 #include "ForestDescent.h"
 #include "Host.h"
 #include "PackagedSettings.h"
+#include "PakLaunch.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
 #include "ProbeSweep.h"
@@ -344,70 +344,27 @@ int RunPakApp(PakAppConfig cfg) {
     // Every pak this launch opens (both lanes) — the Stage-6 LOD
     // page source's pager set below.
     std::vector<std::string> launchPaks;
-    // THE SHARED CONTENT SESSION (the --project lane): one
-    // ProjectRuntime over the content registry — the manifest
-    // adopted, the loose discovery tree registered as an override,
-    // every preloaded backend adopted into the registry as the
-    // preloads resolve (LoadProjectWorld does the adoption). The
-    // world load's cross-pak resolver AND the game element's byte
-    // reads resolve through the SAME provider selection (the
-    // convergence contract — no per-layer package universes).
-    std::shared_ptr<app::ProjectRuntime> session;
+    const bool multiPak = cfg.cli.pakPaths.size() > 1 || !cfg.cli.sceneName.empty();
+    if (cfg.cli.project.empty()) {
+        if (cfg.cli.pakPaths.empty())
+            launchPaks.push_back(ResolvePakOpenPath(cfg.cli.pakPath));
+        else
+            for (const auto& pak : cfg.cli.pakPaths)
+                launchPaks.push_back(ResolvePakOpenPath(pak));
+    }
+    std::string sessionError;
+    auto session = OpenPakLaunch(cfg, launchPaks, sessionError);
+    if (!session) {
+        std::cerr << "[App] launch failed: " << sessionError << "\n";
+        return EXIT_FAILURE;
+    }
+    const auto providers = session->PakNames();
     if (!cfg.cli.project.empty()) {
-        smvk::AppManifest manifest;
-        std::string mErr;
-        if (!smvk::LoadAppManifest(cfg.cli.project, manifest, mErr)) {
-            std::cerr << "[App] appmanifest rejected: " << mErr << "\n";
-            return EXIT_FAILURE;
-        }
-        // THE SESSION: the manifest adopts into the registry (the
-        // base providers + the record table) before any graphics
-        // work — a manifest that does not adopt fails the launch
-        // loudly right here.
-        std::string sErr;
-        if (auto rt = app::ProjectRuntime::Load(cfg.cli.project, sErr)) {
-            session = std::make_shared<app::ProjectRuntime>(std::move(*rt));
-            // THE COMPILED-CATALOG GATE (fatal bootstrap
-            // validation): the game proves ITSELF against the
-            // deployed content BEFORE any preload, any Vulkan
-            // work — a mismatch is a REFUSED launch, never the
-            // old log-and-run-anyway.
-            if (cfg.compiledCatalogGate) {
-                std::string gErr;
-                if (!cfg.compiledCatalogGate(*session, gErr)) {
-                    std::cerr << "[App] the compiled catalog was"
-                                 " REJECTED: "
-                              << gErr << "\n";
-                    return EXIT_FAILURE;
-                }
-                std::cerr << "[App] compiled catalog attached +"
-                             " validated against the deployment\n";
-            }
-            // The loose discovery tree (the renderer's
-            // MountContentVfs equivalent) as a registry OVERRIDE:
-            // dev-override files win over the paks for BOTH the
-            // id form and the path form (the old split — the
-            // overlay saw loose files, the [ids] join did not —
-            // is the divergence this session exists to close).
-            // --no-vfs mutes the lane: the project's paks are
-            // then the ONLY providers.
-            if (!cfg.cli.noVfs) {
-                std::string oErr;
-                (void)session->AddLooseOverride("content", cfg.run.LooseContentRoot(), oErr);
-            }
-        } else {
-            std::cerr << "[App] the content session failed: " << sErr << "\n";
-            return EXIT_FAILURE;
-        }
-        namespace fs = std::filesystem;
-        const fs::path base = fs::path(cfg.cli.project).lexically_normal().parent_path();
+        const auto& manifest = session->Manifest();
         std::vector<std::string> pakPaths;
         bool entryFound = false;
         for (size_t i = 0; i < manifest.paks.size(); ++i) {
-            fs::path p(manifest.paks[i]);
-            if (p.is_relative())
-                p = base / p;
-            pakPaths.push_back(p.lexically_normal().generic_string());
+            pakPaths.push_back(session->PakPath(manifest.paks[i]));
             if (manifest.paks[i] == manifest.entryPak) {
                 entryPakIndex = i;
                 entryFound = true;
@@ -420,33 +377,11 @@ int RunPakApp(PakAppConfig cfg) {
         entrySceneName = manifest.entryScene;
         sceneId = StemOf(pakPaths[entryPakIndex]);
         launchPaks = pakPaths;
-        // THE DEPLOYMENT VALIDATION GATE (pre-graphics, see
-        // DeployCheck.h): every listed pak proves itself (exists +
-        // a valid image + the content-addressed NAME matching the
-        // actual bytes) and an engine shader source exists — a
-        // broken deployment is a loud, actionable failure, never
-        // a half-booted window. (The preload below re-opens the
-        // images anyway; this gate runs FIRST and checks the
-        // deployment CONTRACT the preload cannot see.)
-        for (const std::string& pak : pakPaths) {
-            std::string dErr;
-            if (!app::ValidatePakFile(pak, dErr)) {
-                std::cerr << "[App] deployment rejected: " << dErr << "\n";
-                return EXIT_FAILURE;
-            }
-        }
-        {
-            std::string dErr;
-            if (!app::ValidateEngineShaderSource(dErr)) {
-                std::cerr << "[App] deployment rejected: " << dErr << "\n";
-                return EXIT_FAILURE;
-            }
-        }
         auto futures = std::make_shared<std::vector<std::future<PakPreload>>>();
         for (size_t i = 0; i < pakPaths.size(); ++i) {
             const auto mode =
                 i == entryPakIndex ? PakPreloadMode::EntryScene : PakPreloadMode::DirectoryOnly;
-            futures->push_back(KickPakPreload(pakPaths[i], {}, {}, mode));
+            futures->push_back(PreloadProvider(*session, manifest.paks[i], mode));
         }
         projectFutures = std::move(futures);
         std::cerr << "[App] project '" << cfg.cli.project << "': " << manifest.paks.size()
@@ -471,49 +406,13 @@ int RunPakApp(PakAppConfig cfg) {
         // SAME LoadProjectWorld path (the backends adopt into the
         // session as the preloads resolve; the entry scene is
         // --scene's name or the first scene-bearing pak's).
-        const bool multiPak = cfg.cli.pakPaths.size() > 1 || !cfg.cli.sceneName.empty();
         if (multiPak) {
-            for (const std::string& pak : cfg.cli.pakPaths)
-                launchPaks.push_back(ResolvePakOpenPath(pak));
-            sceneId = cfg.cli.sceneId.empty() ? StemOf(cfg.cli.pakPaths.front()) : cfg.cli.sceneId;
-            // The content session over the discovered paks.
-            std::string dErr;
-            if (auto rt = app::ProjectRuntime::OpenDiscovered(launchPaks,
-                                                              dErr,
-                                                              /*requireIdentityBlob=*/false)) {
-                session = std::make_shared<app::ProjectRuntime>(std::move(*rt));
-                if (!cfg.cli.noVfs) {
-                    std::string oErr;
-                    (void)session->AddLooseOverride("content", cfg.run.LooseContentRoot(), oErr);
-                }
-            } else {
-                std::cerr << "[App] the content session failed: " << dErr << "\n";
-                return EXIT_FAILURE;
-            }
-            // The deployment gate (the --project contract): every
-            // named pak proves itself BEFORE any graphics work.
-            for (const std::string& pak : launchPaks) {
-                std::string pErr;
-                if (!app::ValidatePakFile(pak, pErr)) {
-                    std::cerr << "[App] deployment rejected: " << pErr << "\n";
-                    return EXIT_FAILURE;
-                }
-            }
-            {
-                std::string sErr;
-                if (!app::ValidateEngineShaderSource(sErr)) {
-                    std::cerr << "[App] deployment rejected: " << sErr << "\n";
-                    return EXIT_FAILURE;
-                }
-            }
+            sceneId = cfg.cli.sceneId.empty() ? StemOf(cfg.cli.pakPath) : cfg.cli.sceneId;
             auto futures = std::make_shared<std::vector<std::future<PakPreload>>>();
-            for (const std::string& pak : launchPaks)
-                futures->push_back(KickPakPreload(pak,
-                                                  {},
-                                                  {},
-                                                  launchPaks.size() == 1
-                                                      ? PakPreloadMode::EntryScene
-                                                      : PakPreloadMode::DirectoryOnly));
+            const auto mode =
+                providers.size() == 1 ? PakPreloadMode::EntryScene : PakPreloadMode::DirectoryOnly;
+            for (const auto& name : providers)
+                futures->push_back(PreloadProvider(*session, name, mode));
             projectFutures = std::move(futures);
             std::cerr << "[App] multi-pak discovery: " << launchPaks.size()
                       << " pak(s), entry scene "
@@ -522,32 +421,8 @@ int RunPakApp(PakAppConfig cfg) {
                       << " (session " << session->Registry().RecordCount() << " identity row(s))\n";
         } else {
             sceneId = cfg.cli.sceneId.empty() ? StemOf(cfg.cli.pakPath) : cfg.cli.sceneId;
-            // The RESOLVED pak path (the CLI arg may be relative —
-            // the preload ladder resolves it; the Stage-6 pager needs
-            // the same absolute path).
-            launchPaks.push_back(ResolvePakOpenPath(cfg.cli.pakPath));
-            // THE SINGLE-PAK LANE'S SESSION (lenient discovery over
-            // the one archive — a legacy pak joins as a path-serving
-            // provider, no identity rows) + the loose override:
-            // EVERY content read on this path (the anim-clip
-            // fallback inside PostLoadTail) resolves through the
-            // SAME provider selection as every other lane — the
-            // host overlay is no longer a content source anywhere.
-            std::string dErr;
-            if (auto rt = app::ProjectRuntime::OpenDiscovered(launchPaks,
-                                                              dErr,
-                                                              /*requireIdentityBlob=*/false)) {
-                session = std::make_shared<app::ProjectRuntime>(std::move(*rt));
-                if (!cfg.cli.noVfs) {
-                    std::string oErr;
-                    (void)session->AddLooseOverride("content", cfg.run.LooseContentRoot(), oErr);
-                }
-            } else {
-                std::cerr << "[App] the content session failed: " << dErr << "\n";
-                return EXIT_FAILURE;
-            }
             preloadFuture = std::make_shared<std::future<PakPreload>>(
-                KickPakPreload(launchPaks.back(), {}, {}, PakPreloadMode::EntryScene));
+                PreloadProvider(*session, providers.front(), PakPreloadMode::EntryScene));
             std::cerr << "Scene: pak '" << cfg.cli.pakPath << "' (id '" << sceneId << "', index "
                       << cfg.cli.sceneIndex << ")\n";
         }
