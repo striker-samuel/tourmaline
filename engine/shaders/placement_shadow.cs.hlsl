@@ -78,14 +78,24 @@ groupshared float4 receiverPlanes[12];
 
 // PCF receivers swept toward the sun. Never cull against the unswept
 // camera frustum: a tree behind the camera can still shadow a visible bank.
-// Use the resolved root and the full pivot bound across species and LODs,
-// including the second mesh during a crossfade.
-bool CanReachReceiver(float3 root, float scale)
+// The bare near and reduced meshes share a prototype sphere. Allow the
+// root bend (1.5) and maximum wind offset (.25) in local units. Cards,
+// seasonal geometry and ground contacts retain the full pivot bound.
+bool CanReachReceiver(PlacementRenderInstance inst, float4 bounds, uint3 draws)
 {
-    if (!receiverCount || !(pc.padding > 0.f))
+    if (!receiverCount || !(pc.padding > 0.f) || !(bounds.w > 0.f) || !(inst.scale.x > 0.f))
         return true;
-    const float3 relative = root - pc.camPos;
-    const float radius = pc.padding + .25f * scale; // VegetationWind excursion
+    const uint solid = pc.protoCount / 3u * 2u;
+    const bool card = draws.x >= solid || (draws.z && draws.y >= solid);
+    const bool contact = pc.contactReach > 0.f &&
+                         all(abs(inst.position.xz - pc.contactEye) <= pc.contactReach + 5.66f * inst.scale.x);
+    float3 relative = inst.position - pc.camPos;
+    float radius = pc.padding + .25f * inst.scale.x;
+    if (!card && !contact &&
+        PlacementCrownTier(inst, pc.snowLine, pc.contactReach, pc.contactEye) == 0u) {
+        relative += mul(PlacementQuatMatrix(inst.rotation), bounds.xyz) * inst.scale.x;
+        radius = (bounds.w + 1.75f) * inst.scale.x;
+    }
     for (uint j = 0; j < receiverCount; ++j) {
         float4 p = receiverPlanes[j];
         float d = dot(p.xyz, relative) + p.w;
@@ -285,7 +295,7 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (PlacementInstanceVisible(pc.renderViews, view, flags,
                                      row, pc.camPos, inst)) {
 #ifdef PLACEMENT_BATCH
-            if (!CanReachReceiver(inst.position, inst.scale.x))
+            if (!CanReachReceiver(inst, row.bounds, draws))
                 continue;
             if (BelowHeightThreshold(view, inst)) {
                 if (pc.verdicts)
