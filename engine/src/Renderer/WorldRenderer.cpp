@@ -20018,10 +20018,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (m_gpuSceneDatabaseReady && !m_gpuScenePhysicalIndexedRanges.empty()) {
             const auto tables =
                 GpuSceneIndexedTables(m_gfxRenderer.State(), m_gpuScenePhysicalIndexedRanges);
-            m_gpuSceneDatabaseReady =
-                m_gpuScenePersistentRegistry.Synchronize(m_gpuSceneDatabase, tables) &&
-                m_gpuScenePersistentGeometry.Publish(
-                    *m_context, m_gpuScenePersistentRegistry, fb.frameIndex);
+            m_gpuSceneDatabaseReady = m_gpuScenePersistentRegistry.Synchronize(
+                                          m_gpuSceneDatabase, tables, m_gpuSceneGeometryRevision) &&
+                                      m_gpuScenePersistentGeometry.Publish(
+                                          *m_context, m_gpuScenePersistentRegistry, fb.frameIndex);
         }
         // Never submit stale aliases from a previous physical registration:
         // an incomplete streaming upload forces direct rendering this frame.
@@ -20524,11 +20524,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         kMainViewCullGuardPx);
     // Synchronize has finished publishing this frame's leaves. Main, debug
     // and cascades share the immutable tickets, never their visibility tests.
-    std::optional<std::span<const tour::gpu_scene::LeafTicket>> frameTickets;
     const auto leafTickets = [&]() {
-        if (!frameTickets)
-            frameTickets = m_gpuSceneSync.LeafTicketsFrame(m_gpuSceneDatabase);
-        return *frameTickets;
+        return m_gpuSceneSync.PublishedLeafTickets(m_gpuSceneDatabase);
     };
     const auto cameraFrustum =
         tour::gpu_scene::CameraRelativeFrustum(frameData.relativeViewProj,

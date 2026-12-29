@@ -156,6 +156,8 @@ class LeafRegistry {
             if (state.leaf)
                 (void)db.leaves.Erase(state.leaf);
         }
+        ticketDatabase_ = nullptr;
+        tickets_.clear();
         leaves_.clear();
         states_.clear();
         free_.clear();
@@ -183,40 +185,33 @@ class LeafRegistry {
     [[nodiscard]] std::vector<LeafTicket> Tickets(const RenderDatabase& db) const {
         std::vector<LeafTicket> result;
         result.reserve(leaves_.size());
-        for (const auto& [cell, index] : leaves_) {
-            const auto& state = states_[index];
-            const Leaf* row = db.leaves.Get(state.leaf);
-            if (!row || row->range.y == 0)
-                continue;
-            result.push_back({cell,
-                              state.leaf,
-                              row->range.x,
-                              row->range.y,
-                              (row->range.z & LeafFlagBoundsComplete) != 0});
-        }
+        ForEachTicket(db, [&](LeafTicket ticket) { result.push_back(ticket); });
         return result;
     }
 
-    // Production coarse selection: frame-lifetime tickets with no heap
-    // vector. The returned span is invalid after ResetFrameArena.
+    // Borrow after Flush, until the next publication or Clear. Tickets
+    // describe membership only. Each view still tests current leaf bounds.
+    [[nodiscard]] std::span<const LeafTicket> PublishedTickets(const RenderDatabase& db) {
+        if (ticketDatabase_ != &db || ticketRevision_ != db.leaves.Revision()) {
+            tickets_.clear();
+            tickets_.reserve(leaves_.size());
+            ForEachTicket(db, [&](LeafTicket ticket) { tickets_.push_back(ticket); });
+            ticketDatabase_ = &db;
+            ticketRevision_ = db.leaves.Revision();
+        }
+        return tickets_;
+    }
+
+    // Independent snapshot for callers that retain tickets across edits
+    // within a frame. The returned span is invalid after ResetFrameArena.
     [[nodiscard]] std::span<const LeafTicket> TicketsFrame(const RenderDatabase& db) const {
         if (leaves_.empty())
             return {};
         auto* storage = static_cast<LeafTicket*>(
             smvk::FrameArena().Allocate(leaves_.size() * sizeof(LeafTicket), alignof(LeafTicket)));
         size_t written = 0;
-        for (const auto& [cell, index] : leaves_) {
-            const auto& state = states_[index];
-            const Leaf* row = db.leaves.Get(state.leaf);
-            if (!row || row->range.y == 0)
-                continue;
-            std::construct_at(storage + written++,
-                              LeafTicket{cell,
-                                         state.leaf,
-                                         row->range.x,
-                                         row->range.y,
-                                         (row->range.z & LeafFlagBoundsComplete) != 0});
-        }
+        ForEachTicket(db,
+                      [&](LeafTicket ticket) { std::construct_at(storage + written++, ticket); });
         return {storage, written};
     }
 
@@ -460,6 +455,22 @@ class LeafRegistry {
         return true;
     }
 
+    template <class Emit> void ForEachTicket(const RenderDatabase& db, Emit emit) const {
+        for (const auto& [cell, index] : leaves_) {
+            const auto leaf = states_[index].leaf;
+            const Leaf* row = db.leaves.Get(leaf);
+            if (row && row->range.y)
+                emit(LeafTicket{cell,
+                                leaf,
+                                row->range.x,
+                                row->range.y,
+                                (row->range.z & LeafFlagBoundsComplete) != 0});
+        }
+    }
+
+    const RenderDatabase* ticketDatabase_ = nullptr;
+    uint64_t ticketRevision_ = 0;
+    std::vector<LeafTicket> tickets_;
     std::map<LeafCell, uint32_t> leaves_;
     std::vector<LeafState> states_;
     std::array<uint32_t, 1024> recent_{};

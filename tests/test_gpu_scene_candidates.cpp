@@ -101,6 +101,21 @@ void CheckCoarse() {
 
     const auto selection = SelectPassedInstanceRanges(db, tickets, view);
     Check(VerifyRanges(selection, db), "cand.selection-verifies");
+    const auto matchesPublished = [&] {
+        const auto published = leaves.PublishedTickets(db);
+        const auto expected = leaves.Tickets(db);
+        return std::equal(published.begin(),
+                          published.end(),
+                          expected.begin(),
+                          expected.end(),
+                          [](const LeafTicket& a, const LeafTicket& b) {
+                              return a.cell == b.cell && a.leaf == b.leaf &&
+                                     a.firstMember == b.firstMember &&
+                                     a.memberCount == b.memberCount &&
+                                     a.boundsComplete == b.boundsComplete;
+                          });
+    };
+    Check(matchesPublished(), "cand.published-initial");
     const auto frameTickets = leaves.TicketsFrame(db);
     const auto frameSelection = SelectPassedInstanceRangesFrame(db, frameTickets, view);
     Check(frameSelection.Valid(), "cand.frame-arena-selection-valid");
@@ -217,6 +232,7 @@ void CheckCoarse() {
     Check(db.instances.Update(near, changed), "cand.instance-update");
     leaves.Upsert(near, db);
     Check(leaves.Flush(db), "cand.reflush");
+    Check(matchesPublished(), "cand.published-move");
     const auto after = leaves.Tickets(db);
     Check(before.size() == after.size(), "cand.leaf-count-stable");
     bool leavesStable = true;
@@ -236,6 +252,16 @@ void CheckCoarse() {
         VerifyRanges(SelectPassedInstanceRanges(db, newTickets, view, CandidateMode::PassAll), db),
         "cand.reincarnated-verifies");
     Check(!db.instances.Contains(far), "cand.old-handle-dead");
+    Check(matchesPublished(), "cand.published-reincarnated");
+    auto unsafe = *db.instances.Get(near);
+    unsafe.worldPosition = tour::SplitDoubleFloat(glm::dvec3(2049, 0, 0));
+    Check(db.instances.Update(near, unsafe), "cand.cross-cell");
+    leaves.Upsert(near, db);
+    Check(leaves.Flush(db) && matchesPublished(), "cand.published-combined");
+    Check(leaves.PublishedTickets(db).size() == 3 && frameTickets.size() == 4,
+          "cand.frame-snapshot-independent");
+    leaves.Clear(db);
+    Check(leaves.PublishedTickets(db).empty(), "cand.published-clear");
 }
 void CheckEmptyShadowView() {
     RenderDatabase db{};

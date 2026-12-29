@@ -872,6 +872,10 @@ class WorldSynchronizer {
     [[nodiscard]] std::span<const LeafTicket> LeafTicketsFrame(const RenderDatabase& db) const {
         return leafRegistry_.TicketsFrame(db);
     }
+    // Borrowed until the next Synchronize or Reset.
+    [[nodiscard]] std::span<const LeafTicket> PublishedLeafTickets(const RenderDatabase& db) {
+        return leafRegistry_.PublishedTickets(db);
+    }
     [[nodiscard]] size_t LeafCount() const {
         return leafRegistry_.LeafCount();
     }

@@ -393,6 +393,83 @@ int main() {
         CHECK(!next.HasNativeSuffix());
         CHECK(next.Register(first, InvalidIndex) == 0u && native.size() == 1u);
     }
+    // A native registration revision can skip the CPU rebuild only while
+    // both the DB and its physical index range publication stay the same.
+    {
+        RenderDatabase db{};
+        const auto sub = db.submeshes.Insert(Submesh{0u, InvalidIndex, InvalidIndex, 0u});
+        const auto lod = db.lods.Insert(Lod{sub.slot, 1u, 0.0f, LodFlagResident});
+        const auto mesh = db.meshes.Insert(Mesh{lod.slot, 1u, 1u, MeshFlagCompleteBounds});
+        std::array<tour::IndexedRange, 2> ranges{{{0u, 6u}, {6u, 6u}}};
+        IndexedGeometryTables t{};
+        t.meshCount = t.nativeRangeCount = 2;
+        t.nativeRanges = ranges.data();
+        t.nativeIndexWordCount = 12;
+        t.nativeResident = true;
+        PersistentGeometryRegistry registry{};
+        const PersistentGeometryKey key{mesh.slot, mesh.generation, 0u};
+        CHECK(registry.Synchronize(db, t, 1));
+        const auto stable = registry.Find(key);
+        CHECK(stable != InvalidIndex);
+        const auto* rows = registry.Descriptors().data();
+        CHECK(registry.Synchronize(db, t, 1));
+        CHECK(registry.Descriptors().data() == rows); // no clone/swap
+        t.nativeResident = false;
+        CHECK(!registry.Synchronize(db, t, 1));
+        t.nativeResident = true;
+        CHECK(registry.Synchronize(db, t, 1));
+        t.nativeRangeCount = 1;
+        CHECK(!registry.Synchronize(db, t, 1));
+        t.nativeRangeCount = 2;
+        CHECK(registry.Synchronize(db, t, 1));
+        // Two separate worlds with equal table revisions but different aliases.
+        RenderDatabase other{};
+        CHECK(bool(other.submeshes.Insert(Submesh{1u, InvalidIndex, InvalidIndex, 0u})));
+        CHECK(bool(other.lods.Insert(*db.lods.Get(lod))));
+        CHECK(bool(other.meshes.Insert(*db.meshes.Get(mesh))));
+        CHECK(registry.Synchronize(other, t, 1));
+        CHECK(registry.FromTransient(1) == stable);
+        CHECK(registry.Synchronize(db, t, 1));
+        CHECK(registry.FromTransient(0) == stable);
+        ranges[0].indexCount = 3;
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Descriptors()[stable].indexCount == 3);
+        t.indexBase = 36;
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Descriptors()[stable].firstIndex == 36);
+        CHECK(db.submeshes.Update(sub, Submesh{1u, InvalidIndex, InvalidIndex, 0u}));
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.FromTransient(1) == stable);
+        t.nativeIndexWordCount = 6;
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Descriptors()[stable].indexCount == 0);
+        t.nativeIndexWordCount = 12;
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Descriptors()[stable].indexCount == 6);
+        CHECK(db.lods.Update(lod, Lod{sub.slot, 1u, 0.0f, 0u}));
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Descriptors()[stable].indexCount == 0);
+        CHECK(db.lods.Update(lod, Lod{sub.slot, 1u, 0.0f, LodFlagResident}));
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Descriptors()[stable].indexCount == 6);
+        CHECK(db.meshes.Update(mesh, Mesh{UINT32_MAX, 1u, 1u, 0u}));
+        CHECK(!registry.Synchronize(db, t, 2));
+        CHECK(!registry.Synchronize(db, t, 2));
+        CHECK(db.meshes.Erase(mesh));
+        CHECK(registry.Synchronize(db, t, 2));
+        for (uint32_t f = 0; f < smvk::limits::MaxFramesInFlight; ++f) {
+            CHECK(registry.Find(key) == stable);
+            CHECK(registry.Synchronize(db, t, 2));
+        }
+        CHECK(registry.Find(key) == InvalidIndex);
+        const auto next = db.meshes.Insert(Mesh{lod.slot, 1u, 1u, MeshFlagCompleteBounds});
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Find({next.slot, next.generation, 0u}) == stable);
+        ranges[1].indexCount = 3;
+        CHECK(registry.Synchronize(db, t));
+        CHECK(registry.Descriptors()[stable].indexCount == 3);
+    }
+
     // Indexed geometry is keyed by persistent mesh slot + generation + LOD,
     // not by a transient filter mesh number. Re-registration must not
     // renumber the descriptor, and retirement must tombstone its draw range.

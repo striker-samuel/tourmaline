@@ -275,7 +275,14 @@ struct PersistentGeometryKeyHash {
 // to legacy rendering.
 class PersistentGeometryRegistry {
   public:
-    [[nodiscard]] bool Synchronize(const RenderDatabase& db, const IndexedGeometryTables& source) {
+    // A nonzero revision promises that the owner advances it on every physical
+    // range change (including in-place stream updates). Unversioned callers
+    // and cluster-derived ranges always take the full validation path.
+    [[nodiscard]] bool Synchronize(const RenderDatabase& db,
+                                   const IndexedGeometryTables& source,
+                                   uint64_t nativeRevision = 0) {
+        const auto previous = published_;
+        published_ = {}; // failed attempts must be retried
         if (source.nativeRanges) {
             if (source.nativeRangeCount != source.meshCount || !source.nativeResident)
                 return false;
@@ -284,6 +291,22 @@ class PersistentGeometryRegistry {
             return false;
         }
         ++frame_;
+        const NativePublication current{&db,
+                                        db.meshes.Revision(),
+                                        db.lods.Revision(),
+                                        db.submeshes.Revision(),
+                                        nativeRevision,
+                                        source.nativeRanges,
+                                        source.nativeRangeCount,
+                                        source.nativeIndexWordCount,
+                                        source.indexBase};
+        // Only skip CPU descriptor construction. Each flight still checks
+        // its own GPU publication, and retired keys keep ageing below.
+        if (nativeRevision && source.nativeRanges && current == previous &&
+            tombstoneFrame_.empty()) {
+            published_ = current;
+            return true;
+        }
         auto nextKeys = ids_;
         auto nextRows = rows_;
         // Retire all previous descriptors unless a live DB mesh/LOD
@@ -398,6 +421,7 @@ class PersistentGeometryRegistry {
         transientAliases_.swap(nextAliases);
         freeSlots_.swap(nextFreeSlots);
         tombstoneFrame_.swap(nextTombstoneFrame);
+        published_ = current;
         return true;
     }
 
@@ -422,6 +446,14 @@ class PersistentGeometryRegistry {
     }
 
   private:
+    struct NativePublication {
+        const RenderDatabase* database{};
+        uint64_t meshes{}, lods{}, submeshes{}, physical{};
+        const tour::IndexedRange* ranges{};
+        uint32_t count{}, words{}, base{};
+        bool operator==(const NativePublication&) const = default;
+    };
+    NativePublication published_{};
     std::unordered_map<PersistentGeometryKey, uint32_t, PersistentGeometryKeyHash> ids_;
     std::vector<IndexedGeometry> rows_;
     std::vector<uint32_t> transientAliases_;
