@@ -828,6 +828,44 @@ are visible even with indexed trees. None reaches an 8 ms loop at this
 resolution. These timings include presentation. The older end-of-run
 GPU display reports a moving average and cannot supply GPU percentiles.
 
+#### Replaying the original forest package, 29 December 2026
+
+This separate control uses the December 26 `ForestDescent-gi.pak` on all
+three builds, including its original species mix. No geometry was recooked.
+The package SHA-256 is
+`6e05dd579ff79c3df69203b4846b4cbb067ddffabf3bd40f170a9c95b8bb20d4`.
+Each executable used its matching shaders. The flight starts at
+`-244,1020,-9030` facing `-0.54,-0.27,1` with `--bench-move=31`
+and `--bench-turn=3`. All 15 runs ended at `-352.542,978.164,-8888.481`.
+
+On the RTX 5070 Ti, each hidden launch used immediate presentation,
+3840 × 2160 output from 2880 × 1620 with linear scaling, AA and DLSS off,
+seed 42, volumetric fog, live DDGI, ray-traced sun, SSR and the shared
+pipeline cache. There were no optional ray hulls. Detailed pass timing
+was off. Each run measured 356 frames after ten warmup frames. Launch
+order was A B C C B A A B C B C A C A B. The repeat columns are medians
+of the four runs after the first launch of each build.
+
+| Build | First loop p50 / p95 / p99 (ms) | Repeat loop p50 / p95 / p99 (ms) | Frames over 16.67 ms across all five launches |
+| --- | --- | --- | ---: |
+| A · Dec 26 | 26.73 / 28.20 / 28.78 | 26.78 / 28.17 / 28.88 | 1,780 |
+| B · Dec 28 | 26.43 / 28.17 / 28.74 | 26.53 / 28.24 / 28.86 | 1,780 |
+| C · Dec 29 | 14.88 / 16.09 / 16.45 | 14.92 / 16.28 / 16.70 | 22 |
+
+The change from A to B was under 0.1 ms at repeat p95. C used task/mesh
+for solids and indexed cards. Its repeat GPU p50 / p95 / p99 was
+12.31 / 13.69 / 13.93 ms using 354 retired samples per run. These figures
+combine the renderer changes since B. Use the same-build toggle above to
+measure the contribution of task/mesh alone.
+
+In a separate capture run on this package, all three builds reached the
+same camera positions at frames 75, 210 and 340. Against B, the 99.9th
+percentile of the largest absolute RGB channel difference per pixel
+was 1, 2 and 2 out of 255 for C. The maxima were 5, 5 and 6. A versus B
+had five pixels on frame 340 with a channel difference above 16, peaking
+at 73. Those outliers predate the change to procedural mesh shaders.
+These stills sample the flight and cannot rule out temporal artifacts.
+
 ### Required hardware checks before promotion
 
 - Build App, EngineScene_shaders and RendergraphContractTests. Run the
