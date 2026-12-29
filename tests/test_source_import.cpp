@@ -117,6 +117,25 @@ void TestCanopyIndices() {
     const auto ranges = read(mesh.indices);
     Check(ranges.permanent == 9 && ranges.sheltered == 15 && ranges.winter == 18,
           "canopy.unaligned-prefix-lengths");
+    smvk::CookedMeshlets cooked;
+    smvk::MeshletStats stats;
+    smvk::MeshletConfig config;
+    config.enabled = true;
+    Check(smvk::BuildMeshletsForUpload(mesh, config, &cooked, &stats) &&
+              stats.totalTriangles == 7 && stats.meshletCount == cooked.meshlets.size(),
+          "canopy.cook-all-layers");
+    const auto tiers = tour::canopy::ReadRanges(mesh, &cooked);
+    Check(tiers.meshletEnds[0] && tiers.meshletEnds[0] < tiers.meshletEnds[1] &&
+              tiers.meshletEnds[1] < tiers.meshletEnds[2] &&
+              tiers.meshletEnds[2] < cooked.meshlets.size(),
+          "canopy.disjoint-cluster-windows");
+    if (cooked.meshlets.size() > 1) {
+        std::swap(cooked.meshlets.front(), cooked.meshlets.back());
+        const auto mixedTiers = tour::canopy::ReadRanges(mesh, &cooked);
+        Check(!mixedTiers.meshletEnds[0] && mixedTiers.permanent == 9,
+              "canopy.mixed-clusters-keep-indexed-prefix");
+        std::swap(cooked.meshlets.front(), cooked.meshlets.back());
+    }
     Check(!read(original).permanent, "canopy.unsorted-falls-back");
     auto bad = mesh.indices;
     bad[1] = UINT32_MAX;
@@ -152,7 +171,10 @@ void TestCanopyIndices() {
     auto absolute = src;
     absolute.shadeSrc += 300;
     absolute.idxSrc += 300;
+    page->staticMeshes.get(h)->meshlets = cooked;
     page->RegisterCanopyRanges(h, absolute, bytes, 300);
+    Check(page->CanopyRanges(h).meshletEnds == tiers.meshletEnds,
+          "canopy.register-cluster-windows");
     Check(page->CanopyRanges(h).permanent == 9, "canopy.absolute-entry");
     page->DestroyMesh(h);
     const auto fresh = page->UploadMesh(mesh);
@@ -160,6 +182,8 @@ void TestCanopyIndices() {
               !page->CanopyRanges(fresh).permanent && !page->CanopyRanges(h).permanent,
           "canopy.no-leak-on-slot-reuse");
     page->RegisterCanopyRanges(fresh, src, bytes);
+    page->RegisterCanopyRanges(h, mesh);
+    Check(!page->CanopyRanges(fresh).meshletEnds[0], "canopy.no-clusters-on-recycled-handle");
     Check(page->CanopyRanges(fresh).winter == 18 && !page->CanopyRanges(h).permanent,
           "canopy.rebased-promotion");
     page->RegisterCanopyRanges(fresh, src, std::span(bytes).first(bytes.size() - 1));

@@ -21,6 +21,9 @@ struct CanopyIndexRanges {
     uint32_t permanent = 0;
     uint32_t sheltered = 0;
     uint32_t winter = 0;
+    // Counts of whole meshlets, never offsets into the original index
+    // stream. Zero means the layout did not prove prefix equivalence.
+    std::array<uint32_t, 3> meshletEnds{};
 };
 
 namespace canopy {
@@ -96,7 +99,8 @@ inline void Partition(MeshData& mesh) {
 template <typename Classifier>
 inline CanopyIndexRanges ReadRanges(std::span<const uint8_t> indices,
                                     size_t vertexCount,
-                                    const Classifier& classify) {
+                                    const Classifier& classify,
+                                    const smvk::CookedMeshlets* meshlets = nullptr) {
     constexpr size_t triBytes = 3 * sizeof(uint32_t);
     if (indices.size() % triBytes || indices.size() < 2 * triBytes ||
         indices.size() / sizeof(uint32_t) > UINT32_MAX)
@@ -134,20 +138,58 @@ inline CanopyIndexRanges ReadRanges(std::span<const uint8_t> indices,
         if (part <= Part::Exposed)
             ranges.winter += 3;
     }
-    return ranges.permanent ? ranges : CanopyIndexRanges{};
+    if (!ranges.permanent)
+        return {};
+    if (meshlets && !meshlets->empty()) {
+        // A valid cooked meshlet set may still interleave seasonal parts.
+        // First check the cheap index lengths, then the part of each
+        // unique vertex. A mixed layout keeps per-vertex filtering.
+        const uint32_t ends[] = {ranges.permanent,
+                                 ranges.sheltered,
+                                 ranges.winter,
+                                 uint32_t(indices.size() / sizeof(uint32_t))};
+        std::array<uint32_t, 3> counts{};
+        uint32_t tier = 0, consumed = 0, count = 0;
+        for (const auto& m : meshlets->meshlets) {
+            while (tier < 3 && consumed == ends[tier])
+                counts[tier++] = count;
+            if (!m.triangleCount || !m.vertexCount ||
+                m.triangleCount > (ends[tier] - consumed) / 3 ||
+                uint64_t(m.vertexOffset) + m.vertexCount > meshlets->vertices.size())
+                return ranges;
+            for (uint32_t j = 0; j < m.vertexCount; ++j) {
+                const auto vertex = meshlets->vertices[m.vertexOffset + j];
+                if (vertex >= vertexCount || classify(vertex) != Part(tier))
+                    return ranges;
+            }
+            consumed += m.triangleCount * 3;
+            ++count;
+        }
+        if (consumed == ends[3]) {
+            while (tier < 3)
+                counts[tier++] = count;
+            ranges.meshletEnds = counts;
+        }
+    }
+    return ranges;
 }
 
 // The packed streams in a pak can be unaligned.
 inline CanopyIndexRanges ReadRanges(std::span<const uint8_t> shading,
-                                    std::span<const uint8_t> indices) {
+                                    std::span<const uint8_t> indices,
+                                    const smvk::CookedMeshlets* meshlets = nullptr) {
     constexpr size_t stride = sizeof(PackedVertexShading);
     if (shading.size() % stride)
         return {};
-    return ReadRanges(indices, shading.size() / stride, [&](size_t i) {
-        PackedVertexShading v;
-        std::memcpy(&v, shading.data() + i * stride, sizeof(v));
-        return Classify(v.color, v.uv);
-    });
+    return ReadRanges(
+        indices,
+        shading.size() / stride,
+        [&](size_t i) {
+            PackedVertexShading v;
+            std::memcpy(&v, shading.data() + i * stride, sizeof(v));
+            return Classify(v.color, v.uv);
+        },
+        meshlets);
 }
 
 template <typename T> inline std::span<const uint8_t> Bytes(std::span<const T> data) {
@@ -156,14 +198,19 @@ template <typename T> inline std::span<const uint8_t> Bytes(std::span<const T> d
 
 // Loose glTF has no packed stream to borrow. Round only the two shader
 // inputs we need, in place, without allocating a second vertex buffer.
-inline CanopyIndexRanges ReadRanges(const MeshData& data) {
+inline CanopyIndexRanges ReadRanges(const MeshData& data,
+                                    const smvk::CookedMeshlets* meshlets = nullptr) {
     if (!data.skin.empty() || !SingleSurface(data.surfaces, data.indices.size()))
         return {};
-    return ReadRanges(Bytes<uint32_t>(data.indices), data.vertices.size(), [&](size_t i) {
-        const auto& v = data.vertices[i];
-        return Classify(smvk::vertexpack::PackColorUnorm8(v.color),
-                        smvk::vertexpack::PackUvHalf(v.texCoord));
-    });
+    return ReadRanges(
+        Bytes<uint32_t>(data.indices),
+        data.vertices.size(),
+        [&](size_t i) {
+            const auto& v = data.vertices[i];
+            return Classify(smvk::vertexpack::PackColorUnorm8(v.color),
+                            smvk::vertexpack::PackUvHalf(v.texCoord));
+        },
+        meshlets);
 }
 
 } // namespace canopy

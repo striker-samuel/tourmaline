@@ -2445,8 +2445,6 @@ void SourceSceneImporter::uploadPreparedMeshes() {
             ++meshOverflowCount_;
             continue;
         }
-        if (meshDerived_[size_t(s.mesh)][size_t(s.prim)].canopy && !s.lod.shadowOnly)
-            cluster.RegisterCanopyRanges(h, uploads[i]);
         if (s.sibling < 0) {
             meshCache[size_t(s.mesh)][size_t(s.prim)] = h;
             if (!s.uri.empty()) {
@@ -2469,6 +2467,8 @@ void SourceSceneImporter::uploadPreparedMeshes() {
                     mm->meshlets = s.meshlets;
             }
         }
+        if (meshDerived_[size_t(s.mesh)][size_t(s.prim)].canopy && !s.lod.shadowOnly)
+            cluster.RegisterCanopyRanges(h, uploads[i]);
     }
 
     // Release the derived payloads (the cluster's retained uploads own the

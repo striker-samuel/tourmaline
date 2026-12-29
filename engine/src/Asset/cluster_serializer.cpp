@@ -3859,8 +3859,6 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
             }
             deferredByPakId.emplace_back();
             const ::tour::WorldPageStaticMeshHandle h = handles[up++];
-            if (!meta.canopyPayload.empty())
-                cluster->RegisterCanopyRanges(h, directs[i], meta.canopyPayload, meta.entryOffset);
             // UploadMeshes fills AABB only; restore the cooked sphere
             // and the lightmap chunk (rides the draw ring to the lit
             // fragment).
@@ -3872,6 +3870,8 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
                     m->meshlets = std::move(meta.meshlets);
                 m->skinned = !meta.skin.empty();
             }
+            if (!meta.canopyPayload.empty())
+                cluster->RegisterCanopyRanges(h, directs[i], meta.canopyPayload, meta.entryOffset);
             cluster->RegisterMeshUri(meta.uri, h);
             cluster->RegisterMeshLod(meta.uri, meta.lod);
             if (::tour::StaticMesh* m = cluster->staticMeshes.get(h)) {

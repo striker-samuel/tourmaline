@@ -882,6 +882,15 @@ std::vector<tour::WorldPageStaticMeshHandle> tour::WorldPage::UploadStaticMeshes
 // sibling is indistinguishable from a load-time one.
 // -----------------------------------------------------------------------------
 
+static const smvk::CookedMeshlets* CanopyMeshlets(const tour::WorldPage& page,
+                                                  tour::WorldPageStaticMeshHandle mesh) {
+    if (!mesh || mesh.index() >= page.staticMeshes.capacity() ||
+        page.staticMeshes.getHandle(mesh.index()) != mesh)
+        return nullptr;
+    const auto* asset = page.staticMeshes.get(mesh);
+    return asset && asset->meshlets ? &*asset->meshlets : nullptr;
+}
+
 void tour::WorldPage::RegisterCanopyRanges(WorldPageStaticMeshHandle mesh,
                                            const smvk::StaticGeometrySource& src,
                                            std::span<const uint8_t> payload,
@@ -900,17 +909,21 @@ void tour::WorldPage::RegisterCanopyRanges(WorldPageStaticMeshHandle mesh,
     StoreCanopyRanges(
         mesh,
         canopy::ReadRanges(stream(src.shadeSrc, src.vertexCount, sizeof(PackedVertexShading)),
-                           stream(src.idxSrc, src.indexCount, sizeof(uint32_t))));
+                           stream(src.idxSrc, src.indexCount, sizeof(uint32_t)),
+                           CanopyMeshlets(*this, mesh)));
 }
 
 void tour::WorldPage::RegisterCanopyRanges(WorldPageStaticMeshHandle mesh, const MeshData& upload) {
-    StoreCanopyRanges(mesh, canopy::ReadRanges(upload));
+    StoreCanopyRanges(mesh, canopy::ReadRanges(upload, CanopyMeshlets(*this, mesh)));
 }
 
 void tour::WorldPage::RegisterCanopyRanges(WorldPageStaticMeshHandle mesh,
                                            std::span<const PackedVertexShading> shading,
                                            std::span<const uint32_t> indices) {
-    StoreCanopyRanges(mesh, canopy::ReadRanges(canopy::Bytes(shading), canopy::Bytes(indices)));
+    StoreCanopyRanges(mesh,
+                      canopy::ReadRanges(canopy::Bytes(shading),
+                                         canopy::Bytes(indices),
+                                         CanopyMeshlets(*this, mesh)));
 }
 
 void tour::WorldPage::StoreCanopyRanges(WorldPageStaticMeshHandle mesh, CanopyIndexRanges ranges) {
