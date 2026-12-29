@@ -354,6 +354,15 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                         MeadowMoss(surface, IN.worldPos, footprint, pasture*ridge*(1.f-petal),
                                    roots.yz + .34f*pad.yz);
                     }
+                    // Integrate grass colour into the ground as individual
+                    // stems fall below pixel size. Keep the same damp field
+                    // boundaries and filtered growth bands as the cards.
+                    float sward = DampMeadowWeight(IN.color.rgb, N.y, shore) * meadow
+                                * smoothstep(2.f,8.f,aboveRiver) * smoothstep(.013f,.094f,pastureWidth);
+                    float straw = smoothstep(-.31f,.29f, .72f*grassDetail + .68f*bars.x
+                                                       + .50f*pockets.x + .39f*broad.x);
+                    float3 crown = lerp(float3(.068f,.083f,.024f),float3(.215f,.176f,.071f),straw);
+                    surface.albedo = lerp(surface.albedo, crown, .54f*sward);
                     cover.y = soilMask.x * (1.f - smoothstep(680.f,930.f,IN.worldPos.y));
                     float damp = 1.f - beachDry;
                     swashWet = cover.y * damp;

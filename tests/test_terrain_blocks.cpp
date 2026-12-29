@@ -807,8 +807,9 @@ int main() {
         draw.candidates = 64;
         draw.batches = tour::terrain_surfaces::GrassCapacity;
         smvk::MeshShaderLimits caps{};
-        caps.maxTaskWorkGroupCount[0] = caps.maxTaskWorkGroupTotalCount = 12288;
-        Check(draw.TaskGroups() == 12288 && draw.Fits(caps), "scatter.task-full-capacity");
+        constexpr auto fullGroups = 2u * tour::terrain_surfaces::GrassCapacity;
+        caps.maxTaskWorkGroupCount[0] = caps.maxTaskWorkGroupTotalCount = fullGroups;
+        Check(draw.TaskGroups() == fullGroups && draw.Fits(caps), "scatter.task-full-capacity");
         --caps.maxTaskWorkGroupCount[0];
         Check(!draw.Fits(caps), "scatter.task-axis-fallback");
         ++caps.maxTaskWorkGroupCount[0];
@@ -1151,23 +1152,27 @@ int main() {
         const auto fit = ts::FitPlantCards(atlas, 4);
         Check(fit[6] == (40u | (60u << 8) | (30u << 16)), "grass.opacity-margins");
         Check(fit[5] == 96u && fit[7] == 0, "grass.minimum-width-and-empty-cell");
-        Check(ts::GroundCardRadius(224.f) == 168.f && ts::GroundCardRadius(44.f) == 33.f,
+        Check(ts::GroundCardRadius(320.f) == 240.f && ts::GroundCardRadius(44.f) == 33.f,
               "scatter.ground-card-dissolve-range");
         // Even a full circle of the island's finest cells fits at the
         // new range, including all 64-site near-density batches.
         for (float dx : {0.f, .25f, .5f, .75f}) {
             unsigned batches = 0;
             constexpr float pitch = 1000.f / 128.f;
-            for (int z = -34; z <= 34; ++z)
-                for (int x = -34; x <= 34; ++x) {
+            for (int z = -51; z <= 51; ++z)
+                for (int x = -51; x <= 51; ++x) {
                     const auto edge = [](float q) { return std::max(0.f, std::abs(q) - .5f); };
                     const float u = edge(float(x) - dx), v = edge(float(z) - dx);
                     const float d2 = (u * u + v * v) * pitch * pitch;
-                    if (d2 < 256.f * 256.f)
+                    if (d2 < 384.f * 384.f)
                         batches += unsigned(std::ceil(ts::ScatterDemand(pitch, d2)));
                 }
-            Check(batches > 4096 && batches <= ts::GrassCapacity, "scatter.full-circle-capacity");
+            Check(batches > 10000 && batches <= ts::GrassCapacity, "scatter.full-circle-capacity");
         }
+        Check(ts::ScatterDemand(7.8125f, 90.f * 90.f) > 2.f &&
+                  ts::ScatterDemand(7.8125f, 130.f * 130.f) > 1.f &&
+                  ts::ScatterDemand(7.8125f, 135.f * 135.f) == 1.f,
+              "scatter.dense-vegetation-reach");
         Check(ts::ScatterDemand(7.8125f, 35.f * 35.f) >
                   3.f * ts::ScatterDemand(7.8125f, 35.f * 35.f, true),
               "scatter.mid-range-vegetation-density");

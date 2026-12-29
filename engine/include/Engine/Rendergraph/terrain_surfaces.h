@@ -40,16 +40,17 @@ inline constexpr unsigned Overview = 2048;
 inline constexpr unsigned Tile = 1024;
 inline constexpr unsigned Layers = 4;
 // The finest island cells are 7.8125 m across. Budget for a full
-// circle at the 256 m slider limit, including dense near batches.
-inline constexpr unsigned GrassCapacity = 6144; // terrain_push.hlsli
+// circle at the 384 m slider limit, including dense near batches.
+inline constexpr unsigned GrassCapacity = 12288; // terrain_push.hlsli
 constexpr float GroundCardRadius(float scatterRadius) {
     return scatterRadius * .75f;
 }
 
 constexpr float ScatterDemand(float pitch, float distance2, bool rigid = false) {
-    // Vegetation keeps four times as many roots around 35 m. Do not
-    // replicate rigid sites (shore gravel, rocks) to fill the grass layer.
-    float density = rigid ? 28.f / (1.f + distance2 / 55.f) : 40.f / (1.f + distance2 / 165.f);
+    // At 7.8125 m pitch the last extra vegetation batch now dissolves at
+    // 134 m. GrassRoot evaluates the same curve per root. Rigid sites
+    // (shore gravel, rocks) keep their own lower density.
+    float density = rigid ? 28.f / (1.f + distance2 / 55.f) : 40.f / (1.f + distance2 / 480.f);
     return std::clamp(pitch * pitch * density / 64.f, 1.f, 64.f);
 }
 

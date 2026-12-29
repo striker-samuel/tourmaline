@@ -148,6 +148,16 @@ float HeadlandSlope(float3 paint, float shore, float up)
     return HeadlandExposure(paint, shore) * (1.f-smoothstep(.88f,.993f,up));
 }
 
+// Moist ground between dry pasture and marsh supports a continuous
+// sward. Use the same gradients for roots and distant ground pigment
+// so the transition survives blending, filtering and palette edits.
+float DampMeadowWeight(float3 paint, float up, float shore)
+{
+    return smoothstep(.01f,.09f,paint.b) * (1.f-smoothstep(.15f,.34f,paint.b))
+         * (1.f-smoothstep(.07f,.29f,paint.r)) * (1.f-smoothstep(.035f,.20f,paint.g))
+         * smoothstep(.81f,.96f,up) * smoothstep(25.f,65.f,shore);
+}
+
 // Open sand takes over from flowering turf at the same heath weight
 // that switches the plant atlas to dry verge species. Leave the wet
 // fringe and forest floor alone. This is a material mask only.

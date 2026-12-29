@@ -216,13 +216,14 @@ bool GrassRoot(uint instance, SurfaceLayer layer, out GrassSite site)
     if (folded)
         radius *= .75f; // terrain_surfaces::GroundCardRadius
     float fadeEnd = radius * (1.f - .10f * Random01(seed + 83u));
-    float fade = 1.f - smoothstep(.65f * fadeEnd, fadeEnd, length(root - eye));
+    float eyeDistance = length(root - eye);
+    float fade = 1.f - smoothstep(.65f * fadeEnd, fadeEnd, eyeDistance);
     // The final dense batches used to switch together as the eye crossed
     // a cell. Dissolve them over an overlapping interval, staggered by root.
     if (!custom && group > 0u)
     {
         float demand = clamp(leaf.region.z * leaf.region.z / (16.f * 16.f) *
-                             (40.f / 64.f) / (1.f + dot(root-eye, root-eye) / 165.f), 1.f, 64.f);
+                             (40.f / 64.f) / (1.f + dot(root-eye, root-eye) / 480.f), 1.f, 64.f);
         float width = max(1.f, .22f * float(group));
         growth = min(growth, saturate((demand - float(group)) / width));
         growth = smoothstep(0.f, .65f + .35f * Random01(seed + 111u), growth);
@@ -382,6 +383,7 @@ bool GrassRoot(uint instance, SurfaceLayer layer, out GrassSite site)
     float dryRim = 0.f;
     float glade = 0.f;
     float basalCover = 0.f;
+    float sward = 0.f;
     float raised = 0.f;
     if (cards)
     {
@@ -453,6 +455,13 @@ bool GrassRoot(uint instance, SurfaceLayer layer, out GrassSite site)
                 float shoulders = smoothstep(-.28f,.22f,.58f*variation + .76f*tuft + .32f*stand);
                 float undergrowth = turf * shoulders * (.18f+.53f*hummock);
                 basalCover = max(basalCover,cover*pockets*undergrowth);
+                // In damp pasture the crowns join up. Retain the tall
+                // colonies and fill between them from the same root pool.
+                // cover still enforces slope, elevation and bank clearance.
+                sward = pockets * DampMeadowWeight(paint.rgb, normal.y, shore);
+                patch = max(patch, sward * (.11f + .11f*shoulders + .12f*hummock));
+                float carpet = sward * (.31f + .17f*shoulders + .11f*hummock);
+                basalCover = max(basalCover, cover*carpet);
             }
             // Short pale tussocks between exposed shelves. Broad patches
             // of dry ground separate the stands on these open hillsides.
@@ -498,6 +507,7 @@ bool GrassRoot(uint instance, SurfaceLayer layer, out GrassSite site)
         float2 road = TerrainRoad(roadAtlas, roadUV);
         float offRoad = smoothstep(.75f, .91f, road.x);
         pockets *= offRoad;
+        sward *= offRoad;
         glade *= offRoad;
         basalCover *= offRoad;
         dryRim *= offRoad;
@@ -556,8 +566,12 @@ bool GrassRoot(uint instance, SurfaceLayer layer, out GrassSite site)
             return false;
     }
 
+    // Two UNORM8 weights fit in unused flag bytes. Keep the task payload
+    // fixed and evaluate the distance response once per root.
+    float wide = sward * smoothstep(20.f,115.f,eyeDistance);
     site.flags = (mixed ? SiteMixed : 0u) | (sheltered ? SiteSheltered : 0u)
-               | (lowFan ? SiteLowFan : 0u);
+               | (lowFan ? SiteLowFan : 0u) | (uint(255.f*sward+.5f) << 8u)
+               | (uint(255.f*wide+.5f) << 16u);
     site.lane = lane;
     site.seed = seed;
     site.root = root;
@@ -603,6 +617,7 @@ VSOut GrassVertex(uint vertex, SurfaceLayer layer, GrassSite site)
     bool mixed = (site.flags & SiteMixed) != 0u;
     bool sheltered = (site.flags & SiteSheltered) != 0u;
     bool lowFan = (site.flags & SiteLowFan) != 0u;
+    float sward = float((site.flags >> 8u) & 255u) / 255.f;
     VSOut o = (VSOut)0;
     o.crownArea.x = site.fade;
     uint seed = site.seed;
@@ -869,6 +884,7 @@ VSOut GrassVertex(uint vertex, SurfaceLayer layer, GrassSite site)
             variant = 1u;
             height = grass.a * layer.shape.x
                    * (.132f+.074f*Random01(k+3u)+.038f*site.raised);
+            height *= 1.f + .43f*sward;
             width = height * layer.shape.y * (.64f+.25f*Random01(k+8u));
             lean += tangent * (.83f*(Random01(k+9u)-.5f));
         }
@@ -898,6 +914,14 @@ VSOut GrassVertex(uint vertex, SurfaceLayer layer, GrassSite site)
         else
             width *= 1.f + pasture*.15f;
         width *= 1.f - .16f*hillside;
+        // A surviving fan represents several crowns as the dense batches
+        // dissolve. Keep the pivot, atlas choice and near proportions.
+        if (mixed && group == 0u)
+        {
+            float wide = float((site.flags >> 16u) & 255u) / 255.f;
+            width += min(width * .65f * wide, max(0.f,.85f-width));
+            height += min(height * .14f * wide, max(0.f,.86f-height));
+        }
         width = lerp(width, min(.64f, width*lerp(.96f,1.33f,Random01(seed+73u))), dune);
         if (group == 1u)
         {
@@ -1019,7 +1043,10 @@ VSOut GrassVertex(uint vertex, SurfaceLayer layer, GrassSite site)
         tint *= lerp(.92f.xxx, stem, pasture);
         tint *= lerp(1.f.xxx, float3(.95f,.89f,1.22f), fescue);
         if (lowFan)
+        {
             tint *= lerp(float3(1.56f,1.41f,1.77f),float3(2.42f,1.96f,2.27f),mature);
+            tint *= lerp(1.f.xxx, float3(.46f,.72f,.55f), sward);
+        }
         baseTint = tint;
         tint *= 1.f + ripe*float3(.56f,.31f,.07f);
         rootLight = lerp(rootLight, .87f, pasture);
