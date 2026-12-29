@@ -3,6 +3,7 @@
 #include "editor_tcp_protocol.h"
 #include "editor_presentation.h"
 #include "editor_tcp_names.h"
+#include <Engine/Core/utf8.h>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -136,32 +137,10 @@ template <class T, size_t N> bool choice(Text text, const std::array<Text, N>& o
     out = T(it - options.begin());
     return true;
 }
-// Length of one Unicode scalar, or zero for malformed/truncated UTF-8.
-// The same check keeps bounded replies from splitting a multibyte tag.
-size_t scalarLength(Text text) {
-    if (text.empty())
-        return 0;
-    const auto first = static_cast<unsigned char>(text.front());
-    if (first < 0x80)
-        return 1;
-    if (first < 0xc2 || first > 0xf4)
-        return 0;
-    const size_t count = first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
-    if (text.size() < count)
-        return 0;
-    for (size_t i = 1; i < count; ++i)
-        if ((static_cast<unsigned char>(text[i]) & 0xc0) != 0x80)
-            return 0;
-    const auto second = static_cast<unsigned char>(text[1]);
-    if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) ||
-        (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90))
-        return 0;
-    return count;
-}
-
 // Decode an opaque display label or literal registry search term.
 // Callers never interpret it as a file path or a command.
-template <size_t N> bool decodeLabel(Text text, std::array<char, N>& label) {
+template <size_t N>
+bool decodeLabel(Text text, std::array<char, N>& label, bool multiline = false) {
     size_t i = 0;
     while (!text.empty()) {
         unsigned c = static_cast<unsigned char>(text.front());
@@ -177,19 +156,13 @@ template <size_t N> bool decodeLabel(Text text, std::array<char, N>& label) {
         } else if (c <= 32 || c >= 127) {
             return false;
         }
-        if (c < 32 || c == 127 || i >= label.size() - 1)
+        if ((c < 32 && !(multiline && (c == '\n' || c == '\t' || c == '\r'))) || c == 127 ||
+            i >= label.size() - 1)
             return false;
         label[i++] = char(c);
     }
     label[i] = '\0';
-    Text decoded(label.data(), i);
-    while (!decoded.empty()) {
-        const auto count = scalarLength(decoded);
-        if (!count)
-            return false;
-        decoded.remove_prefix(count);
-    }
-    return i > 0;
+    return i > 0 && tour::utf8::valid(Text(label.data(), i));
 }
 bool projectGuid(Text text) {
     return text.size() == 32 && text.find_first_not_of("0123456789abcdef") == Text::npos;
@@ -455,6 +428,37 @@ bool animationAction(const auto& args, size_t n, Action& a) {
         }
     }
     return false;
+}
+constexpr std::array<Text, 4> noteKinds{"lore", "hint", "danger", "task"};
+bool noteAction(const auto& args, size_t n, Action& a) {
+    auto& c = a.note;
+    if (n == 2)
+        return true;
+    if (n < 5 || !number(args[3], c.revision) || !c.revision)
+        return false;
+    const bool add = args[2] == "add";
+    if (!add && (!number(args[4], c.index) || c.index < 0 || c.index >= 256))
+        return false;
+    if (args[2] == "get") {
+        c.op = NoteOp::Get;
+        return n == 5 || (n == 6 && number(args[5], c.offset) && c.offset < c.text.size() - 1);
+    }
+    if (args[2] == "delete") {
+        c.op = NoteOp::Delete;
+        return n == 5;
+    }
+    if (!add && args[2] != "edit")
+        return false;
+    c.op = add ? NoteOp::Add : NoteOp::Edit;
+    const size_t start = add ? 4 : 5;
+    if (n != start + 5 || !choice(args[start], noteKinds, c.kind))
+        return false;
+    for (size_t i = 0; i < 3; ++i)
+        if (!number(args[start + i + 1], a.points[i]) || !std::isfinite(a.points[i]) ||
+            std::abs(a.points[i]) >= 1e30f)
+            return false;
+    return decodeLabel(args[n - 1], c.text, true) &&
+           Text(c.text.data()).find_first_not_of(" \t\r\n") != Text::npos;
 }
 Request control(Text rest, Text token, bool& authorized) {
     constexpr auto bad = "v2 error bad_request\n";
@@ -1279,6 +1283,10 @@ Request control(Text rest, Text token, bool& authorized) {
         constexpr std::array<Text, 5> modes{"status", "mesh", "face", "vertex", "cycle"};
         if (n != 2 && (n != 3 || !choice(args[2], modes, a.selection)))
             return {bad, {}};
+    } else if (cmd == "notes") {
+        a.verb = Verb::Notes;
+        if (!noteAction(args, n, a))
+            return {bad, {}};
     } else if (cmd == "lighting") {
         a.verb = Verb::Lighting;
         using L = Lighting;
@@ -1511,11 +1519,12 @@ std::string surface(Hit h) {
         return "terrain";
     return (h.surface == Surface::Mesh ? "mesh:" : "bounds:") + std::to_string(h.node);
 }
-std::string field(Text text, size_t limit, bool& truncated) {
+std::string field(Text text, size_t limit, bool& truncated, size_t* consumed = nullptr) {
+    const size_t initial = text.size();
     constexpr char digits[] = "0123456789ABCDEF";
     std::string result;
     while (!text.empty()) {
-        const auto count = scalarLength(text);
+        const auto count = tour::utf8::scalarLength(text);
         const auto c = static_cast<unsigned char>(text.front());
         const bool quote = c <= 32 || c >= 127 || c == '%' || c == '=';
         if (!count || result.size() + (quote ? count * 3 : 1) > limit) {
@@ -1532,6 +1541,8 @@ std::string field(Text text, size_t limit, bool& truncated) {
             result += char(c);
         text.remove_prefix(count);
     }
+    if (consumed)
+        *consumed = initial - text.size();
     return result;
 }
 } // namespace
@@ -1557,6 +1568,26 @@ std::string format(const Result& r) {
                " reset=" + std::to_string(c->reset) +
                " guid=" + (c->guid[0] ? c->guid.data() : "none") + " kind=" + c->kind +
                " source=" + c->source + " version=" + decimal(c->version) + "\n";
+    if (auto* n = std::get_if<NotesInfo>(&r.data)) {
+        auto line = prefix + " rev=" + decimal(n->revision);
+        if (n->index < 0)
+            return line + " total=" + decimal(n->total) + " dirty=" + decimal(int(n->dirty)) +
+                   " conflict=" + decimal(int(n->conflict)) + "\n";
+        if (n->kind >= noteKinds.size() || n->offset >= n->text.size() ||
+            !tour::utf8::scalarLength(Text(n->text).substr(n->offset)))
+            return "v2 error bad_offset\n";
+        line += " index=" + decimal(n->index) + " kind=" + std::string(noteKinds[n->kind]) +
+                " xyz=" + vec(n->position);
+        // Keep the 256-byte response bound. next is a UTF-8 byte offset or zero at EOF.
+        constexpr size_t suffix = sizeof(" next=384 text=\n") - 1;
+        if (line.size() + suffix + 12 > maxReply)
+            return "v2 error reply_too_long\n";
+        size_t used = 0;
+        bool more = false;
+        auto chunk =
+            field(Text(n->text).substr(n->offset), maxReply - line.size() - suffix, more, &used);
+        return line + " next=" + decimal(more ? n->offset + used : 0) + " text=" + chunk + "\n";
+    }
     if (auto* a = std::get_if<AnimationAssetInfo>(&r.data))
         return prefix + " version=" + decimal(a->version) + " cursor=" + decimal(a->cursor) +
                " takes=" + decimal(a->takes) + " cues=" + decimal(a->cues) +
@@ -2588,7 +2619,9 @@ bool Client::parse(Bridge& bridge, Text token, Time now, unsigned& lines) {
             const bool search =
                 line.starts_with("v2 asset ") && count <= 256 && line.find(" text ") != Text::npos;
             const bool animation = line.starts_with("v2 anim ") && count <= 896;
-            if (!authorized || count > maxBrushLine || !(path || preset || search || animation))
+            const bool note = line.starts_with("v2 notes ") && count <= 1408;
+            if (!authorized || count > maxBrushLine ||
+                !(path || preset || search || animation || note))
                 return false;
         }
         if (!lf) {

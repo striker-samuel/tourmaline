@@ -9,10 +9,11 @@
 #include "editor_outliner.h"
 #include "editor_pick_bounds.h"
 #include "editor_prefab_layers.h"
+#include "editor_presence.h"
 #include "editor_stroke.h"
 #include "editor_tcp.h"
-#include "editor_presence.h"
 #include "editor_texture_demand.h"
+#include "editor_world_notes.h"
 #include "scene_terrain.h"
 #include <Engine/App/RunConfig.h>
 #include <Engine/ImGui/RenderScaleEdit.h>
@@ -901,16 +902,10 @@ class EditorApp : public tour::App {
                                               glm::vec2 end) const;
     void ApplyBoxSelect(const EditorViewport& vp, glm::vec2 start, glm::vec2 end, bool additive);
     Presence m_presence;
-    struct WorldNotes {
-        std::string path;
-        tour::notes::List list;
-        tour::notes::Reading reading[kMaxViewports];
-        int selected = -1;
-        glm::vec3 point{};
-        int kind = 0;
-        char text[tour::notes::maxText + 1]{};
-        bool loadError = false, saveError = false;
-    } m_notes;
+    ReviewNotes m_notes;
+    tour::notes::Reading m_noteReading[kMaxViewports];
+    void BindWorldNotes(bool reload = false);
+    tcp::Result TcpNotes(const tcp::Action& action);
     bool m_showNotes = false, m_showMarkers = true, m_showPointers = true;
     void DrawWorldNotesPanel();
     void DrawViewportChrome(); // borders + labels + box rect (ImGui)
@@ -1013,7 +1008,7 @@ class EditorApp : public tour::App {
         bool& open;
         const char* shortcut = nullptr;
     };
-    std::array<PanelBinding, 24> WorkspacePanels();
+    std::array<PanelBinding, 25> WorkspacePanels();
     ui::PanelWindows m_panelWindows;
     void SetPanelSeparate(const PanelBinding& panel, bool separate);
     ImGuiID m_stagePlatformId{};

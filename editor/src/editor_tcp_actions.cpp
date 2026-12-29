@@ -416,6 +416,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
                                                                         : S::Mesh};
         return result;
     }
+    if (a.verb == Verb::Notes)
+        return TcpNotes(a);
     if (a.verb == Verb::Lighting)
         return TcpLighting(a);
     if (a.verb == Verb::Exchange)
@@ -676,8 +678,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     case Verb::Toggle:
     case Verb::Range:
         if (tour::IsLiveSlot(m_world->m_hierarchy, a.node))
-            m_presence.mark(m_tcpScene, a.session,
-                            glm::vec3(m_world->m_hierarchy.globalTransform[a.node][3]));
+            m_presence.mark(
+                m_tcpScene, a.session, glm::vec3(m_world->m_hierarchy.globalTransform[a.node][3]));
         break;
     case Verb::Marquee:
     case Verb::AddMarquee:

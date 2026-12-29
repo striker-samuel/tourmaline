@@ -8,6 +8,7 @@
 #include "editor_app.h"
 #include "editor_asset_browser_nav.h"
 #include "editor_brush_outline.h"
+#include "editor_change_ui.h"
 #include "editor_project_box.h"
 #include "editor_sculpt_preview.h"
 
@@ -660,22 +661,73 @@ void EditorApp::DrawTerrainHelpers(ImDrawList* dl) {
     }
 }
 
-void EditorApp::DrawWorldNotesPanel() {
-    auto& state = m_notes;
+void EditorApp::BindWorldNotes(bool reload) {
     auto path = m_world ? TourTarget() : std::string{};
     if (!path.empty())
         path += ".notes";
-    if (path != state.path) {
-        state = {};
-        state.path = path;
-        std::error_code ec;
-        if (!path.empty() && std::filesystem::exists(path, ec))
-            state.loadError = !tour::notes::load(path, state.list);
-        state.loadError |= bool(ec);
+    if (reload || path != m_notes.path) {
+        m_notes.bind(std::move(path), m_world ? ActiveCam().target : glm::vec3{}, reload);
+        for (auto& reading : m_noteReading)
+            reading = {};
     }
+}
+
+tcp::Result EditorApp::TcpNotes(const tcp::Action& a) {
+    using Op = tcp::NoteOp;
+    static_assert(std::tuple_size_v<decltype(a.note.text)> == tour::notes::maxText + 1);
+    BindWorldNotes();
+    auto& doc = m_notes;
+    if (doc.path.empty() || doc.loadError)
+        return {"notes_unavailable"};
+    const auto& c = a.note;
+    if (c.op != Op::Status && c.revision != doc.revision)
+        return {"stale_notes"};
+    tcp::Result result;
+    result.scene = m_tcpScene;
+    auto& info = result.data.emplace<tcp::NotesInfo>();
+    if (c.op == Op::Get) {
+        if (c.index < 0 || size_t(c.index) >= doc.list.size())
+            return {"bad_note_index"};
+        const auto& note = doc.list[size_t(c.index)];
+        info.index = c.index;
+        info.position = {note.point.x, note.point.y, note.point.z};
+        info.kind = unsigned(note.kind);
+        info.offset = c.offset;
+        info.text = note.text;
+    } else if (c.op != Op::Status) {
+        if (a.mode != tcp::WorkMode::Active)
+            return {"active_required"};
+        if (!m_tcpConfig.projectWrites)
+            return {"project_read_only"};
+        if (!ProjectRelativePath(doc.path).starts_with("content/"))
+            return {"outside_project"};
+        if (doc.dirty())
+            return {"notes_draft"};
+        const tour::notes::Note draft{
+            {a.points[0], a.points[1], a.points[2]}, int(c.kind), c.text.data()};
+        if (const char* error =
+                doc.commit(c.revision, c.index, c.op == Op::Delete ? nullptr : &draft))
+            return {error};
+        if (c.op != Op::Delete)
+            m_presence.mark(m_tcpScene, a.session, draft.point);
+        doc.select(-1, ActiveCam().target);
+    }
+    info.total = unsigned(doc.list.size());
+    info.revision = doc.revision;
+    info.dirty = doc.dirty();
+    info.conflict = doc.conflict;
+    return result;
+}
+
+void EditorApp::DrawWorldNotesPanel() {
+    BindWorldNotes();
+    auto& state = m_notes;
+    const auto& path = state.path;
     if (!m_uiMode || !m_showNotes)
         return;
-    ImGui::SetNextWindowSize({410, 460}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize({25 * ImGui::GetFontSize(), 29 * ImGui::GetFontSize()},
+                             ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("World notes");
     if (!ImGui::Begin("World notes", &m_showNotes)) {
         ImGui::End();
         return;
@@ -684,79 +736,93 @@ void EditorApp::DrawWorldNotesPanel() {
     ImGui::SameLine();
     ImGui::Checkbox("TCP pointers", &m_showPointers);
     if (path.empty() || state.loadError) {
-        ImGui::TextWrapped("%s", path.empty() ? "Open a scene to add notes."
-                                             : "Cannot read notes. Repair the file and reload.");
+        ImGui::TextWrapped("%s",
+                           path.empty() ? "Open a scene to add notes."
+                                        : "Cannot read notes. Repair the file and reload.");
         if (state.loadError && ImGui::Button("Reload"))
-            state.path.clear();
+            BindWorldNotes(true);
         ImGui::End();
         return;
     }
-    ImGui::TextWrapped("%s", path.c_str());
-    ImGui::TextDisabled("Hover a marker to read. Saved separately from scene history.");
-    auto reset = [&] {
-        state.selected = -1;
-        state.text[0] = 0;
-        state.point = ActiveCam().target;
-        state.saveError = false;
-    };
-    if (ImGui::Button("New at camera target"))
-        reset();
-    ImGui::SameLine();
+    const auto filename = std::filesystem::path(path).filename().string();
+    ImGui::TextWrapped("%s", filename.c_str());
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", path.c_str());
+    const bool pending = state.dirty();
+    if (state.conflict) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::changeColors.conflict);
+        ImGui::TextWrapped("Notes changed on disk. Reload before saving.");
+        ImGui::PopStyleColor();
+    }
+    if (pending) {
+        if (ImGui::Button("Discard draft"))
+            state.select(state.selected, ActiveCam().target);
+    } else {
+        if (ImGui::Button("Reload"))
+            BindWorldNotes(true);
+        if (state.loadError) {
+            ImGui::End();
+            return;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("New at target"))
+            state.select(-1, ActiveCam().target);
+    }
+    const auto& style = ImGui::GetStyle();
+    if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + ImGui::CalcTextSize("Use pivot").x +
+            2 * style.FramePadding.x <=
+        ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
+        ImGui::SameLine();
     const bool selected = tour::IsLiveSlot(m_world->m_hierarchy, m_selected);
     ImGui::BeginDisabled(!selected);
-    if (ImGui::Button("Use selection pivot"))
+    if (ImGui::Button("Use pivot"))
         state.point = GizmoPivotPoint();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Copy the current selection pivot into World XYZ.");
     ImGui::EndDisabled();
+    ImGui::BeginDisabled(state.dirty());
     if (ImGui::BeginListBox("##notes", {-1, 5 * ImGui::GetTextLineHeightWithSpacing()})) {
         for (int i = 0; i < int(state.list.size()); ++i) {
             const auto& n = state.list[i];
             ImGui::PushID(i);
             ImGui::PushStyleColor(ImGuiCol_Text, tour::notes::colors[n.kind]);
-            const auto label = std::to_string(i + 1) + "  " + tour::notes::labels[n.kind] +
-                               "  " + n.text.substr(0, n.text.find('\n'));
-            if (ImGui::Selectable(label.c_str(), state.selected == i)) {
-                state.selected = i;
-                state.point = n.point;
-                state.kind = n.kind;
-                std::snprintf(state.text, sizeof(state.text), "%s", n.text.c_str());
-            }
+            const auto label = std::to_string(i + 1) + "  " + tour::notes::labels[n.kind] + "  " +
+                               n.text.substr(0, n.text.find('\n'));
+            if (ImGui::Selectable(label.c_str(), state.selected == i))
+                state.select(i, ActiveCam().target);
             ImGui::PopStyleColor();
             ImGui::PopID();
         }
         ImGui::EndListBox();
     }
+    ImGui::EndDisabled();
     ImGui::InputFloat3("World XYZ", &state.point.x);
+    ui::PendingBar(state.point != state.initialPoint);
     ImGui::Combo("Category", &state.kind, tour::notes::labels, int(std::size(tour::notes::labels)));
-    ImGui::InputTextMultiline("##body", state.text, sizeof(state.text),
-                              {-1, 4 * ImGui::GetTextLineHeightWithSpacing()});
+    ui::PendingBar(state.kind != state.initialKind);
+    ImGui::InputTextMultiline(
+        "##body", state.text, sizeof(state.text), {-1, 4 * ImGui::GetTextLineHeightWithSpacing()});
     const bool editing = state.selected >= 0;
     const tour::notes::Note draft{state.point, state.kind, state.text};
-    auto commit = [&](tour::notes::List next) {
-        state.saveError = !tour::notes::save(path, next);
-        if (!state.saveError) {
-            state.list.swap(next);
-            reset();
-        }
+    ui::PendingBar(editing ? draft.text != state.list[size_t(state.selected)].text
+                           : !draft.text.empty());
+    auto commit = [&](const tour::notes::Note* replacement) {
+        state.error = state.commit(state.revision, state.selected, replacement);
+        if (!state.error)
+            state.select(-1, ActiveCam().target);
     };
-    ImGui::BeginDisabled(!draft.valid() || (!editing && state.list.size() >= tour::notes::limit));
-    if (ImGui::Button(editing ? "Save changes" : "Add note")) {
-        auto next = state.list;
-        if (editing)
-            next[state.selected] = draft;
-        else
-            next.push_back(draft);
-        commit(std::move(next));
-    }
+    ImGui::BeginDisabled(state.conflict || !draft.valid() ||
+                         (!editing && state.list.size() >= tour::notes::limit));
+    if (ui::SaveChanges(state.dirty(), editing ? "Save changes" : "Add note"))
+        commit(&draft);
     ImGui::EndDisabled();
-    if (state.selected >= 0) {
+    if (state.selected >= 0 && !state.dirty() && !state.conflict) {
         ImGui::SameLine();
         if (ImGui::Button("Delete..."))
             ImGui::OpenPopup("Delete note?");
         if (ImGui::BeginPopupModal("Delete note?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             if (ImGui::Button("Delete permanently")) {
-                auto next = state.list;
-                next.erase(next.begin() + state.selected);
-                commit(std::move(next));
+                commit(nullptr);
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
@@ -765,7 +831,7 @@ void EditorApp::DrawWorldNotesPanel() {
             ImGui::EndPopup();
         }
     }
-    if (state.saveError)
+    if (state.error && !state.conflict)
         ImGui::TextWrapped("Save failed. Check folder permissions and try again.");
     ImGui::End();
 }
@@ -799,9 +865,9 @@ void EditorApp::DrawViewportChrome() {
             if (m_showPointers)
                 m_presence.draw(*dl, view, m_tcpScene);
             if (m_showMarkers) {
-                const auto focus = m_uiMode ? ImGui::GetMousePos()
-                                            : ImVec2((lo.x + hi.x) / 2, (lo.y + hi.y) / 2);
-                tour::notes::draw(*dl, view, m_notes.list, focus, m_notes.reading[i]);
+                const auto focus =
+                    m_uiMode ? ImGui::GetMousePos() : ImVec2((lo.x + hi.x) / 2, (lo.y + hi.y) / 2);
+                tour::notes::draw(*dl, view, m_notes.list, focus, m_noteReading[i]);
             }
             dl->PopClipRect();
         }

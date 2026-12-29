@@ -2422,7 +2422,7 @@ void EditorApp::ResetWorkspace() {
     m_requestedPanel = "Viewport";
 }
 
-std::array<EditorApp::PanelBinding, 24> EditorApp::WorkspacePanels() {
+std::array<EditorApp::PanelBinding, 25> EditorApp::WorkspacePanels() {
     return {{{"viewport", "Viewport", m_showViewportPanel},
              {"map", "World Map", m_showWorldMapPanel, "C"},
              {"outliner", "Outliner", m_showOutlinerPanel},
@@ -2439,6 +2439,7 @@ std::array<EditorApp::PanelBinding, 24> EditorApp::WorkspacePanels() {
              {"stage", "Particle Preview", ActiveParticleLab().showStage},
              {"components", "Component Spreadsheet", m_showComponentTable},
              {"paths", "Path editor", m_showPathsPanel},
+             {"notes", "World notes", m_showNotes},
              {"references", "Reference editor", m_showReferencesPanel},
              {"materials", "Material preview", m_showMaterialPreview},
              {"probes", "GI probe viz", m_showGiVizWindow},

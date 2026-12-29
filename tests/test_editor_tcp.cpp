@@ -702,6 +702,48 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(action("v2 layout 1").action->verb == Verb::Layout);
     assert(action("v2 layout 1 single").action->layout == Layout::Single);
     assert(action("v2 layout 1 light").action->layout == Layout::Light);
+    {
+        assert(action("v2 notes 1").action->verb == Verb::Notes);
+        assert(action("v2 notes 1 get 5 0 15").action->note.offset == 15);
+        const auto add = action("v2 notes 1 add 5 hint 1 4.2 -1 Caf%C3%A9%0Awest");
+        assert(add.action && add.action->note.kind == 1 && add.action->note.op == NoteOp::Add);
+        assert(std::string_view(add.action->note.text.data()) == "Caf\xc3\xa9\nwest");
+        assert(action("v2 notes 1 edit 5 12 task 0 0 0 Rock").action->note.index == 12);
+        assert(action("v2 notes 1 delete 5 2").action->note.op == NoteOp::Delete);
+        for (auto line : {"v2 notes 1 get 1 0 384",
+                          "v2 notes 1 delete 0 0",
+                          "v2 notes 1 delete 3 -1",
+                          "v2 notes 1 delete 3 256",
+                          "v2 notes 1 edit 1 2 none 0 0 0 ok",
+                          "v2 notes 1 get 1",
+                          "v2 notes 1 add 1 hint nan 0 0 hi",
+                          "v2 notes 1 add 1 hint 1 2 3 %00",
+                          "v2 notes 1 add 1 lore 0 0 0 %20%0A",
+                          "v2 notes 1 add 1 lore 0 0 0 %80"})
+            assert(!action(line).action);
+        assert(!action("v2 notes 1 add 1 hint 0 0 0 " + std::string(385, 'x')).action);
+        Result page;
+        page.scene = UINT64_MAX;
+        auto& note = page.data.emplace<NotesInfo>();
+        note.index = 255;
+        note.revision = UINT64_MAX;
+        note.position = {-1.234567e-12f, 256, -345.6f};
+        for (int i = 0; i < 96; ++i)
+            note.text += "\xf0\x9f\x8c\xb2";
+        std::string joined;
+        do {
+            const auto response = format(page);
+            assert(response.size() <= maxReply && response.starts_with("v2 ok "));
+            const auto begin = response.find(" text=") + 6;
+            joined += response.substr(begin, response.size() - begin - 1);
+            const auto next = unsigned(std::stoul(response.substr(response.find(" next=") + 6)));
+            assert(!next || (next > note.offset && next < note.text.size() && next % 4 == 0));
+            note.offset = next;
+        } while (note.offset);
+        assert(joined.size() == 96 * 12);
+        note.offset = 1;
+        assert(format(page) == "v2 error bad_offset\n");
+    }
     assert(action("v2 lighting 1 readback 1").action->lighting == Lighting::Readback);
     assert(!action("v2 lighting 1 readback 2").action);
     assert(action("v2 vertex-paint 1").action->layerOp == LayerOp::Status);

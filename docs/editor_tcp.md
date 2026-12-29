@@ -64,7 +64,7 @@ first names and appends Bot. Names repeat after one pass and have no
 role in authentication. Use the session number to distinguish owners.
 
 In the 3D view, a colored, named pointer shows the most recent selection,
-hierarchy change, transform, snap or brush endpoint for each of up to eight
+hierarchy change, transform, snap, note edit or brush endpoint for up to eight
 connections. It fades after 3.5 seconds and disappears at five seconds.
 Pointers show successful actions, including recently disconnected clients.
 They do not grant editing rights. Use **Window > World notes > TCP pointers**
@@ -271,6 +271,8 @@ a panel also selects its tab. Detach and dock both open the panel. Wait for
 windows returns `windows_unavailable`. A background connection cannot
 change or inspect these windows.
 
+Use `panel S notes show` to open the World notes panel.
+
 Use `panel S left hide` or `panel S right hide` to collapse a side without
 closing its tabs. Use `show` to restore it. These two groups stay in the
 main workspace and cannot be detached. Opening a panel on a collapsed
@@ -457,6 +459,34 @@ change graph history or playback in the main view.
 The optional Highlands replay flag `--check-particles` exercises editing,
 undo, rejected wires, filtering, row limits and isolated preview pixels.
 Combine with `--check-windows` for a detached lab.
+
+## World notes
+
+The authenticated controller operates on the open scene. S is its generation,
+R is the revision from `notes S`, and I is a zero-based row in that revision.
+An active block plus `--editor-tcp-project` is required for writes. Background
+clients cannot access scene notes. The commands below omit the `v2` prefix.
+
+| Request | Result |
+| --- | --- |
+| `notes S` | Read `rev`, `total`, `dirty` and `conflict`. |
+| `notes S get R I [OFFSET]` | Read `kind`, `xyz` and percent-encoded `text`. Start at byte zero. Repeat with the returned `next` byte offset until it is zero. |
+| `notes S add R KIND X Y Z TEXT` | Append a note and return the new revision. |
+| `notes S edit R I KIND X Y Z TEXT` | Replace one note and return the new revision. |
+| `notes S delete R I` | Delete the note immediately. Following rows shift down by one. |
+
+KIND is `lore`, `hint`, `danger` or `task`. X, Y and Z are world coordinates.
+Percent-encode the UTF-8 message as one field. Use `%20` for space, `%0A`
+for a line break and `%25` for percent. The limit is 384 decoded bytes
+and 1,408 bytes per authenticated request. Replies stay within 256 bytes.
+For example, after `notes 4` reports `rev=3`, an active controller can send
+`notes 4 add 3 hint 2 4 -8 West%20gate`.
+
+Use `python tools/editor_tcp.py PORT notes S` to inspect the whole list.
+The save handler refuses to overwrite a local draft (`notes_draft`) or
+a changed companion file (`notes_changed`). Resolve these in the panel.
+After `stale_notes`, read the list again and confirm the intended row
+before retrying. Revisions apply only to the current editor process.
 
 ## Requests
 

@@ -31,6 +31,22 @@ class EditorClientTests(unittest.TestCase):
                 client.authenticate.assert_called_once_with("a" * 64)
             self.assertNotIn("a" * 64, output.getvalue())
 
+    def test_notes(self):
+        client = Mock()
+        status = "v2 ok scene=7 rev=8 total=1 dirty=0 conflict=0"
+        first = "v2 ok scene=7 rev=8 index=0 kind=hint xyz=1,2,-3 next=6 text=Caf%C3%A9%0A"
+        last = "v2 ok scene=7 rev=8 index=0 kind=hint xyz=1,2,-3 next=0 text=west"
+        client.request.side_effect = [status, first, last, status]
+        self.assertEqual(editor_tcp.inspect_notes(client, 7)["notes"],
+                         [dict(index=0, kind="hint", point=[1, 2, -3], text="Café\nwest")])
+        self.assertEqual(client.request.call_args_list[2].args, ("v2 notes 7 get 8 0 6",))
+        client.request.side_effect = [status, first, last, status.replace("rev=8", "rev=9")]
+        with self.assertRaisesRegex(ValueError, "changed"):
+            editor_tcp.inspect_notes(client, 7)
+        client.request.side_effect = [status, first.replace("next=6", "next=4")]
+        with self.assertRaisesRegex(ValueError, "chunk"):
+            editor_tcp.inspect_notes(client, 7)
+
     def test_prefab(self):
         for command in ("prefab 7 0", "prefab 7 0 row 2", "prefab 7 1 layer 2",
                         "prefab 7 1 apply 2 all", "prefab 7 1 revert 1",

@@ -16,7 +16,7 @@ find_package(Threads REQUIRED)
 add_executable(EditorTcpTests test_editor_tcp.cpp
     ../editor/src/editor_tcp.cpp ../editor/src/editor_tcp_protocol.cpp)
 target_compile_features(EditorTcpTests PRIVATE cxx_std_20)
-target_include_directories(EditorTcpTests PRIVATE ../editor/src)
+target_include_directories(EditorTcpTests PRIVATE ../editor/src ../engine/include)
 target_link_libraries(EditorTcpTests PRIVATE Threads::Threads)
 if(WIN32)
     target_link_libraries(EditorTcpTests PRIVATE ws2_32)

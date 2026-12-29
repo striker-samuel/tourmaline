@@ -109,6 +109,7 @@ enum class Verb {
     LayerPaint,
     Probe,
     Lighting,
+    Notes,
     Pages,
     Exchange,
     Resolution,
@@ -253,6 +254,15 @@ enum class Layout { Current, Single, Quad, Focus, Panels, HelpersMain, HelpersAl
 enum class LayerOp { Status, On, Off, Layer, Radius, Strength, Stroke, Undo, Redo, Revert, Save };
 enum class ConsoleOp { Status, Level, Next, Clear };
 enum class Selection { Status, Mesh, Face, Vertex, Cycle };
+enum class NoteOp { Status, Get, Add, Edit, Delete };
+struct NoteCommand {
+    NoteOp op{};
+    uint64_t revision{};
+    int index = -1;
+    unsigned offset{}, kind{};
+    std::array<char, 385> text{};
+};
+
 enum class Lighting {
     Status,
     Point,
@@ -429,6 +439,7 @@ struct Action {
     bool consoleDefault{};
     Selection selection{};
     Lighting lighting{};
+    NoteCommand note;
     uint32_t tileX{}, tileY{};
     GameOp game = GameOp::Status;
     uint64_t gameInstance = 0;
@@ -863,6 +874,15 @@ struct ProbeInfo {
     float lift{}, radius{}, influence{};
     Triple position{};
 };
+struct NotesInfo {
+    uint64_t revision{};
+    unsigned total{};
+    bool dirty{}, conflict{};
+    int index = -1;
+    unsigned kind{}, offset{};
+    Triple position{};
+    std::string text;
+};
 struct LightingInfo {
     Lighting op{};
     uint32_t node = UINT32_MAX, sorted = UINT32_MAX;
@@ -1011,6 +1031,7 @@ struct Result {
                  LayerInfo,
                  SelectionInfo,
                  LightingInfo,
+                 NotesInfo,
                  PageInfo,
                  LayoutInfo,
                  ExchangeInfo,

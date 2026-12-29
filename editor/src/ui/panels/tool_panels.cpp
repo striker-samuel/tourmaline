@@ -678,11 +678,10 @@ void EditorApp::DrawCookPanel() {
     }
 
     ImGui::Separator();
-    ImGui::Text("GI (probes) - baked ON DEMAND, never with the cook");
+    ImGui::TextUnformatted("GI probes");
     ImGui::TextDisabled("%u GI volume node(s) authored in this scene",
                         m_world ? uint32_t(m_world->m_hierarchy.tables.giVolumes.size()) : 0u);
-    ImGui::TextDisabled("Bake GI uses the authored scene volumes; "
-                        "no ExportSettings node or prior cook is required.");
+    ImGui::TextWrapped("Bake GI now or refresh it during a regular cook.");
     if (!m_giBakedHash.empty()) {
         const bool fresh = !m_cookDefHash.empty() && m_giBakedHash == m_cookDefHash;
         ImGui::TextDisabled("GI baked (%s)",
@@ -697,7 +696,7 @@ void EditorApp::DrawCookPanel() {
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Run GiBaker over the current definition tour.\n"
                           "Bake files land next to the cook's out pak; the live view\n"
-                          "rebinds itself on completion. Cooks stay GI-free.");
+                          "rebinds itself on completion.");
 
     ImGui::Separator();
     ImGui::Text("DDGI page bake (interactive, GPU)");
@@ -806,8 +805,8 @@ void EditorApp::DrawCookPanel() {
     DrawCubeFaceStrip();
 
     ImGui::Separator();
-    ImGui::TextDisabled("Cook = PRODUCT step: a .pak for the game/App "
-                        "(Run in App loads it). The editor is unaffected by cooks.");
+    ImGui::TextWrapped("Cook refreshes lighting and excludes notes. A review candidate includes "
+                       "saved notes and reuses existing lighting.");
     if (m_cookRunning) {
         ImGui::Text("Cooking... (detail in the task window)");
         ImGui::ProgressBar(-1.0f, ImVec2(-1, 0), "Cooking..."); // indeterminate
@@ -828,7 +827,8 @@ void EditorApp::DrawCookPanel() {
             CookToPak(false, false, true);
         }
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Includes saved world notes in review-candidates beside the output directory.");
+            ImGui::SetTooltip("Include saved notes in review-candidates. Reuse existing lighting "
+                              "without rebaking.");
         if (ImGui::Button("Update bakes (no pak)")) {
             m_cook.outPak = m_cookOutPakBuf;
             CookToPak(true);

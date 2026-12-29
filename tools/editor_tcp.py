@@ -35,6 +35,8 @@ class Client:
 
     def request(self, line):
         limit = MAX_BRUSH_LINE if line.startswith(("v2 paint ", "v2 stroke ")) else 128
+        if line.startswith("v2 notes "):
+            limit = 1408
         if line.startswith("v2 anim "):
             limit = 896
         if line.startswith("v2 brush ") and " preset " in line:
@@ -139,6 +141,36 @@ def _queries(client, scene):
         return values
 
     return query
+
+
+def inspect_notes(client, scene):
+    """Read one revision, following bounded UTF-8 chunks without mixing rows."""
+    query = _queries(client, scene)
+    result = query("notes")
+    revision, total = int(result["rev"]), int(result["total"])
+    if not 0 <= total <= 256:
+        raise ValueError("invalid note count")
+    result["notes"] = []
+    for index in range(total):
+        parts, offset = [], 0
+        while True:
+            row = query("notes", "get", revision, index, offset)
+            if int(row["rev"]) != revision or int(row["index"]) != index:
+                raise ValueError("notes changed during inspection")
+            chunk = unquote(row["text"], errors="strict")
+            offset += len(chunk.encode("utf-8"))
+            next_offset = int(row["next"])
+            if not chunk or offset > 384 or next_offset not in (0, offset):
+                raise ValueError("invalid note chunk")
+            parts.append(chunk)
+            if not next_offset:
+                result["notes"].append(dict(index=index, kind=row["kind"],
+                                            point=list(map(float, row["xyz"].split(","))),
+                                            text="".join(parts)))
+                break
+    if int(query("notes")["rev"]) != revision:
+        raise ValueError("notes changed during inspection")
+    return result
 
 
 def inspect_gpu(client, scene):
@@ -318,7 +350,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "canopy": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "reference", "prefab", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "levelpages", "thumbnail", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "theme", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "reference", "prefab", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "notes", "levelpages", "thumbnail", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "theme", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
                  "ray", "trace", "project", "terrain", "canopy", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -833,6 +865,9 @@ def main():
                     return 0 if report["consistent"] else 2
                 if args.command == "gpu" and args.passes:
                     print(json.dumps(inspect_gpu(client, args.scene), indent=2))
+                    return 0
+                if args.command == "notes":
+                    print(json.dumps(inspect_notes(client, args.scene), indent=2))
                     return 0
                 if args.command == "inspect":
                     report = inspect_view(client, args.scene, args.u, args.v, args.span,
