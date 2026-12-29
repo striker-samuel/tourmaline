@@ -122,7 +122,22 @@ class DebugViewTests(unittest.TestCase):
         self.assertIn("m_passes.volumetric ? 3 : 2", quality)
         self.assertIn("se.fogQuality = fog", quality)
         self.assertIn("m_volumetricEnabled = fog == 2", quality)
-        self.assertEqual(UI.count('Combo("Fog mode"'), 1)
+        self.assertEqual(len(re.findall(r'Combo\(\s*"Fog mode"', UI)), 1)
+
+    def test_quality_sections_and_lighting_controls(self):
+        quality, world = UI.split('BeginTabItem("Quality")', 1)[1].split('BeginTabItem("World")', 1)
+        world, debug = world.split('BeginTabItem("Procedurals")', 1)[0], world.split('BeginTabItem("Debug")', 1)[1]
+        for field in ("m_volumetricSteps", "m_fogSunShadowMode", "m_godraysEnabled",
+                      "m_volumetricDensity", "se.fogColor"):
+            self.assertIn(field, quality)
+            self.assertNotIn(field, world)
+        self.assertIn('Checkbox("Screen-space GI (SSGI)", &ssgi)', quality)
+        self.assertIn("m_passes.ssgiDiffuse && !msaa", quality)
+        self.assertIn("m_ambientMode = AmbientMode::SkyIbl", quality)
+        self.assertIn("m_cubemapResidents.size()", quality)
+        self.assertIn("row.influenceRadius + row.fadeRadius", quality)
+        self.assertNotIn("TLAS / BLAS inspector", quality)
+        self.assertIn("TLAS / BLAS inspector", debug)
 
     def test_placement_meshlets_preserve_alpha(self):
         fragment = (SHADERS / "placement_surface.frag.hlsl").read_text(encoding="utf-8")

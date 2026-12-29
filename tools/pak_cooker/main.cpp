@@ -1787,6 +1787,12 @@ int Run(const PakArgs& c) {
     }
 
     std::vector<std::pair<std::string, std::vector<uint8_t>>> giBlobs;
+    const std::set<std::string> excludedPaths(args.excludeVfsPaths.begin(),
+                                              args.excludeVfsPaths.end());
+    // One position can have ten solar endpoints. Count complete local
+    // reflection sites separately from distinct KTX payloads. Dependency
+    // paks may own the manifest or any of the endpoints.
+    std::set<std::string> reflectionSites, reflectionKeys;
     const auto stageHulls = [&](const std::string& path, const std::string& stem) {
         if (path.empty())
             return true;
@@ -2073,13 +2079,22 @@ int Run(const PakArgs& c) {
                                     for (const auto& row : rows) {
                                         if (row.diffuseOnly)
                                             continue;
-                                        for (uint8_t key = 0; key < row.KeyCount(); ++key)
-                                            if (!embedGi(row.KeyPath(key), "cubemap capture")) {
+                                        bool local = !excludedPaths.contains(manifestVfs);
+                                        for (uint8_t key = 0; key < row.KeyCount(); ++key) {
+                                            const auto path = row.KeyPath(key);
+                                            if (excludedPaths.contains(path))
+                                                local = false;
+                                            else
+                                                reflectionKeys.insert(path);
+                                            if (!embedGi(path, "cubemap capture")) {
                                                 gateRefuse(
                                                     "the capture '" + row.vfsPath + "'",
                                                     "a required cubemap endpoint is missing");
                                                 return 1;
                                             }
+                                        }
+                                        if (local)
+                                            reflectionSites.insert(row.vfsPath);
                                     }
                                     for (auto& sc : ownedPages)
                                         sc->RegisterGiBinding(tour::GiBinding::Kind::Cubemap,
@@ -2229,25 +2244,6 @@ int Run(const PakArgs& c) {
         tool::out() << "Env sun resolved from the sun light: az=" << e.sunAzimuth
                     << " el=" << e.sunElevation << " I=" << e.sunIntensity << " (lux)\n";
     }
-
-    // GI blobs embedded into the pak (discovery only — pak bakes
-    // nothing; cook + GiBaker own every bake): the discovered GiBaker
-    // bake files (probe octree, regular/convex manifests + rows) and the
-    // lightmap .sglm. Every entry is (vfsPath, bytes) — Texture blobs
-    // at gi/... paths embedded after Serialize below (::tour::PakBackend serves
-    // by path).
-
-    // ---------------------------------------------------------------------------
-    // Preconvolved specular cubemaps: the COOK baked + wrote them loose
-    // (gi/cubemaps/<base>[_N].ktx2 + the .cubemanifest, via
-    // CubemapVfsPath/CubemapManifestVfsPath — the ID-keyed capture-set
-    // paths under the canonical gi/ bake-asset home); the loose
-    // discovery below embeds them as Texture blobs after SerializeClusters
-    // (::tour::PakBackend serves by path). Pak never captures — bake flags are
-    // rejected above (run cook.exe).
-    // ---------------------------------------------------------------------------
-    std::vector<std::pair<std::string, std::vector<uint8_t>>> cubemapKtx;
-    // ---------------------------------------------------------------------------
 
     // Probe names (--giProbes), registered on every cooked cluster (the
     // serializer unions them into one pak-level Gi registry). Names are
@@ -2510,35 +2506,8 @@ int Run(const PakArgs& c) {
         tool::out() << "Cross-pak texture excludes: " << args.excludeVfsPaths.size()
                     << " path(s) not embedded"
                     << " (dependency-owned; resolved through the mounted paks)" << std::endl;
-    // Preconvolved cubemaps ride as Texture blobs under their VFS paths
-    // (::tour::PakBackend serves them; CubemapLibrary::Load resolves them). Added
-    // after the cluster serialize so the cook stages above never see
-    // synthetic textures in the asset pool. The .cubemanifest (if any) is
-    // text inside a Texture payload — served by path, decoded by the
-    // cubemap manifest parser, never as an image.
-    const std::set<std::string> excludedPaths(args.excludeVfsPaths.begin(),
-                                              args.excludeVfsPaths.end());
-    for (auto& [vfsPath, ktx] : cubemapKtx) {
-        if (excludedPaths.contains(vfsPath))
-            continue;
-        std::vector<uint8_t> payload =
-            tour::BuildTexturePayload(vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(ktx));
-        if (!writer.AddBlob(tour::PakAssetKind::Texture, vfsPath, std::move(payload))) {
-            tool::err() << "Cubemap AddBlob failed: " << vfsPath << std::endl;
-            return 1;
-        }
-        const bool isManifest =
-            vfsPath.size() >= 13 && vfsPath.compare(vfsPath.size() - 13, 13, ".cubemanifest") == 0;
-        tool::out() << (isManifest ? "Embedded cubemap manifest " : "Embedded cubemap ") << vfsPath
-                    << " (" << ktx.size() << " B" << (isManifest ? " text" : " ktx2") << ")\n";
-    }
-    // GI payloads embedded into the pak (the discovered GiBaker
-    // bake files + the lightmap .sglm — pak bakes nothing): Texture
-    // blobs at their gi/... paths — ::tour::PakBackend serves by path, so the
-    // runtime's binding-first loaders read everything straight out of
-    // this pak (no loose bake files needed; loose files still override
-    // through the overlay by the same paths). Same path-embed pattern
-    // as the .cubemanifest text above.
+    // Reflection manifests and their KTX endpoints were staged by
+    // the same binding and freshness checks as the other GI payloads.
     for (auto& [vfsPath, bytes] : giBlobs) {
         if (excludedPaths.contains(vfsPath))
             continue;
@@ -2870,8 +2839,7 @@ int Run(const PakArgs& c) {
     }
     // ---- LEVEL blob (the exploration spike; see Engine/Asset/level.h) ----
     // ONE composite levels/<name>.level blob packing the playable unit:
-    // the scene payload + the baked data this pak carries (the cubemap
-    // set manifest + KTX2 rows from cubemapKtx + the GI payloads from
+    // the scene payload + the baked data (including cubemaps) from
     // giBlobs). Sub-blobs are addressed by their canonical keys (the
     // vfs paths the standalone blobs ride), so loaders consume the
     // unpacked bytes unchanged — the LEVEL owns the data; the
@@ -2882,8 +2850,6 @@ int Run(const PakArgs& c) {
     // was consumed by the main SerializeClusters; serializing again
     // double-registers URIs — the access violation the first cut hit).
     std::vector<smvk::LevelSubInput> levelSubs;
-    for (auto& [vfsPath, ktx] : cubemapKtx)
-        levelSubs.push_back({tour::PakAssetKind::Texture, vfsPath, std::span<const uint8_t>(ktx)});
     for (auto& [vfsPath, bytes] : giBlobs)
         levelSubs.push_back(
             {tour::PakAssetKind::Texture, vfsPath, std::span<const uint8_t>(bytes)});
@@ -2945,8 +2911,8 @@ int Run(const PakArgs& c) {
             return 1;
         }
         tool::out() << "Level '" << args.levelName << "' packed: " << subs.size()
-                    << " sub-blob(s) (" << (sceneEntry ? 1 : 0) << " scene, " << cubemapKtx.size()
-                    << " cubemap row(s), " << giBlobs.size() << " GI) -> " << levelPath << "\n";
+                    << " sub-blob(s) (" << (sceneEntry ? 1 : 0) << " scene, " << giBlobs.size()
+                    << " GI including reflection captures) -> " << levelPath << "\n";
     }
 
     const auto t1 = std::chrono::steady_clock::now();
@@ -2962,7 +2928,8 @@ int Run(const PakArgs& c) {
                 << stats.textureBytes << " B)"
                 << " digested=" << stats.digestedTextures << " nodes=" << stats.nodes
                 << " lights=" << stats.lights << " cameras=" << stats.cameras
-                << " gi=" << stats.giBindings << " cubemaps=" << cubemapKtx.size() << " terrain=" <<
+                << " gi=" << stats.giBindings << " cubemaps=" << reflectionSites.size()
+                << " cubemapKeys=" << reflectionKeys.size() << " terrain=" <<
         [&] {
             size_t n = 0;
             for (const auto& e : writer.Entries()) {
