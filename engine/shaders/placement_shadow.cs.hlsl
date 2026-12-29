@@ -92,8 +92,12 @@ bool CanReachReceiver(PlacementRenderInstance inst, float4 bounds, uint3 draws)
                          all(abs(inst.position.xz - pc.contactEye) <= pc.contactReach + 5.66f * inst.scale.x);
     float3 relative = inst.position - pc.camPos;
     float radius = pc.padding + VegetationWindLimit * inst.scale.x;
-    if (!card && !contact &&
-        PlacementCrownTier(inst, pc.snowLine, pc.contactReach, pc.contactEye) == 0u) {
+    if ((pc.flags & PLACEMENT_CULL_CANOPY_LODS) == 0u) {
+        // Static prototypes have no wind or contact displacement.
+        relative += mul(PlacementQuatMatrix(inst.rotation), bounds.xyz) * inst.scale.x;
+        radius = bounds.w * inst.scale.x;
+    } else if (!card && !contact &&
+               PlacementCrownTier(inst, pc.snowLine, pc.contactReach, pc.contactEye) == 0u) {
         relative += mul(PlacementQuatMatrix(inst.rotation), bounds.xyz) * inst.scale.x;
         radius = (bounds.w + (CanopyRootDrop + VegetationWindLimit)) * inst.scale.x;
     }
@@ -345,7 +349,10 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             cmd.firstInstance = offset;
             cmd.instanceCount = bins[proto];
 #ifdef PLACEMENT_BATCH
-            cmd.firstInstance += (group.x << PLACEMENT_ROW_SHIFT) + slice * capacity * 2u;
+            // A cross-fading canopy may emit two records per source.
+            // Static placements have one, just like the scatter below.
+            uint stride = capacity * ((pc.flags & PLACEMENT_CULL_CANOPY_LODS) != 0u ? 2u : 1u);
+            cmd.firstInstance += (group.x << PLACEMENT_ROW_SHIFT) + slice * stride;
             GPU_PTR_WRITE(BatchCommands)(tile.indirect).Get().c[slice * BIN_COUNT + proto] = cmd;
 #else
             GPU_PTR_WRITE(ShadowCommands)(tile.indirect).Get().c[slice * BIN_COUNT + proto] = cmd;

@@ -243,6 +243,32 @@ renderer skips the extra per-view task command allocation entirely.
 The [terrain scatter switch](#terrain-scatter-on-task-and-mesh-shaders)
 is independent and remains off by default.
 
+### Opaque procedural meshes
+
+Set `TOURMALINE_PLACEMENT_OPAQUE_MESH=1` to try task/mesh on opaque
+spline placements and the Bistro terrain scatter layer. The default is
+off. Leave `TOURMALINE_PLACEMENT_MESH` enabled. The global mesh switch
+and device capability checks still apply. Benchmark export records these
+placement choices independently of GPU Scene and terrain grass.
+
+Each layer shares one material and may have up to 16 static, single-surface
+prototypes. Set `runtime.meshSources[i]` with
+`PlacementMeshSource::FromMesh(worldMeshId, mesh)` in the same order as
+the indexed seeds. Keep the seeds even on mesh-capable hardware. If a
+prototype lacks a complete meshlet stream, or the device cannot issue
+enough counted draws for every slot and bin, the whole layer stays on
+ordinary per-tile indexed draws. After admission the packed indexed commands
+remain available if streaming changes a registration.
+
+The camera, sun cascades and reflection share the existing visibility
+and compaction code. A static layer allocates one visible index per source
+per slice and one solid group. It has no card draw, wind padding or seasonal
+prefix. Trees keep their two-entry LOD transitions. Look for
+`[PlacementMesh] solid=task/mesh cards=none` in the log. With
+`TOURMALINE_PLACEMENT_DIAG=1`, match `[PlacementBatch]` counts to primitive
+samples by layer, retired frame and view. A valid empty slice reports zero
+commands. The diagnostic reads back buffers and affects performance.
+
 ### Reimporting trees for the live editor
 
 Version 2 of the seasonal meshlet partition keeps each verified canopy

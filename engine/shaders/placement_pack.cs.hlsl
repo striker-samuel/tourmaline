@@ -12,6 +12,7 @@ struct PackPush {
     uint64_t tiles, outputBase;
     uint rows, bins, viewStride, capacity;
     uint64_t geometry;
+    uint solidBins, reserved;
 };
 GPU_PUSH(PackPush, pc);
 struct DrawCounts { uint count[2]; };
@@ -21,7 +22,7 @@ groupshared uint offsets[PLACEMENT_BATCH_ROWS];
 [numthreads(PLACEMENT_BATCH_ROWS, 1, 1)]
 void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    uint solid = pc.bins / 3u * 2u;
+    uint solid = pc.solidBins;
     uint start = group.x ? solid : 0u;
     uint end = group.x ? pc.bins : solid;
     uint64_t base = pc.outputBase + group.y * pc.viewStride;
@@ -48,6 +49,10 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             total += n;
         }
         GPU_PTR_WRITE(DrawCounts)(base).Get().count[group.x] = total;
+        // A static layer issues just one group. Clear the unused count
+        // too so the packed header is fully defined on every flight.
+        if (solid == pc.bins)
+            GPU_PTR_WRITE(DrawCounts)(base).Get().count[1] = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
     uint cursor = offsets[lane];

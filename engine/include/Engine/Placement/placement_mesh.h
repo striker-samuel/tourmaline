@@ -6,7 +6,9 @@
 #include <Engine/Asset/meshlet.h>
 #include <Engine/Placement/placement_gpu.h>
 #include <Engine/Renderer/gpu_scene_static.h>
+#include <Engine/Renderer/mesh.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
@@ -50,7 +52,33 @@ struct PlacementMeshSource {
     uint32_t vertexCount = 0;
     std::array<uint32_t, 3> meshletEnds{};
     uint32_t clusterCount = 0;
+
+    // One registered meshlet stream covers the complete mesh. Never
+    // substitute it for one surface of a multi-material or skinned mesh.
+    static PlacementMeshSource FromMesh(uint32_t id,
+                                        const StaticMesh& mesh,
+                                        std::array<uint32_t, 3> ends = {}) {
+        const auto& geo = mesh.geometry;
+        if (mesh.skinned || !mesh.meshlets || mesh.meshlets->empty() || geo.surfaces.size() != 1 ||
+            geo.surfaces.front().indexCount != geo.indexCount)
+            return {};
+        return {id, geo.vertexCount, ends, uint32_t(mesh.meshlets->meshlets.size())};
+    }
 };
+
+// A whole layer shares one material and one draw stream. A missing
+// source or an unsupported counted draw keeps the per-tile indexed path.
+inline bool CanBatchOpaque(std::span<const PlacementMeshSource> sources,
+                           uint32_t prototypes,
+                           uint32_t slots,
+                           uint32_t drawLimit,
+                           uint32_t meshLimit) {
+    return prototypes && prototypes <= kPlacementCrownBins && sources.size() == prototypes &&
+           slots && uint64_t(slots) * prototypes <= std::min(drawLimit, meshLimit) &&
+           std::ranges::all_of(sources, [](const auto& source) {
+               return source.worldMesh != UINT32_MAX && source.vertexCount && source.clusterCount;
+           });
+}
 
 inline bool ResolvePlacementMeshRange(const StaticGeometry& geometry,
                                       PlacementMeshSource source,

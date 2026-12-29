@@ -4745,6 +4745,60 @@ int main(int argc, char** argv) {
             Check(rt->SeedIndirect(rm, rg, 0, seeds2, 3) && checkSeason(0.f, 6),
                   "gpu.placement-season-clear-cached-ranges");
 
+            // Static placements have no card bin. In particular three
+            // prototypes do not mean one species with three LOD levels.
+            std::array<tour::PlacementMeshSource, 3> sources{};
+            for (uint32_t i = 0; i < sources.size(); ++i)
+                sources[i] = {i, 4, {}, 33};
+            Check(tour::CanBatchOpaque(sources, 3, 3, 9, 9) &&
+                      !tour::CanBatchOpaque(sources, 3, 3, 9, 8) &&
+                      !tour::CanBatchOpaque(sources, 3, 3, 8, 9) &&
+                      !tour::CanBatchOpaque(sources, 2, 3, 9, 9) &&
+                      !tour::CanBatchOpaque(sources, 3, UINT32_MAX, UINT32_MAX, UINT32_MAX),
+                  "gpu.opaque-batch-limits");
+            sources[2] = {};
+            Check(!tour::CanBatchOpaque(sources, 3, 3, 9, 9), "gpu.opaque-batch-incomplete-layer");
+            rt->Destroy(rg);
+            rt->canopy = false;
+            rt->requestMesh = true;
+            Check(rt->Create(rm, rg) && !rt->SeedIndirect(rm, rg, 0, seeds2, 2) &&
+                      rt->SeedIndirect(rm, rg, 0, seeds2, 3) && rt->SolidBins() == 3 &&
+                      rt->VisibleStride() == rt->maxInstancesPerTile && !rt->CanopyLodFlag(),
+                  "gpu.opaque-batch-no-card-or-lod-duplication");
+            // Only exercise the command producer. No mesh graphics support
+            // is required to verify the camera, cascades and reflection.
+            for (uint32_t bin = 0; bin < 3; ++bin)
+                rt->meshTable.ranges[bin] = {100u * bin, 33u + bin};
+            const auto staticBatch = [&](bool mesh) {
+                rt->meshPrograms = mesh ? &drawProgs : nullptr;
+                host.RunFrame([&](smvk::RenderGraph& g) {
+                    rt->BeginFrame(rm, g, &pair, 1, deps);
+                    const auto views = rm.GetBufferDeviceAddress(drawSlab);
+                    rt->RecordCullChain(
+                        rm, g, 0, drawSlabL, views, 0, eye, tour::kPlacementCullFrustum);
+                    Check(rt->RecordAuxiliaryCulls(rm, g, 0, drawSlabL, views, 2, 4, eye, 0),
+                          "gpu.opaque-batch-aux");
+                });
+                rm.FlushUploads();
+                rm.WaitForUploads();
+                const auto& camera = rt->cameraBatches.at(0);
+                const auto& aux = rt->shadowBatches.at(0);
+                uint32_t mainCounts[2]{}, mirrorCounts[2]{}, emptyCounts[2]{};
+                return camera.tiles.size() == 2 && aux.tiles.size() == 2 &&
+                       (rt->CheckPackedDraws(rm, camera, 1, false) > 0) == mesh &&
+                       (rt->CheckPackedDraws(rm, aux, 1, true) > 0) == mesh &&
+                       rm.DownloadDataFromBuffer(camera.packed, mainCounts, sizeof(mainCounts)) &&
+                       rm.DownloadDataFromBuffer(
+                           aux.packed, mirrorCounts, sizeof(mirrorCounts), 4 * aux.viewStride) &&
+                       rm.DownloadDataFromBuffer(
+                           aux.packed, emptyCounts, sizeof(emptyCounts), aux.viewStride) &&
+                       mainCounts[0] && mainCounts[0] == mirrorCounts[0] && !mainCounts[1] &&
+                       !mirrorCounts[1] && !emptyCounts[0] && !emptyCounts[1];
+            };
+            Check(staticBatch(true), "gpu.opaque-batch-task-stream-camera-and-mirror");
+            Check(staticBatch(false), "gpu.opaque-batch-indexed-residency-fallback");
+            rt->canopy = true;
+
             // Recreate with an octahedral LOD and two residents in three
             // slots. Check both material streams and all five auxiliary
             // slices, then reject the entire previous camera list.

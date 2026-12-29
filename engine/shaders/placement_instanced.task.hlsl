@@ -29,7 +29,8 @@ void mainAS(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex,
     const uint tier = dispatch.tierAndPermanent & 3u;
     // In a bare draw the mesh shader discards every attachment, even in
     // mixed meshlets. Otherwise cull only the verified permanent prefix.
-    const bool permanent = tier == 0u || cluster < (dispatch.tierAndPermanent >> 2u);
+    const bool canopy = (pcPV.cullFlags & 0x80000000u) != 0u;
+    const bool permanent = !canopy || tier == 0u || cluster < (dispatch.tierAndPermanent >> 2u);
     cluster += dispatch.firstCluster;
     if (keep) {
         PlacementMeshTable table = GPU_PTR_READ(PlacementMeshTable)(pcPV.geometry).Get();
@@ -38,7 +39,8 @@ void mainAS(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex,
         // The root flare bends by a bounded amount. Ground contacts and
         // snow can snap to terrain, so leave seasonal tiers untouched.
         if (permanent && sphere.w > 0.f) {
-            sphere.w += PermanentCanopyPadding(sphere.y, sphere.w) + .05f / max(inst.scale.x, .001f);
+            float padding = canopy ? PermanentCanopyPadding(sphere.y, sphere.w) : 0.f;
+            sphere.w += padding + .05f / max(inst.scale.x, .001f);
             PlacementProtoRow bound = (PlacementProtoRow)0;
             bound.bounds = sphere;
             sphere.xyz = mul(PlacementQuatMatrix(inst.rotation), sphere.xyz);

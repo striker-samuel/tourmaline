@@ -1025,12 +1025,8 @@ void WorldRenderer::LoadTerrainPlacement() {
                     static_assert(tour::kPlacementCrownBins >=
                                   2 * worldchannels::EcotopeCollections::MaxCanopy);
                     const auto ranges = loc.cluster->CanopyRanges(loc.handle);
-                    if (mesh->meshlets && !mesh->meshlets->empty() &&
-                        surface.indexCount == geo.indexCount)
-                        rt.meshSources[i] = {item.mesh,
-                                             geo.vertexCount,
-                                             ranges.meshletEnds,
-                                             uint32_t(mesh->meshlets->meshlets.size())};
+                    rt.meshSources[i] =
+                        tour::PlacementMeshSource::FromMesh(item.mesh, *mesh, ranges.meshletEnds);
                     rt.seasonal[i] = {
                         ranges.permanent, ranges.sheltered, ranges.winter, surface.indexCount};
                 }
@@ -1201,6 +1197,7 @@ void WorldRenderer::LoadTerrainPlacement() {
         rt.haloMeters = tour::WorldTileHaloMeters(0, meta.hTileSize / float(meta.hRes));
         rt.slotBudget = 12;
         rt.maxInstancesPerTile = asset->count;
+        rt.meshSources[0] = tour::PlacementMeshSource::FromMesh(item.mesh, *mesh);
         rt.castDirectionalShadows = true;
         tour::PlacementIndirectCmd seed{};
         seed.indexCount = surface.indexCount;
@@ -3418,6 +3415,21 @@ bool WorldRenderer::onAttach() {
     if (m_headlessPins.placementDiag && m_swapchain)
         m_swapchain->SetDetailedGpuPassTiming(true);
     for (auto& binding : PlacementLayers()) {
+        // Decide before static geometry registration and before creating
+        // per-flight visibility buffers. The indexed draw remains available
+        // for a temporary residency miss after placement has been admitted.
+        auto& placement = *binding.runtime;
+        if (!placement.canopy && !placement.Valid()) {
+            placement.requestMesh =
+                m_headlessPins.placementMesh && m_headlessPins.placementOpaqueMesh &&
+                binding.material != UINT32_MAX && placement.layer &&
+                binding.seedCount <= placement.meshSources.size() &&
+                tour::CanBatchOpaque(std::span(placement.meshSources).first(binding.seedCount),
+                                     uint32_t(placement.layer->prototypes.size()),
+                                     placement.slotBudget,
+                                     smvk::CountedIndirectLimit(),
+                                     smvk::CountedMeshIndirectLimit());
+        }
         binding.provider.SetCommitCallback(
             [this, &binding](const glm::vec4* rects, size_t rectCount, uint64_t frameIndex) {
                 auto* rt = binding.runtime;
@@ -12676,8 +12688,7 @@ tour::PlacementWorldRuntime* WorldRenderer::SelectPlacementMeshQuery(uint32_t fl
     if (sample == UINT64_MAX || !m_swapchain || !m_swapchain->PrimitiveCountSupported())
         return nullptr;
     const auto eligible = [&](const PlacementBinding& layer) {
-        if (!layer.ready || !layer.runtime->meshPrograms || !layer.runtime->batchCanopy ||
-            !layer.runtime->CanopyLodFlag())
+        if (!layer.ready || !layer.runtime->meshPrograms || !layer.runtime->Batched())
             return false;
         return shadow ? layer.casts && !layer.runtime->shadowBatches[flight].tiles.empty()
                       : !layer.runtime->cameraBatches[flight].tiles.empty();
@@ -23339,9 +23350,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                    smvk::staticVertexFmtHeap.m_staticVertexShadingBuffer));
                 if (!rt.meshReported || wasMesh != (rt.meshPrograms != nullptr)) {
                     std::fprintf(stderr,
-                                 "[PlacementMesh] solid=%s cards=indexed bins=%u\n",
+                                 "[PlacementMesh] solid=%s cards=%s bins=%u layer=%u\n",
                                  rt.meshPrograms ? "task/mesh" : "indexed-fallback",
-                                 rt.protoTableCount / 3 * 2);
+                                 rt.CanopyLodFlag() ? "indexed" : "none",
+                                 rt.SolidBins(),
+                                 rt.diagnosticLayer);
                     rt.meshReported = true;
                 }
             }
@@ -23914,7 +23927,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     bool mirrorCanopy = false;
     for (auto& binding : PlacementLayers())
         mirrorCanopy |=
-            binding.ready && binding.runtime->batchCanopy && binding.runtime->reflectWater;
+            binding.ready && binding.runtime->Batched() && binding.runtime->reflectWater;
     if (mirrorCanopy && waterMirror && internalPlanarCapture && hizOcclusion &&
         mirrorDepth.bindlessIndex != UINT32_MAX &&
         tour::HzbTotalFloats(planarExtent.width, planarExtent.height) <=
