@@ -1329,6 +1329,7 @@ bool BenchmarkFields(GpuHost& host,
 
 } // namespace
 
+bool TestSceneTaskGroups(smvk::ResourceManager&, smvk::RenderGraph&, smvk::Swapchain&);
 int TestParticleMotionGpu(smvk::ResourceManager&,
                           smvk::RenderGraph&,
                           smvk::Swapchain&,
@@ -1411,6 +1412,9 @@ int main(int argc, char** argv) {
               "gpu.field-benchmark");
         return g_failures ? 1 : 0;
     }
+
+    if (!strictReplay)
+        Check(TestSceneTaskGroups(rm, rg, swap), "gpu.scene-task-groups");
 
     // The pass under test: 4 slots, a 4096-instance capacity (well above
     // every parity tile's accepted count — overflow stays 0 here).

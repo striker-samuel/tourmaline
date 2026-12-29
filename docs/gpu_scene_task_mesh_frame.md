@@ -104,9 +104,10 @@ taskReady = g_taskMeshOn && g_rasterMode && g_workReady && g_geoIds
 | Buffer | Contents |
 |---|---|
 | `groups` | `TaskMeshGpuGroup {workSlot, firstCluster, clusterCount, rasterClass}` |
-| `counts` / `offsets` / `blockSums` / `blockBases` | task-group prefix scan |
+| `ranks` | first group within a work row's class and block, or `UINT_MAX` for rejected work |
+| `offsets` | four (first, count) pairs, then one four-class prefix per 256 work rows |
 | `indirect` | 4 × `TaskMeshIndirectCommand` (x,y,z) — one per raster class |
-| `params` | `TaskMeshGpuParams` (232 B) — all the BDA + counts/flags |
+| `params` | `TaskMeshGpuParams` (240 B) — all the BDA + counts/flags |
 | `history` | one visibility mask per task group (`historyCurrent` / `historyPrevious`) |
 
 ### View / HiZ
@@ -150,14 +151,21 @@ GPU compute chain (work production):
 
 GPU compute chain (task-group production):
 
-10. **Task group count** — `gpu_scene_task_group_count.cs.hlsl`: per work row,
-    `ceil(clusterCount/32)`.
-11. **Task group scan** — `gpu_scene_work_prefix_{block,groups,add}.cs.hlsl`.
-12. **Task group scatter** — `gpu_scene_task_group_scatter.cs.hlsl`: → `groups`
-    records (`firstCluster`, `clusterCount`, `rasterClass`).
-13. **Task dispatch fill** — `gpu_scene_task_dispatch.cs.hlsl`: indirect x/y from
-    the scan total (x = `maxTaskWorkGroupCount[0]`, y = ceil(total/x), capped by
-    `maxTaskWorkGroupTotalCount`).
+10. **Count and rank** in `gpu_scene_task_group_count.cs.hlsl`. Each work
+    row contributes `ceil(clusterCount/32)` to one of four raster classes.
+    A 256-lane scan gives each row its local rank and writes the block totals.
+11. **Scan blocks and fill commands** in `gpu_scene_task_dispatch.cs.hlsl`.
+    A single group scans up to 4096 blocks, replaces their totals with
+    absolute class bases and writes one indirect grid per class. An invalid
+    grid or an excessive total disables all four draws together.
+12. **Scatter** in `gpu_scene_task_group_scatter.cs.hlsl`. A lane expands a
+    work row starting at its block's class base plus its rank. This preserves
+    work order within each class, including submeshes above 1024 meshlets.
+13. **Consume class ranges** in `gpu_scene_meshlet.task.hlsl`. The raster
+    class selects a span. Each task rejects padding in the last grid row
+    before using the absolute group index for both geometry and history.
+    The [optional append path](gpu_scene_geometry_paths.md) shares one
+    unsorted span across all classes and retains the class check.
 
 Pre-Main (temporal seed / HiZ):
 

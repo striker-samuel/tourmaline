@@ -12189,51 +12189,15 @@ void RecordGpuSceneCullChain(smvk::CommandBuffer& cmd,
     cmd.Dispatch(f.groups, 1, 1);
     if (f.taskReady) {
         GpuSceneComputeDependency(cmd);
-        if (f.taskAtomicAppend) {
-            // Candidate E: reset the counter, then one wave-aggregated append
-            // replaces the count -> scan -> scatter chain.
-            cmd.BindComputePipeline(*f.taskClearProgram);
-            cmd.PushConstants(
-                0, sizeof(f.taskPlan.clear), &f.taskPlan.clear, smvk::ShaderStage::Compute);
-            cmd.Dispatch(1, 1, 1);
-            GpuSceneComputeDependency(cmd);
-            cmd.BindComputePipeline(*f.taskAppendProgram);
-            cmd.PushConstants(
-                0, sizeof(f.taskPlan.append), &f.taskPlan.append, smvk::ShaderStage::Compute);
-            cmd.Dispatch((f.taskPlan.workCapacity + 255u) / 256u, 1, 1);
-        } else {
-            cmd.BindComputePipeline(f.taskPrograms[0]);
-            cmd.PushConstants(
-                0, sizeof(f.taskPlan.count), &f.taskPlan.count, smvk::ShaderStage::Compute);
-            cmd.Dispatch((f.taskPlan.workCapacity + 255u) / 256u, 1, 1);
-            GpuSceneComputeDependency(cmd);
-            cmd.BindComputePipeline(f.workScanPrograms[0]);
-            cmd.PushConstants(
-                0, sizeof(f.taskPlan.scanBlock), &f.taskPlan.scanBlock, smvk::ShaderStage::Compute);
-            cmd.Dispatch((f.taskPlan.workCapacity + 255u) / 256u, 1, 1);
-            GpuSceneComputeDependency(cmd);
-            cmd.BindComputePipeline(f.workScanPrograms[1]);
-            cmd.PushConstants(0,
-                              sizeof(f.taskPlan.scanGroups),
-                              &f.taskPlan.scanGroups,
-                              smvk::ShaderStage::Compute);
-            cmd.Dispatch(1, 1, 1);
-            GpuSceneComputeDependency(cmd);
-            cmd.BindComputePipeline(f.workScanPrograms[2]);
-            cmd.PushConstants(
-                0, sizeof(f.taskPlan.scanAdd), &f.taskPlan.scanAdd, smvk::ShaderStage::Compute);
-            cmd.Dispatch((f.taskPlan.workCapacity + 255u) / 256u, 1, 1);
-            GpuSceneComputeDependency(cmd);
-            cmd.BindComputePipeline(f.taskPrograms[1]);
-            cmd.PushConstants(
-                0, sizeof(f.taskPlan.scatter), &f.taskPlan.scatter, smvk::ShaderStage::Compute);
-            cmd.Dispatch((f.taskPlan.taskGroupCapacity + 127u) / 128u, 1, 1);
-        }
-        GpuSceneComputeDependency(cmd);
-        cmd.BindComputePipeline(f.taskPrograms[2]);
-        cmd.PushConstants(
-            0, sizeof(f.taskPlan.indirect), &f.taskPlan.indirect, smvk::ShaderStage::Compute);
-        cmd.Dispatch(1, 1, 1);
+        f.taskPlan.RecordGroups(
+            cmd,
+            {f.taskPrograms[0],
+             f.taskPrograms[1],
+             f.taskPrograms[2],
+             f.taskAppendProgram,
+             f.taskClearProgram},
+            f.taskAtomicAppend,
+            [](smvk::CommandBuffer& buffer) { GpuSceneComputeDependency(buffer); });
     } else if (f.meshletCompactReady) {
         GpuSceneComputeDependency(cmd);
         cmd.BindComputePipeline(f.meshletPrograms[0]);

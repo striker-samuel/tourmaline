@@ -129,14 +129,16 @@ void mainAS(uint3 groupId : SV_GroupID,
     GsTaskGroup group=(GsTaskGroup)0;
     GsWorkRow work=(GsWorkRow)0;
     GpuSceneInstance inst=(GpuSceneInstance)0;
-    const uint liveGroups=(p.workCapacity<=GS_MAX_WORK)
-        ? p.taskOffsets.Get().values[p.workCapacity] : 0u;
-    bool valid=pc.taskGridX!=0u && groupId.x<pc.taskGridX &&
-        groupIndex<pc.groupCount && groupIndex<liveGroups &&
-        liveGroups<=GS_MAX_TASK_GROUPS && pc.groupBase<=GS_MAX_TASK_GROUPS &&
-        groupIndex<GS_MAX_TASK_GROUPS-pc.groupBase;
-
-    const uint maskIndex=pc.groupBase+groupIndex;
+    // Round up only the indirect grid, never the span. Otherwise padding
+    // lanes could consume groups or temporal masks belonging to the next class.
+    const uint2 window = p.taskOffsets.Get().ranges[min(pc.rasterClass, 3u)];
+    const uint start = pc.groupBase + window.x;
+    bool valid=pc.rasterClass<4u && p.workCapacity<=GS_MAX_WORK &&
+        pc.taskGridX!=0u && groupId.x<pc.taskGridX &&
+        groupIndex<window.y && window.x<=pc.groupCount &&
+        window.y<=pc.groupCount-window.x && pc.groupBase<=GS_MAX_TASK_GROUPS &&
+        pc.groupCount<=GS_MAX_TASK_GROUPS-pc.groupBase;
+    const uint maskIndex=start+groupIndex;
     const bool temporal=pc.temporalPhase>=1u && pc.temporalPhase<=3u &&
         maskIndex<p.historyCapacity && p.historyCapacity<=GS_MAX_TASK_GROUPS;
     const bool replay=temporal && pc.temporalPhase==3u;
@@ -150,7 +152,7 @@ void mainAS(uint3 groupId : SV_GroupID,
             valid=false;
     }
     if (valid) {
-        group=p.groups.Get().rows[pc.groupBase+groupIndex];
+        group=p.groups.Get().rows[maskIndex];
         valid=group.workSlot<p.workCount && group.workSlot<GS_MAX_WORK &&
             group.clusterCount>0u && group.clusterCount<=GS_TASK_THREADS &&
             group.rasterClass==pc.rasterClass &&

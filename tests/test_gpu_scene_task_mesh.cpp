@@ -69,6 +69,10 @@ int main() {
         CHECK(meshletsOnly.CanMatchMaskedDepth(true, false, true));
     }
     {
+        static_assert(kTaskRasterClasses == kPsoPrefixClasses);
+        static_assert(kTaskWorkBlockSize == 256);
+        CHECK(TaskMeshRangeBytes(1) == 48);
+        CHECK(TaskMeshRangeBytes(4096) == 65568);
         TaskMeshInputs inputs{};
         inputs.workCapacity = 699839;
         inputs.worstMeshlets = 1024;
