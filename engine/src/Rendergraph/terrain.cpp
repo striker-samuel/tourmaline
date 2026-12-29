@@ -2395,10 +2395,11 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     if (geometry.HasGround()) {
         cmd.BindIndexBuffer(indexBuffer, 0);
         auto& shader = geometry.address ? *nearShader : *farShader;
+        const auto groundDepth = geometry.GroundDepth(pass, solid, depth);
         cmd.BindRenderPipeline(
             shader,
             ::tour::Empty,
-            depth,
+            groundDepth,
             stencil,
             blend,
             msaa,
@@ -2460,7 +2461,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             ShaderProgram blades{.shaders = {vs, shader.shaders[1]}, .shaderCount = 2};
             cmd.BindRenderPipeline(blades,
                                    ::tour::Empty,
-                                   depth,
+                                   groundDepth,
                                    stencil,
                                    blend,
                                    msaa,

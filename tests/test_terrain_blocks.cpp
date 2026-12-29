@@ -785,7 +785,20 @@ int main() {
         Check(mirror.wetBlocks.empty() && mirror.lodBlocks[3] == std::vector<uint32_t>{0, 1} &&
                   mainView.lodBlocks[3] == std::vector<uint32_t>{3},
               "blocks.mirror-independent-budget");
+        const smvk::DepthSettings depth{.depthFunc = smvk::CompareOp::GreaterEqual};
+        const auto writes = [&](tour::TerrainPass pass, bool solid = false) {
+            const auto state = mainView.GroundDepth(pass, solid, depth);
+            return state.depthFunc == depth.depthFunc && state.writeEnable && state.depthTestEnable;
+        };
+        Check(writes(tour::TerrainPass::Main), "ground.unprimed-or-msaa-writes");
         mainView.mainLoadsTerrainDepth = true;
+        const auto shaded = mainView.GroundDepth(tour::TerrainPass::Main, false, depth);
+        Check(shaded.depthFunc == smvk::CompareOp::Equal && !shaded.writeEnable &&
+                  shaded.depthTestEnable,
+              "ground.replay-exact-depth");
+        Check(writes(tour::TerrainPass::Depth) && writes(tour::TerrainPass::Gbuffer) &&
+                  writes(tour::TerrainPass::Reflection) && writes(tour::TerrainPass::Main, true),
+              "ground.other-passes-preserve-depth-state");
         mainView.ocean = true;
         mainView.riverCount = 1;
         mainView.riverAddress = 1234;

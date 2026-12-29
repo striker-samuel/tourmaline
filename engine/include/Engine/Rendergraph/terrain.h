@@ -67,6 +67,8 @@ static_assert(sizeof(ShoreSpray) == 80 && offsetof(ShoreSpray, frameUniforms) ==
               offsetof(ShoreSpray, wind) == 72);
 } // namespace terrain_lod
 
+enum class TerrainPass { Main, Depth, Gbuffer, Reflection };
+
 // Produced once per view. Depth, occlusion and shading consume identical
 // block IDs, index ranges, skirts and far-grid instance IDs.
 struct TerrainGeometry {
@@ -109,13 +111,25 @@ struct TerrainGeometry {
     uint64_t address = 0;
     uint32_t count = 0;
     terrain_lod::Refinements refinements;
+    // The camera prepass uses the same terrain displacement, scatter sites,
+    // wind and cutouts as Main. Water and shoreline ribbons own separate depth rules.
+    // Reuse only a loaded prepass. Solid diagnostics deliberately omit alpha.
+    [[nodiscard]] smvk::DepthSettings GroundDepth(TerrainPass pass,
+                                                  bool solid,
+                                                  smvk::DepthSettings depth) const {
+        if (pass == TerrainPass::Main && mainLoadsTerrainDepth && !solid) {
+            depth.depthFunc = smvk::CompareOp::Equal;
+            depth.writeEnable = false;
+        }
+        return depth;
+    }
+
     [[nodiscard]] bool HasGround() const {
         return !lodBlocks[0].empty() || !lodBlocks[1].empty() || !lodBlocks[2].empty() ||
                !lodBlocks[3].empty();
     }
 };
 
-enum class TerrainPass { Main, Depth, Gbuffer, Reflection };
 enum class TerrainChannelView : uint32_t {
     Material,
     Ecotope,
