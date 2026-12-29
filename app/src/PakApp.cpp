@@ -13,7 +13,6 @@
 #include "BenchGpuFrames.h"
 #include "BistroLiveDetail.h"
 #include "BistroTerrain.h"
-#include "DeployCheck.h"
 #include "ForestDescent.h"
 #include "Host.h"
 #include "PackagedSettings.h"
@@ -356,7 +355,7 @@ int RunPakApp(PakAppConfig cfg) {
     std::string sessionError;
     auto session = OpenPakLaunch(cfg, launchPaks, sessionError);
     if (!session) {
-        std::cerr << "[App] content session failed: " << sessionError << "\n";
+        std::cerr << "[App] launch failed: " << sessionError << "\n";
         return EXIT_FAILURE;
     }
     const auto providers = session->PakNames();
@@ -378,28 +377,6 @@ int RunPakApp(PakAppConfig cfg) {
         entrySceneName = manifest.entryScene;
         sceneId = StemOf(pakPaths[entryPakIndex]);
         launchPaks = pakPaths;
-        // THE DEPLOYMENT VALIDATION GATE (pre-graphics, see
-        // DeployCheck.h): every listed pak proves itself (exists +
-        // a valid image + the content-addressed NAME matching the
-        // actual bytes) and an engine shader source exists — a
-        // broken deployment is a loud, actionable failure, never
-        // a half-booted window. (The preload below re-opens the
-        // images anyway; this gate runs FIRST and checks the
-        // deployment CONTRACT the preload cannot see.)
-        for (const std::string& pak : pakPaths) {
-            std::string dErr;
-            if (!app::ValidatePakFile(pak, dErr)) {
-                std::cerr << "[App] deployment rejected: " << dErr << "\n";
-                return EXIT_FAILURE;
-            }
-        }
-        {
-            std::string dErr;
-            if (!app::ValidateEngineShaderSource(dErr)) {
-                std::cerr << "[App] deployment rejected: " << dErr << "\n";
-                return EXIT_FAILURE;
-            }
-        }
         auto futures = std::make_shared<std::vector<std::future<PakPreload>>>();
         for (size_t i = 0; i < pakPaths.size(); ++i) {
             const auto mode =
@@ -431,25 +408,9 @@ int RunPakApp(PakAppConfig cfg) {
         // --scene's name or the first scene-bearing pak's).
         if (multiPak) {
             sceneId = cfg.cli.sceneId.empty() ? StemOf(cfg.cli.pakPath) : cfg.cli.sceneId;
-            // The deployment gate (the --project contract): every
-            // named pak proves itself BEFORE any graphics work.
-            for (const std::string& pak : launchPaks) {
-                std::string pErr;
-                if (!app::ValidatePakFile(pak, pErr)) {
-                    std::cerr << "[App] deployment rejected: " << pErr << "\n";
-                    return EXIT_FAILURE;
-                }
-            }
-            {
-                std::string sErr;
-                if (!app::ValidateEngineShaderSource(sErr)) {
-                    std::cerr << "[App] deployment rejected: " << sErr << "\n";
-                    return EXIT_FAILURE;
-                }
-            }
             auto futures = std::make_shared<std::vector<std::future<PakPreload>>>();
-            const auto mode = providers.size() == 1 ? PakPreloadMode::EntryScene
-                                                    : PakPreloadMode::DirectoryOnly;
+            const auto mode =
+                providers.size() == 1 ? PakPreloadMode::EntryScene : PakPreloadMode::DirectoryOnly;
             for (const auto& name : providers)
                 futures->push_back(PreloadProvider(*session, name, mode));
             projectFutures = std::move(futures);

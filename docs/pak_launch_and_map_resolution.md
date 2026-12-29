@@ -63,6 +63,13 @@ Selection of the entry scene and deployment file checks stay in RunPakApp.
 | Direct named | Required with a compiled gate | Cooked name | Entry textures if only one file |
 | Direct multiple | Required with a compiled gate | Named or first scene-bearing file | Directories until selection |
 
+All four launch modes validate the resolved base files and engine shader
+source in `OpenPakLaunch` before preload. Each archive passes the header,
+directory and stored-page CRC checks. Content-addressed names also require
+the whole-file digest to match. Validation reuses a page buffer and streams
+the digest, so it avoids an extra full archive allocation. An unnamed
+`--pak` and the same path with `--scene` receive identical checks.
+
 A direct viewer with no callback can still inspect legacy archives. A game
 that supplies a complete catalog must supply the complete matching package
 set. Use the plain viewer for isolated package debugging. No silent override

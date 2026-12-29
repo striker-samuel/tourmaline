@@ -42,18 +42,18 @@
 #include "DeployCheck.h"
 #include "DescentNodes.h"
 #include "Host.h"
-#include "PakLaunch.h"
-#include "ProjectSceneResolver.h"
-#include <Engine/Scene/scene.h>
 #include "MountainDescent.h"
+#include "PakLaunch.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
 #include "ProjectRuntime.h"
+#include "ProjectSceneResolver.h"
 #include "ProjectScenes.h"
 #include "Runtime.h"
 #include <Engine/Asset/tour.h>
 #include <Engine/Scene/atmosphere_profile.h>
 #include <Engine/Scene/node_schema.h>
+#include <Engine/Scene/scene.h>
 
 #include <Engine/Asset/asset_plan.h>
 
@@ -958,6 +958,10 @@ void TestDeployCheck() {
         std::string err;
         Check(app::ValidatePakFile(addressed.generic_string(), err),
               "deploycheck.addressed-pak-passes");
+        app::PakAppConfig cfg;
+        cfg.cli.noVfs = true;
+        Check(bool(app::OpenPakLaunch(cfg, {addressed.generic_string()}, err)),
+              "launch.single.valid-addressed-without-ids");
     }
     // The SAME bytes under a WRONG digest name: the deployment
     // contract fails (a stale/wrong pak under the expected name).
@@ -975,6 +979,20 @@ void TestDeployCheck() {
             std::cout << "  (wrong-digest: ok=" << ok << " err='" << err << "')\n";
         Check(!ok && err.find("content-address mismatch") != std::string::npos,
               "deploycheck.wrong-digest-fails");
+        app::PakAppConfig cfg;
+        cfg.cli.noVfs = true;
+        const auto rejected = [&] {
+            auto session = app::OpenPakLaunch(cfg, {badName.generic_string()}, err);
+            return !session && err.find("content-address mismatch") != std::string::npos;
+        };
+        Check(rejected(), "launch.single.reject-wrong-address");
+        cfg.cli.sceneName = "only";
+        Check(rejected(), "launch.named.reject-wrong-address");
+        cfg.cli.sceneName.clear();
+        Check(
+            !app::OpenPakLaunch(cfg, {addressed.generic_string(), badName.generic_string()}, err) &&
+                err.find("content-address mismatch") != std::string::npos,
+            "launch.multi.reject-wrong-address-on-second-provider");
     }
     // A PLAIN (legacy, non-addressed) name: passes on existence +
     // a valid image.
@@ -989,6 +1007,29 @@ void TestDeployCheck() {
         if (!ok)
             std::cout << "  (plain: err='" << err << "')\n";
         Check(ok, "deploycheck.plain-name-passes");
+        app::PakAppConfig cfg;
+        Check(bool(app::OpenPakLaunch(cfg, {plain.generic_string()}, err)),
+              "launch.single.plain-no-identity");
+        // Preserve the TOC and corrupt only a stored page. Discovery is
+        // intentionally lazy, but launch must reject this before preload.
+        const auto reader = tour::PakReader::Open(image, err);
+        if (reader && !reader->Entries().empty()) {
+            auto broken = image;
+            broken.at(size_t(reader->Entries().front().offset)) ^= 0x80;
+            const auto page = (tmp / "bad-page.pak").generic_string();
+            {
+                std::ofstream out(page, std::ios::binary);
+                out.write(reinterpret_cast<const char*>(broken.data()),
+                          std::streamsize(broken.size()));
+            }
+            Check(bool(app::ProjectRuntime::OpenDiscovered({page}, err, false)),
+                  "launch.single.toc-still-valid");
+            Check(!app::OpenPakLaunch(cfg, {page}, err) &&
+                      err.find("pak page corruption") != std::string::npos,
+                  "launch.single.reject-bad-page-before-preload");
+        } else {
+            Check(false, "launch.single.bad-page-fixture");
+        }
     }
     // Missing file: the actionable missing-deployment error.
     {
@@ -1481,8 +1522,9 @@ void TestProjectScenes() {
             for (const auto& session : {direct, project}) {
                 if (!session)
                     continue;
-                auto pre = app::PreloadProvider(*session, "one.pak",
-                                                app::PakPreloadMode::DirectoryOnly).get();
+                auto pre =
+                    app::PreloadProvider(*session, "one.pak", app::PakPreloadMode::DirectoryOnly)
+                        .get();
                 Check(pre.backend && pre.scenePak == "one.pak" &&
                           fs::path(pre.openPath) == fs::path(one) &&
                           !session->AdoptPakBackend(one, pre.backend) &&
@@ -1495,8 +1537,11 @@ void TestProjectScenes() {
                 int prepared = 0;
                 const auto backend = direct->Registry().BackendFor("one.pak");
                 auto resolve = app::MakeProjectSceneResolver(
-                    *direct, [&](const tour::ContentRecord& row, const tour::PakReader& reader,
-                                 Payload& out, std::string&) {
+                    *direct,
+                    [&](const tour::ContentRecord& row,
+                        const tour::PakReader& reader,
+                        Payload& out,
+                        std::string&) {
                         ++prepared;
                         if (!backend || &reader != &backend->Reader() || row.sceneName != "Church")
                             return false;

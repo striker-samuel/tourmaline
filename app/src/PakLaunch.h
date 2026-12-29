@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "DeployCheck.h"
 #include "Host.h"
 #include "PakPreload.h"
 #include "ProjectRuntime.h"
@@ -13,8 +14,8 @@ namespace app {
 // One headless bootstrap for every viewer/game launch. Direct inputs have
 // already gone through host path resolution. Only the viewer may omit #ids.
 inline std::shared_ptr<ProjectRuntime> OpenPakLaunch(const PakAppConfig& cfg,
-                                                    const std::vector<std::string>& paths,
-                                                    std::string& err) {
+                                                     const std::vector<std::string>& paths,
+                                                     std::string& err) {
     err.clear();
     auto rt = cfg.cli.project.empty()
                   ? ProjectRuntime::OpenDiscovered(paths, err, bool(cfg.compiledCatalogGate))
@@ -28,6 +29,18 @@ inline std::shared_ptr<ProjectRuntime> OpenPakLaunch(const PakAppConfig& cfg,
     auto session = std::make_shared<ProjectRuntime>(std::move(*rt));
     if (cfg.compiledCatalogGate && !cfg.compiledCatalogGate(*session, err)) {
         err = "compiled catalog rejected: " + err;
+        return nullptr;
+    }
+    // Every launch passes the same gate before any asynchronous preload or
+    // window creation. Use the discovered source, including manifest folders.
+    for (const auto& name : session->PakNames()) {
+        if (!ValidatePakFile(session->PakPath(name), err)) {
+            err = "deployment rejected: " + err;
+            return nullptr;
+        }
+    }
+    if (!ValidateEngineShaderSource(err)) {
+        err = "deployment rejected: " + err;
         return nullptr;
     }
     if (!cfg.cli.noVfs) {
