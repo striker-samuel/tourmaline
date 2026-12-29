@@ -79,7 +79,7 @@ void EditorApp::PumpTcp() {
             clipResult = tcp::Result{"action_failed"};
         }
     }
-    m_tcp.publish({m_tourDirty, m_selection.size()}, std::move(liveResult), std::move(clipResult));
+    m_tcp.publish({TourDirty(), m_selection.size()}, std::move(liveResult), std::move(clipResult));
     SetTcpOwner(m_tcp.owner());
 }
 
@@ -735,7 +735,7 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         if (stroke && m_tool == Tool::Channels)
             result.changed = doc->lastStrokeTiles();
     }
-    result.tourDirty = m_tourDirty;
+    result.tourDirty = TourDirty();
     return result;
 }
 } // namespace editor

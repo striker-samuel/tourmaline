@@ -561,8 +561,8 @@ void EditorApp::Shutdown() {
     // scratch preservation below — a deliberate discard leaves nothing
     // behind.
     const bool preserveScratch = !m_startupTempTour.empty() && TourTarget() == m_startupTempTour &&
-                                 m_tourDirty && !m_discardOnExit;
-    if (!m_discardOnExit && m_world && m_tourDirty && !TourTarget().empty())
+                                 TourDirty() && !m_discardOnExit;
+    if (!m_discardOnExit && m_world && TourDirty() && !TourTarget().empty())
         SaveTour();
     // An untouched startup scratch is disposable. If it contains unsaved
     // edits and was not saved into the project, retain the flushed file
@@ -842,7 +842,7 @@ void EditorApp::CloseScene() {
     RestorePrefabPreview();
     // Commit the live scene BEFORE clearing its world. Previously this
     // save ran after m_world.reset(), making SaveTourTo a no-op.
-    if (m_tourDirty && !TourTarget().empty())
+    if (TourDirty() && !TourTarget().empty())
         SaveTour();
     m_bakeGiCookGuid.clear();
     m_bakeCubemapGuid.clear();
@@ -932,7 +932,7 @@ void EditorApp::CloseScene() {
     m_defaultMatWorld = UINT32_MAX;
     ClearSelection();
     ClearHistory();
-    m_tourDirty = false;
+    SetTourDirty(false);
     Log("Scene closed.");
 }
 
@@ -1028,7 +1028,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
     RestorePrefabPreview();
     RestoreIsolation(); // node ids and saved flags belong to the old scene
     m_recoverRequested = m_recoverArmed = false;
-    m_tourDirty = false;
+    SetTourDirty(false);
     ++m_tcpScene;
     m_world = tour::MakeProcess<tour::World>();
     // Destruction queues the old images and geometry ranges for later

@@ -2155,8 +2155,11 @@ void EditorApp::EnsureExportSettingsNode() {
     // a newer recovery file before the user even sees the offer.
     auto c = ExportSettingsCommand(DefaultCreateParent());
     ExecCmd(c, true);
-    if (c.node != UINT32_MAX)
+    if (c.node != UINT32_MAX) {
+        const bool dirty = TourDirty();
         AppendHistory(std::move(c));
+        SetTourDirty(dirty);
+    }
 }
 
 void EditorApp::DraftCreateExportSettings() {
@@ -3856,6 +3859,10 @@ void EditorApp::Do(EditCmd c) {
 }
 
 void EditorApp::AppendHistory(EditCmd&& c) {
+    // Replacing a saved redo tail can reach the same cursor with different
+    // commands. Once discarded, that checkpoint is no longer reachable.
+    if (m_tourSavedCursor && *m_tourSavedCursor > m_historyCursor)
+        m_tourSavedCursor.reset();
     m_history.erase(m_history.begin() + m_historyCursor, m_history.end());
     m_history.push_back(std::move(c));
     m_historyCursor = m_history.size();
@@ -3879,7 +3886,7 @@ void EditorApp::PushDone(EditCmd c) {
     AppendHistory(std::move(c));
     InvalidateBakeForEdit(m_history.back());
     RecordSceneChange(m_history.back());
-    AutosaveTour();
+    AutosaveHistory();
 }
 
 bool EditorApp::Undo() {
@@ -3890,7 +3897,7 @@ bool EditorApp::Undo() {
     ReassertWideOverrides(m_history[m_historyCursor].node);
     InvalidateBakeForEdit(m_history[m_historyCursor]);
     RecordSceneChange(m_history[m_historyCursor], true);
-    AutosaveTour();
+    AutosaveHistory();
     return true;
 }
 
@@ -3914,13 +3921,15 @@ bool EditorApp::Redo() {
     ++m_historyCursor;
     InvalidateBakeForEdit(c);
     RecordSceneChange(c);
-    AutosaveTour();
+    AutosaveHistory();
     return true;
 }
 
 void EditorApp::ClearHistory() {
     m_history.clear();
     m_historyCursor = 0;
+    m_writtenRecovery.clear();
+    SetTourDirty(false);
 }
 
 // Save-time coalescing (see SaveTourTo): the saved .tour keeps only
@@ -4134,6 +4143,7 @@ size_t EditorApp::CoalesceHistory() {
         else
             kept.push_back(c);
     }
+    SetTourDirty(true); // the old command positions no longer apply if saving fails
     m_history = std::move(kept);
     m_historyCursor = m_history.size();
     SaveTour();
@@ -5124,6 +5134,7 @@ bool EditorApp::SaveTour() {
 // Autosave maintenance: an explicit save makes the pending autosave
 // redundant (Maya drops the autoSave file on manual save).
 void EditorApp::ClearAutosave() {
+    m_writtenRecovery.clear();
     const std::string path = AutosavePath();
     if (path.empty())
         return;
@@ -5181,7 +5192,7 @@ void EditorApp::ProcessAutosaveRecovery() {
         Log("Recovery failed. The autosave remains at " + m_recoverAutosave, console::Level::Error);
         return;
     }
-    m_tourDirty = true;
+    SetTourDirty(true);
     Log("Recovered edits for " + target + ". Save to commit them to the project.");
 }
 
@@ -5405,13 +5416,16 @@ void EditorApp::RecordEnvironmentChange() {
 }
 
 bool EditorApp::AutosaveTour() {
+    // Direct edits (environment, overrides, etc.) are not undone by moving
+    // the command cursor. They stay dirty until saved or reloaded.
+    SetTourDirty(true);
+    return AutosaveHistory();
+}
+
+bool EditorApp::AutosaveHistory() {
     brush_trace::Span trace(&brush_trace::Sample::save);
     const bool bakeHandled = m_ddgiBakeEditHandled;
     m_ddgiBakeEditHandled = false;
-    // The working doc moved ahead of the last explicit save (every
-    // AutosaveTour call site mutates tour state): mark dirty for the
-    // window-title star. Explicit saves clear it (SaveTourTo below).
-    m_tourDirty = true;
     // Direct AutosaveTour sites (env/brush/overrides) fall back to coarse
     // invalidate-all; the Do/PushDone/Undo/Redo paths already did precise
     // invalidation via InvalidateBakeForEdit (which set the handled flag).
@@ -5425,6 +5439,13 @@ bool EditorApp::AutosaveTour() {
     const fs::path target(AutosavePath());
     if (target.empty())
         return false;
+    if (!TourDirty()) {
+        // Undo or redo reached the saved document. Do not write a newer
+        // recovery copy that would trigger an unnecessary recovery prompt.
+        if (m_writtenRecovery == target.generic_string())
+            ClearAutosave();
+        return true;
+    }
     const auto pending = target.parent_path() / (".pending-" + tour::GenerateUuid());
     std::error_code ec;
     if (!fs::create_directories(pending, ec)) {
@@ -5441,6 +5462,8 @@ bool EditorApp::AutosaveTour() {
     if (!saved || ec)
         fs::remove(staged, ignored);
     fs::remove(pending, ignored);
+    if (saved && !ec)
+        m_writtenRecovery = target.generic_string();
     return saved && !ec;
 }
 
@@ -5544,7 +5567,7 @@ bool EditorApp::SaveTourTo(const std::string& tp,
     // Explicit project-file writes (anything but the autosave slot)
     // clear the dirty star; the autosave path never does.
     if (tp != AutosavePath()) {
-        m_tourDirty = false;
+        SetTourDirty(false);
         // A manually opened .tour can predate its sidecar. Include explicit
         // saves in the same revision stream as prefab Apply and Create.
         if (m_assetDb.IsOpen() && !allowExternal &&
@@ -7335,7 +7358,7 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
         (m_orphanTourCmds.empty()
              ? std::string()
              : " (kept " + std::to_string(m_orphanTourCmds.size()) + " unresolved for later)."));
-    m_tourDirty = false; // fresh replay matches its file
+    SetTourDirty(false); // fresh replay matches its file
     LoadOverridesFromDoc(doc);
     LoadEnvFromDoc(doc); // editor IBL + env nodes (editorSet section)
     for (size_t owner : transformOwners) {

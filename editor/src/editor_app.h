@@ -1376,6 +1376,7 @@ class EditorApp : public tour::App {
     // (CheckAutosaveOffer, drawn by DrawRecoverDialog).
     std::string AutosavePath() const;
     bool AutosaveTour();
+    bool AutosaveHistory();
     void ClearAutosave(); // drop the autosave (after an explicit save)
     void ProcessAutosaveRecovery();
     void CheckAutosaveOffer();
@@ -3364,11 +3365,20 @@ class EditorApp : public tour::App {
     uint32_t m_revealNode = UINT32_MAX; // outliner reveal request (viewport pick)
     bool m_wireOverlay = true;
     bool m_uiMode = true; // false = fullscreen viewport (camera control)
-    // Tour dirty flag (window-title "*" + save prompts): set whenever
-    // the working tour doc moves ahead of the last explicit save
-    // (AutosaveTour fires exactly on those paths), cleared by explicit
-    // saves, clean loads and scene close.
-    bool m_tourDirty = false;
+    // The applied command prefix identifies the last explicit save until an
+    // edit forks history or changes the document outside the command log.
+    std::optional<size_t> m_tourSavedCursor = 0;
+    bool TourDirty() const {
+        return m_tourSavedCursor != m_historyCursor;
+    }
+    void SetTourDirty(bool dirty) {
+        if (dirty)
+            m_tourSavedCursor.reset();
+        else
+            m_tourSavedCursor = m_historyCursor;
+    }
+    // Only retire a recovery file that this document successfully replaced.
+    std::string m_writtenRecovery;
     // Set by InvalidateBakeForEdit (the Do/PushDone/Undo/Redo precise path) so
     // AutosaveTour's coarse invalidate-all skips this edit — the direct
     // AutosaveTour sites (env/brush/overrides) still fall back to coarse.

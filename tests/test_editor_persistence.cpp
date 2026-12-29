@@ -187,7 +187,7 @@ struct CommandPersistenceFixture {
         app->Do(move);
         const auto cursor = app->m_historyCursor;
         const auto position = scene.localTransform[6];
-        require(cursor && app->m_tourDirty && position[3].x == 7, "unsaved edit before dispatch");
+        require(cursor && app->TourDirty() && position[3].x == 7, "unsaved edit before dispatch");
         app->ApplyGamePlayRequest();
         app->TickGamePlay(.016f);
         require(app->m_gameSession.Active() && starts == 1 && ticks == 1 && instance == 3 &&
@@ -199,7 +199,7 @@ struct CommandPersistenceFixture {
         app->ApplyGamePlayRequest();
         app->TickGamePlay(.016f);
         require(stops == 1 && ticks == 1 && !app->m_gameSession.Active() && bytes(path) == disk &&
-                    app->m_tourDirty && cursor == app->m_historyCursor &&
+                    app->TourDirty() && cursor == app->m_historyCursor &&
                     position == scene.localTransform[6],
                 "stop preserves scene, disk, dirty state and history");
         require(app->QueueGamePlay(2), "queue left instance");
@@ -420,6 +420,47 @@ struct CommandPersistenceFixture {
         require(!app->SaveTour() && original == bytes(path), "cannot publish half a gesture");
     }
 
+    static void savePoint(const fs::path& path) {
+        auto app = open(path);
+        const auto rename = [&](const char* from, const char* to) {
+            EditCmd c;
+            c.verb = EditVerb::Rename;
+            c.node = 1;
+            c.beforeText = from;
+            c.afterText = to;
+            app->Do(std::move(c));
+        };
+        app->EnsureExportSettingsNode();
+        require(!app->TourDirty() && app->m_historyCursor != 0, "load seeds a clean history");
+        const auto recovery = app->AutosavePath();
+        rename("Left", "First");
+        require(app->TourDirty() && fs::exists(recovery), "command writes recovery");
+        require(app->Undo() && !app->TourDirty() && !fs::exists(recovery),
+                "undo to load clears the prompt and this session's recovery");
+        require(app->Redo() && app->TourDirty() && fs::exists(recovery),
+                "redo writes a fresh recovery");
+        require(app->SaveTour() && !app->TourDirty(), "explicit save advances the checkpoint");
+        const auto saved = bytes(path);
+        require(app->Undo() && app->TourDirty() && fs::exists(recovery),
+                "undo past save is a change");
+        require(app->Redo() && !app->TourDirty() && !fs::exists(recovery), "redo to save is clean");
+        require(app->Undo(), "return to fork");
+        rename("Left", "Other");
+        require(app->TourDirty() && fs::exists(recovery) && bytes(path) == saved,
+                "same cursor on a different branch stays dirty");
+        require(app->Undo() && app->Redo() && app->TourDirty() && !app->Redo(),
+                "discarded redo tail cannot restore a checkpoint");
+        require(app->Undo() && app->SaveTour() && !app->TourDirty(), "save partway through undo");
+        require(app->Redo() && app->TourDirty() && app->Undo() && !app->TourDirty(),
+                "a save in the middle preserves reachable redo");
+        require(app->AutosaveTour() && app->TourDirty(), "out-of-history edit");
+        rename("Left", "Again");
+        require(app->Undo() && app->TourDirty() && fs::exists(recovery),
+                "undo cannot clear unrelated document edits");
+        require(app->SaveTour() && !app->TourDirty() && !fs::exists(recovery),
+                "explicit save clears direct edits");
+    }
+
     static void run(const fs::path& path) {
         require(DescribeEdit(EditVerb::Count).persistence == EditPersistence::Invalid,
                 "reject invalid verb");
@@ -451,7 +492,7 @@ struct CommandPersistenceFixture {
         app->Do(camera);
         app->DuplicateSelection();
         require(app->m_selected == 4 && app->FindNodeCamera(4), "duplicate selected camera");
-        require(app->SaveTourTo(path.string()) && !app->m_tourDirty, "save clears dirty state");
+        require(app->SaveTourTo(path.string()) && !app->TourDirty(), "save clears dirty state");
         const auto original = bytes(path);
         require(!original.empty(), "wrote original file");
         tour::Doc parsed;
@@ -480,10 +521,10 @@ struct CommandPersistenceFixture {
         app->m_sourceSlots[1] = UINT32_MAX;
         require(!app->AutosaveTour() && bytes(recovery) == recoverable,
                 "failed conversion keeps recovery file");
-        require(!app->SaveTour() && app->m_tourDirty && bytes(path) == original,
+        require(!app->SaveTour() && app->TourDirty() && bytes(path) == original,
                 "failed conversion keeps original and unsaved state");
         app->m_sourceSlots[1] = 1;
-        require(app->SaveTour() && !app->m_tourDirty && !fs::exists(recovery),
+        require(app->SaveTour() && !app->TourDirty() && !fs::exists(recovery),
                 "repair and retry save");
     }
 };
@@ -510,6 +551,7 @@ int main() {
         editor::CommandPersistenceFixture::structural(root / "Structural.tour");
         editor::CommandPersistenceFixture::terrain(root / "Terrain.tour");
         editor::CommandPersistenceFixture::gesture(root / "Gesture.tour");
+        editor::CommandPersistenceFixture::savePoint(root / "SavePoint.tour");
         fs::remove_all(root);
         return 0;
     } catch (const std::exception& e) {

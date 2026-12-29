@@ -661,7 +661,7 @@ void EditorApp::ProcessReferenceRequest() {
     }
     const auto cams = m_editorCams;
     const auto target = m_tourPath;
-    const bool dirty = layering || m_tourDirty;
+    const bool dirty = layering || TourDirty();
     const auto selected = WorldToCluster(m_selected);
     const auto owner = ReferenceForNode(m_selected);
     std::vector<uint32_t> expanded;
@@ -684,7 +684,7 @@ void EditorApp::ProcessReferenceRequest() {
 
     const bool ok = LoadGltfIntoWorld({}, target, &doc, sameList);
     m_tourPath = target;
-    m_tourDirty = dirty;
+    SetTourDirty(dirty);
     if (!cams.empty())
         m_editorCams = cams;
     if (!ok || !m_world) {

@@ -139,12 +139,12 @@ void EditorApp::DrawTerrainCopyStatus() {
             ImGui::TextWrapped("%s", copy.error.c_str());
         else if (!copy.scene.empty()) {
             ImGui::TextWrapped("Saved %s", copy.scene.filename().string().c_str());
-            ImGui::BeginDisabled(m_tourDirty || m_ecotopes.dirty() ||
+            ImGui::BeginDisabled(TourDirty() || m_ecotopes.dirty() ||
                                  m_terrainExchange.worker.valid());
             if (ImGui::Button("Open scene copy"))
                 OpenAnySceneFile(copy.scene.generic_string());
             ImGui::EndDisabled();
-            if (m_tourDirty || m_ecotopes.dirty())
+            if (TourDirty() || m_ecotopes.dirty())
                 ImGui::TextWrapped("Save current edits before switching scenes.");
         }
     }

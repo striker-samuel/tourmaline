@@ -333,7 +333,7 @@ void EditorApp::FinishFixtureCookie() {
     else
         *saved = recipe;
     m_cookieDraft = recipe;
-    m_tourDirty = true;
+    SetTourDirty(true);
     EditCmd c{};
     c.verb = EditVerb::SetLightAttr;
     c.node = node;

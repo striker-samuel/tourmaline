@@ -517,8 +517,12 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
   `Undo/Redo`, `CoalesceHistory` (keep last per collapsible class; creates/paints kept),
   `ClearHistory`. Inspector/gizmo drags coalesce via `PendingCmd` (`TrackDrag/FinishDrag`).
 * `SaveTour[To|Incremental]` (explicit save / `<stem>.NNNN.tour`), `LoadTour`
-  (replay into stack, undoable), `AutosaveTour` on every mutating path,
-  `CheckAutosaveOffer` and `DrawRecoverDialog` offer the newer recovery copy on
+  (replay into stack, undoable). The window, save prompts and TCP
+  `tour_dirty` use the same saved history position. Undoing or redoing
+  to that position clears the unsaved indicator and retires the recovery
+  file written by this document. Branching across the saved position or
+  editing outside the history invalidates it until the next save or load.
+* `CheckAutosaveOffer` and `DrawRecoverDialog` offer the newer recovery copy on
   direct source and .tour opens. The slot is keyed by the normalized absolute
   save target, including the project directory. Pre-existing unkeyed files
   directly under `autosave/` stay untouched. Check these manually before

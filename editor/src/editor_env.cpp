@@ -441,7 +441,7 @@ void EditorApp::DrawEnvPanel() {
     tour::ui::DrawAtmosphereControls(m_atmosphere, EditorCamEye(ActiveCam()).y);
     for (const auto& p : tour::AtmosphereParameters)
         if (previousAir.*p.field != m_atmosphere.*p.field)
-            m_tourDirty = true;
+            SetTourDirty(true);
     {
         float col4[4] = {e.skyColor.x, e.skyColor.y, e.skyColor.z, 1.0f};
         if (attr::Color(

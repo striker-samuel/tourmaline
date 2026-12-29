@@ -116,7 +116,7 @@ const char* EditorApp::ParticleAction(const particles::Command& request,
             return error;
         }
         if (!error && reply.changed) {
-            m_tourDirty = true;
+            SetTourDirty(true);
             if (dragging)
                 m_particleLab.pendingSave = true;
             else

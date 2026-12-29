@@ -748,7 +748,7 @@ void EditorApp::StartProjectRecipeBuild(const std::string& recipePath,
         m_projectExportStatus = "Cannot build: no open project or a task is running.";
         return;
     }
-    if (m_world && m_tourDirty) {
+    if (m_world && TourDirty()) {
         m_projectExportStatus = "Save current scene changes before building.";
         return;
     }

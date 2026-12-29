@@ -3210,7 +3210,7 @@ void EditorApp::DrawMenuDialogs() {
                 ImGui::Text("Unsaved placement hulls in bakes/%s", m_pendingHullFile.c_str());
             if (m_ecotopes.dirty())
                 ImGui::TextWrapped("World channel settings or paint have unsaved changes.");
-            if (m_tourDirty)
+            if (TourDirty())
                 ImGui::TextWrapped("The current scene has unsaved changes.");
             for (const auto& [path, edits] : m_cueEdits)
                 ImGui::TextWrapped("Animation edits pending in %s", path.c_str());
@@ -3228,7 +3228,7 @@ void EditorApp::DrawMenuDialogs() {
                     (!m_effect.dirty || !EffectAction(particles::FileOp::Save)) &&
                     (!m_stateGraph.Dirty() || m_stateGraph.Save()) &&
                     (!m_prefab.dirty || SavePrefab()) &&
-                    (!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
+                    (!m_ecotopes.dirty() || m_ecotopes.save()) && (!TourDirty() || SaveTour())) {
                     ImGui::CloseCurrentPopup();
                     RequestClose();
                 } else

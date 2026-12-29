@@ -166,7 +166,7 @@ app_cpp = (src / "editor_app.cpp").read_text(encoding="utf-8")
 assert re.search(r'AllowEscQuit\(\) const override\s*\{\s*return false;\s*\}', app_h)
 assert re.search(r'TOUR_KEY_ESCAPE,\s*0,\s*kScopeGlobal,\s*&EditorApp::ModalEscape', modal)
 assert 'bool EditorApp::AllowWindowClose()' in modal
-assert '!m_tourDirty && !m_ecotopes.dirty() && !m_stateGraph.Dirty() && !m_effect.dirty && m_cueEdits.empty() && !m_prefab.dirty' in ' '.join(modal.split())
+assert '!TourDirty() && !m_ecotopes.dirty() && !m_stateGraph.Dirty() && !m_effect.dirty && m_cueEdits.empty() && !m_prefab.dirty' in ' '.join(modal.split())
 assert '(!m_effect.dirty || !EffectAction(particles::FileOp::Save))' in main
 assert re.search(r'if \(AllowWindowClose\(\)\)\s*RequestClose\(\);', modal)
 assert 'SaveAllCueChanges()' in main
@@ -176,7 +176,7 @@ assert main.count('HullAction(tcp::Action::RayOp::Save)') >= 2
 assert app_cpp.count('if (!AllowHullReplacement())') >= 2
 assert '(!m_prefab.dirty || SavePrefab())' in main
 assert '(!m_stateGraph.Dirty() || m_stateGraph.Save())' in main
-assert '(!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())' in main
+assert '(!m_ecotopes.dirty() || m_ecotopes.save()) && (!TourDirty() || SaveTour())' in main
 assert 'if (m_ecotopes.cancel())' in modal
 for choice in ('Save and exit', 'Discard', 'Cancel'):
     assert choice in main
