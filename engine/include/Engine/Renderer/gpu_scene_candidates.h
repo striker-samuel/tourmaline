@@ -310,22 +310,40 @@ struct FrameCandidateSelection {
     maxRanges = std::min(maxRanges, MaxPassedLeafRanges);
     maxCandidates = std::min(maxCandidates, MaxPassedInstanceCandidates);
 
-    // Validate unique leaf identities using FrameArena sorting instead of
-    // std::set nodes. The output retains original spatial ticket ordering.
-    if (!tickets.empty()) {
-        auto* keys = static_cast<uint64_t*>(
-            smvk::FrameArena().Allocate(tickets.size() * sizeof(uint64_t), 16));
+    // Validate the entire input before splitting an overflowing shadow batch.
+    // Only one generation per slot can be live. Get below still checks each
+    // generation. A slot bitmap preserves ticket order without sorting every
+    // camera and cascade. Bound scratch by the ticket count for sparse slices.
+    const size_t slots = db.leaves.Size();
+    const size_t words = (slots + 63) / 64;
+    if (tickets.size() > slots)
+        return fail(CandidateStatus::InvalidSnapshot);
+    if (!tickets.empty() && words <= tickets.size()) {
+        auto* seen =
+            static_cast<uint64_t*>(smvk::FrameArena().Allocate(words * sizeof(uint64_t), 16));
+        std::fill_n(seen, words, uint64_t{0});
+        for (const auto& ticket : tickets) {
+            const auto id = ticket.leaf;
+            if (!id || id.slot >= slots)
+                return fail(CandidateStatus::InvalidSnapshot);
+            auto& word = seen[id.slot / 64];
+            const uint64_t bit = uint64_t{1} << (id.slot % 64);
+            if (word & bit)
+                return fail(CandidateStatus::InvalidSnapshot);
+            word |= bit;
+        }
+    } else if (!tickets.empty()) {
+        auto* keys = static_cast<uint32_t*>(
+            smvk::FrameArena().Allocate(tickets.size() * sizeof(uint32_t), 16));
         for (size_t i = 0; i < tickets.size(); ++i) {
             const auto id = tickets[i].leaf;
-            if (!id)
+            if (!id || id.slot >= slots)
                 return fail(CandidateStatus::InvalidSnapshot);
-            keys[i] = (uint64_t(id.slot) << 32) | id.generation;
+            keys[i] = id.slot;
         }
-        if (tickets.size() > 1)
-            std::sort(keys, keys + tickets.size());
-        for (size_t i = 1; i < tickets.size(); ++i)
-            if (keys[i] == keys[i - 1])
-                return fail(CandidateStatus::InvalidSnapshot);
+        std::sort(keys, keys + tickets.size());
+        if (std::adjacent_find(keys, keys + tickets.size()) != keys + tickets.size())
+            return fail(CandidateStatus::InvalidSnapshot);
     }
 
     const size_t capacity = std::min<size_t>(tickets.size(), maxRanges);

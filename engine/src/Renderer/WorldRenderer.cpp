@@ -15275,17 +15275,9 @@ void WorldRenderer::RecordVolumetricShadowCasters(smvk::CommandBuffer& cmd,
 
 void WorldRenderer::ResetLodStats() {
     m_lodShaderDraws = 0;
-    m_lodChainMeshes = 0;
-    m_lodChainLods = 0;
-    if (m_world) {
-        for (uint32_t i = 0; i < (uint32_t)m_world->meshLocations.size(); ++i) {
-            const uint32_t n = m_world->LodChainLength(i);
-            if (n > 1) {
-                ++m_lodChainMeshes;
-                m_lodChainLods += n - 1;
-            }
-        }
-    }
+    const auto stats = m_world ? m_world->CookedLodStats() : tour::World::LodChainStats{};
+    m_lodChainMeshes = stats.meshes;
+    m_lodChainLods = stats.siblings;
 }
 
 void WorldRenderer::RefreshGpuMemoryStats(bool force) {

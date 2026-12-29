@@ -2933,6 +2933,7 @@ const LodInfo* World::GetLodInfo(uint32_t meshIndex) const {
 void World::RebuildLodChains() {
     lodChains.clear();
     lodChains.resize(meshLocations.size());
+    lodChainStats = {};
     InvalidateLodCache();
     // A corrupt/missing AABB must not be advertised to GPU instance
     // culling as complete conservative bounds.
@@ -3009,6 +3010,10 @@ void World::RebuildLodChains() {
                 resident.boundsKnown = validBounds(resident.boundsMin, resident.boundsMax);
             }
             chain.levels.push_back(resident);
+        }
+        if (chain.levels.size() > 1) {
+            ++lodChainStats.meshes;
+            lodChainStats.siblings += uint32_t(chain.levels.size() - 1);
         }
     }
 }
@@ -3196,6 +3201,11 @@ float World::LodDistanceForNode(::tour::NodeId node,
 static void EnsureLodChainsCached(const World& w) {
     if (w.lodChains.size() != w.meshLocations.size())
         const_cast<World&>(w).RebuildLodChains();
+}
+
+World::LodChainStats World::CookedLodStats() const {
+    EnsureLodChainsCached(*this);
+    return lodChainStats;
 }
 
 uint32_t World::LodChainLength(uint32_t meshIndex) const {

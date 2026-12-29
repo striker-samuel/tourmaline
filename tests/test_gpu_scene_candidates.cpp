@@ -288,6 +288,36 @@ void CheckEmptyShadowView() {
           "cand.invalid-shadow-view-retains-fallback");
 }
 
+void CheckSlotValidation() {
+    RenderDatabase db{};
+    LeafRegistry leaves{};
+    const auto mesh = db.meshes.Insert(Mesh{0, 1, 1, MeshFlagCompleteBounds});
+    for (int i = 0; i < 193; ++i)
+        (void)Add(db, leaves, mesh, glm::dvec3(64 * i, 0, 0));
+    Check(leaves.Flush(db), "cand.slot-flush");
+    const auto tickets = leaves.Tickets(db);
+    const auto select = [&](std::span<const LeafTicket> input) {
+        return SelectPassedInstanceRangesFrame(
+            db, input, Cube(glm::dvec3(0)), CandidateMode::PassAll);
+    };
+    Check(select(tickets).candidateCount == 193, "cand.bitmap-word-boundaries");
+    std::array<LeafTicket, 2> sparse{tickets.front(), tickets.back()};
+    Check(select(sparse).candidateCount == 2, "cand.sparse-slots");
+    sparse[0] = sparse[1];
+    Check(select(sparse).status == CandidateStatus::InvalidSnapshot, "cand.sparse-duplicate");
+    auto invalid = tickets;
+    invalid[64] = tickets[63];
+    Check(select(invalid).status == CandidateStatus::InvalidSnapshot, "cand.bitmap-duplicate");
+    ++invalid[64].leaf.generation;
+    Check(select(invalid).status == CandidateStatus::InvalidSnapshot,
+          "cand.bitmap-mixed-generation");
+    invalid[64] = tickets[64];
+    ++invalid[64].leaf.generation;
+    Check(select(invalid).status == CandidateStatus::InvalidSnapshot, "cand.bitmap-stale");
+    invalid[64].leaf.slot = 1000000;
+    Check(select(invalid).status == CandidateStatus::InvalidSnapshot, "cand.bitmap-out-of-table");
+}
+
 void CheckLargeWorld() {
     RenderDatabase db{};
     LeafRegistry leaves{};
@@ -309,6 +339,7 @@ void CheckLargeWorld() {
 int main() {
     CheckCoarse();
     CheckEmptyShadowView();
+    CheckSlotValidation();
     CheckLargeWorld();
     std::printf("checks=%d failures=%d\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

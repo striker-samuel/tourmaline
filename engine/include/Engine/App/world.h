@@ -1098,6 +1098,13 @@ struct World {
         // it - their hot path is unchanged).
         bool anyDeferred = false;
     };
+    // Cooked siblings include deferred and shadow-only levels. Residency
+    // and the per-frame LOD decisions do not change these counts.
+    struct LodChainStats {
+        uint32_t meshes = 0;
+        uint32_t siblings = 0;
+    };
+    [[nodiscard]] LodChainStats CookedLodStats() const;
     uint32_t LodChainLength(uint32_t meshIndex) const;
     std::optional<MeshLocation> ResolveLodMesh(uint32_t meshIndex, uint32_t lodIndex) const;
     tour::StaticMesh* GetLodMesh(uint32_t meshIndex, uint32_t lodIndex);
@@ -1218,6 +1225,7 @@ struct World {
     // lazily rebuild after direct cluster edits that bypassed
     // ResolveAndFixup_pages().
     mutable std::vector<LodChain> lodChains;
+    LodChainStats lodChainStats{};
 
     // ---- Lightmap chart transform table -----------------------
     // Scene-wide concatenation of every StaticMesh::lmChartXforms,

@@ -28,9 +28,9 @@
 #include <Engine/App/static_merge.h>
 #include <Engine/App/world.h>
 #include <Engine/App/world_page.h>
-#include <Engine/Asset/candidate_notes.h>
 #include <Engine/Asset/asset_plan.h>
 #include <Engine/Asset/asset_registry.h>
+#include <Engine/Asset/candidate_notes.h>
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/compression.h>
 #include <Engine/Asset/mesh_optimizer.h>
@@ -2554,6 +2554,17 @@ void TestLodSelection() {
         world.ResolveAndFixup_pages();
         Check(world.meshLocations.size() == 1, "lod.world.meshes");
         Check(world.LodChainLength(0) == 2, "lod.world.chainlen");
+        Check(world.CookedLodStats().meshes == 1 && world.CookedLodStats().siblings == 1,
+              "lod.world.counts");
+        const auto location = world.meshLocations.front();
+        world.meshLocations.clear();
+        Check(world.CookedLodStats().meshes == 0 && world.CookedLodStats().siblings == 0,
+              "lod.world.counts-cleared");
+        world.meshLocations.push_back(location);
+        world.RebuildLodChains();
+        world.RebuildLodChains();
+        Check(world.CookedLodStats().meshes == 1 && world.CookedLodStats().siblings == 1,
+              "lod.world.counts-rebuilt");
         Check(world.ResolveLodMesh(0, 0).has_value(), "lod.world.lod0");
         Check(world.ResolveLodMesh(0, 1).has_value(), "lod.world.lod1");
         Check(!world.ResolveLodMesh(0, 2).has_value(), "lod.world.lod2.miss");
