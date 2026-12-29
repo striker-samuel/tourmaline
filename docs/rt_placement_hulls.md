@@ -130,11 +130,24 @@ Enable **RT placement hulls** in App or set `TOURMALINE_RAY_HULLS=1`.
 The default is off. The activation switch alone does not request any rays.
 Hardware sun shadows default to off. Enable them explicitly in the
 shadow settings or with `TOURMALINE_RAYTRACED_SHADOWS=1`. A value of
-`0` disables an authored override. DDGI and **Tab → Debug → Debug view
-→ RT world (camera rays)** can still request the ray scene independently.
-For headless inspection use `TOURMALINE_DEBUGVIEW=rtworld`. Choose
-**RT hit view** inside that view and use **F1** to return to Lit.
-The contact-shadow contribution view remains separate.
+`0` disables an authored override. DDGI and the camera ray modes can
+still request the ray scene independently.
+
+Open **Tab → Debug → Debug view → RT world** or launch with
+`TOURMALINE_DEBUGVIEW=rtworld`. **RT inspection** starts in **Raster
+proxies + textures**. This draws the uploaded ground and placement
+triangles in place of the live terrain and procedural plants. Ordinary
+scene meshes provide textured context with their raster alpha tests.
+The preview itself needs no ray tracing acceleration structure.
+
+Toggle **Ground** (grey), **Lower** (amber) and **Upper** (green)
+independently. **Hull opacity** uses a screen-door pattern to reveal
+objects behind the placement shells. The bake stores positions without
+UVs. Projected material colour helps identify the surface, and the facets
+show the actual resolution. Neither transparency nor projected texture
+holes affect ray intersections. A bake marked **preview only** is visible
+for inspection even when placement hulls are disabled for rays.
+Switch to a ray mode to check actual hits. **F1** returns to Lit.
 
 The renderer loads the prepared indexed geometry once when needed. It has no
 placement baker, opening slider or camera-driven retessellation. To
@@ -143,9 +156,9 @@ The device still builds acceleration structures for submitted geometry.
 
 ### What the ray actually samples
 
-| RT hit view | Displayed result |
+| RT inspection ray mode | Displayed result |
 | --- | --- |
-| RT base color (default) | RayHitMaterial from the committed instance, with the same base factor and resident texture mip as DDGI. |
+| RT base color | RayHitMaterial from the committed instance, with the same base factor and resident texture mip as DDGI. |
 | Probe lighting | TraceProbePath from the camera, with current bounce count, indirect and sun scales, shadow rays, geometry normals, emission and sky misses. |
 | Diffuse reflectance | Resolved base times (1 − resolved metallic), before lighting. |
 | Metallic | Resolved metallic factor including the selected texture channel. |

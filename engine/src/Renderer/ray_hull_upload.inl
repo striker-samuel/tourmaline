@@ -79,8 +79,7 @@ inline bool Upload(std::span<const uint8_t> positions,
 
 bool tour::WorldRenderer::InstallPlacementHulls(std::span<const uint8_t> bytes) {
     ray_hulls::Asset asset;
-    if (!m_context || !m_world || !m_context->SupportsRayQueries() ||
-        !ray_hulls::Decode(bytes, asset))
+    if (!m_context || !m_world || !ray_hulls::Decode(bytes, asset))
         return false;
     std::vector<std::string> uris;
     std::vector<uint32_t> materials;
@@ -104,6 +103,8 @@ bool tour::WorldRenderer::InstallPlacementHulls(std::span<const uint8_t> bytes) 
     m_hullInstances.swap(instances);
     m_hullMaterials.swap(materials);
     m_hullUris.swap(uris);
+    m_hullSceneTopology = m_world->gpuSceneTopologyRevision;
+    m_hullMaterialTopology = m_world->materialTopologyRevision;
     m_hullLowerCount = lower;
     m_hullStats = asset.stats;
     m_hullPlan = asset.plan;
@@ -123,8 +124,7 @@ bool tour::WorldRenderer::InstallPlacementHulls(std::span<const uint8_t> bytes) 
 }
 
 bool tour::WorldRenderer::InstallRayGround(std::shared_ptr<const ray_hulls::GroundPage> page) {
-    if (!page || !m_context || !m_world || !m_context->SupportsRayQueries() ||
-        !m_world->terrainSource.hasTerrain)
+    if (!page || !m_context || !m_world || !m_world->terrainSource.hasTerrain)
         return false;
     const auto& mesh = page->mesh();
     const auto& meta = m_world->terrainSource.hfield.meta;

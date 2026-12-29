@@ -380,6 +380,9 @@ void WorldRendererElement::HandleShortcuts() {
                                              "reflections",
                                              "volumetrics",
                                              "depth",
+                                             "terrain_depth",
+                                             "placement_depth",
+                                             "motion",
                                              "culling",
                                              "gi_ao",
                                              "post",
@@ -525,9 +528,9 @@ void WorldRendererElement::HandleShortcuts() {
     if (m_input.isKeyPressed(keybind::TERRAIN_TOGGLE)) {
         m_renderer.m_terrainEnabled = !m_renderer.m_terrainEnabled;
     }
-    // Ctrl+F freezes culling (holds frustum/eye/HZB, camera stays
-    // live); bare F stays the particle toggle (Ctrl+M/Ctrl+T chord
-    // precedent — works in FPS and UI modes).
+    // Ctrl+F holds the selection frustum and LOD eye. Live depth is
+    // invalid for that view, so occlusion is suspended while inspecting.
+    // Bare F stays the particle toggle in both FPS and UI modes.
     if (m_input.isKeyPressed(keybind::CULLING_FREEZE_TOGGLE)) {
         m_renderer.m_freezeCullingView = !m_renderer.m_freezeCullingView;
     }

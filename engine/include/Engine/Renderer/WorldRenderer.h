@@ -693,7 +693,7 @@ enum class ViewMode : int {
     Ecotopes = 40, // placement_ecotope_debug (prototype palette)
     RandomId = 41, // placement_randid_debug (stableLow hash)
     Depth = 42,    // logarithmic reverse-Z readout in the tonemap pass
-    RayWorld = 43, // camera rays through the scene TLAS, independent of sun shadows
+    RayWorld = 43, // raster proxy inspector or explicit camera rays through the TLAS
 };
 
 // GPU Scene palette IDs shared by task/mesh and indexed raster.
@@ -1798,6 +1798,8 @@ struct AppResources {
     // FS (Forward+ loop, GI, texture feedback). Missing module leaves
     // shaderCount 0 and wireframe keeps the shaded FS (raster override
     // only, the pre-swap behavior).
+    smvk::Holder<smvk::ShaderModuleHandle> fragRayProxyShader;
+    smvk::ShaderProgram rayProxyProgram{};
     smvk::Holder<smvk::ShaderModuleHandle> fragWireShader;
     smvk::ShaderProgram mainWireProgram;      // default.vert + wire FS
     smvk::ShaderProgram vertexLitWireProgram; // default_vertexlit.vert + wire FS
@@ -2368,23 +2370,24 @@ class WorldRenderer : public IRenderer {
     bool InstallPlacementHulls(std::span<const uint8_t> bytes);
     bool InstallRayGround(std::shared_ptr<const ray_hulls::GroundPage> page);
     void SetRayInspection(int view, bool hulls) {
-        if (view >= 0 && view <= 6) {
+        if (view >= 0 && view <= kRayRaster) {
             SetDebugView(ViewMode::RayWorld);
             m_rayCameraMode = view;
-        } else if (RayCamera()) {
+        } else if (m_debugView == ViewMode::RayWorld) {
             SetDebugView(ViewMode::Lit);
         }
         m_hullsEnabled = hulls;
     }
     RayInspectionState RayInspectionStatus() const {
-        const bool camera = RayCamera();
-        const bool active = camera ? ContactShadowsActive() && RayTracedSunShadowsActive()
-                                   : m_context && m_context->RayTracingWorldReady() &&
-                                         (m_rayTracedSunShadowsEnabled || LiveDdgiRequested());
+        const bool camera = m_debugView == ViewMode::RayWorld;
+        const bool active = RayRaster() ? m_resources.rayProxyProgram.shaderCount == 2
+                            : camera    ? ContactShadowsActive() && RayTracedSunShadowsActive()
+                                        : m_context && m_context->RayTracingWorldReady() &&
+                                              (m_rayTracedSunShadowsEnabled || LiveDdgiRequested());
         return {camera ? m_rayCameraMode : -1,
                 active,
                 m_hullsEnabled && m_hullsFailed,
-                camera && m_rayCameraFallback,
+                RayCamera() && m_rayCameraFallback,
                 m_hullGeneration != 0,
                 m_hullStats,
                 m_hullPlan,
@@ -4826,6 +4829,9 @@ class WorldRenderer : public IRenderer {
         // The settings UI can switch views after graph setup but before
         // recording. Bind only the variants prepared for this frame.
         ViewMode debugView = ViewMode::Lit;
+        bool rayRaster = false;
+        uint32_t rayRasterLayers = 0;
+        uint32_t rayHullOpacity = 255;
         int meshletMode = 0;
         bool wireframe = false;
         uint32_t waterReflection = UINT32_MAX;
@@ -5254,15 +5260,13 @@ class WorldRenderer : public IRenderer {
         const char* path = nullptr;
     } m_cullDump;
     uint64_t m_frameCounter = 0;
-    // ---- Debug culling freeze: hold the filter's (view, eye) + HZB while
-    // the render camera moves freely, so culling decisions stay put and
-    // their effect (missing survivors, holes) is inspectable. Captured on
-    // the rising edge; auto-released on extent drift (a resized HZB would
-    // rebuild empty while held -> garbage reads).
+    // Capture only selection inputs. The live camera still owns projection,
+    // shading and shadow receivers. Its depth cannot reject frozen geometry.
     bool m_freezeCullingView = false;
     bool m_frozenViewValid = false;
     glm::mat4 m_frozenViewProj{1.0f};
-    glm::vec3 m_frozenEye{0.0f};
+    glm::mat4 m_frozenRelativeViewProj{1.0f};
+    glm::dvec3 m_frozenEye{0.0};
     smvk::Extent2D m_frozenExtent{0, 0};
     tour::ForwardPlusRenderer m_fpRenderer{};
     // ---- Hierarchical forward+ culling (FFXVI tiled/zBin masks on the
@@ -6244,15 +6248,23 @@ class WorldRenderer : public IRenderer {
     ray_hulls::Plan m_hullPlan;
     ray_hulls::Stats m_hullStats;
     bool m_hullsEnabled = false, m_hullsFailed = false;
-    int m_rayCameraMode = 1; // 0 layers, 1 resolved base colour, 2 probe lighting, 3..6 channels
+    static constexpr int kRayRaster = 7; // Keep existing ray inspection API values 0..6.
+    int m_rayCameraMode = kRayRaster;
+    static constexpr uint32_t kRayGround = 1u, kRayLower = 2u, kRayUpper = 4u;
+    uint32_t m_rayRasterLayers = kRayGround | kRayLower | kRayUpper;
+    float m_rayHullOpacity = 1.f;
     bool m_rayCameraFallback = false;
     uint32_t m_hullFirst = 0, m_hullLowerCount = 0;
     smvk::StaticMeshAllocation m_hullAllocation{};
     std::vector<smvk::RayTracingInstance> m_hullInstances;
     std::vector<std::string> m_hullUris;
     std::vector<uint32_t> m_hullMaterials;
+    uint64_t m_hullSceneTopology{}, m_hullMaterialTopology{};
     bool RayCamera() const {
-        return m_debugView == ViewMode::RayWorld;
+        return m_debugView == ViewMode::RayWorld && m_rayCameraMode != kRayRaster;
+    }
+    bool RayRaster() const {
+        return m_debugView == ViewMode::RayWorld && m_rayCameraMode == kRayRaster;
     }
     struct RaySceneInputs {
         const tour::World* world = nullptr;

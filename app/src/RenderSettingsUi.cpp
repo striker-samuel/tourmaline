@@ -405,6 +405,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
             // now (DrawHudOverlay); the panel keeps controls only.
             if (ImGui::Button(m_showHud ? "Hide stats HUD (Ctrl+T)" : "Show stats HUD (Ctrl+T)"))
                 m_showHud = !m_showHud;
+            ImGui::SameLine();
+            if (ImGui::Button(m_freezeCullingView ? "Resume culling (Ctrl+F)"
+                                                  : "Freeze culling (Ctrl+F)"))
+                m_freezeCullingView = !m_freezeCullingView;
         }
         if (ImGui::BeginTabBar("TourmalineTabs")) {
             // ---------------------------------------------------------
@@ -508,6 +512,33 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             static_cast<TextureFiltering>(std::clamp(filtIdx, 0, 4)));
                 }
 
+                ImGui::SeparatorText("Atmosphere");
+                if (m_world) {
+                    auto& se = m_world->m_hierarchy.environment;
+                    // Display the effective launch choice. Only explicit interaction overrides it.
+                    int fog =
+                        m_volumetricEnabled && m_passes.volumetric && m_volumetricIntensity > 0.f
+                            ? 2
+                            : (se.fogQuality != 0 ? 1 : 0);
+                    const char* tiers[] = {"Off", "Analytic", "On (volumetric)"};
+                    if (ImGui::Combo("Fog mode", &fog, tiers, m_passes.volumetric ? 3 : 2)) {
+                        m_world->m_hierarchy.envAuthored = true;
+                        se.fogQuality = fog;
+                        m_volumetricEnabled = fog == 2;
+                        if (fog == 1 && se.fogDensity <= 0.f)
+                            se.fogDensity = 0.0005f;
+                        if (m_volumetricEnabled) {
+                            if (se.volumetrics <= 0.f)
+                                se.volumetrics = std::max(m_volumetricIntensity, 1.f);
+                            if (se.volumetricDensity <= 0.f)
+                                se.volumetricDensity = tour::SceneEnv{}.volumetricDensity;
+                            m_volumetricIntensity = se.volumetrics;
+                            m_volumetricDensity = se.volumetricDensity;
+                        }
+                    }
+                    if (!m_passes.volumetric)
+                        ImGui::TextDisabled("Volumetric pass disabled at launch");
+                }
                 // ---- Shadows: directional cascades, local-light tiles
                 // and the filtering mode.
                 ImGui::SeparatorText("Shadows");
@@ -1177,28 +1208,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::DragFloat(
                             "Sun intensity (lux)", &se.sunIntensity, 10.0f, 0.0f, 2e5f, "%.0f");
                         ImGui::Separator();
-                        // Fog: the combo is the single source of truth for the
-                        // active path (tier 2 = the raymarched volumetrics).
-                        const char* tiers[3] = {
-                            "Off", "Analytic (exp2, fallback)", "Volumetric (ray marching)"};
-                        // The scene's resolved env is the all-infinite tile
-                        // base zone. A mode edit updates that zone's authored
-                        // values; UpdateEnvTiles rebakes on the next frame.
-                        if (ImGui::Combo("Fog mode", &se.fogQuality, tiers, 3)) {
-                            authored();
-                            if (se.fogQuality == 2 && se.volumetrics <= 0.0f)
-                                se.volumetrics = std::max(m_volumetricIntensity, 1.0f);
-                            if (se.fogQuality == 2) {
-                                // The base env tile owns these authored values. Restore
-                                // both on an off/on round-trip, not just scattering.
-                                m_volumetricIntensity = se.volumetrics;
-                                m_volumetricDensity = se.volumetricDensity;
-                            }
-                            // A validated headless pin still takes precedence over
-                            // the authored tier. Invalid spellings do not pin it.
-                            if (!m_headlessPins.volumetric.has_value())
-                                m_volumetricEnabled = se.fogQuality == 2;
-                        }
                         if (se.fogQuality == 1) {
                             if (ImGui::ColorEdit3("Fog color", &se.fogColor.x))
                                 authored();
@@ -1246,8 +1255,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 "Scattering intensity", &se.volumetrics, 0.0f, 4.0f)) {
                             authored();
                             m_volumetricIntensity = se.volumetrics;
-                            if (!m_headlessPins.volumetric.has_value())
-                                m_volumetricEnabled = se.volumetrics > 0.0f;
+                            m_volumetricEnabled = se.volumetrics > 0.0f;
                         }
                         ImGui::SliderFloat("Anisotropy g", &m_volumetricAnisotropy, -0.9f, 0.9f);
                         ImGui::SliderFloat("Fog sunlight strength", &m_volumetricSun, 0.0f, 4.0f);
@@ -1585,7 +1593,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "Depth (logarithmic)",
                         "Motion vectors (V)",
                         "Sun contact shadows (contribution)",
-                        "RT world (camera rays)",
+                        "RT world",
                         "PBR / Material Health",
                         "PBR / Base Color",
                         "PBR / Diffuse Reflectance",
@@ -1669,15 +1677,51 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     // (clears the R/F8 + Y overlay views).
                     if (ImGui::Combo("Debug view", &view, viewNames, viewCount))
                         SetDebugView(kComboViews[view]);
-                    if (RayCamera()) {
+                    if (m_debugView == ViewMode::RayWorld) {
                         const char* modes[] = {"Hull layers + edges",
                                                "RT base color",
                                                "Probe lighting",
                                                "Diffuse reflectance",
                                                "Metallic",
                                                "Roughness factor",
-                                               "Emissive radiance"};
-                        ImGui::Combo("RT hit view", &m_rayCameraMode, modes, 7);
+                                               "Emissive radiance",
+                                               "Raster proxies + textures"};
+                        ImGui::Combo("RT inspection", &m_rayCameraMode, modes, IM_ARRAYSIZE(modes));
+                    }
+                    if (RayRaster()) {
+                        ImGui::CheckboxFlags("Ground", &m_rayRasterLayers, kRayGround);
+                        ImGui::SameLine();
+                        ImGui::CheckboxFlags("Lower", &m_rayRasterLayers, kRayLower);
+                        ImGui::SameLine();
+                        ImGui::CheckboxFlags("Upper", &m_rayRasterLayers, kRayUpper);
+                        ImGui::SliderFloat("Hull opacity",
+                                           &m_rayHullOpacity,
+                                           0.f,
+                                           1.f,
+                                           "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::TextWrapped(
+                            "Textured scene for context. Solid baked hulls use projected color. "
+                            "Select a ray view to check actual hits.");
+                        if (m_resources.rayProxyProgram.shaderCount != 2)
+                            ImGui::TextDisabled("Raster proxy shader unavailable");
+                        if (!m_rayGroundPage || m_rayGroundStale || m_rayGroundFailed)
+                            ImGui::TextDisabled("No current baked ground");
+                        if (m_hullsFailed)
+                            ImGui::TextDisabled("No valid placement hull bake");
+                        else if (m_hullGeneration) {
+                            ImGui::Text("%u triangles, %u tiles, %d m square",
+                                        m_hullStats.triangles,
+                                        m_hullStats.tiles,
+                                        m_hullPlan.side());
+                            ImGui::Text(
+                                "%u lower / %u upper cells", m_hullStats.lower, m_hullStats.upper);
+                            ImGui::Text("Centre tile (%d, %d) | RT hulls %s",
+                                        m_hullPlan.x,
+                                        m_hullPlan.z,
+                                        m_hullsEnabled ? "enabled" : "preview only");
+                        }
+                    } else if (RayCamera()) {
                         if (!m_rayCameraMode || m_rayCameraFallback)
                             ImGui::TextDisabled(
                                 "Grey: scene | Orange: lower | Green: upper | Black: miss");
@@ -1838,7 +1882,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
 
                 ImGui::SeparatorText("Culling");
                 {
-                    ImGui::Checkbox("Freeze culling view (Ctrl+F)", &m_freezeCullingView);
                     if (ImGui::Button("Dump indirect audit (stderr, stalls)"))
                         m_dumpIndirectAudit = true;
                     ImGui::SameLine();
@@ -2726,6 +2769,10 @@ void WorldRenderer::DrawDebugViewHint() {
             break;
         case ViewMode::RayWorld:
             title = "RT world";
+            if (RayRaster()) {
+                lines[0] = "Raster preview. Amber lower hulls, green upper hulls, grey ground.";
+                break;
+            }
             lines[0] =
                 RayTracedSunShadowsActive() && ContactShadowsActive()
                     ? "Camera rays through the TLAS. Choose a hit view in Debug."
@@ -2949,6 +2996,8 @@ void WorldRenderer::DrawHudOverlay(const DebugUiFrame& frame) {
         const glm::vec3 fwd = m_cameraPositioner.getForward();
         ImGui::Text("cam %.2f %.2f %.2f", p.x, p.y, p.z);
         ImGui::Text("fwd %.3f %.3f %.3f", fwd.x, fwd.y, fwd.z);
+        if (m_frozenViewValid)
+            ImGui::TextColored(ImVec4(1.f, .8f, .25f, 1.f), "Culling frozen | Ctrl+F to resume");
     }
     // (retired) filter culls stat leg removed with the gfx-filter render
     // path; the LOD decisions below are World-level and remain.

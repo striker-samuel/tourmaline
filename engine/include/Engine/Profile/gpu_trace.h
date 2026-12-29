@@ -20,7 +20,22 @@ class GpuTrace {
   public:
     static constexpr int Capacity = 180;
     static constexpr float BudgetMs = 1000.f / 60.f;
-    enum Lane { Frame, Main, Shadows, Reflections, Volumetrics, Depth, Culling, GI, Post, Other, LaneCount };
+    enum Lane {
+        Frame,
+        Main,
+        Shadows,
+        Reflections,
+        Volumetrics,
+        Depth,
+        TerrainDepth,
+        PlacementDepth,
+        Motion,
+        Culling,
+        GI,
+        Post,
+        Other,
+        LaneCount
+    };
     struct Pass {
         std::string name;
         double ms;

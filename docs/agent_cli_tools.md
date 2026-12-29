@@ -220,6 +220,26 @@ verify MIN reduction. It is a diagnostic visualizer rather than an
 A/B screenshot comparator; its NumPy/Pillow dependencies are separate
 from `tourinfo`.
 
+**Freeze culling** in App with **Tab → Freeze culling** or **Ctrl+F**.
+For a moving benchmark set `TOURMALINE_FREEZE_CULL=1`. The selection
+frustum and LOD eye stay at the start while the raster camera moves.
+Frozen selection skips live depth occlusion and subpixel rejection.
+Shadows keep updating. A render extent change releases the freeze.
+Use this to inspect selection boundaries and return to live culling
+before measuring normal frame cost. **Ctrl+T** splits scene, terrain
+and placement depth costs from motion vectors.
+
+For fog comparisons in App, choose **Tab → Quality → Atmosphere →
+Fog mode**. Off, Analytic and On (volumetric) select the active mode.
+Volumetric requires the pass at startup. The World tab contains the
+parameters of the selected tier. Debug views suppress fog.
+
+**Reimport island geometry** after updating the mesh processor with
+`python tools/island_import.py --bin <build-dir> <path-to-Island.gltf>`.
+This regenerates derived files beside the source using the same six
+LOD targets as the island population tool. Run Cook and Pak for the
+world afterwards. The command leaves the authored population alone.
+
 ## GUI input emulator: scriptable smoke tests
 
 `tools/input_emulator.py` accepts **JSONL event scripts** or a pipe and

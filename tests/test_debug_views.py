@@ -41,10 +41,40 @@ class DebugViewTests(unittest.TestCase):
         main = renderer.split("void WorldRenderer::RecordMain(", 1)[1].split("\n}", 1)[0]
         # The settings panel runs between graph construction and recording.
         # Reading the new live mode here can select an unbuilt palette PSO.
-        for field in ("debugView", "meshletMode", "wireframe"):
+        for field in ("debugView", "meshletMode", "wireframe", "rayRaster", "rayRasterLayers",
+                      "rayHullOpacity"):
             self.assertIn("f." + field, main)
-        for setting in ("m_debugView", "m_debugMeshletMode", "m_wireframe"):
+        for setting in ("m_debugView", "m_debugMeshletMode", "m_wireframe", "m_rayCameraMode",
+                        "m_rayRasterLayers", "m_rayHullOpacity"):
             self.assertNotIn("self->" + setting, main)
+
+    def test_raster_inspection_does_not_request_camera_rays(self):
+        self.assertIn("int m_rayCameraMode = kRayRaster", HEADER)
+        camera = HEADER.split("bool RayCamera() const", 1)[1].split("}", 1)[0]
+        self.assertIn("m_rayCameraMode != kRayRaster", camera)
+        modes = UI.split("if (m_debugView == ViewMode::RayWorld) {", 1)[1].split(
+            'ImGui::Combo("RT inspection"', 1)[0]
+        raster_id = int(re.search(r"kRayRaster = (\d+)", HEADER).group(1))
+        self.assertEqual(re.findall(r'"([^"]+)"', modes)[raster_id], "Raster proxies + textures")
+        for layer in ("Ground", "Lower", "Upper"):
+            self.assertIn(f'CheckboxFlags("{layer}", &m_rayRasterLayers, kRay{layer})', UI)
+
+    def test_freeze_holds_selection_without_live_depth(self):
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        self.assertIn("Freeze culling (Ctrl+F)", UI)
+        self.assertIn("m_freezeCullingView = !m_freezeCullingView", UI)
+        self.assertIn("cullingFrozen ? m_frozenEye", renderer)
+        self.assertIn("cullingFrozen ? m_frozenRelativeViewProj", renderer)
+        self.assertIn("const bool hizOcclusion = !cullingFrozen", renderer)
+        self.assertRegex(renderer, r"const bool terrainHizWanted = [^;]*!cullingFrozen")
+
+    def test_quality_fog_controls_select_one_mode(self):
+        quality = UI.split('BeginTabItem("Quality")', 1)[1].split("BeginTabItem(", 1)[0]
+        self.assertIn('{"Off", "Analytic", "On (volumetric)"}', quality)
+        self.assertIn("m_passes.volumetric ? 3 : 2", quality)
+        self.assertIn("se.fogQuality = fog", quality)
+        self.assertIn("m_volumetricEnabled = fog == 2", quality)
+        self.assertEqual(UI.count('Combo("Fog mode"'), 1)
 
     def test_placement_meshlets_preserve_alpha(self):
         fragment = (SHADERS / "placement_surface.frag.hlsl").read_text(encoding="utf-8")

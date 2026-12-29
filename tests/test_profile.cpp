@@ -81,6 +81,24 @@ void TestGpuTracePasses() {
           "trace.no-stale-timings");
     trace.HoldPeak();
     Check(trace.Held() && trace.Index() == Newest - 2, "trace.peak-skips-gaps");
+    trace.ToggleFreeze();
+    const smvk::GpuPassTiming island[] = {{"TerrainDepth", 1, true},
+                                          {"PlacementMaskZ", .5, true},
+                                          {"PlacementDepth", 1, true},
+                                          {"GpuSceneTaskTemporalSeed", 3, true},
+                                          {"GpuSceneTaskMeshDepth", .5, true},
+                                          {"TerrainHiz", .25, true},
+                                          {"MotionCameraSeed", .25, true},
+                                          {"MotionVectors", 2, true},
+                                          {"DDGITrace", .5, true},
+                                          {"GodraysFilter", .125, true}};
+    trace.Push({10, island});
+    const auto& view = trace.At(Newest);
+    Check(view[Trace::Depth] == 3.5f && view[Trace::TerrainDepth] == 1.f &&
+              view[Trace::PlacementDepth] == 1.5f && view[Trace::Culling] == .25f &&
+              view[Trace::Motion] == 2.25f && view[Trace::GI] == .5f &&
+              view[Trace::Post] == .125f && view[Trace::Other] < 0.f,
+          "trace.island-pass-families");
 }
 
 void TestGpuTraceDetails() {
