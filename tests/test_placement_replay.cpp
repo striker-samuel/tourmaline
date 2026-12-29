@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "../engine/shaders/placement_shared.hlsl.h"
+#include "../engine/shaders/vegetation_bounds.hlsli"
 #include <Engine/Placement/placement_replay.h>
 #include <algorithm>
 #include <bit>
@@ -15,6 +16,34 @@ void Check(bool ok, const char* label) {
     if (!ok) {
         std::fprintf(stderr, "%s failed\n", label);
         std::abort();
+    }
+}
+
+static void TestPermanentCanopyBounds() {
+    using namespace tour::placement_shared;
+    Check(PermanentCanopyPadding(2.f, .5f) == .25f, "canopy.high-branch-wind");
+    Check(PermanentCanopyPadding(2.f, .75f) == 1.75f, "canopy.intersecting-root");
+    Check(PermanentCanopyPadding(.35f, .5f) == 1.75f, "canopy.low-root");
+    Check(PermanentCanopyPadding(1.35f, 0.f) == 1.75f, "canopy.root-boundary");
+
+    // Exercise the real smoothstep drape across a bank. Adding the maximum
+    // wind displacement along the displaced radius is the worst outward case.
+    for (float scale : {.125f, 1.f, 3.f}) {
+        for (int h = 0; h <= 48; ++h) {
+            const float centerY = .0625f * float(h);
+            for (float radius : {.125f, .75f, 1.5f}) {
+                const float bound = scale * (radius + PermanentCanopyPadding(centerY, radius));
+                for (int i = 0; i <= 64; ++i) {
+                    const float dy = radius * (float(i) / 32.f - 1.f);
+                    const float dx = std::sqrt(std::max(0.f, radius * radius - dy * dy));
+                    const float y = centerY + dy;
+                    const float t = std::clamp((y - .18f) / 1.17f, 0.f, 1.f);
+                    const float drop = std::min(1.5f, 1.5f * dx) * (1.f - t * t * (3.f - 2.f * t));
+                    const float extent = scale * (std::hypot(dx, dy - drop) + .25f);
+                    Check(extent <= bound + 1.e-5f, "canopy.draped-root-stays-contained");
+                }
+            }
+        }
     }
 }
 
@@ -286,6 +315,7 @@ void TestHeightfieldGolden() {
 } // namespace
 
 int main() {
+    TestPermanentCanopyBounds();
     TestPlacementReplay();
     TestMixedPrograms();
     TestDomains();

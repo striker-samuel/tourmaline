@@ -172,7 +172,9 @@ Octahedral cards stay indexed. Other procedural layers are unchanged.
 
 The pack dispatch writes one 32-byte task command for each counted solid
 draw. Each task group shares one grounded transform across at most 32
-meshlets. It tests a wind-expanded bound above the roots on bare trees.
+meshlets. On bare trees it allows for wind and expands low meshlets
+by the maximum downward bend of the trunk. See the [walk and flight
+comparison](rt_placement_hulls.md#tree-root-culling-29-december-2026).
 The main camera reuses the current depth pyramid when available. It
 declares that read on the task stage. Cascades instead test the receiver
 volume swept toward the sun. This keeps off-camera casters. Cards, seasonal attachments and ground

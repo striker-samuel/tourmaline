@@ -7,6 +7,7 @@
 // No global atomic append, no per-frame dense meshlet candidate stream.
 #define GPU_SCENE_RASTER_HIZCULL_PASS // common.hlsli: declare MaterialsBuffer, skip the scene pc
 #include "gpu_simd.hlsli"
+#include "vegetation_bounds.hlsli"
 #include "common.hlsli"
 #include "gpu_scene_task_mesh.hlsli"
 #include "gfxfilter.hlsli" // GfxHzbCtx / ProjectBound / BoundHzbOccluded (meshlet Hi-Z)
@@ -183,7 +184,7 @@ void mainAS(uint3 groupId : SV_GroupID,
         const bool vegetation = (inst.refs.w & GPU_SCENE_INSTANCE_VEGETATION) != 0u;
         float4 bound = c.b;
         if (vegetation && bound.w > 0.0f)
-            bound.w += 0.25f; // local displacement limit in vegetation_wind.hlsli
+            bound.w += VegetationWindLimit;
         keep=SphereVisible(bound,inst,view);
         if (keep && !vegetation && p.coneEnabled!=0u && (group.rasterClass&1u)==0u)
             keep=!ConeCulled(c,inst,view);

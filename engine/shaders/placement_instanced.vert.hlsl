@@ -399,7 +399,7 @@ VSOut PlacementVertex(VSIn IN)
     // change of basis for depth, light, shadow and reflected views.
     float2 shear = 0.f;
     float vertical = 1.f;
-    [branch] if (canopy && IN.position.y < 1.35f && IN.color.g == 0.f && inst.rootGrade != 0u) {
+    [branch] if (canopy && IN.position.y < CanopyRootHeight && IN.color.g == 0.f && inst.rootGrade != 0u) {
         float2 grade = f16tof32(uint2(inst.rootGrade & 65535u, inst.rootGrade >> 16));
         float drop = dot(grade, local.xz);
         // Snow at ground level follows both sides of the hillside.
@@ -409,8 +409,8 @@ VSOut PlacementVertex(VSIn IN)
         float bend = 1.f - t*t*(3.f-2.f*t);
         // Keep the pivot fixed and avoid folding the uphill roots back
         // into the trunk. Cap the offset on very steep faces.
-        float delta = clamp(drop, -1.5f * sx, 0.f);
-        shear = drop < 0.f && drop > -1.5f * sx ? bend * grade : 0.f;
+        float delta = clamp(drop, -CanopyRootDrop * sx, 0.f);
+        shear = drop < 0.f && drop > -CanopyRootDrop * sx ? bend * grade : 0.f;
         vertical -= delta * (6.f*t*(1.f-t)) / (1.17f * max(sx, 1.e-5f));
         if (footing) {
             vertical = 1.f;

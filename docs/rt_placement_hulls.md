@@ -522,6 +522,37 @@ Keep separate coverage opt-in. Test both viewpoints when changing the
 canopy. Above the trees, overlapping cutouts dominate. At walking height
 the task/mesh runs spent 5.81 to 5.84 ms on the four sun cascades.
 
+#### Tree root culling, 29 December 2026
+
+A bare tree's root flare can bend downhill by at most 1.5 local metres.
+The task shader now expands the bounds of low meshlets by that amount
+in addition to the 0.25 m wind allowance. The vertex and culling stages
+share these limits. Seasonal tiers remain exempt because ground
+attachments can move to match a separate contact surface. The draw
+order, instance list and LODs are unchanged.
+
+The forest walk and flight above used the same segmented cook and
+task/mesh renderer on both sides of this comparison. Both also include
+the [terrain depth change](gpu_placement.md#terrain-scatter-on-task-and-mesh-shaders).
+The flight uses separate cutout coverage. The walk uses one depth pass.
+Each row reports one first run and the medians of four repeats, in ms.
+The cascade column sums all four shadow passes within each frame.
+
+| Route | Include low meshlets in culling | First loop p50 / p95 | First GPU p50 / p95 | Repeat loop p50 / p95 / p99 | Repeat GPU p50 / p95 | Repeat cascades |
+| --- | --- | --- | --- | --- | --- | ---: |
+| Walk | No | 22.76 / 23.80 | 19.85 / 20.32 | 22.80 / 24.07 / 25.00 | 19.82 / 20.39 | 5.83 |
+| Walk | Yes | 22.01 / 23.25 | 19.03 / 19.47 | 22.00 / 23.17 / 23.68 | 19.05 / 19.54 | 5.22 |
+| Flight | No | 17.07 / 18.27 | 14.04 / 15.17 | 16.95 / 18.13 / 18.58 | 14.10 / 15.06 | 1.10 |
+| Flight | Yes | 16.92 / 18.21 | 14.11 / 15.12 | 16.93 / 18.25 / 18.55 | 14.10 / 15.06 | 1.08 |
+
+The flight is effectively tied. At frame 60 of the walk, the camera
+scheduled 8,217,368 solid triangles in both diagnostics. The hardware
+query counted 2,063,707 before and 1,704,644 after culling changed.
+The maximum per-channel RGB differences on the walk were 1, 1 and 3 out
+of 255 at frames 32, 191 and 344. On the flight the maximum was 5 at
+frames 75, 210 and 340. At frame 340, 0.003% of pixels differed by more
+than 4. This is a sample of six views. Neither route reaches 8 ms.
+
 ### Required hardware checks before promotion
 
 - Build App, EngineScene_shaders and RendergraphContractTests. Run the

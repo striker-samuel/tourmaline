@@ -9,6 +9,7 @@
 #include "gfxfilter.hlsli"
 #endif
 #include "placement_cull.hlsli"
+#include "vegetation_bounds.hlsli"
 #include "placement_batch.hlsli"
 #ifdef PLACEMENT_BATCH
 #include "placement_hiz.hlsli"
@@ -90,11 +91,11 @@ bool CanReachReceiver(PlacementRenderInstance inst, float4 bounds, uint3 draws)
     const bool contact = pc.contactReach > 0.f &&
                          all(abs(inst.position.xz - pc.contactEye) <= pc.contactReach + 5.66f * inst.scale.x);
     float3 relative = inst.position - pc.camPos;
-    float radius = pc.padding + .25f * inst.scale.x;
+    float radius = pc.padding + VegetationWindLimit * inst.scale.x;
     if (!card && !contact &&
         PlacementCrownTier(inst, pc.snowLine, pc.contactReach, pc.contactEye) == 0u) {
         relative += mul(PlacementQuatMatrix(inst.rotation), bounds.xyz) * inst.scale.x;
-        radius = (bounds.w + 1.75f) * inst.scale.x;
+        radius = (bounds.w + (CanopyRootDrop + VegetationWindLimit)) * inst.scale.x;
     }
     for (uint j = 0; j < receiverCount; ++j) {
         float4 p = receiverPlanes[j];

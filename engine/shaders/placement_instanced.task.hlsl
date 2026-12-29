@@ -31,10 +31,10 @@ void mainAS(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex,
         PlacementMeshTable table = GPU_PTR_READ(PlacementMeshTable)(pcPV.geometry).Get();
         uint64_t address = table.clusters;
         float4 sphere = vk::RawBufferLoad<float4>(address + 80ull * cluster + 16u);
-        // Keep ground attachments, draped roots and snow loads. Cooked
-        // bounds describe rest geometry and cannot constrain terrain snaps.
-        if (dispatch.tier == 0u && sphere.w > 0.f && sphere.y - sphere.w > 1.35f) {
-            sphere.w += .25f + .05f / max(inst.scale.x, .001f);
+        // The root flare bends by a bounded amount. Ground contacts and
+        // snow can snap to terrain, so leave seasonal tiers untouched.
+        if (dispatch.tier == 0u && sphere.w > 0.f) {
+            sphere.w += PermanentCanopyPadding(sphere.y, sphere.w) + .05f / max(inst.scale.x, .001f);
             PlacementProtoRow bound = (PlacementProtoRow)0;
             bound.bounds = sphere;
             sphere.xyz = mul(PlacementQuatMatrix(inst.rotation), sphere.xyz);
