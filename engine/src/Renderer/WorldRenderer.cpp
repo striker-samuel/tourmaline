@@ -9167,7 +9167,7 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
             tour::LinearAllocatorSTL<Distance>{&tour::FrameAllocator()}};
         distances.resize(m_world->materialLocations.size());
         if (m_gpuSceneDatabaseReady)
-            m_textureFootprints.Accumulate(eye, forward, distances);
+            m_textureFootprints.Resolve(eye, forward, distances);
         const auto requestPlacement = [&](uint32_t material) {
             if (material < distances.size())
                 distances[material].pivot2 = 0.f;

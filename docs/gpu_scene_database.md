@@ -43,6 +43,43 @@ the affected journal retryable and hides the entire flight's address set.
 Flush uploads and declare appropriate buffer hazards before GPU reads.
 See [world synchronization](gpu_scene_world.md) for registration.
 
+## Texture demand from placed instances
+
+`TextureFootprints` reads each flight's pending instance slots before GPU
+publication. A texture request uses the nearest pivot and the nearest
+scaled surface for each material. These can come from different instances.
+The camera's split position and forward vector determine the distances.
+Placement layers, texture bindings, lens and resolution are applied after
+the reduction, including on a cache hit.
+
+A full group of 32 consecutive instances with one material has conservative
+bounds. The two halves of its positions are bounded independently.
+The block can be skipped only when **both** lower bounds fail to improve
+the current material minima. The surface bound includes centre offsets
+and the largest squared radius. Mixed blocks, tombstones and the tail use
+the exact row loop. A journal update refits each touched block once and
+invalidates cached camera results. A change to either half of the camera
+position, its forward direction or the number of materials also forces
+a fresh reduction. `StreamingTests` checks the two-flight edit, rotation,
+partial block, reused slot and placement cases.
+
+In the private Highlands editor test, 202,766 rows in 100 material
+runs used 520 KiB of block summaries. A CPU comparison at 800 poses
+matched both squared minima exactly. On the first 400 poses near the
+forest, scanning took 694 µs per query and the block traversal 243 µs.
+Over the wider 400 poses the corresponding times were 688 and 300 µs.
+Building the bounds took 885 µs at initial publication. A material order
+that frequently changes within a block can limit this benefit.
+
+With the shared pipeline cache enabled in the 1920 × 1080 editor window
+(1147 × 860 Lit viewport), the first frame-time p95 over 299 settled
+frames went from 11.26 to 10.54 ms. The two repeats per build gave
+11.14 and 10.70 ms respectively. The GPU stayed at 7.86 ms p95.
+A separate 12 m moving camera sequence gave 10.78 to 10.55 ms on first
+runs and 10.81 to 10.59 ms on repeats. Each comparison alternated
+three launches per build. Measurements used an RTX 5070 Ti and Ryzen 9
+7900X with both procedural task/mesh paths enabled.
+
 ## Tests
 
 `GpuSceneDatabaseTests` (CPU/headless) exercises:

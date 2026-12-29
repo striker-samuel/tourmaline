@@ -562,6 +562,78 @@ void TestWantedMipDistance() {
     Check(big < small, "wanted: larger world size asks sharper");
 }
 
+void TestDemandBlocks() {
+    using namespace tour::gpu_scene;
+    Table<Instance, 2> rows;
+    TextureFootprints footprints;
+    const auto origin = glm::dvec3(1.e9, 0., -1.e9);
+    const auto eye = tour::SplitDoubleFloat(origin);
+    const glm::vec3 forward{0, 0, -1};
+    std::array<Handle<Instance>, 99> ids{};
+    Instance item;
+    item.refs.z = 0;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        item.worldPosition = tour::SplitDoubleFloat(origin + glm::dvec3(0, 0, i < 32 ? -12 : -56));
+        item.localSphere = {0, 0, 0, 2};
+        ids[i] = rows.Insert(item);
+    }
+    const auto publish = [&](uint32_t flight) {
+        footprints.Sync(rows, flight);
+        Check(rows.Publish(flight, false, [](size_t, const void*, size_t) { return true; }),
+              "demand blocks: drain pending flight");
+    };
+    publish(0);
+    publish(1);
+    std::array<MaterialDistance, 2> dist{};
+    footprints.Resolve(eye, forward, dist);
+    Check(dist[0].pivot2 == 144 && dist[0].radii2 == 36 && std::isinf(dist[1].pivot2),
+          "demand blocks: nearest of three full runs and tail");
+    dist[0].pivot2 = dist[1].pivot2 = 0;
+    footprints.Resolve(eye, forward, dist);
+    Check(dist[0].pivot2 == 144 && std::isinf(dist[1].pivot2),
+          "demand blocks: cached minima exclude transient placement contributions");
+
+    // A far pivot in a previously skipped run can win by centre or radius.
+    // These edits share a block and are all in the low half at this origin.
+    item.localSphere.z = 50;
+    Check(rows.Update(ids[55], item), "demand blocks: offset sphere");
+    item.localSphere = {0, 0, 0, 14};
+    Check(rows.Update(ids[43], item), "demand blocks: scaled sphere");
+    publish(0);
+    footprints.Resolve(eye, forward, dist);
+    Check(dist[0].pivot2 == 144 && dist[0].radii2 == 9,
+          "demand blocks: unchanged camera sees new centre minimum");
+    footprints.Resolve(eye, -forward, dist);
+    Check(dist[0].pivot2 == 144 && std::isinf(dist[0].radii2),
+          "demand blocks: rotation rechecks the front hemisphere");
+    const auto moved = tour::SplitDoubleFloat(origin + glm::dvec3(0, 0, -3));
+    footprints.Resolve(moved, forward, dist);
+    Check(dist[0].pivot2 == 81 && dist[0].radii2 == 2.25f,
+          "demand blocks: sub-ULP camera move changes both minima");
+    Check(rows.Erase(ids[55]), "demand blocks: remove centre winner");
+    publish(1);
+    footprints.Resolve(eye, forward, dist);
+    Check(dist[0].radii2 == 16, "demand blocks: second flight sees remaining sphere");
+
+    item.refs.z = 1;
+    item.localSphere.w = 1;
+    item.worldPosition = tour::SplitDoubleFloat(origin + glm::dvec3(0, 0, -2));
+    const auto reused = rows.Insert(item);
+    Check(reused.slot == ids[55].slot, "demand blocks: reuse tombstone");
+    item.refs.z = 0;
+    item.worldPosition = tour::SplitDoubleFloat(origin + glm::dvec3(0, 0, -1));
+    Check(rows.Update(ids[98], item), "demand blocks: tail edit");
+    publish(0);
+    footprints.Resolve(eye, forward, std::span(dist).first(1));
+    Check(dist[0].pivot2 == 1, "demand blocks: process partial final run");
+    footprints.Resolve(eye, forward, dist);
+    Check(dist[1].pivot2 == 4 && dist[0].radii2 == 16,
+          "demand blocks: material count and mixed runs invalidate old results");
+    dist[1].pivot2 = 0;
+    footprints.Accumulate(eye, forward, dist);
+    Check(dist[1].pivot2 == 0, "demand blocks: reduction retains seeded minima");
+}
+
 void TestInstanceDemand() {
     using namespace tour::gpu_scene;
     const auto origin = glm::dvec3(1.e9, 0., -1.e9);
@@ -694,6 +766,7 @@ int main() {
     TestNativeMipTails();
     TestInitialTail();
     TestInstanceDemand();
+    TestDemandBlocks();
     TestAdmission();
     TestFutureView();
     TestWantedMipCoverage();
