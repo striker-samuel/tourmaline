@@ -31,23 +31,41 @@ inline constexpr uint32_t kSampleCount = 16;
 inline constexpr uint32_t kRayCount = 16;
 inline constexpr uint32_t kMipCount = 6; // packed-data mip chain length
 
+// Each 8x8 filter group writes a 16x16 tile. Round up once, including
+// the last single pixel at extents such as 1921.
+inline constexpr uint32_t FilterGroups(uint32_t pixels) {
+    return (pixels + 15u) / 16u;
+}
+
 // ---- push mirrors (keep the HLSL twins in lockstep) ----
 
 struct CortaoPrepassPush {
     uint32_t depthTextureIndex = UINT32_MAX;
     uint32_t normalTextureIndex = UINT32_MAX;
-    uint32_t packedMip0Index = UINT32_MAX; // storage index of mip 0 (1..7 follow)
-    uint32_t pad0 = 0;
     uint32_t packedResolution = 0;
+    uint32_t randomSeed = 0;
     float depthScale = 0.0f;
     float depthOffset = 0.0f;
-    uint32_t randomSeed = 0;
     uint32_t mipCount = 0;
-    uint32_t pad1 = 0;
-    uint32_t pad2 = 0;
-    uint32_t pad3 = 0;
+    uint32_t pad = 0;
+    // Independent bindless allocations can reuse unrelated slots on resize.
+    std::array<uint32_t, kMaxMips> packedMipIndices{};
     uint64_t frame = 0;
+
+    bool SetMipViews(const std::array<uint32_t, kMaxMips>& indices, uint32_t count) {
+        if (count == 0 || count > kMaxMips)
+            return false;
+        for (uint32_t m = 0; m < count; ++m)
+            if (indices[m] == UINT32_MAX)
+                return false;
+        packedMipIndices = indices;
+        mipCount = count;
+        return true;
+    }
 };
+static_assert(sizeof(CortaoPrepassPush) == 72 && offsetof(CortaoPrepassPush, depthScale) == 16 &&
+              offsetof(CortaoPrepassPush, packedMipIndices) == 32 &&
+              offsetof(CortaoPrepassPush, frame) == 64);
 
 struct CortaoMainPassPush {
     uint32_t packedTextureIndex = UINT32_MAX;
@@ -137,6 +155,7 @@ struct Cortao {
     std::array<Holder<BindlessImageHandle>, kMaxMips> packedMipBindless{};
     std::array<uint32_t, kMaxMips> packedMipIndices{};
     std::array<LogicalImageViewHandle, kMaxMips> packedMipLogical{};
+    uint32_t packedMipCount = 0;
 
     // Occluder lookup table (3D R16_UNORM).
     Holder<TextureHandle> occluderLut;
@@ -171,8 +190,11 @@ struct Cortao {
     bool Ensure(ResourceManager& ctx, RenderGraph& rg, Extent2D e, const CortaoDesc& d) {
         // Resize / first run: tear down the extent-dependent resources and
         // recreate at the new size. Samplers + shaders are size-independent.
-        if (extent.width != e.width || extent.height != e.height)
+        if (extent.width != e.width || extent.height != e.height || packedMipCount != d.mipCount)
             Destroy(rg);
+        if (!e.width || !e.height || !d.mipCount || d.mipCount > kMaxMips ||
+            ((e.width | e.height) >> (d.mipCount - 1u)) == 0)
+            return false;
         extent = e;
         nearestBorderSampler = ctx.GetOrCreateSampler(SamplerCreateInfo{
             .magFilter = Filter::Nearest,
@@ -198,6 +220,8 @@ struct Cortao {
         ok = EnsureShaders(ctx) && ok;
         ok = EnsureComposed(ctx, rg) && ok;
         ok = EnsureComposeShader(ctx) && ok;
+        if (!ok)
+            Destroy(rg);
         return ok;
     }
 
@@ -212,26 +236,30 @@ struct Cortao {
             if (!packedMipLogical[m].empty())
                 rg.FreeImageView(packedMipLogical[m]);
             packedMipLogical[m] = {};
-            packedMipViews[m].reset();
             packedMipBindless[m].reset();
+            packedMipViews[m].reset();
             packedMipIndices[m] = UINT32_MAX;
         }
-        packedView.reset();
+        packedMipCount = 0;
         packedBindless.reset();
+        packedView.reset();
+        packedImage.reset();
         packedIndex = UINT32_MAX;
         occluderLut.reset();
         occluderLutIndex = UINT32_MAX;
         if (!occlusionRawLogical.empty())
             rg.FreeImageView(occlusionRawLogical);
         occlusionRawLogical = {};
-        occlusionRawView.reset();
         occlusionRawBindless.reset();
+        occlusionRawView.reset();
+        occlusionRawImage.reset();
         occlusionRawIndex = UINT32_MAX;
         if (!occlusionFilteredLogical.empty())
             rg.FreeImageView(occlusionFilteredLogical);
         occlusionFilteredLogical = {};
-        occlusionFilteredView.reset();
         occlusionFilteredBindless.reset();
+        occlusionFilteredView.reset();
+        occlusionFilteredImage.reset();
         occlusionFilteredIndex = UINT32_MAX;
         postHdr.Destroy(rg);
     }
@@ -281,7 +309,10 @@ struct Cortao {
             packedMipIndices[m] = ctx.GetBindlessIndex(packedMipBindless[m]);
             packedMipLogical[m] = rg.AddExternalImageView(
                 packedMipViews[m], d.packedFormat, "cortaoPackedMipLogical");
+            if (packedMipIndices[m] == UINT32_MAX || packedMipLogical[m].empty())
+                return false;
         }
+        packedMipCount = d.mipCount;
         return true;
     }
 
@@ -426,7 +457,10 @@ struct Cortao {
         if (prepassProgram.shaderCount == 0 || mainProgram.shaderCount == 0 ||
             filterProgram.shaderCount == 0 || packedIndex == UINT32_MAX ||
             occluderLutIndex == UINT32_MAX || occlusionRawIndex == UINT32_MAX ||
-            occlusionFilteredIndex == UINT32_MAX)
+            occlusionFilteredIndex == UINT32_MAX || cfg.mipCount != packedMipCount ||
+            cfg.width != extent.width || cfg.height != extent.height || depthView.empty() ||
+            depthIndex == UINT32_MAX || normalView.empty() || normalIndex == UINT32_MAX ||
+            !frameUniformsAddress)
             return false;
 
         CORTAO::CORTAOPrepassParameters prepassParams;
@@ -457,22 +491,20 @@ struct Cortao {
 
         // ---- prepass ----
         {
-            auto& pass = rg.AddComputePass("CortaoPrepass");
-            if (!depthView.empty())
-                pass.AddImageHint(depthView, depthReadReq);
-            if (!normalView.empty())
-                pass.AddImageHint(normalView, normalReadReq);
-            for (uint32_t m = 0; m < cfg.mipCount; ++m)
-                pass.AddImageHint(packedMipLogical[m], writeReq);
             CortaoPrepassPush push{};
+            if (!push.SetMipViews(packedMipIndices, prepassParams.mipCount))
+                return false;
+            auto& pass = rg.AddComputePass("CortaoPrepass");
+            pass.AddImageHint(depthView, depthReadReq);
+            pass.AddImageHint(normalView, normalReadReq);
+            for (uint32_t m = 0; m < push.mipCount; ++m)
+                pass.AddImageHint(packedMipLogical[m], writeReq);
             push.depthTextureIndex = depthIndex;
             push.normalTextureIndex = normalIndex;
-            push.packedMip0Index = packedMipIndices[0];
             push.packedResolution = prepassParams.packedResolution;
             push.depthScale = prepassParams.depthScale;
             push.depthOffset = prepassParams.depthOffset;
             push.randomSeed = prepassParams.randomSeed;
-            push.mipCount = prepassParams.mipCount;
             push.frame = frameUniformsAddress;
             auto& f = rg.PassFrameData<Frame<CortaoPrepassPush>>(pass);
             f.program = &prepassProgram;
@@ -538,8 +570,8 @@ struct Cortao {
             auto& f = rg.PassFrameData<Frame<CortaoFilterPassPush>>(pass);
             f.program = &filterProgram;
             f.push = push;
-            f.groupsX = (extent.width / 2 + 7) / 8;
-            f.groupsY = (extent.height / 2 + 7) / 8;
+            f.groupsX = FilterGroups(extent.width);
+            f.groupsY = FilterGroups(extent.height);
             pass.SetRecordFn(&Record<CortaoFilterPassPush>);
         }
 
@@ -624,7 +656,7 @@ struct Cortao {
     }
 
     [[nodiscard]] bool Valid() const {
-        return packedIndex != UINT32_MAX && occluderLutIndex != UINT32_MAX &&
+        return packedMipCount != 0 && packedIndex != UINT32_MAX && occluderLutIndex != UINT32_MAX &&
                occlusionRawIndex != UINT32_MAX && occlusionFilteredIndex != UINT32_MAX &&
                prepassProgram.shaderCount != 0 && mainProgram.shaderCount != 0 &&
                filterProgram.shaderCount != 0 && compose.Ready() && postHdr.Valid();

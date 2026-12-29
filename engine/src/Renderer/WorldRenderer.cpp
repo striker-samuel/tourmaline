@@ -27398,8 +27398,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                  m_ssrIntensity > 0.0f && !DebugVisualizationActive() &&
                                  !m_viewportResources.renderDepth.logicalView.empty() &&
                                  m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX;
-        const bool aoWanted = m_passes.ssao && m_aoMode != AoMode::None &&
-                              m_aoMode != AoMode::Cortao && // CORTAO has its own chain (no HZB)
+        // CORTAO requires a single-sample normal. On MSAA frames the
+        // depth-derived SSAO path is safe and keeps the selected mode intact.
+        const bool useCortao =
+            m_aoMode == AoMode::Cortao && fc.ssrGbufferWanted && m_viewportResources.cortao.Valid();
+        const bool aoWanted = m_passes.ssao && m_aoMode != AoMode::None && !useCortao &&
                               m_ssaoIntensity > 0.0f
                               // FlatDebugViewActive: the AO chain runs under the Ssgi*
                               // views too (Main's lit exports are valid there + the
@@ -27487,7 +27490,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // the diffuse-baseline third output when both run.
         ssgiDiffuseChainOn =
             ssgiDiffuseWantsHzb && ssgiHzbBuilt && ssgiHzbMips != 0 && fc.ssrGbufferWanted;
-        if (aoWanted && ssgiHzbBuilt && ssgiHzbMips != 0 && m_aoMode != AoMode::Cortao) {
+        if (aoWanted && ssgiHzbBuilt && ssgiHzbMips != 0) {
             smvk::SsgiDesc ssgiDesc = MakeSsgiDesc();
             ssgiDesc.radius = m_ssaoRadius;
             ssgiDesc.bias = m_ssaoBias;
@@ -27546,11 +27549,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // CORTAO (Circular Occluder RT-AO): prepass + main + filter compute
         // chain -> full-res R32 occlusion, then a simple full-res compose
         // (hdr - aoTerm*(1-aoEff)) that mirrors the SSGI reconstruction.
-        const bool cortaoWanted = m_passes.ssao && m_aoMode == AoMode::Cortao &&
-                                  m_ssaoIntensity > 0.0f && !FlatDebugViewActive() &&
-                                  m_viewportResources.cortao.Valid();
+        const bool cortaoWanted =
+            m_passes.ssao && useCortao && m_ssaoIntensity > 0.0f && !FlatDebugViewActive();
         if (cortaoWanted) {
-            const bool gbufferOn = fc.ssrGbufferWanted && m_viewportResources.ssr.gbuffer.Valid();
             CORTAO::CORTAOConfigurationParameters cfg{};
             cfg.width = renderExtent.width;
             cfg.height = renderExtent.height;
@@ -27567,9 +27568,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 cfg,
                 m_viewportResources.renderDepth.logicalView,
                 m_viewportResources.renderDepth.bindlessIndex,
-                gbufferOn ? m_viewportResources.ssr.gbuffer.logical
-                          : smvk::LogicalImageViewHandle{},
-                gbufferOn ? m_viewportResources.ssr.gbuffer.bindlessIndex : UINT32_MAX,
+                m_viewportResources.ssr.gbuffer.logical,
+                m_viewportResources.ssr.gbuffer.bindlessIndex,
                 frameUniformsAddress);
             const bool pairSpec = (ssrWantsHzb || ssgiDiffuseChainOn) && ssgi.envSpec.Valid() &&
                                   ssgi.envSpecComposed.Valid();
