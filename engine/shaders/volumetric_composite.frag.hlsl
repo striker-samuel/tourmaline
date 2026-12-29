@@ -237,7 +237,9 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
     [branch] if (wSum <= 1.e-4f && zFull >= limit && bestDz > band)
     {
         const int2 center = fullPx >> 1;
-        [loop] for (int radius = 2; radius <= 8; radius *= 2)
+        // An isolated gap can sit more than 16 full-res pixels inside
+        // a 4K crown. Expand only until we find matching distant taps.
+        [loop] for (int radius = 2; radius <= 32; radius *= 2)
         {
             float4 sameDepth = 0.f;
             float count = 0.f;
