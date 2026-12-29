@@ -65,6 +65,18 @@ int main() {
         SetVar("TOURMALINE_DDGI", "0");
         Check(tour::RunConfig::Parse().ddgi == tour::OnOffPin::Off, "settings.ddgi-off");
         UnsetVar("TOURMALINE_DDGI");
+        Check(settings.DdgiSkyFallback(), "settings.ddgi-sky-default");
+        settings.SetDdgiSkyFallback(false);
+        Check(!settings.DdgiSkyFallback() && settings.DiffuseProbesEnabled(),
+              "settings.ddgi-sky-independent");
+        SetVar("TOURMALINE_DDGI_SKY_FALLBACK", "off");
+        Check(tour::RunConfig::Parse().ddgiSkyFallback == false, "settings.ddgi-sky-off");
+        SetVar("TOURMALINE_DDGI_SKY_FALLBACK", "1");
+        Check(tour::RunConfig::Parse().ddgiSkyFallback == true, "settings.ddgi-sky-on");
+        SetVar("TOURMALINE_DDGI_SKY_FALLBACK", "invalid");
+        Check(!tour::RunConfig::Parse().ddgiSkyFallback.has_value(), "settings.ddgi-sky-invalid");
+        UnsetVar("TOURMALINE_DDGI_SKY_FALLBACK");
+        Check(!tour::RunConfig::Parse().ddgiSkyFallback.has_value(), "settings.ddgi-sky-unset");
         Check(settings.DdgiShadowLift() == 0.f, "settings.ddgi-linear-default");
         Check(settings.SetDdgiShadowLift(0.65f) && settings.DdgiShadowLift() == 0.65f,
               "settings.ddgi-lift-opt-in");

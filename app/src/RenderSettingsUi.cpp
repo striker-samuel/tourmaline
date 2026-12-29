@@ -1164,23 +1164,14 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             // Keep the descriptions in menu order, independent of the enum values.
                             static const char* const kGiSourceHelp[] = {
                                 "Direct light only. Diffuse indirect lighting is off.",
-                                "Combine available GI sources and use sky lighting where needed.",
+                                "Combine available indirect lighting sources.",
                                 "Use baked lighting. Areas without a bake receive direct light "
                                 "only.",
                                 "Use baked world-space probes in regular grids and convex GI "
                                 "volumes.",
                                 "Use the sky for indirect lighting.",
-                                "Trace live DDGI grids in world space (fades to baked DDGI or sky "
-                                "beyond "
-                                "them).",
-                                "Use the baked DDGI pages only (no live tracing).\n"
-                                "Unlike 'Baked probes' — the regular-grid / convex SG volumes — "
-                                "this "
-                                "samples "
-                                "the same world-space DDGI field live tracing would produce, baked "
-                                "ahead "
-                                "of "
-                                "time. Uncovered areas fall back to sky IBL.",
+                                "Trace DDGI in two camera-following grids.",
+                                "Read baked DDGI pages without live tracing.",
                             };
                             static_assert(sizeof(kGiSourceHelp) == sizeof(kGiSourceNames));
                             ImGui::TextWrapped("%s", kGiSourceHelp[giSrc]);
@@ -1192,18 +1183,23 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                     m_settings.SetNearDdgiEnabled(nearEnabled);
                             }
                             if (DdgiRequested()) {
+                                bool sky = m_settings.DdgiSkyFallback();
+                                if (ImGui::Checkbox("DDGI sky fallback", &sky))
+                                    m_settings.SetDdgiSkyFallback(sky);
+                                if (ImGui::IsItemHovered())
+                                    ImGui::SetTooltip(
+                                        "Fill gaps in diffuse probe lighting with sky light.\n"
+                                        "The visible sky, reflections and probe captures stay "
+                                        "unchanged.");
                                 if (!LiveDdgiRequested() ||
                                     !(m_context && m_context->SupportsRayQueries()))
                                     ImGui::TextDisabled(BakedDdgiAvailable()
                                                             ? "Using baked DDGI probes"
                                                             : "No matching DDGI bake");
-                                else if (NearDdgiRequested())
-                                    ImGui::TextDisabled(
-                                        BakedDdgiAvailable()
-                                            ? "Live DDGI blends into baked DDGI"
-                                            : "Live DDGI blends into baked GI or sky");
+                                else if (NearDdgiRequested() && BakedDdgiAvailable())
+                                    ImGui::TextDisabled("Live DDGI blends into baked DDGI");
                                 else
-                                    ImGui::TextDisabled("Live DDGI fades to sky lighting");
+                                    ImGui::TextDisabled("Live DDGI probes");
                                 if (ProbesWanted() && m_giVolumesLoaded)
                                     ImGui::Checkbox("Distant GI volumes (convex)",
                                                     &m_giVolumesEnabled);

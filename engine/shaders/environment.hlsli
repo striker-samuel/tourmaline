@@ -131,7 +131,9 @@ float4 DiffuseLevel(uint64_t grid, uint level, float3 p, float3 n, float3 eye, o
 // their regular lighting paths. Fade in over a broad band to avoid a ring.
 float3 DistantTerrainDiffuse(FrameUniforms frame, float3 p, float3 n, float3 sky)
 {
-    if (frame.diffuseGrid == uint64_t(0) || frame.env.fogEndAndFlags.w <= 0.0f)
+    // The CPU publishes this field only for mixed and sky lighting.
+    // DDGI's sky switch must not discard the baked SH9 contribution.
+    if (frame.diffuseGrid == uint64_t(0))
         return sky;
     const float distanceToEye = length(p - frame.cameraPos.xyz);
     if (distanceToEye <= 256.0f)

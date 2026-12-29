@@ -5382,6 +5382,10 @@ class WorldRenderer : public IRenderer {
     // isolation: the sky flag also gates the GI-volume composite's sky
     // base in the lit shader).
     bool IblWanted() const {
+        // Use the requested mode even while probes are warming up or a
+        // district has no pages. Never flash the sky into missing data.
+        if (!m_settings.DdgiSkyFallback() && DdgiRequested())
+            return false;
         return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::SkyIbl ||
                m_ambientMode == AmbientMode::Ddgi || m_ambientMode == AmbientMode::DdgiBaked;
     }

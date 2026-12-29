@@ -62,6 +62,15 @@ class WorldRendererSettings {
         return nearDdgi_;
     }
 
+    // Diffuse sky fill outside DDGI coverage. Does not change the sky
+    // traced on ray misses or the specular environment.
+    void SetDdgiSkyFallback(bool enabled) noexcept {
+        ddgiSkyFallback_ = enabled;
+    }
+    bool DdgiSkyFallback() const noexcept {
+        return ddgiSkyFallback_;
+    }
+
     // Artistic compression of dark diffuse GI. Zero retains linear transport.
     bool SetDdgiShadowLift(float amount) noexcept {
         if (!std::isfinite(amount) || amount < 0.f || amount > 1.f)
@@ -114,6 +123,7 @@ class WorldRendererSettings {
     float diffuseProbeSpacing_ = 0;
     bool diffuseProbes_ = true;
     bool nearDdgi_ = true;
+    bool ddgiSkyFallback_ = true;
     float ddgiShadowLift_ = 0.0f;
     float detailRadius_ = 100.0f;
 };

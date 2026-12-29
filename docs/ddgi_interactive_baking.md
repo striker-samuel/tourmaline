@@ -110,6 +110,11 @@ for incremental updates only.
   at the first hit. `TOURMALINE_DDGI_INDIRECT` scales the secondary
   contribution once from 0 to 1, default 1. Both affect the fingerprint.
   Rebake earlier transport versions, including solar sets.
+- **Quality → GI / AO → DDGI sky fallback** controls analytic diffuse sky
+  light where live or baked probes have incomplete coverage. It defaults
+  to on. Set `TOURMALINE_DDGI_SKY_FALLBACK=off` to inspect gaps during
+  streaming. This leaves sky radiance on traced misses, the visible sky,
+  reflections and baked data unchanged. No rebake is needed.
 - `TOURMALINE_DDGI_SHADOW_LIFT` or the **DDGI shadow lift** slider adjusts
   the final diffuse response from 0 to 1. Zero preserves linear lighting.
   The default is 0.65. Below 10% of open-sky irradiance the control blends

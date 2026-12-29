@@ -96,6 +96,7 @@ struct RunConfig {
     std::optional<OnOffPin> ddgi;
     bool ddgiBakedOnly = false;
     uint32_t ddgiPageCascades = 1; // auto-bake: base only, or base + 2x spacing
+    std::optional<bool> ddgiSkyFallback;
     std::optional<float> ddgiShadowLift;
     uint32_t ddgiBounces = 3;     // cosine-weighted rays after the primary hit
     float ddgiStreamRadius = 0;   // metres; zero selects automatic residency

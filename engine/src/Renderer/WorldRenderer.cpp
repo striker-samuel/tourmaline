@@ -1578,6 +1578,8 @@ void WorldRenderer::ApplyHeadlessPostfxOverrides() {
         m_ssgiDiffuseEnabled = (*pins.ssgi == OnOffPin::On);
     // Explicit DDGI requests both cascades. All selects near DDGI once
     // the scene's SH9 field is known. The baked pin suppresses tracing.
+    if (pins.ddgiSkyFallback)
+        m_settings.SetDdgiSkyFallback(*pins.ddgiSkyFallback);
     if (pins.ddgiShadowLift)
         m_settings.SetDdgiShadowLift(*pins.ddgiShadowLift);
     if (pins.ddgi == OnOffPin::On || pins.ddgiBakedOnly)
@@ -19710,7 +19712,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     // Keep the SH9 block in the same graph-declared per-flight allocation as the
     // uniforms. The frame pointer stays null outside coverage, even with no reflections.
-    if (m_ambientMode != AmbientMode::Ddgi && m_ambientMode != AmbientMode::DdgiBaked &&
+    // Preserve distant baked SH9 in automatic mode even when the user
+    // disables the analytic sky underneath it. Other modes isolate GI.
+    if ((m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::SkyIbl) &&
         m_diffuseGrid && m_settings.DiffuseProbesEnabled() && m_passes.terrain &&
         m_terrainEnabled && m_terrain.valid) {
         SMVK_PROFILE_STREAM("DiffuseProbeGrid");

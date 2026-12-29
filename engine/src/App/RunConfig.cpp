@@ -341,6 +341,14 @@ RunConfig RunConfig::Parse() {
         else
             std::fprintf(stderr, "[RunConfig] bad TOURMALINE_SSGI (want 1|on|0|off): %s\n", v);
     }
+    if ((v = Get("TOURMALINE_DDGI_SKY_FALLBACK")) != nullptr) {
+        bool on = true;
+        if (IsOnOff(Trimmed(v), on))
+            c.ddgiSkyFallback = on;
+        else
+            std::fprintf(
+                stderr, "[RunConfig] bad TOURMALINE_DDGI_SKY_FALLBACK (want 1|on|0|off): %s\n", v);
+    }
     if ((v = Get("TOURMALINE_DDGI_SHADOW_LIFT")) != nullptr) {
         const auto text = Trimmed(v);
         float lift = 0;
@@ -1135,6 +1143,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " AA=%s", aaStr(*aa));
     if (ssr)
         std::fprintf(stderr, " SSR=%s", onOffStr(*ssr));
+    if (ddgiSkyFallback)
+        std::fprintf(stderr, " DDGI_SKY_FALLBACK=%s", *ddgiSkyFallback ? "on" : "off");
     if (ddgiShadowLift)
         std::fprintf(stderr, " DDGI_SHADOW_LIFT=%g", *ddgiShadowLift);
     if (ddgiBounces != 3)
@@ -1295,6 +1305,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_SSR",
         "TOURMALINE_SSGI",
         "TOURMALINE_DDGI",
+        "TOURMALINE_DDGI_SKY_FALLBACK",
         "TOURMALINE_DDGI_SHADOW_LIFT",
         "TOURMALINE_DDGI_BOUNCES",
         "TOURMALINE_DDGI_INDIRECT",

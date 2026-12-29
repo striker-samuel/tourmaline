@@ -276,6 +276,7 @@ void WorldRenderer::ExportBenchmarkScenario() {
     }
     pin("TOURMALINE_SSR", m_ssrEnabled);
     pin("TOURMALINE_SSGI", m_ssgiDiffuseEnabled);
+    pin("TOURMALINE_DDGI_SKY_FALLBACK", m_settings.DdgiSkyFallback());
     pin("TOURMALINE_DS", m_dsEnabled);
     pin("TOURMALINE_EVSM", m_evsmEnabled);
     pin("TOURMALINE_SDSM", m_sdsmEnabled);
