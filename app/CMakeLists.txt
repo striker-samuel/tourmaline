@@ -62,6 +62,18 @@ target_link_libraries(tourmaline_apphost
         artifact_cache
 )
 
+option(TOURMALINE_HOT_RELOAD "Enable standalone native gameplay reload for trusted local builds" OFF)
+if(TOURMALINE_HOT_RELOAD)
+    if(NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+        message(FATAL_ERROR "GameCode hot reload is available on Windows and Linux")
+    endif()
+    add_library(tourmaline_game_reload STATIC
+        src/GameModuleLoader.cpp
+        src/HotReloadGame.cpp)
+    target_include_directories(tourmaline_game_reload PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(tourmaline_game_reload PRIVATE engine SDL3::SDL3)
+endif()
+
 # Only the reusable tourmaline_apphost is built for external game projects.
 if(TOURMALINE_IS_TOP_LEVEL)
 # ---------------------------------------------------------------------------

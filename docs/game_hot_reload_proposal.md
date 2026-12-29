@@ -1,6 +1,6 @@
 # RFC: Reload native gameplay while the game is running
 
-**Status** | Proposed for discussion. No runtime or build changes in this PR.
+**Status** | Implemented for the standalone sample. See the [usage guide and validation](game_hot_reload.md). The following RFC records the original design.
 
 **Decision requested** | Allow standalone games to opt into a reloadable native
 module behind `app::GameBehaviour`. Start with synchronous gameplay on Windows

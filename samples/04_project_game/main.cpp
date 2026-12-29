@@ -14,7 +14,13 @@
 //   out/build/x64-Release/GameProject.exe                          (runs the entry scene)
 
 #include "AudioRuntime.h"
+#ifdef TOUR_GAME_PUBLICATION
+#include "HotReloadGame.h"
+#else
+#include "GameBindings.h"
+#endif
 #include "Runtime.h"
+#include "game/GameContract.h"
 
 // Include the source-tree path explicitly so Visual Studio F12 can
 // navigate to the committed header without relying on include-path lookup.
@@ -30,10 +36,10 @@ static_assert(!project::compiled_shaders::project_lit_frag_hlsl.path.empty());
 #include <Engine/App/world.h>
 #include <Engine/Audio/audio.h> // tour::AudioInstance (the graph facade)
 
-#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 // ---- THE PROJECT LIT FAMILY DEMO (docs/shader_library_design.md
 // Phase B) — AS THE GAME -----------------------------------------
@@ -64,16 +70,63 @@ static_assert(!project::compiled_shaders::project_lit_frag_hlsl.path.empty());
 // are Tourmaline's (the shared pak's AudioGraph-kind blob).
 class ProjectGame final : public app::GameBehaviour {
   public:
+    bool Preflight(std::string& error) {
+        static_assert(game::contract.project_id == project::ProjectId);
+        return m_code.Preflight(game::contract, error);
+    }
+
     void onStart(app::Context& ctx) override {
+        m_context = &ctx;
+        m_state = {};
         AdoptMaterial(ctx);
         StartAudio(ctx);
+        m_code.Start(&m_state, &m_services);
     }
-    void onUpdate(app::Context& ctx, float dt) override {
-        Pulse(ctx, dt);
-        PulseAudio(ctx, dt);
+    void onUpdate(app::Context&, float dt) override {
+        m_code.Update(dt);
+    }
+    void onStop(app::Context&) override {
+        m_code.Stop();
+        if (m_forest)
+            m_forest.stop();
+        m_forest = {};
+        m_world = nullptr;
+        m_context = nullptr;
     }
 
   private:
+    static void TOUR_GAME_CALL SetMaterial(void* host, uint32_t packed) {
+        auto& self = *static_cast<ProjectGame*>(host);
+        tour::World* world = self.m_context->world();
+        if (self.m_world != world || (world && self.m_topology != world->materialTopologyRevision))
+            self.AdoptMaterial(*self.m_context);
+        if (world && self.m_material != tour::World::kInvalidIndex &&
+            std::as_const(*world).GetMaterial(self.m_material))
+            world->SetMaterialUserData(self.m_material, packed);
+    }
+
+    static int32_t TOUR_GAME_CALL RequestStorm(void* host, float seconds) {
+        auto& self = *static_cast<ProjectGame*>(host);
+        if (!self.m_forest)
+            return 0;
+        self.m_forest.crossFade(project::audiocues::forest_storm.cue, seconds);
+        std::printf("[GameProject] audio graph: crossfading to the storm cue (%.1f s)\n", seconds);
+        return 1;
+    }
+
+    game::State m_state{};
+    const game::Services m_services{this, SetMaterial, RequestStorm};
+    app::Context* m_context = nullptr;
+    tour::World* m_world = nullptr;
+    uint64_t m_topology = 0;
+    uint32_t m_material = tour::World::kInvalidIndex;
+    tour::AudioInstance m_forest{};
+#ifdef TOUR_GAME_PUBLICATION
+    app::HotReloadGame m_code{TOUR_GAME_PUBLICATION, TOUR_GAME_FILENAME};
+#else
+    app::StaticGame m_code;
+#endif
+
     // Picks the scene's first opaque material and opts it into the
     // family. A missing family (engine-only deployment, no
     // project_lit.*.spv) is NOT an error: the renderer's consult
@@ -81,6 +134,9 @@ class ProjectGame final : public app::GameBehaviour {
     // no effect to drive.
     void AdoptMaterial(app::Context& ctx) {
         tour::World* world = ctx.world();
+        m_world = world;
+        m_material = tour::World::kInvalidIndex;
+        m_topology = world ? world->materialTopologyRevision : 0;
         if (!world)
             return;
         world->forEachRenderItem(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
@@ -88,7 +144,8 @@ class ProjectGame final : public app::GameBehaviour {
                                  [&](const tour::World::RenderItem& item) {
                                      if (m_material != tour::World::kInvalidIndex)
                                          return;
-                                     if (item.material == tour::World::kInvalidIndex)
+                                     if (item.material == tour::World::kInvalidIndex ||
+                                         !std::as_const(*world).GetMaterial(item.material))
                                          return;
                                      m_material = item.material;
                                  });
@@ -99,33 +156,6 @@ class ProjectGame final : public app::GameBehaviour {
                     " (damage+wetness pulse through the hooks)\n",
                     m_material);
     }
-    // The userdata bit layout the hooks read (lit_hooks_project.hlsli):
-    // bits 0..7 damage, 8..15 wetness. Two slow out-of-phase pulses so
-    // both effects are visible; a plain CPU write per frame.
-    void Pulse(app::Context& ctx, float dt) {
-        tour::World* world = ctx.world();
-        if (!world || m_material == tour::World::kInvalidIndex)
-            return;
-        m_time += dt;
-        const auto quant = [](float v) -> uint32_t {
-            if (!(v > 0.0f))
-                return 0u;
-            if (v >= 1.0f)
-                return 255u;
-            return uint32_t(v * 255.0f);
-        };
-        const float damage = 0.5f + 0.5f * std::sin(m_time * 1.7f);
-        const float wet = 0.5f + 0.5f * std::sin(m_time * 0.6f + 2.1f);
-        world->SetMaterialUserData(m_material, quant(damage) | (quant(wet) << 8));
-    }
-
-    uint32_t m_material = tour::World::kInvalidIndex;
-    float m_time = 0.0f;
-
-    // ---- the audio-graph demo state ---------------------------------
-    tour::AudioInstance m_forest{};
-    bool m_storm = false;
-    float m_audioTime = 0.0f;
 
     // Creates the graph instance + starts the authored default cue
     // ("calm" — the bells fade in over four seconds). A missing graph
@@ -141,23 +171,6 @@ class ProjectGame final : public app::GameBehaviour {
         m_forest.play();
         std::printf("[GameProject] audio graph: forest instance live"
                     " (calm cue, chimes ramps 0 -> 0.6 over 4 s)\n");
-    }
-    // The gameplay surface: the authored calm cue owns its fade-in,
-    // followed by ONE crossfade into the storm
-    // cue at the ten-second mark (the AnimatorCrossFade analog — the
-    // old cue's sources + automation ramp out as the storm's ramp in
-    // over two seconds).
-    void PulseAudio(app::Context& ctx, float dt) {
-        if (!m_forest)
-            return;
-        m_audioTime += dt;
-        // Let the authored cue automation control the chimes gain.
-        if (!m_storm && m_audioTime >= 10.0f) {
-            m_storm = true;
-            m_forest.crossFade(project::audiocues::forest_storm.cue, 2.0f);
-            std::printf("[GameProject] audio graph: crossfading to the"
-                        " storm cue (2 s)\n");
-        }
     }
 };
 
@@ -245,6 +258,15 @@ int main(int argc, const char* argv[]) {
                     int(tex->path.size()),
                     tex->path.data());
     ProjectGame game;
+    std::string gameError;
+    if (!game.Preflight(gameError)) {
+#ifdef TOUR_GAME_PUBLICATION
+        std::fprintf(stderr,
+                     "[GameProject] build GameCode or GameCode_publish before launching.\n");
+#endif
+        std::fprintf(stderr, "[GameProject] gameplay unavailable: %s\n", gameError.c_str());
+        return 1;
+    }
     return app::RunGame(&game,
                         argc,
                         argv,

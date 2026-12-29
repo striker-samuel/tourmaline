@@ -13,6 +13,28 @@ else()
 endif()
 
 find_package(Threads REQUIRED)
+add_executable(GameContractTests test_game_contract.cpp ../samples/04_project_game/game/Game.cpp)
+target_link_libraries(GameContractTests PRIVATE sample_game_contract)
+add_test(NAME game_contract_tests COMMAND GameContractTests)
+if(TOURMALINE_HOT_RELOAD)
+    add_executable(GameModuleTests test_game_module.cpp)
+    target_link_libraries(GameModuleTests PRIVATE tourmaline_game_reload ${CMAKE_DL_LIBS})
+    set_target_properties(GameModuleTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    set(_fixtures)
+    foreach(_i RANGE 0 10)
+        add_library(GameFixture${_i} MODULE game_module_fixture.c)
+        target_include_directories(GameFixture${_i} PRIVATE ../app/src)
+        target_compile_definitions(GameFixture${_i} PRIVATE GAME_FIXTURE=${_i})
+        add_dependencies(GameModuleTests GameFixture${_i})
+        list(APPEND _fixtures "$<TARGET_FILE:GameFixture${_i}>")
+    endforeach()
+    add_test(NAME game_module_tests COMMAND GameModuleTests ${_fixtures})
+    add_test(NAME game_publication_tests COMMAND "${CMAKE_COMMAND}"
+        "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DFIXTURE=$<TARGET_FILE:GameFixture0>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/game_publication.cmake")
+endif()
+
 add_executable(EditorTcpTests test_editor_tcp.cpp
     ../editor/src/editor_tcp.cpp ../editor/src/editor_tcp_protocol.cpp)
 target_compile_features(EditorTcpTests PRIVATE cxx_std_20)
