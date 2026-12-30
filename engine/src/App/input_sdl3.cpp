@@ -11,6 +11,20 @@
 
 namespace {
 
+// Engine events and recorded input use Right=2, Middle=3. SDL numbers
+// these two in the opposite order. Use the same translation when routing
+// a release from another native window and when publishing the event.
+constexpr tour::MouseButton TranslateMouseButton(uint8_t button) {
+    switch (button) {
+    case SDL_BUTTON_RIGHT:
+        return tour::MouseButton::Right;
+    case SDL_BUTTON_MIDDLE:
+        return tour::MouseButton::Middle;
+    default:
+        return static_cast<tour::MouseButton>(button);
+    }
+}
+
 #define TL_ASSERT_KEY(engineName, sdlName)                                                         \
     static_assert(static_cast<uint16_t>(tour::Key::engineName) == SDL_SCANCODE_##sdlName,          \
                   "tour::Key::" #engineName " must match SDL_SCANCODE_" #sdlName)
@@ -243,7 +257,7 @@ bool smvk::SdlInputBackend::RouteWindowEvent(SDL_Event& e,
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP: {
-        const auto button = e.button.button;
+        const auto button = static_cast<uint8_t>(TranslateMouseButton(e.button.button));
         const bool local = !e.button.windowID || e.button.windowID == scene;
         if (button >= penMouse_.size())
             return local;
@@ -336,7 +350,7 @@ bool smvk::SdlInputBackend::Translate(const SDL_Event& src, tour::Event& out) {
                                                            : tour::EventType::MouseButtonUp;
         out.x = src.button.x;
         out.y = src.button.y;
-        out.mouseButton = static_cast<tour::MouseButton>(src.button.button);
+        out.mouseButton = TranslateMouseButton(src.button.button);
         return true;
     case SDL_EVENT_MOUSE_MOTION:
         out.type = tour::EventType::MouseMotion;

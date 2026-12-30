@@ -254,19 +254,32 @@ void penWindowRouting() {
     smvk::SdlInputBackend backend;
     tour::Input input;
     constexpr SDL_WindowID scene = 12, panel = 13;
-    const auto mouse = [&](SDL_WindowID window, SDL_MouseID device, bool down) {
-        SDL_Event event{};
-        event.button.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-        event.button.button = SDL_BUTTON_LEFT;
-        event.button.windowID = window;
-        event.button.which = device;
-        event.button.down = down;
-        tour::Event e;
-        if (!backend.RouteWindowEvent(event, scene, input) || !backend.Translate(event, e))
-            return false;
-        input.onEvent(e);
-        return true;
-    };
+    const auto mouse =
+        [&](SDL_WindowID window, SDL_MouseID device, bool down, uint8_t button = SDL_BUTTON_LEFT) {
+            SDL_Event event{};
+            event.button.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+            event.button.button = button;
+            event.button.windowID = window;
+            event.button.which = device;
+            event.button.down = down;
+            tour::Event e;
+            if (!backend.RouteWindowEvent(event, scene, input) || !backend.Translate(event, e))
+                return false;
+            input.onEvent(e);
+            return true;
+        };
+    check(mouse(scene, 1, true, SDL_BUTTON_RIGHT) &&
+              input.isMouseButtonHeld(tour::MouseButton::Right) &&
+              !input.isMouseButtonHeld(tour::MouseButton::Middle) &&
+              mouse(panel, 1, false, SDL_BUTTON_RIGHT) &&
+              !input.isMouseButtonHeld(tour::MouseButton::Right),
+          "right-button orbit and dolly release across panels");
+    check(mouse(scene, 1, true, SDL_BUTTON_MIDDLE) &&
+              input.isMouseButtonHeld(tour::MouseButton::Middle) &&
+              !input.isMouseButtonHeld(tour::MouseButton::Right) &&
+              mouse(panel, 1, false, SDL_BUTTON_MIDDLE) &&
+              !input.isMouseButtonHeld(tour::MouseButton::Middle),
+          "middle-button pan releases across panels");
     check(!mouse(panel, SDL_PEN_MOUSEID, true) && !mouse(scene, SDL_PEN_MOUSEID, false),
           "detached press never releases in the scene");
     check(mouse(scene, 1, true) && !mouse(scene, SDL_PEN_MOUSEID, true) &&
