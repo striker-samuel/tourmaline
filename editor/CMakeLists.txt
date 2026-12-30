@@ -234,9 +234,3 @@ add_custom_command(TARGET Editor POST_BUILD
             "$<TARGET_FILE_DIR:Editor>/content/shaders"
     COMMENT "Syncing compiled shaders next to Editor.exe"
 )
-
-# Optional native syntax check for tools/editor_cli.py.
-add_executable(EditorValidate validate_tour.cpp)
-target_link_libraries(EditorValidate PRIVATE engine source_import)
-set_target_properties(EditorValidate PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-tourmaline_stage_sdl3(EditorValidate)
