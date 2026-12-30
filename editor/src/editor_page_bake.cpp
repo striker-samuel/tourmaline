@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_app.h"
+#include "editor_ddgi_coverage.h"
+#include <Engine/Scene/spatial_volume.h>
 #include "editor_bake_progress.h"
 #include <Engine/GI/ddgi_page.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
@@ -111,6 +113,8 @@ tcp::PageInfo EditorApp::PageAction(PageOp op, const tcp::PagePlan& p, float hou
             return {};
         return int32_t(cell);
     };
+    constexpr auto limitPages = smvk::ddgi::kDdgiMaxBakedPages;
+    const bool landscape = p.area == PageArea::Landscape;
     const auto add = [&](glm::vec3 at, int radius) {
         const auto cx = coord(at.x), cz = coord(at.z);
         if (!cx || !cz)
@@ -119,6 +123,36 @@ tcp::PageInfo EditorApp::PageAction(PageOp op, const tcp::PagePlan& p, float hou
             for (int dx = -radius; dx <= radius; ++dx) {
                 const int32_t x = *cx + dx, z = *cz + dz;
                 float y = at.y;
+                if (landscape) {
+                    // Sample the probe footprint, including shared edges. A steep
+                    // slope can cross several page planes inside one column.
+                    const auto& field = m_world->terrainSource.hfield;
+                    const auto& m = field.meta;
+                    float low = INFINITY, high = -INFINITY;
+                    for (uint32_t j = 0; j < tour::gi::kDdgiPageDim; ++j)
+                        for (uint32_t i = 0; i < tour::gi::kDdgiPageDim; ++i) {
+                            const float spacing = tour::gi::DdgiPageSpacing(p.cascade);
+                            const float u = x * side + i * spacing, v = z * side + j * spacing;
+                            if (u < m.originX || u >= m.originX + m.worldSize || v < m.originZ ||
+                                v >= m.originZ + m.worldSize)
+                                continue;
+                            const float h = smvk::terrain::SampleHeight(field, u, v);
+                            if (!std::isfinite(h)) {
+                                info.issue = "invalid_volume";
+                                return;
+                            }
+                            low = std::min(low, h);
+                            high = std::max(high, h);
+                        }
+                    if (low <= high) {
+                        info.issue = coverage::AddBox(pages, {double(x) * side, low, double(z) * side},
+                            {(double(x) + 1) * side, double(high) + 1.6, (double(z) + 1) * side},
+                            side, uint32_t(p.cascade), limitPages);
+                        if (info.issue)
+                            return;
+                    }
+                    continue;
+                }
                 if (p.area == PageArea::Terrain) {
                     const auto& field = m_world->terrainSource.hfield;
                     const float u = (float(x) + .5f) * side, v = (float(z) + .5f) * side;
@@ -138,11 +172,45 @@ tcp::PageInfo EditorApp::PageAction(PageOp op, const tcp::PagePlan& p, float hou
         for (const auto& row : scene.tables.cubemaps)
             if (row.node < scene.globalTransform.size() && !m_deletedNodes.contains(row.node))
                 add(glm::vec3(scene.globalTransform[row.node][3]), 0);
-    } else if (p.area == PageArea::Terrain && !m_landscape.loaded()) {
+    } else if ((landscape || p.area == PageArea::Terrain) && !m_landscape.loaded()) {
         info.issue = "no_terrain";
         return status();
-    } else {
+    } else if (p.area != PageArea::Volumes) {
         add(ActiveCam().target, p.radius);
+        if (info.issue)
+            return status();
+    }
+    if (landscape || p.area == PageArea::Volumes) {
+        const auto& scene = m_world->m_hierarchy;
+        for (uint32_t node = 0; node < scene.hierarchy.size(); ++node) {
+            if (m_deletedNodes.contains(node) ||
+                !std::string_view(tour::getNodeName(scene, int(node))).starts_with(coverage::Prefix))
+                continue;
+            if (node >= scene.globalTransform.size()) {
+                info.issue = "invalid_volume";
+                return status();
+            }
+            const auto box = tour::VolumeBoxFromGlobalTransform(scene.globalTransform[node]);
+            if (!box.Valid()) {
+                info.issue = "invalid_volume";
+                return status();
+            }
+            glm::vec3 corners[8];
+            tour::SpatialVolumeCorners(box, corners);
+            auto lo = corners[0], hi = lo;
+            for (const auto& corner : corners) {
+                lo = glm::min(lo, corner);
+                hi = glm::max(hi, corner);
+            }
+            info.issue = coverage::AddBox(pages, {lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z},
+                                          side, uint32_t(p.cascade), limitPages);
+            if (info.issue)
+                return status();
+        }
+        if (!landscape && pages.empty()) {
+            info.issue = "no_volumes";
+            return status();
+        }
     }
     const std::vector<Key> keys(pages.begin(), pages.end());
     info.count = uint32_t(keys.size());
@@ -178,16 +246,34 @@ void EditorApp::DrawPageBakeTool() {
     ImGui::BeginDisabled(state.running);
     ImGui::PushItemWidth(-116.f);
     int area = int(p.area);
-    if (ImGui::Combo("Coverage", &area, "Camera pivot\0Follow terrain\0Reflection pins\0")) {
+    if (ImGui::Combo("Coverage", &area, "Camera pivot\0Follow terrain\0Reflection pins\0"
+                     "DDGI volumes\0Terrain relief + all DDGI volumes\0")) {
         p.area = PageArea(area);
-        if (p.area == PageArea::Pins)
+        if (p.area == PageArea::Pins || p.area == PageArea::Volumes)
             p.radius = 0;
     }
     ImGui::Combo("Spacing",
                  &p.cascade,
                  "2 m / fine\0"
                  "4 m / broad\0");
-    if (p.area != PageArea::Pins)
+    if (p.area == PageArea::Volumes || p.area == PageArea::Landscape) {
+        ImGui::TextWrapped("All SpatialVolume_DDGI_ boxes are included. Scale Y for building "
+                           "height. Radius affects terrain only.");
+        ImGui::BeginDisabled(!m_world || m_gameSession.Active() || m_cookRunning || m_bakeRunning);
+        if (ImGui::Button("Add DDGI volume at pivot")) {
+            EditCmd c{};
+            c.verb = EditVerb::CreateTransform;
+            c.node = UINT32_MAX;
+            c.node2 = DefaultCreateParent();
+            c.afterText = std::string(coverage::Prefix) +
+                          std::to_string(m_world->m_hierarchy.hierarchy.size());
+            c.afterVec = ActiveCam().target + glm::vec3(0.f, 7.f, 0.f);
+            c.svec = glm::vec3(10.f, 14.f, 10.f);
+            Do(c);
+        }
+        ImGui::EndDisabled();
+    }
+    if (p.area != PageArea::Pins && p.area != PageArea::Volumes)
         ImGui::SliderInt("Radius (pages)", &p.radius, 0, 4, "%d", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderInt("Iterations", &p.iterations, 1, 64, "%d", ImGuiSliderFlags_AlwaysClamp);
     ImGui::DragInt("GPU cap (MiB)", &p.budget, 1, 1, 1024, "%d", ImGuiSliderFlags_AlwaysClamp);

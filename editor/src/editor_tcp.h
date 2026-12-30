@@ -243,7 +243,7 @@ struct LevelCommand {
     int ttl{};
 };
 enum class PageOp { Status, Plan, Start, Pause, Resume, Refresh, Hour, Export };
-enum class PageArea { Pivot, Terrain, Pins };
+enum class PageArea { Pivot, Terrain, Pins, Volumes, Landscape };
 struct PagePlan {
     PageArea area = PageArea::Pivot;
     bool solar = true;

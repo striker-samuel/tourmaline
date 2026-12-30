@@ -18,8 +18,12 @@ inline const char* PageIssue(std::string_view code) {
                "pending pages.";
     if (code == "publish_failed")
         return "The renderer could not publish the page. Check the bake log before retrying.";
+    if (code == "invalid_volume")
+        return "Check DDGI volume extents and terrain heights.";
+    if (code == "no_volumes")
+        return "Create a DDGI volume or restore its SpatialVolume_DDGI_ prefix.";
     if (code == "over_budget")
-        return "Over budget. Reduce the radius or increase the GPU limit.";
+        return "Over budget. Reduce coverage, use broad spacing or check the GPU limit.";
     if (code == "mixed_schedules")
         return "This session already has another sun schedule. Keep the existing schedule.";
     if (code == "lit_required")
