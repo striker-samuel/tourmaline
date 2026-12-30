@@ -94,7 +94,7 @@ struct alignas(16) DdgiParams {
     uint64_t bakedPages = 0;     // 152 baked VolumeDesc[] BDA
     uint32_t bakedPageCount = 0; // 160 loaded baked pages
     float shadowLift = 0;        // 164 display adjustment for dim diffuse GI
-    uint32_t bakedKeys = 0;      // 168 packed key A (low byte), B (next byte)
+    uint32_t bakedKeys = 0;      // 168 A, B bytes then 16-bit opposite-pair weight / 65536
     float bakedWeight = 0;       // 172 interpolation toward B in linear irradiance
 };
 static_assert(sizeof(DdgiParams) == 176 && offsetof(DdgiParams, bakedPages) == 152 &&

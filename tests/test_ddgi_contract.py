@@ -540,6 +540,11 @@ class DdgiContractTests(unittest.TestCase):
         self.assertNotIn("bakedNearInvExtent", sample)
         upload = renderer.split("void WorldRenderer::UploadDdgiParams(", 1)[1].split("\n}", 1)[0]
         self.assertIn("CurrentSolarPair()", upload)
+        self.assertIn("PackDdgiKeys(pair, m_clockLighting", upload)
+        self.assertIn("12u - keys.x", sample)
+        self.assertIn("12u - keys.y", sample)
+        self.assertIn("float(params.bakedKeys >> 16u) / 65536.0f", sample)
+        self.assertIn("lerp(value.rgb, lerp(a, b, keyWeight), oppositeWeight)", sample)
         self.assertIn("ddgiParams.bakedWeight = pair.weight;", upload)
         self.assertEqual(upload.count("UploadDataToBuffer("), 1)
         self.assertNotIn("ReadBakeBytes(", upload)

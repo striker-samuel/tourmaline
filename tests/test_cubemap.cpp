@@ -95,6 +95,29 @@ void TestSolarDiffuseProbes() {
     Check(rising.a == 3 && rising.b == 4 && setting.a == 9 && setting.b == 8 &&
               std::abs(rising.weight - .5f) < 1e-5f && rising.weight == setting.weight,
           "solar.separate-azimuths-same-elevation");
+    // Deliberately dissimilar synthetic east/west irradiances expose an
+    // instantaneous swap even when the elevation interpolation is correct.
+    auto sample = [](float azimuth, float elevation, bool physical) {
+        tour::daynight::Lighting l{};
+        l.active = true;
+        l.sun = {azimuth, elevation};
+        const auto p = SolarPair(l);
+        const auto bits = PackDdgiKeys(p, l, physical);
+        const auto endpoint = [](unsigned k) { return k >= 3 && k <= 9 ? 12u - k : k; };
+        const auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
+        const unsigned a = bits & 255u, b = (bits >> 8) & 255u;
+        return mix(mix(a, b, p.weight), mix(endpoint(a), endpoint(b), p.weight),
+                   float(bits >> 16) / 65536.f);
+    };
+    for (float h : {1.f, 3.f, 7.5f, 12.f, 32.f, 50.f, 75.f}) {
+        Check(std::abs(sample(179.999f, h, true) - sample(180.001f, h, true)) < .001f,
+              "ddgi.physical-south-continuity");
+        Check(std::abs(sample(359.999f, h, true) - sample(.001f, h, true)) < .001f,
+              "ddgi.physical-north-continuity");
+    }
+    Check(sample(180.f, 12.f, true) == 6.f && sample(180.f, 12.f, false) == 4.f &&
+              sample(270.f, 12.f, true) == 8.f && PackDdgiKeys({}, light, true) == 0,
+          "ddgi.half-at-meridian-preserve-artistic-away-and-authored");
     light.sun.elevation = -15;
     Check(SolarPair(light).a == 1 && SolarPair(light).weight == 0, "solar.night-clamp");
 
