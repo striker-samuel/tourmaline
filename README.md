@@ -13,24 +13,21 @@
 [![CI](https://github.com/striker-samuel/tourmaline/actions/workflows/ci.yml/badge.svg)](https://github.com/striker-samuel/tourmaline/actions/workflows/ci.yml)
 [![Tests](https://github.com/striker-samuel/tourmaline/actions/workflows/tests.yml/badge.svg)](https://github.com/striker-samuel/tourmaline/actions/workflows/tests.yml)
 
-> # ⚠️ NOT STABLE — ACTIVE DEVELOPMENT
->
-> **Tourmaline is under heavy, ongoing development.** The renderer, APIs, asset
-> formats, and runtime behavior are changing frequently and **may be broken at
-> any moment** — including on `master`. Do not build production work on the
-> current state.
+# Tourmaline
 
-**A rendering and content framework for C++20 applications, built on Vulkan 1.3.**
+Tourmaline is a C++20 rendering and content framework built on Vulkan 1.3.
+Use the viewer to explore cooked scenes or link the application host into
+a native game. You own the gameplay objects and choose how to organize them.
 
-Tourmaline provides an opinionated GPU-driven renderer, a scene and asset pipeline, and the runtime infrastructure needed to bring authored content into native applications.
+> [!WARNING]
+> Tourmaline is under active development. Changes on `master` can break APIs,
+> asset formats and runtime behavior. See the [current limitations](#current-limitations)
+> before starting a project.
 
-**Bring your own code.** Tourmaline doesn't prescribe a gameplay framework, ECS, scripting language, or application architecture. Write your application logic in C++, own your objects and their lifetimes, and use the parts of Tourmaline that make sense for your project.
-
-Scenes are authored through a human-readable `.tour` command format with references and non-destructive overrides. Project recipes cook source assets into packaged `.pak` archives and generate a C++ `project.h` catalog, allowing applications to reference content through stable, typed identities rather than hardcoded file paths.
-
-Tourmaline includes a Vulkan render graph, GPU-driven mesh rendering, clustered Forward+ lighting, animation and audio runtime services, content tooling, and an experimental editor.
-
-The framework is under active development. APIs and asset formats are evolving, and several subsystems remain experimental. See [implementation status](docs/implementation_status.md) for source-checked features and integration boundaries.
+- **Run the Sponza demo** with the [Windows](#windows) or [Linux](#linux) build instructions.
+- **Open your own scene** or [run a benchmark](app/README.md#measure-a-run) with the [viewer guide](app/README.md).
+- **Build a game** with the [C++ sample](#gameproject) and [content pipeline](#how-it-fits-together).
+- **Check platform and feature support** in the [implementation notes](docs/implementation_status.md).
 
 ## Highlights
 
@@ -62,54 +59,30 @@ The optional [asset repository](docs/asset_repository_manual.md) manages working
 
 ## How it fits together
 
-Tourmaline separates **authoring**, **content builds**, and **game execution**. Content does not need to be cooked by launching the editor.
+Author scenes in `.tour` files and describe the build in a `.tourrecipe`.
+The recipe selects entry scenes, assigns assets to packages and controls baking.
 
 ```mermaid
-flowchart LR
-    A["📦 Source assets<br/>glTF · textures · WAV"]
-    B["🗃️ Import & asset database<br/>Asset GUIDs"]
-    C["✏️ Scene authoring<br/>.tour · .tourAnim"]
-    D["⚙️ Project.exe + .tourrecipe<br/>Resolve · Cook · Bake · Pack"]
-
-    E["project.h<br/>Typed C++ asset IDs"]
-    F[".tapp + .pak<br/>Manifest · Cooked archives"]
-
-    G["🎮 Native C++ game / App host<br/>C++ application · Scene runtime"]
-    H["💎 Vulkan renderer<br/>Fully featured GPU-driven 3D renderer"]
-
-    A --> B --> C --> D
+flowchart TD
+    A["Source assets and authored scenes"] --> B["Project tool and recipe"]
+    B --> C["Generated project.h"]
+    B --> D["Manifest and cooked paks"]
+    C --> E["C++ game"]
     D --> E
-    D --> F
-    E --> G
-    F --> G
-    G --> H
-
-    classDef assets fill:#eee8ff,stroke:#a78bfa,color:#49377a,stroke-width:1.5px
-    classDef import fill:#dcfce7,stroke:#86cba2,color:#225c40,stroke-width:1.5px
-    classDef author fill:#ffedd5,stroke:#fdba74,color:#874d22,stroke-width:1.5px
-    classDef build fill:#dbeafe,stroke:#93c5fd,color:#1e4d83,stroke-width:2px
-    classDef output fill:#f1f5f9,stroke:#94a3b8,color:#334155,stroke-width:1.5px
-    classDef runtime fill:#fce7f3,stroke:#f9a8d4,color:#8b315e,stroke-width:1.5px
-    classDef renderer fill:#ede9fe,stroke:#8b5cf6,color:#4c1d95,stroke-width:2px
-
-    class A assets
-    class B import
-    class C author
-    class D build
-    class E,F output
-    class G runtime
-    class H renderer
-
-    linkStyle default stroke:#94a3b8,stroke-width:1.5px
+    D --> F["App viewer"]
 ```
 
-A checked-in `.tourrecipe` declares entry scenes, package ownership, cross-pak dependencies, and GI/cubemap bake switches. The pipeline resolves those dependencies, validates outputs, and publishes content-addressed pak files with a runtime manifest. Stable content IDs come from the project's asset database and asset GUIDs, rather than being derived from paths.
+The [sample catalog](samples/04_project_game/project/project.h) is checked in
+beside its recipe. Asset IDs come from the project database and survive path
+changes. Edit the sources or recipe and regenerate the header. Manual edits
+to the header can be overwritten.
 
-The generated `project.h` contains typed asset keys, a compile-time asset table, a catalog fingerprint, and generation metadata. The runtime can check the catalog against the assets in the deployed paks. Catalog refresh, forced restamping, content cooking, and executable compilation are separate build operations.
-
-**IDE and source control:** By default, `tourmaline_add_project` writes `project.h` next to the recipe, in the project source directory (for the example: `samples/04_project_game/project/project.h`). `tourmaline_attach_project` lists it under **Generated Catalogs** in CMake target views and marks it `GENERATED` / `HEADER_FILE_ONLY`. After the first `GameProject_ids` or `GameProject` build, run `git add samples/04_project_game/project/project.h` to version it alongside game code; subsequent clones receive the committed header immediately. **Never edit it by hand:** the `<Name>_ids` custom target runs on *every* game build and replaces manual edits before compiling. When the generated content is unchanged, it leaves the file timestamp intact, avoiding pointless rebuilds; the explicit `<Name>_stamp` target forces a new generation. The generated header also carries a prominent overwrite warning. Visual Studio's CMake/Ninja integration has no portable per-file read-only switch; we deliberately do not apply filesystem read-only flags because they can block Git operations and regeneration. The header's generation stamp and asset/pak fingerprints can change with local content/build state; inspect generated diffs before committing. The private `project_plans.h` remains ignored. Set `HEADER_DIR` explicitly on `tourmaline_add_project` if you prefer to generate the headers in a build-only directory.
-
-**Visual Studio navigation:** Include a source-controlled catalog using its source-relative path, such as `#include "project/project.h"` in `samples/04_project_game/main.cpp`, instead of the ambiguous bare `#include "project.h"`. This points F12 at the actual tracked file. The CMake helper adds both the header directory and its parent to the consuming target's include paths; existing bare includes still compile. If Visual Studio has a stale IntelliSense configuration after the change, use **Project > Configure Cache** (or close and reopen the CMake folder).
+| CMake target | What it does |
+| --- | --- |
+| `GameProject_ids` | Refreshes the typed catalog without cooking assets. |
+| `GameProject_stamp` | Forces a new catalog generation. |
+| `GameProject_paks` | Cooks and verifies content and publishes the manifest and archives. |
+| `GameProject` | Refreshes the catalog and compiles the game. Run the cook separately when content changes. |
 
 ### Example: code refers to assets, not filenames
 
@@ -126,9 +99,12 @@ For a complete, compilable example with multi-pak textures and scene-authored au
 
 ## Getting started
 
-The fastest way to see Tourmaline render a scene is to **build the `App` viewer and fetch the [Sponza demo-content release](https://github.com/striker-samuel/tourmaline/releases/tag/demo-content)**. The release provides *content*, **not** Windows/Linux engine executables or a packaged installer. The public `demo_content` CMake target downloads and SHA-256-checks the correct content-addressed pak for you.
-
-**For coding agents and automation:** choose exactly **one** platform recipe below. Run commands in order, from the **repository root** unless a command changes directory; use a native shell (Developer PowerShell on Windows, Bash on Linux), not an uninitialized IDE terminal. Do not skip the KTX installation, substitute a Visual Studio CMake generator for Ninja, or launch `App` from the repository root. The commands use separate build directories per OS and do not require the optional editor or a content store.
+Choose one platform and start in a directory where you want to clone the repository.
+The commands build the viewer locally and fetch cooked assets from the
+[demo release](https://github.com/striker-samuel/tourmaline/releases/tag/demo-content).
+For an existing checkout, skip the clone, enter the repository root and run
+`git submodule update --init --recursive`. If KTX 4.4.2 is already installed,
+skip its build and set `KTX_ROOT` to its install prefix.
 
 ### Supported prerequisites
 
@@ -159,7 +135,7 @@ Windows/Linux setup.
 
 After a `git pull` changes a dependency pin, rerun the dependency installer for your platform. By default, CMake checks recognized dependency stamps against the installer’s pinned URLs and reports how to refresh stale dependencies. Unstamped trees can escape this check. See [DependencyStamps.cmake](cmake/DependencyStamps.cmake).
 
-### Windows — build, install demo content, run
+### Windows
 
 Open **x64 Developer PowerShell for Visual Studio 2022** with CMake, Ninja and Git on `PATH`. Install the Vulkan SDK **1.4.357.0** from [LunarG](https://vulkan.lunarg.com/sdk/home) (the version used by CI). A scripted installation, if needed and permitted by your machine's elevation policy, is:
 
@@ -199,40 +175,7 @@ try { .\App.exe --project content\paks\sponza_10.tapp } finally { Pop-Location }
 
 If you already cloned the repository or installed KTX, skip those acquisition steps and supply your existing paths to `-DKTX_ROOT`. The standard Visual Studio **CMake generator is not supported** here; use `-G Ninja` inside the MSVC developer environment.
 
-### Shared content and portable builds
-
-Point each development build at the same directory containing `paks/`, `models/`, `textures/` and `gi/`.
-The build remembers this setting. `demo_content` downloads directly to that store's `paks/`.
-Shaders, fonts and LUTs stay with the build.
-
-```powershell
-.\build.bat App x64-Release --content-dir F:\content
-.\build.bat App x64-Debug --content-dir F:\content
-cmake --build out/build/x64-Release --target demo_content
-Push-Location .\out\build\x64-Release
-try { .\App.exe --content-dir F:\content --project sponza_10.tapp --no-vfs } finally { Pop-Location }
-.\build.bat App --pack-content
-```
-
-App, Benchmark, game hosts and Editor use `--content-dir` first, then the
-`TOURMALINE_CONTENT_DIR` environment variable, then the Ninja build setting
-(`-DTOURMALINE_CONTENT_DIR:PATH=/path/to/content`). Leave these unset for the usual
-working-directory layout. The performance harness also accepts `--content-dir`.
-With a shared root, `content/paks/X.pak` and `paks/X.pak` select its copy. Bare
-pak and manifest names check the working directory, the root and then its
-`paks/` directory. Absolute paths and explicit `./` and `../` paths keep their
-meaning. Manifest members remain relative to their manifest. `--no-vfs`
-disables loose overrides while keeping entry-point lookup.
-
-`--pack-content` (Ninja target `pack_content`, Python 3 required) builds App and
-writes `Tourmaline.zip` in the build directory. It includes the runtime,
-engine shaders and **all** cooked .pak and .tapp files under the selected
-`paks/` tree. Use a dedicated store for a smaller distribution. The packer
-checks manifests and SMPA page CRCs before replacing the archive. It skips
-loose sources and the development directory hint. Extract the archive and run
-`App --pak content/paks/X.pak` from its root. Cook source changes separately.
-
-### Linux — Ubuntu 24.04/GCC 14: build, install demo content, run
+### Linux
 
 Run in **Bash** on Ubuntu 24.04 (a local desktop session is needed to display the demo). The package list and dependency versions match the build CI configuration.
 
@@ -272,29 +215,25 @@ cmake --build out/build/linux-Release --target demo_content
 test -f out/build/linux-Release/App
 test -f out/build/linux-Release/engine-shaders.pak
 test -f out/build/linux-Release/content/paks/sponza_10.tapp
-cd out/build/linux-Release
-./App --project content/paks/sponza_10.tapp
+(cd out/build/linux-Release && ./App --project content/paks/sponza_10.tapp)
 ```
 
 If you already have a suitable KTX 4.4.2 installation, omit its clone/build steps and set `-DKTX_ROOT` to its install prefix. Vulkan runtime execution requires an actual working ICD/driver and display; CI verifies the Linux **build**, not interactive rendering on a hosted runner.
 
-#### Demo content: Sponza
+### Demo content: Sponza
 
 **Source and third-party license:** The demo is derived from [Khronos's Sponza glTF](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Sponza). The maintainer performed the KTX texture conversion. The upstream model is marked **CRYENGINE Limited License Agreement**, and its redistribution rights are under [unresolved discussion](https://github.com/KhronosGroup/glTF-Sample-Assets/issues/172). **Attribution does not establish redistribution permission**. Read [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) before redistributing or recooking the demo.
 
-The `demo_content` scripts look for `sponza_10.tapp`, its matching `sponza_10-*.pak`, the two grid stress paks (`sponza_grid-*.pak` + `sponza_grid32-*.pak`), `knight.pak` (Animated Knight), and `SHA256SUMS.txt` in the [rolling release](https://github.com/striker-samuel/tourmaline/releases/tag/demo-content). The Linux script requires both demos. The Sponza pak filenames change with each recook, so launch Sponza through the stable manifest.
+The [Windows](tools/fetch_demo_content.ps1) and [Linux](tools/fetch_demo_content.sh)
+downloaders verify release files against `SHA256SUMS.txt`. Linux requires
+the Sponza manifest, the Sponza and two grid pak sets, and `knight.pak`.
+Windows downloads the matching assets available in the release. By default,
+the scripts remove obsolete Sponza paks. CMake keeps old versions when a
+shared content directory is configured.
 
-```text
-# From inside your configured build directory, after building App:
-# Windows: cmake --build out/build/x64-Release --target demo_content  (from repo root)
-# Linux:   cmake --build out/build/linux-Release --target demo_content (from repo root)
-# PowerShell
-.\App.exe --project content\paks\sponza_10.tapp
-# Bash
-./App --project content/paks/sponza_10.tapp
-```
-
-The target runs `tools/fetch_demo_content.ps1` on Windows or `tools/fetch_demo_content.sh` on Linux. Both scripts check downloads against the checksum file and remove stale content-addressed `sponza_10-*.pak` / `sponza_grid-*.pak` / `sponza_grid32-*.pak` files. For a manual Sponza install, download the manifest and its matching paks into `<build-dir>/content/paks/` and verify them against `SHA256SUMS.txt`. To run Animated Knight, download and verify `knight.pak` and use `--pak content/paks/knight.pak`.
+Use `sponza_10.tapp` to launch Sponza because pak filenames change with each
+cook. For Animated Knight, multiple archives and scene selection, see
+[Choose an entry scene](app/README.md#choose-an-entry-scene).
 
 #### Runtime GPU trace
 
@@ -314,31 +253,72 @@ and other passes also run, so the top row uses the GPU's independent frame
 timestamps. The trace enables extra timestamps while visible. Hide it when
 taking performance baselines.
 
-### Other entry points (after the platform setup above)
+### Shared content and portable builds
 
-**Cook and run the checked-in game sample.** `samples/04_project_game` is a small C++ game with its own source assets and recipe; it does not require the Sponza release. From the **repository root**, with the matching build directory configured, run:
+Create the shared directory first (`build.bat` checks that it exists). Point each development build at the same directory containing `paks/`, `models/`, `textures/` and `gi/`.
+The build remembers this setting. `demo_content` downloads directly to that store's `paks/`.
+Shaders, fonts and LUTs stay with the build.
+
+```powershell
+.\build.bat App x64-Release --content-dir F:\content
+.\build.bat App x64-Debug --content-dir F:\content
+cmake --build out/build/x64-Release --target demo_content
+Push-Location .\out\build\x64-Release
+try { .\App.exe --content-dir F:\content --project sponza_10.tapp --no-vfs } finally { Pop-Location }
+.\build.bat App --pack-content
+```
+
+App, Benchmark, game hosts and Editor use `--content-dir` first, then the
+`TOURMALINE_CONTENT_DIR` environment variable, then the Ninja build setting
+(`-DTOURMALINE_CONTENT_DIR:PATH=/path/to/content`). Leave these unset for the usual
+working-directory layout. The performance harness also accepts `--content-dir`.
+With a shared root, `content/paks/X.pak` and `paks/X.pak` select its copy. Bare
+pak and manifest names check the working directory, the root and then its
+`paks/` directory. Absolute paths and explicit `./` and `../` paths keep their
+meaning. Manifest members remain relative to their manifest. `--no-vfs`
+disables loose overrides while keeping entry-point lookup.
+
+`--pack-content` (Ninja target `pack_content`, Python 3 required) builds App and
+writes `Tourmaline.zip` in the build directory. It includes the runtime,
+engine shaders and **all** cooked .pak and .tapp files under the selected
+`paks/` tree. Use a dedicated store for a smaller distribution. The packer
+checks manifests and SMPA page CRCs before replacing the archive. It skips
+loose sources and the development directory hint. Extract the archive and run
+`App --pak content/paks/X.pak` from its root. Cook source changes separately.
+
+### GameProject
+
+The [C++ sample](samples/04_project_game) includes its own assets and recipe.
+After configuring CMake, cook the content and compile the game from the
+repository root. You can skip the Sponza download.
+
+**Windows**
+
+```powershell
+cmake --build out/build/x64-Release --target GameProject_paks
+cmake --build out/build/x64-Release --target GameProject
+Push-Location out/build/x64-Release
+try { .\GameProject.exe } finally { Pop-Location }
+```
+
+**Linux**
 
 ```bash
-# Substitute out/build/x64-Release for Windows or out/build/linux-Release for Linux.
 cmake --build out/build/linux-Release --target GameProject_paks
 cmake --build out/build/linux-Release --target GameProject
+(cd out/build/linux-Release && ./GameProject)
 ```
 
 Standalone development builds can [reload GameCode during play](docs/game_hot_reload.md) with `-DTOURMALINE_HOT_RELOAD=ON`. The default sample links gameplay statically.
 
-Then launch `GameProject.exe` (Windows) or `./GameProject` (Linux) **from its build directory**. Cooking is intentionally explicit (`GameProject_paks`), not a side effect of compiling `GameProject`. The viewer can also launch other cooked content with `App --pak <file.pak>` or `App --project <file.tapp>`.
+### Benchmarks and tools
 
-**Run a repeatable renderer benchmark (optional):** build the standalone `Benchmark` target from the same configured build directory. It needs a cooked pak or `.tapp` and a GPU-capable environment; it does not run an interactive sample/game loop. From the repository root:
+[Run a 120-frame benchmark](app/README.md#measure-a-run) with the downloaded
+Sponza scene. For repeated runs, use `python tools/perf_harness.py list` to
+inspect [saved scenarios](benchmarks/README.md) and check which assets they
+need. Bistro scenarios require a separate Bistro pak.
 
-```powershell
-cmake --build out/build/x64-Release --target Benchmark
-python tools/perf_harness.py list
-python tools/perf_harness.py bench --scenario bistro-ssr-stress --exe out/build/x64-Release/Benchmark.exe --repeat 5
-```
-
-The example scenario requires `content/paks/bistro.pak` in that build directory; the Sponza demo download does **not** supply Bistro. For a different scene, launch `App`, navigate to a representative view, press **TAB** (and **I** for UI cursor control if needed), then use **Benchmark scenarios → Export for benchmark**. Review and commit `benchmarks/scenarios.json`. See [benchmark scenarios](benchmarks/README.md) and the [agent performance harness](docs/perf_harness.md) for Linux paths, Nsight profiling, and reproducibility limits.
-
-**Build the editor and tools (optional):** from the repository root, run `cmake --build <build-dir> --target Editor EditorLauncher Project`, then start `EditorLauncher` from the build directory (or `Editor --project <project-dir>`). The editor **requires** `--project` when launched directly; the launcher handles project selection. Editor rendering/authoring is experimental. [Optional statically linked game callbacks](docs/editor_game_entry.md) do not automatically create a full game simulation viewport.
+**Build the editor and tools (optional):** from the repository root, run `cmake --build out/build/linux-Release --target Editor EditorLauncher Project` (use `out/build/x64-Release` on Windows), then start `EditorLauncher` from the build directory (or `Editor --project <project-dir>`). The editor **requires** `--project` when launched directly; the launcher handles project selection. Editor rendering/authoring is experimental. [Optional statically linked game callbacks](docs/editor_game_entry.md) do not automatically create a full game simulation viewport.
 
 **GPU memory profiles**
 
@@ -366,14 +346,14 @@ python tools/tourinfo.py validate out/build/linux-Release/content/paks/sponza_10
 
 Use the equivalent Windows build path when applicable. `validate --deep` walks stored payload CRCs. The older `pak_browser.py --cli-dump` / `--cli-validate` commands are still available, and its optional GUI needs PyQt6. See the [headless CLI manual](docs/agent_cli_tools.md#tourinfo-package-explorer) and [SMPA inspection](docs/pak_vnext.md#inspecting-smpa-paks-and-tapp-manifests).
 
-**Run tests (optional):** configure a separate build directory with `-DBUILD_TESTING=ON` (the demo recipes above disable tests for a smaller build), then:
+**Run tests (optional):** repeat the platform’s Tourmaline configure command with `-B out/build/tests` and `-DBUILD_TESTING=ON` (the demo recipes above disable tests for a smaller build), then:
 
 ```bash
-cmake --build <build-dir>
-ctest --test-dir <build-dir> --output-on-failure
+cmake --build out/build/tests
+ctest --test-dir out/build/tests --output-on-failure
 ```
 
-Some tests need a Vulkan device and window. Hosted CI skips GPU-window tests; the CPU-capable suite includes a headless bundled-project end-to-end gate.
+Some tests need a Vulkan device and window. [Hosted CI](.github/workflows/tests.yml) skips GPU-window tests; the CPU-capable suite includes a headless bundled-project end-to-end gate.
 
 ### Setup and launch troubleshooting
 
@@ -381,7 +361,7 @@ Some tests need a Vulkan device and window. Hosted CI skips GPU-window tests; th
 - **CMake cannot find `KtxConfig.cmake`:** KTX is not installed or `-DKTX_ROOT` points to the wrong prefix. The dependency-fetch scripts do not install it.
 - **Windows: Vulkan/DXC missing or `cl.exe` not found:** install the Vulkan SDK and use **x64 Developer PowerShell** with `VULKAN_SDK`/`PATH` set; do not switch to the Visual Studio generator.
 - **Linux: missing Vulkan headers/SDL/DXC:** run `./install_dependencies.sh` and install the listed system libraries before reconfiguring. The fetched headers supplement the distro Vulkan loader.
-- **Missing `sponza_10.tapp` or a pak checksum failure:** rerun `cmake --build <build-dir> --target demo_content` while online, or download the matching release assets manually. Do not rename content-addressed paks.
+- **Missing `sponza_10.tapp` or a pak checksum failure:** rerun the `demo_content` build command for your platform while online, or download the matching release assets manually. Do not rename content-addressed paks.
 - **`App` cannot find shaders or content:** launch **from the build directory**, after `App` and `demo_content` both completed. The build stages `engine-shaders.pak` and supporting runtime files next to the executable.
 - **No Vulkan device/window on Linux, WSL or a headless VM:** an interactive demo requires a working Vulkan 1.3 graphics driver and display/session; a successful compile alone is not proof the demo will render.
 
