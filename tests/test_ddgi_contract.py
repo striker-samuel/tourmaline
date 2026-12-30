@@ -413,8 +413,9 @@ class DdgiContractTests(unittest.TestCase):
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
         self.assertEqual(sample.count("DdgiSurfaceConfidence("), 1)
         self.assertRegex(sample, r"if \(bakedPage\)\s+visibility = min\(visibility, DdgiSurfaceConfidence\(")
-        self.assertIn("keys * stride, params.bakedWeight, true)", sample)
-        self.assertEqual(sample.count("uint2(0, 0), 0.0f, false)"), 2)
+        calls = " ".join(sample.split())
+        self.assertEqual(calls.count("keys * stride, params.bakedWeight, mirror * stride, crossWeight, true)"), 1)
+        self.assertEqual(calls.count("uint2(0, 0), 0.0f, uint2(0, 0), 0.0f, false)"), 2)
         for file in ("ddgi_far.hlsli", "ssprobes_cache.cs.hlsl"):
             other = (SHADERS / file).read_text(encoding="utf-8")
             self.assertNotIn("DdgiSurfaceConfidence(", other)
