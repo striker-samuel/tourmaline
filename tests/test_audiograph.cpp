@@ -431,7 +431,8 @@ void TestInstances() {
                   "ag.events.reject-without-advancing");
             Check(emitter.post("Weather", 0.15f), "ag.events.advance");
             Check(owner.lastDispatch() && owner.lastDispatch()->cue == 1 &&
-                  Near(owner.lastDispatch()->fadeSeconds, 0.15f), "ag.events.diagnostic");
+                      Near(owner.lastDispatch()->fadeSeconds, 0.15f),
+                  "ag.events.diagnostic");
             Check(pump(12) > calm + 0.05f, "ag.events.audible-transition");
             Check(emitter.stop() && pump(4) < 0.001f, "ag.events.stop");
         }
@@ -461,7 +462,11 @@ void TestInstances() {
     inst.crossFade("storm", 1.0f);
     const float midFade = pump(24);  // ~0.5 s: halfway through
     const float postFade = pump(40); // ~1.35 s: fade complete
-    Check(postFade > quiet, "ag.inst.crossfade-ends-audible");
+    Check(postFade > quiet + 0.05f, "ag.inst.crossfade-ends-audible");
+    inst.set("wind", 0.01f);
+    Check(pump(4) < 0.02f, "ag.inst.fade-end-releases-to-manual");
+    inst.playCue("storm");
+    Check(pump(4) > 0.05f, "ag.inst.zero-time-set-survives-first-chunk");
     std::cout << "  (rms quiet=" << quiet << " mid=" << midFade << " post=" << postFade << ")\n";
 
     // Stop silences the instance (its node set stays built).
