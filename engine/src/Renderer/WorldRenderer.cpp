@@ -13888,10 +13888,11 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     auto* self = const_cast<WorldRenderer*>(static_cast<const WorldRenderer*>(pd.config));
     const MainFrame& f = fc.rg->FrameData().Get<MainFrame>(pd.frameSlot);
 
-    // Regular scene geometry already wrote 1x depth in the prepass.
+    // Fast editing skips the prepass. Main must then resolve overlapping
+    // surfaces itself, including occluders for the later transparent draws.
     smvk::DepthSettings opaqueDepth{
         .depthFunc = smvk::CompareOp::GreaterEqual,
-        .writeEnable = f.useMsaa,
+        .writeEnable = f.writeOpaqueDepth,
         .depthTestEnable = true,
     };
     const smvk::DepthSettings transparentDepth{
@@ -27278,6 +27279,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     mainFrame.waterReflection =
         waterMirror && internalPlanarCapture ? internalPlanarCapture->bindlessIndex : UINT32_MAX;
     mainFrame.useMsaa = useMsaa;
+    mainFrame.writeOpaqueDepth = fc.MainWritesOpaqueDepth(useMsaa, m_passes.forwardPlusPrepass);
     mainFrame.gfxSlot = gfxSlot;
     mainFrame.sceneRasterActive = sceneRasterActive;
     mainFrame.sceneTaskActive = sceneTaskActive;

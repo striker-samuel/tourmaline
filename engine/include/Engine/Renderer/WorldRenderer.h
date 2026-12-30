@@ -4850,6 +4850,7 @@ class WorldRenderer : public IRenderer {
         bool wireframe = false;
         uint32_t waterReflection = UINT32_MAX;
         bool useMsaa = false;
+        bool writeOpaqueDepth = true;
         uint32_t gfxSlot = UINT32_MAX;
         bool sceneRasterActive = false;
         bool sceneTaskActive = false;

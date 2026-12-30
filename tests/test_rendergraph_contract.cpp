@@ -344,12 +344,19 @@ int main() {
         tour::AppFrameContext fc{};
         Check(fc.DepthLoad() == smvk::AttachmentLoadOp::Clear,
               "contract.unprimed-main-clears-depth");
+        const auto unlit = tour::WorldRendererConfig::All().UnlitEditing(false);
+        Check(fc.MainWritesOpaqueDepth(false, unlit.forwardPlusPrepass) &&
+                  fc.MainWritesOpaqueDepth(false, true),
+              "contract.unprimed-main-writes-opaque-depth");
         fc.gpuSceneDepthPrimed = true;
         Check(fc.DepthLoad() == smvk::AttachmentLoadOp::Load, "contract.gpu-scene-primes-depth");
         fc.gpuSceneDepthPrimed = false;
         fc.seedDepthPrimed = true;
         Check(fc.DepthLoad() == smvk::AttachmentLoadOp::Load,
               "contract.primary-prepass-loads-depth");
+        Check(!fc.MainWritesOpaqueDepth(false, true) && fc.MainWritesOpaqueDepth(true, true) &&
+                  fc.MainWritesOpaqueDepth(false, unlit.forwardPlusPrepass),
+              "contract.read-only-main-requires-single-sample-prepass");
         Check(!fc.GbufferPrimed(), "contract.depth-only-seed-clears-receivers");
         fc.terrainGbufferPrimed = true;
         Check(fc.GbufferPrimed() && !fc.gpuSceneDepthPrimed,
