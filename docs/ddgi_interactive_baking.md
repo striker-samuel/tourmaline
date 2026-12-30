@@ -131,6 +131,41 @@ terrain patch, or one cell per pin. The terrain option samples the ground
 at each cell centre plus 1.6 m. A radius of one covers a 3 × 3 patch.
 Use the 4 m grid for broad coverage and the 2 m grid for details.
 
+### Building height and terrain relief
+
+Use **DDGI volumes** for buildings, caves and elevated walkways. Place the pivot
+at the base, then click **Add DDGI volume at pivot**. The initial spatial box
+is 10 × 14 × 10 m under an identity scene root. Adjust its centre and full
+extents in the transform inspector. Scaling about the centre moves both
+faces, so raise the centre by half the added height to keep the base fixed.
+The editor draws the existing spatial volume gizmo. Preserve the
+`SpatialVolume_DDGI_` prefix when naming the building. This is the opt-in
+marker on an ordinary transform. Removing it excludes the box on the next
+plan. Existing convex GI volumes and reflection pins have independent roles.
+
+Each box contributes every page with positive overlap against its world
+axis-aligned bounds. A rotated building can include extra corner pages.
+For example, X and Z from 1 to 11 m and Y from −14 to 28 m request fine
+Y keys −1, 0 and 1. The top plane already contains probes at 28 m.
+The same box requests two broad pages. Overlapping boxes share keys.
+
+**Terrain relief + all DDGI volumes** adds the local terrain patch to those
+boxes. Radius limits only the patch. Each column samples the 8 × 8 probe
+footprint and covers the lowest sampled ground through 1.6 m above the
+highest sample. A steep slope can need several layers. Narrow features
+between samples and overhangs may still need boxes. Check the preview
+before starting. The renderer rejects the whole batch on a budget failure.
+Moving or removing a box changes future requests. Previously registered
+pages remain in the session, so use a fresh session to validate a smaller set.
+
+Both options plan whole pages. They do not measure error against sky or
+discard individual probes. A sky comparison alone can miss an elevated
+interior above a clear gap. Any future automatic pruning should preserve
+authored cells and compare all relevant lighting keys against a dense
+reference. The headless scene-bounds fallback remains independent.
+
+### Registration and budget
+
 **Bake area** adds new pages and updates dirty work. **Pause bake** finishes
 a pending readback. **Update pending** resumes without registering the
 current camera patch. **Refresh all** deliberately restarts the registered
@@ -270,7 +305,17 @@ publishing a page. A manifest cannot mix fixed and solar pages.
 
 The renderer uploads every key once at load. The shader interpolates
 linear irradiance using the cubemap pair and weight during one visibility
-lookup. Disabling the clock or `blendProbes` selects the authored key.
+lookup. Physical time can cross the meridian far below the shared 75°
+sample. At 12° elevation, for example, rising key 4 would switch directly
+to setting key 8. Inside 10° of the meridian plane the shader also samples
+the opposite pair at the same elevation. The extra contribution reaches
+50% at the crossing and fades smoothly to zero at the band edge. Using the
+sun's east component handles both north wrap and southern transit.
+This costs up to two extra irradiance reads per directional tap within
+the band. All four keys use the same distance and relocation data.
+The artistic clock retains its original curve. Disabling the clock or
+`blendProbes` selects the authored key. A deliberate large jump in the
+clock immediately evaluates its destination. No frame history is used.
 One shared distance grid keeps a page at 6.078125 MiB, or 97.25 MiB
 for 16 pages, excluding descriptors and live tracing. Budget for the full
 resident set when choosing coverage. Clock playback does no DDGI page I/O.
