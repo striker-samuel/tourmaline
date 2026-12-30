@@ -43,6 +43,9 @@ sky and clears history on large jumps. The pair controls baked diffuse
 and rough specular GI and the volume lighting used by fog. Reflection
 cubemaps use their own capture set, independent of the GI volume paths.
 
+For parallax rooms behind facade glass, see [Window interiors](window_interiors.md).
+The material samples a separate atlas and follows solar elevation even without a probe pair.
+
 ## Prebaked reflections
 
 In the editor, open **Export Settings → Cubemap captures**. Enable **Bake
