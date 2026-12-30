@@ -1,5 +1,8 @@
 # Read-only SQL queries over SMPA packages
 
+For authoring data, use [project_sql](project_sql.md). It can query offline
+workspaces, published revisions and project registries without cooked files.
+
 Build the headless C++ tool from a configured top-level checkout. It links
 the engine reader and vendored SQLite. It needs no running game, GPU context,
 artifact cache or database server.
@@ -100,7 +103,7 @@ The private in-memory connection exposes an eponymous read-only virtual
 table. Use a single SELECT (including WITH or SQLite's VALUES form) with
 no bind parameters. The authorizer permits only query operations, reads
 of `pak_entries` and the functions listed in
-[Authorize](../tools/pak_sql/main.cpp). These include common aggregates,
+[Authorize](../tools/sql/query.cpp). These include common aggregates,
 string operations and ranking functions. Extension loading is disabled.
 Give result columns distinct names and use `hex()` for binary expressions.
 JSON output requires valid UTF-8 and finite numbers.

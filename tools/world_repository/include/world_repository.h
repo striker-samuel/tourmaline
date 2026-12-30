@@ -200,6 +200,7 @@ struct RegistryAsset {
     int64_t size{}, mtime{};
     bool operator==(const RegistryAsset&) const = default;
 };
+std::string RegistryProjectGuid(const std::string& root);
 std::vector<RegistryAsset> ReadRegistryAssets(const std::string& root,
                                               const std::string& project,
                                               const std::vector<std::string>& ids);
@@ -268,7 +269,10 @@ class Repository {
 
 class Ledger final : public Repository {
   public:
+    enum class Access { CreateOrOpen, Inspect };
+    // Inspection opens an existing ledger read-only and never runs schema setup.
     Ledger(std::string path, Level level);
+    Ledger(std::string path, Level level, Access access);
     ~Ledger() override;
 
     const Level& identity() const override;
