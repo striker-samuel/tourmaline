@@ -1,5 +1,42 @@
 # Time of day and probe interpolation
 
+## One fixed sun for a baked world
+
+In the editor's **Environment** panel, select the source you plan to cook.
+Under **Sun (environment)** open **Fixed sun by date and location**.
+
+1. Choose a year and a one-based day of year. Day 60 is February 29 in a
+   leap year and March 1 otherwise. The panel shows the calendar date.
+2. Enter latitude (north positive), longitude (east positive), decimal local
+   hour and the UTC offset in effect on that date, including daylight saving.
+   For example, try Madrid on day 172 of 2026 at 14.0, latitude 40.4168,
+   longitude -3.7038, UTC+2. The editor never queries the machine's location
+   or time zone.
+3. Set the full-daylight intensity in lux. Check the azimuth (clockwise from
+   +Z north toward +X east), signed altitude and direct lux. Changing these
+   inputs alone leaves the lighting and bake inputs untouched.
+4. Click **Apply fixed sun**. This stops day/night preview and writes the
+   direction, direct lux, sun RGB and sky RGB into the selected environment.
+   An existing scene directional takes precedence in the cooker, so Apply is
+   disabled while one exists. Keep that light for manual control or remove
+   it if the environment should own the sun.
+5. Save the tour, rebuild affected lighting and cook normally. One instant
+   uses the standard static lighting path. No paired GI volumes, time sweep
+   or night reflection set is required.
+
+The editor remembers the last inputs per tour in `fixedSun.inputs`.
+The saved environment values are authoritative, so manual edits survive
+reload. Applying again starts from the engine's default daylight colors,
+preserves sky intensity and exposure, and replaces any manual sun or sky
+tint. The shared solar approximation supplies position. The preview's
+artistic twilight curves supply color and attenuation. Below the horizon
+the stored elevation is zero and direct lux is zero.
+
+This workflow adds no runtime clock. Explicitly enabling the independent
+viewer or game clock below can still override the authored lighting.
+
+## Animated preview and runtime clock
+
 In the viewer, open the settings under **Atmosphere** and enable **Time of
 day**. Scrub the local hour, or enable playback and set seconds per day.
 The editor's environment panel also supports physical solar position from
@@ -42,6 +79,9 @@ can run without a baked pair. Dynamic DDGI follows the animated sun and
 sky and clears history on large jumps. The pair controls baked diffuse
 and rough specular GI and the volume lighting used by fog. Reflection
 cubemaps use their own capture set, independent of the GI volume paths.
+
+For parallax rooms behind facade glass, see [Window interiors](window_interiors.md).
+The material samples a separate atlas and follows solar elevation even without a probe pair.
 
 ## Prebaked reflections
 

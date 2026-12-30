@@ -361,6 +361,7 @@ float MaterialChannelSample(float4 rgba, int channel)
 #define MATERIAL_SKIN_DUAL_LOBE        (1u << 2)
 #define MATERIAL_VEGETATION           (1u << 3)
 #define MATERIAL_KEEP_BACKFACE_NORMALS (1u << 4)
+#define MATERIAL_WINDOW_INTERIOR       (1u << 5)
 
 // Some two-sided cards represent a volume. Their vertex normals describe
 // that volume on both faces. Ordinary cloth and other sheets still flip.

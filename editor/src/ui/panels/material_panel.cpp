@@ -553,6 +553,32 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             }
         }
         {
+            const bool interior = (tour::MaterialFlagsFromWord(m->values.emissiveFactor.w) &
+                                   tour::kMaterialFlagWindowInterior) != 0;
+            if (attr::Bool("Window interior",
+                           interior,
+                           "Use a baked day/night room atlas in Emissive. One UV tile per pane. "
+                           "Use a dark opaque lit material with white emissive tint.")) {
+                EditCmd c{};
+                c.verb = EditVerb::SetMatAttr;
+                c.matWorld = mat;
+                c.attr = "windowInterior";
+                c.number = interior ? 0.0 : 1.0;
+                ReadSharedMatAttr(mat, c.attr, c.beforeVec4, c.beforeNum);
+                Do(c);
+            }
+            if (interior) {
+                if (m->values.layerMaterials.w > 1)
+                    ImGui::TextDisabled("Window interiors require a single material layer.");
+                if (m->values.textures2.x < 0)
+                    ImGui::TextDisabled("Assign a window atlas to Emissive.");
+                if (m->values.params2.z <= 0.0f ||
+                    glm::length(glm::vec3(m->values.emissiveFactor)) == 0.0f)
+                    ImGui::TextDisabled("Set emissive color and strength above zero.");
+                ImGui::TextDisabled("Preview day/night with the environment sun elevation.");
+            }
+        }
+        {
             const bool cloth = (tour::MaterialFlagsFromWord(m->values.emissiveFactor.w) &
                                 tour::kMaterialFlagClothSheen) != 0;
             if (attr::Bool(

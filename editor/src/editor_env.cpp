@@ -409,6 +409,42 @@ void EditorApp::DrawEnvPanel() {
     const float envAz = e.sunAzimuth, envEl = e.sunElevation;
     const float envSunI = e.sunIntensity, envSkyI = e.skyIntensity;
     const glm::vec3 envSunC = e.sunColor, envSkyC = e.skyColor;
+    if (ImGui::TreeNode("Fixed sun by date and location")) {
+        auto& f = m_fixedSun;
+        ImGui::TextWrapped("Choose one instant for the selected environment. Apply replaces "
+                           "sun direction, lux, sun and sky colors and stops preview playback.");
+        bool edited = ImGui::InputInt("Year", &f.year, 1, 10);
+        f.year = std::clamp(f.year, 1, 9999);
+        f.ordinal = std::min(f.ordinal, f.Days());
+        constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
+        edited |= ImGui::SliderInt("Day of year", &f.ordinal, 1, f.Days(), "%d", clamp);
+        edited |= ImGui::SliderFloat("Latitude (north +)", &f.latitude, -90, 90, "%.4f", clamp);
+        edited |= ImGui::SliderFloat("Longitude (east +)", &f.longitude, -180, 180, "%.4f", clamp);
+        edited |= ImGui::SliderFloat("Local hour", &f.hour, 0, 23.999f, "%.3f", clamp);
+        edited |= ImGui::SliderFloat("UTC offset incl. DST", &f.utcOffset, -12, 14, "%.2f", clamp);
+        edited |= ImGui::DragFloat("Daylight lux", &f.daylightLux, 10, 0, 200000, "%.0f", clamp);
+        if (edited)
+            SetTourDirty(true);
+
+        const auto clock = f.Clock();
+        if (clock.enabled) {
+            const auto light = daynight::Evaluate(clock);
+            ImGui::Text("%04d-%02d-%02d   Azimuth %.1f   Altitude %.1f deg",
+                        clock.year, clock.month, clock.day, light.sun.azimuth, light.sun.elevation);
+            ImGui::TextDisabled("North +Z, east +X. Direct sun %.0f lux",
+                                f.daylightLux * light.direct);
+        }
+        if (sun != UINT32_MAX)
+            ImGui::TextWrapped("Scene directional overrides the environment sun. Remove it "
+                               "to use a fixed environment sun.");
+        ImGui::BeginDisabled(sun != UINT32_MAX || !clock.enabled);
+        if (ImGui::Button("Apply fixed sun") && f.Apply(e, m_dayNight))
+            SetTourDirty(true);
+        ImGui::EndDisabled();
+        ImGui::TextWrapped("Save and rebuild affected lighting after applying. No clock or "
+                           "additional time samples are required.");
+        ImGui::TreePop();
+    }
     attr::Slider(
         "Sun azimuth", &e.sunAzimuth, 0.0f, 360.0f, "%.0f", "The sun's compass direction (deg)");
     attr::Slider("Sun elevation",
@@ -1299,6 +1335,7 @@ void EditorApp::SaveEnvToDoc(tour::Doc& doc) const {
     };
     for (const auto& p : tour::AtmosphereParameters)
         put(std::string("atmosphere.") + p.key, std::to_string(m_atmosphere.*p.field));
+    put("fixedSun.inputs", m_fixedSun.Encode());
     put("daynight.enabled", m_dayNight.enabled ? "1" : "0");
     put("daynight.blendProbes", m_dayNight.blendProbes ? "1" : "0");
     put("daynight.physical", m_dayNight.physical ? "1" : "0");
@@ -1457,6 +1494,7 @@ void EditorApp::LoadEnvFromDoc(const tour::Doc& doc) {
         return;
     auto& scene = m_world->m_hierarchy;
     m_atmosphere = {};
+    m_fixedSun = {};
     m_dayNight = daynight::Settings{}; // avoid carrying settings into another scene
     m_bakeGiCookGuid.clear();
     m_bakeCubemapGuid.clear();
@@ -1618,6 +1656,10 @@ void EditorApp::LoadEnvFromDoc(const tour::Doc& doc) {
                     m_atmosphere = m_atmosphere.Sanitized();
                     break;
                 }
+            continue;
+        }
+        if (key == "fixedSun.inputs") {
+            m_fixedSun.Decode(val);
             continue;
         }
         if (key.rfind("daynight.", 0) == 0) {

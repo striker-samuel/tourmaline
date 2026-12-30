@@ -4078,8 +4078,10 @@ static void ApplyMatAttr(Material& mat, const Command& c) {
         mat.doubleSided = (c.number != 0.0);
     else if (at == "castsShadows")
         mat.castsShadows = (c.number != 0.0);
-    else if (at == "contactShadows" || at == "clothSheen" || at == "skinDualLobe") {
-        const uint32_t bit = at == "contactShadows" ? kMaterialFlagReceiveContactShadows
+    else if (at == "windowInterior" || at == "contactShadows" ||
+             at == "clothSheen" || at == "skinDualLobe") {
+        const uint32_t bit = at == "windowInterior" ? kMaterialFlagWindowInterior
+                             : at == "contactShadows" ? kMaterialFlagReceiveContactShadows
                              : at == "clothSheen"   ? kMaterialFlagClothSheen
                                                     : kMaterialFlagSkinDualLobe;
         const uint32_t flags = MaterialFlagsFromWord(mat.values.emissiveFactor.w);

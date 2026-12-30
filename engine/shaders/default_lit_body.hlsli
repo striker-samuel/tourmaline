@@ -17,6 +17,7 @@
 #include "cloud_layers.hlsli"
 #include "canopy_lighting.hlsli"
 #include "local_lighting.hlsli"
+#include "window_interior.hlsli"
 
 // Material fetch override (mesh-shader path): the mesh FS twin feeds
 // per-draw material through a flat varying (one dispatch covers many
@@ -962,12 +963,21 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // Emissive (layered: per-layer RGB samples blend by weight)
     // ---------------------------------------------------------------
     float3 emissive = emissiveFactor * emissiveStrength;
+    const bool windowInterior = !layered && (surfaceFlags & MATERIAL_WINDOW_INTERIOR) != 0u;
+    if (windowInterior && emissiveIdx < 0)
+        emissive = 0.0f;
     if (!layered && emissiveIdx >= 0)
     {
         uint slot = (uint) emissiveIdx;
         Texture2D eTex = textures[NonUniformResourceIndex(slot)];
-        float3 eSample = eTex.Sample(samplers[0], IN.uv).rgb;
-        emissive *= eSample;
+        [branch] if (windowInterior)
+        {
+            float footprint = max(length(ddx(IN.uv)), length(ddy(IN.uv)));
+            emissive *= SampleWindowInterior(eTex, IN.uv, hot.cameraPos - IN.worldPos,
+                                             geomN, IN.tangent, frame.env.sunDirection.y, footprint);
+        }
+        else
+            emissive *= eTex.Sample(samplers[0], IN.uv).rgb;
     }
     if (layered)
     {
