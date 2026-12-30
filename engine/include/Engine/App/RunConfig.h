@@ -4,6 +4,7 @@
 #pragma once
 #include <Engine/App/geometry_budget.h>
 #include <Engine/Placement/placement_ir.h>
+#include <Engine/Renderer/visibility_policy.h>
 #include <Engine/Scene/atmosphere_settings.h>
 #include <Engine/Scene/water_settings.h>
 #include <Engine/WorldPartition/WeatherState.h>
@@ -37,7 +38,10 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace tour {
 
@@ -99,6 +103,7 @@ struct RunConfig {
     std::optional<bool> ddgiSkyFallback;
     std::optional<float> ddgiShadowLift;
     uint32_t ddgiBounces = 3;     // cosine-weighted rays after the primary hit
+    bool ddgiFineOnly = true;     // runtime sampling policy, independent of the bake plan
     float ddgiStreamRadius = 0;   // metres; zero selects automatic residency
     std::string ddgiBakePlan;     // explicit world grid keys for a sparse offline bake
     std::string ddgiSolarBakeDir; // render all adaptive solar keys in one bake
@@ -211,7 +216,7 @@ struct RunConfig {
     int decalAutosplat = -1;
 
     // ---- GI / ambient ----
-    // ambient: ddgi|dynamic|all|baked|ddgibaked|probes|skyibl|ibl|off|none
+    // ambient: ddgi|dynamic|all|baked|ddgibaked|ddgihybrid|probes|skyibl|ibl|off|none
     std::optional<std::string> ambient;
     // giLegacy: 1|on|0|off overlap with ambient
     std::optional<std::string> gi;
@@ -251,13 +256,14 @@ struct RunConfig {
     // Main view, estimated diameter using the GPU Scene LOD metric.
     float gpuSceneMinPixels = 0.0f;
     bool hizKilled = false;
+    VisibilityPolicy visibility{};
     AtmosphereOverrides atmosphere;
     std::optional<worldchannels::WeatherState> weatherProfile;
     std::optional<float> timeOfDay; // fixed local hour unless daySeconds is set
     std::optional<float> daySeconds;
-    std::string dayProbes, nightProbes;                // optional cooked GI volume paths
-    std::optional<float> detailRadius;                 // metres, camera-centered detail provider
-    bool bistroLiveDetail = false;                     // host's opt-in packed Bistro adapter
+    std::string dayProbes, nightProbes; // optional cooked GI volume paths
+    std::optional<float> detailRadius;  // metres, camera-centered detail provider
+
     std::optional<PlacementFieldMode> placementFields; // optional launch override
     float canopyMinPixels = 0.45f;                     // projected tree height in the render target
     std::optional<bool> canopyFull; // auto selects the painted set within the device budget
@@ -269,13 +275,19 @@ struct RunConfig {
     bool placementCardMesh = false;          // opt in to octahedral canopy mesh batches
     bool placementMesh = true;               // task/mesh for batched procedural canopies
     bool placementDiag = false;              // sampled camera bin readback, diagnostic only
-    bool bistroTerrain = false;              // GPU scatter over the 40 km test scene
-    std::string probeSweep;                  // offline capture plan for a rendered static world
-    bool forestDescent = false;              // use the cooked course and camera
-    float descentStart = 0.f;                // deterministic seek in simulation seconds
-    bool bistroTerrainShadows = true;        // directional shadows from placed shells
-    bool bistroTerrainZones = false;         // enable cooked ecotope placement
-    bool lodKilled = false;                  // LOD=0 pins LOD0
+    // Optional host policy. Ordinary viewers leave these unset. Apply
+    // shadow defaults before any explicit renderer overrides.
+    struct TerrainCascades {
+        uint32_t resolution;
+        float reach, fade, splitNear;
+    };
+    std::optional<TerrainCascades> terrainCascades;
+    bool terrainEcotopes = false;
+    bool placementPrototype = false;
+    bool probeCapture = false;
+    float worldStartSeconds = 0.f;
+    std::vector<std::pair<std::string, std::string>> benchmarkPins;
+    bool lodKilled = false; // LOD=0 pins LOD0
     bool lodFullKilled = false;
     bool shaderLodKilled = false;
     bool splitKilled = false; // SPLIT=0 legacy prepass flow
@@ -377,8 +389,8 @@ struct RunConfig {
     bool canopyFog = true;
     // hfshadowSteps: 4..64 heightfield raymarch steps (unset = default 32)
     std::optional<int> terrainHfShadowSteps;
-    int terrainRelief = 3;              // 0 off, 1 normals, 2 parallax, 3 local displacement
-    bool terrainScatterMesh = false;    // task/mesh for grass, ground cards and small meshes
+    int terrainRelief = 2;              // 0 off, 1 normals, 2 parallax, 3 local displacement
+    bool terrainScatterMesh = true;     // task/mesh for grass, ground cards and small meshes
     bool terrainGrass = true;           // ecotope-painted terrain only
     uint32_t terrainGrassAlphaSize = 0; // 0 uses RGBA, otherwise square R8 atlas side
     WaterSettings water{};
@@ -392,7 +404,7 @@ struct RunConfig {
     void Log() const;
     // Warn for any TOURMALINE_* in the environment this struct does not know.
     // Call once from main after Parse.
-    static void WarnUnknown();
+    static void WarnUnknown(std::span<const char* const> hostPins = {});
 };
 
 // Compat helpers with the exact historical semantics, so migrated call sites

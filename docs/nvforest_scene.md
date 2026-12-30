@@ -268,7 +268,12 @@ use `base`, `red`, `blue` or `altitude` for each ecotope's `mask`. Set
 `altitudeLine` on the altitude asset palette. Regenerate the paint and
 recook the terrain after updating the source.
 
+Build Benchmark for the probe sweep. Set `$islandHost` to the absolute path
+of the [external sample host](map_nodes.md#which-host-to-use) for gameplay.
+Use App to explore the same pak in free flight.
+
 ```powershell
+cmake --build $bin --target Benchmark
 python tools/forest_descent.py --base out/perf/SnowDescent --forest $project --out out/perf/ForestDescent --bin $bin
 $island = (Resolve-Path out/perf/ForestDescent).Path
 if (!$env:TOURMALINE_PIPELINE_CACHE_DIR) {
@@ -285,11 +290,11 @@ $env:TOURMALINE_GPU_SCENE_SCOPED_BARRIERS = "1"
 $env:TOURMALINE_BENCH_OUTPUT = "3840x2160"
 $env:TOURMALINE_RENDER_SCALE = "0.75"
 Push-Location $bin
-./App.exe --pak "$island/ForestDescent.pak" --with=terrain --no-dlss
+& $islandHost --pak "$island/ForestDescent.pak" --with=terrain --no-dlss
 Pop-Location
 ```
 
-Add `--descent-500` to the App command to stress the CPU on the same
+Add `--descent-500` to the sample host command to stress the CPU on the same
 course. This keeps the original 31 rolling bodies and spawns 469 extra
 spheres at load time using existing meshes and materials. The flag needs
 `TOURMALINE_FOREST_DESCENT` and an authored sphere with radius at most
@@ -305,7 +310,7 @@ course simulation and camera. The renderer reports command recording
 separately under `[perf] rg phases`.
 
 For a fullscreen recording of the 500-body run, reuse the environment
-above and start the interactive App with the following options.
+above and start the interactive sample host with the following options.
 
 ```powershell
 $env:TOURMALINE_DESCENT_START = "0"
@@ -318,7 +323,7 @@ $env:TOURMALINE_STATS_HUD = "1" # Start with the Ctrl+T overlay visible.
 $env:TOURMALINE_SSR = "1"
 $env:TOURMALINE_CONTACT_SHADOWS_STEPS = "24"
 Push-Location $bin
-./App.exe --pak "$island/ForestDescent.pak" --no-dlss --descent-500 --fullscreen
+& $islandHost --pak "$island/ForestDescent.pak" --no-dlss --descent-500 --fullscreen
 Pop-Location
 ```
 

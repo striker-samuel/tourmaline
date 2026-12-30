@@ -5,6 +5,7 @@
 #include "editor_asset_updates.h"
 #include "editor_console.h"
 #include "editor_ground.h"
+#include "editor_live_preview_policy.h"
 #include "editor_orientation.h"
 #include "editor_particle_actions.h"
 #include "editor_ray_inspection.h"
@@ -46,6 +47,7 @@ enum class Verb {
     AnimationAsset,
     Select,
     SelectWorld,
+    SelectExport,
     Toggle,
     Range,
     Clear,
@@ -66,6 +68,8 @@ enum class Verb {
     Undo,
     Redo,
     Node,
+    NodeFlags,
+    Workshop,
     Textures,
     Transform,
     Matrix,
@@ -147,9 +151,21 @@ struct PrefabInfo {
     bool local{}, pending{}, truncated{};
     std::array<char, 101> source{}, property{}, value{};
 };
-enum class ReferenceOp { Inspect, Load, Unload, Reload };
+enum class ReferenceOp { Inspect, Load, Unload, Reload, OpenPrefab, EditPrefab, PrefabBeside };
 enum class GizmoSetting { Current, Node, Bounds, Local, World, Move, Rotate, Scale, Cycle };
-enum class PreviewSetting { Current, Quality, MatCap, Overlay, Grid };
+enum class PreviewSetting {
+    Current,
+    Passes,
+    Quality,
+    MatCap,
+    Overlay,
+    Grid,
+    Lit,
+    Pass,
+    MatCapWater,
+    MapLayer,
+    PlacementLimit
+};
 enum class Finish { Clay, Silver, Terracotta };
 enum class BrushSetting {
     Current,
@@ -428,8 +444,52 @@ struct Action {
     PrefabRequest prefab;
     ReferenceOp reference = ReferenceOp::Inspect;
     GizmoSetting gizmo = GizmoSetting::Current;
-    enum class ThumbnailOp { Inspect, Sphere, Cube, SaveSphere, SaveCube, Close } thumbnail{};
+    enum class ThumbnailOp {
+        Inspect,
+        Sphere,
+        Cube,
+        Plane,
+        SaveSphere,
+        SaveCube,
+        SavePlane,
+        Close
+    } thumbnail{};
+    enum class NodeFlag { Inspect, Enabled, Static, Receive, Emit } nodeFlag{};
+    enum class StudioOp {
+        Nav,
+        NavOpen,
+        NavBuild,
+        NavPublish,
+        NavTerrain,
+        NavCenter,
+        NavInclude,
+        NavBlock,
+        NavAgent,
+        NavPortal,
+        NavBridge,
+        Gallery,
+        GalleryOpen,
+        GalleryPage,
+        GalleryPlace,
+        GalleryPick,
+        GalleryFrame,
+        GalleryFrameAll,
+        GalleryClose,
+        Layered,
+        Palette,
+        PaletteOpen,
+        PaletteAdd,
+        PaletteEdit,
+        PalettePick,
+        PaletteBind,
+        PaletteSet,
+        PaletteInherit,
+        PaletteSave
+    } studio{};
+    unsigned channelBit = 0;
+    bool flagValue = false;
     PreviewSetting preview = PreviewSetting::Current;
+    size_t viewSwitch = 0;
     Finish finish = Finish::Clay;
     History history = History::Focus;
     int64_t cursor = 0;
@@ -589,7 +649,16 @@ struct PinValue {
     int node = -1;
     float value{};
 };
+struct StudioInfo {
+    std::string fields;
+};
+struct NodeFlagsInfo {
+    uint32_t node{}, receive{}, emit{};
+    bool enabled{}, markedStatic{}, visible{}, effectiveStatic{}, light{};
+    bool localEnabled{}, localStatic{};
+};
 struct NodeInfo {
+    std::array<char, 32> type{};
     uint32_t node{}, parent = UINT32_MAX, reference = UINT32_MAX;
     bool mesh{}, visible{}, selected{}, truncated{};
     std::array<char, 33> guid{};
@@ -805,7 +874,8 @@ struct PacingInfo {
 };
 struct ThumbnailInfo {
     std::array<char, 33> guid{};
-    bool open{}, cube{}, ready{};
+    bool open{}, ready{};
+    const char* shape = "sphere";
     const char* save = "none";
 };
 struct PreviewInfo {
@@ -816,6 +886,10 @@ struct PreviewInfo {
     bool gridVisible{};
     float gridCell{};
     uint32_t gridExtent{};
+    LitPreview lit{};
+    bool water = true;
+    const char* mapLayer = "ecotope";
+    bool passes = false;
 };
 struct PixelInfo {
     View view;
@@ -996,6 +1070,8 @@ struct Result {
                  PinInfo,
                  PinValue,
                  NodeInfo,
+                 NodeFlagsInfo,
+                 StudioInfo,
                  TextureInfo,
                  TransformInfo,
                  MatrixInfo,

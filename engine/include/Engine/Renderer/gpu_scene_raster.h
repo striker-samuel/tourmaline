@@ -154,6 +154,39 @@ struct RasterIndirectCommand {
     return projectLitCount == 0 && !nativeSuffix;
 }
 
+// Counted whole-submesh draws keep the sparse source intact for Hi-Z and
+// visibility history. Each flight reuses one scratch buffer, laid out as
+// [8 draw counts][block prefixes + end per bin][aligned indirect commands].
+struct RasterPackLayout {
+    uint32_t stride = 0;
+    uint32_t bins = 0;
+    uint32_t blocks = 0;
+    uint32_t commandOffset = 0; // bytes, zero selects the fixed-stride path
+    [[nodiscard]] constexpr size_t Bytes() const {
+        return commandOffset + size_t(bins) * stride * sizeof(RasterIndirectCommand);
+    }
+};
+[[nodiscard]] constexpr RasterPackLayout PlanRasterPack(uint32_t capacity,
+                                                        bool projectLit,
+                                                        uint32_t deviceLimit) {
+    const uint32_t stride = capacity / kRasterPipelineClassCount;
+    if (capacity % kRasterPipelineClassCount || !stride || stride > (1u << 20) ||
+        stride > deviceLimit)
+        return {};
+    const uint32_t bins = projectLit ? kRasterPipelineClassCount : kRasterPipelineProjectLit;
+    const uint32_t blocks = (stride + 255u) / 256u;
+    const uint32_t words = kRasterPipelineClassCount + bins * (blocks + 1u);
+    return {stride, bins, blocks, (words * 4u + 15u) & ~15u};
+}
+
+// Mirrors gpu_scene_raster_pack.cs.hlsl. The output command address is
+// the same buffer as the count table, advanced by layout.commandOffset.
+struct alignas(8) RasterPackPush {
+    uint64_t source, table, output;
+    uint32_t stride, phase;
+};
+static_assert(sizeof(RasterPackPush) == 32 && offsetof(RasterPackPush, phase) == 28);
+
 // Main and motion replay the same indirect stream. Compact bins have
 // independent offsets and GPU-written counts, with undefined tails.
 template <typename CommandBuffer, typename Buffer>
@@ -164,7 +197,8 @@ inline void DrawIndexedRasterBin(CommandBuffer& cmd,
                                  bool compact,
                                  Buffer classCounts,
                                  const uint32_t (&offsets)[4],
-                                 const uint32_t (&capacities)[4]) {
+                                 const uint32_t (&capacities)[4],
+                                 uint32_t packedOffset = 0) {
     constexpr uint32_t stride = sizeof(RasterIndirectCommand);
     if (compact) {
         if (bin >= kRasterPipelineProjectLit)
@@ -181,6 +215,15 @@ inline void DrawIndexedRasterBin(CommandBuffer& cmd,
         return;
     constexpr uint32_t chunk = 65535;
     const uint32_t binStride = commandCapacity / kRasterPipelineClassCount;
+    if (packedOffset) {
+        cmd.DrawIndexedIndirectCount(commands,
+                                     packedOffset + uint64_t(bin * binStride) * stride,
+                                     commands,
+                                     uint64_t(bin) * sizeof(uint32_t),
+                                     binStride,
+                                     stride);
+        return;
+    }
     for (uint32_t first = 0; first < binStride; first += chunk)
         cmd.DrawIndexedIndirect(commands,
                                 uint64_t(bin * binStride + first) * stride,

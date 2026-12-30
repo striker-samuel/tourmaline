@@ -453,7 +453,7 @@ inline constexpr PaletteCommand kPaletteCommands[] = {
     {PaletteAction::PreviewMaterial,
      "Tools",
      "Preview material",
-     "Open the material sphere or cube",
+     "Open the material sphere, cube or plane",
      "",
      "shader ball"},
     {PaletteAction::ShowGi,

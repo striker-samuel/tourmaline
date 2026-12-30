@@ -23,7 +23,7 @@ struct TonemapPush
     uint tonemapMode; // 0=Reinhard, 1=ACES, 2=Uncharted2, 3=GT7
     uint bloomTextureIndex; // 0xffffffff = disabled
     float bloomIntensity;
-    uint debugView; // 0=scene, 1=motion, 2..4=clipping, 5=linear, 6=depth, 7=ray world
+    uint debugView; // 0=scene, 1=motion, 2..4=clipping, 5=linear, 6=depth, 7=ray world, 8/9=probe, 10/11=Forward+
     uint debugTextureIndex; // 0xffffffff = disabled
     float motionDebugScale;
     uint gammaEncode; // 1 = write encoded bytes (UNORM LDR target), 0 = linear into the sRGB swapchain
@@ -53,9 +53,116 @@ struct TonemapPush
     uint lensFlareTextureIndex; // immutable optical LUT, 0xffffffff = disabled
     float lensFlareIntensity;
     float2 sunUv;
+    GPU_PTR_READ(ForwardPlusTileCountBuffer) tileCounts; // 136
+    GPU_PTR_READ(ForwardPlusTileIndexBuffer) tileIndices;
+    GPU_PTR_READ(ForwardPlusLightBuffer) tileLights;
+    GPU_PTR_READ(FrameUniforms) tileFrame;
+    uint tileWidth, tileHeight, tileSize, tileColumns, tileCapacity, tileLightCount;
 };
 
 GPU_PUSH(TonemapPush, tp);
+
+float3 CameraColor(uint bits)
+{
+    float3 c = float3(bits & 255u, (bits >> 8u) & 255u, (bits >> 16u) & 255u) / 255.0f;
+    return c * c;
+}
+
+// Use TLAS depth, not the raster G-buffer. Proxy surfaces can be several
+// metres away from the raster hit. No temporal history to smear on camera cuts.
+float3 ProbeInspection(float2 uv)
+{
+    uint id = NonUniformResourceIndex(tp.debugTextureIndex);
+    uint w, h;
+    textures[id].GetDimensions(w, h);
+    int2 last = int2(w, h) - 1;
+    int2 p = clamp(int2(uv * float2(w, h)), 0, last);
+    uint center = asuint(textures[id].Load(int3(p, 0)).r);
+    uint depth = center >> 24u;
+    float3 color = CameraColor(center);
+    if (tp.debugView == 8u || depth == 126u)
+        return color;
+
+    float3 sum = color;
+    float weight = 1.0f;
+    // A one-path estimate often alternates between black and nearly
+    // white in an interior. Reject geometric edges, not that variance.
+    [loop] for (int y = -3; y <= 3; ++y)
+    [loop] for (int x = -3; x <= 3; ++x)
+    {
+        int2 q = p + int2(x, y);
+        if ((x == 0 && y == 0) || any(q < 0) || any(q > last))
+            continue;
+        uint tap = asuint(textures[id].Load(int3(q, 0)).r);
+        int delta = int(tap >> 24u) - int(depth);
+        if (abs(delta) > 1)
+            continue;
+        float3 c = CameraColor(tap);
+        float k = exp2(-0.17f * (x*x + y*y) - 1.5f * abs(delta));
+        sum += c * k;
+        weight += k;
+    }
+    return sum / weight;
+}
+
+float3 ForwardPlusOverlay(float2 uv, float3 hdr)
+{
+    float luma = dot(hdr, float3(0.2126f, 0.7152f, 0.0722f)) * tp.exposure;
+    float3 base = 0.26f * luma / (1.0f + luma);
+    if (!tp.tileSize || !tp.tileColumns)
+        return base;
+    uint2 size = uint2(tp.tileWidth, tp.tileHeight);
+    uint2 pixel = min(uint2(uv * float2(size)), size - 1u);
+    uint2 tile = pixel / tp.tileSize;
+    uint row = tile.y * tp.tileColumns + tile.x;
+    if (row >= MAX_FP_TILES)
+        return base;
+    uint slots = FpTileLightSlots(tp.tileCapacity);
+    // Upper 16 bits and the dedicated tail slots are reflection probes.
+    uint n = min(tp.tileCounts.Get().counts[row] & 65535u, slots);
+    uint work = n;
+    if (tp.debugView == 10u)
+    {
+        // Test the depth receiver against each candidate. The separate
+        // tiles view deliberately shows the pre-rejection list instead.
+        float z = textures[NonUniformResourceIndex(tp.debugTextureIndex)].Load(int3(pixel, 0)).r;
+        if (z <= 0.0f || n == 0u)
+            return base;
+        float2 ndc = (float2(pixel) + 0.5f) * (2.0f / float2(size)) - 1.0f;
+        FrameUniforms frame = tp.tileFrame.Get();
+        float4 v = mul(frame.invProj, float4(ndc, z, 1.0f));
+        float3 local = mul((float3x3)frame.invView, v.xyz / max(v.w, 1e-9f));
+        precise float3 world = frame.cameraOriginHigh.xyz + (frame.cameraOriginLow.xyz + local);
+        work = 0u;
+        uint start = row * (slots + MAX_FP_PROBE_TILE_SLOTS);
+        [loop] for (uint i = 0u; i < n; ++i)
+        {
+            uint index = tp.tileIndices.Get().indices[start + i];
+            if (index >= tp.tileLightCount)
+                continue;
+            ForwardPlusLight light = tp.tileLights.Get().lights[index];
+            float3 offset = world - light.position;
+            float radius = length(offset);
+            if ((light.range > 0.0f && radius > light.range) || light.intensity <= 0.0f)
+                continue;
+            if (light.type == 1 && dot(offset, normalize(light.direction)) < radius * cos(light.outerAngle))
+                continue;
+            ++work;
+            work += (light.shadowMapIndex >= 0 && light.shadowTile >= 0) ? 2u : 0u;
+            work += (light.type == 1 && light.cookieIndex >= 0) ? 1u : 0u;
+            work += light.functionType > 0 ? 1u : 0u;
+        }
+    }
+    float3 yellow = float3(1.0f, 0.74f, 0.015f);
+    float3 heat = work < 4u ? lerp(float3(0.02f, 0.68f, 0.16f), yellow, (float(work)-1.0f)/3.0f)
+                            : lerp(yellow, float3(1, 0.03f, 0.01f), saturate((float(work)-4.0f)/4.0f));
+    if (tp.debugView == 11u && n == slots)
+        heat = float3(1, 0, 0.7f);
+    float3 color = work ? base * 0.65f + heat * 0.75f : base;
+    if (tp.debugView == 11u && any(pixel % tp.tileSize == 0u))
+        color = lerp(color, 0.38f.xxx, 0.22f);
+    return color;
+}
 
 // ----- helpers -----
 float3 Reinhard(float3 c)
@@ -310,14 +417,18 @@ PSOut mainPS(PSIn IN)
     // content just outside the rect. Full-image layers pass (0,0,1,1).
     const float2 uv = lerp(tp.srcUvWindow.xy, tp.srcUvWindow.zw, IN.uv);
 
+    if ((tp.debugView == 8u || tp.debugView == 9u) && tp.debugTextureIndex < 100000u)
+    {
+        float3 color = ProbeInspection(IN.uv);
+        OUT.outColor = float4(tp.gammaEncode ? SrgbEncode(color) : color, 1.0f);
+        return OUT;
+    }
     if (tp.debugView == 7u && tp.debugTextureIndex < 100000u)
     {
         float v = textures[NonUniformResourceIndex(tp.debugTextureIndex)]
             .Sample(samplers[NonUniformResourceIndex(tp.pointSamplerIndex)], IN.uv).r;
         // Inverse of EncodeCameraRGB. Point sampling is required before unpacking.
-        uint bits = uint(v);
-        float3 encoded = float3(bits & 255u, (bits >> 8u) & 255u, bits >> 16u) / 255.0f;
-        float3 color = encoded * encoded;
+        float3 color = CameraColor(uint(v));
         OUT.outColor = float4(tp.gammaEncode ? SrgbEncode(color) : color, 1.0f);
         return OUT;
     }
@@ -364,6 +475,12 @@ PSOut mainPS(PSIn IN)
         // blocks); same discipline as bloom_down's tap clamp.
         hdr = SanitizeHdr(textures[NonUniformResourceIndex(hdrIdx)].Sample(samplers[NonUniformResourceIndex(smpIdx)], uv).rgb);
 
+    if (tp.debugView == 10u || tp.debugView == 11u)
+    {
+        float3 color = ForwardPlusOverlay(uv, hdr);
+        OUT.outColor = float4(tp.gammaEncode ? SrgbEncode(color) : color, 1.0f);
+        return OUT;
+    }
     if (tp.debugView == 5u)
     {
         OUT.outColor = float4(hdr, 1.f);

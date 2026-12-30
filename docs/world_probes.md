@@ -4,6 +4,8 @@ Lighting districts can cross a scene page boundary. An island with a single
 resident geometry page can still have hundreds of separately addressed
 DDGI pages and a spatially queried reflection field.
 
+See the [compact terrain storage design](ddgi_terrain_storage.md) for the island budget and the proposed division between terrain lighting and interior pages.
+
 ## Survey
 
 Run the cost estimate first. The default 2048 m spacing is a **sparse
@@ -198,6 +200,17 @@ are pinned.
 
 ## Playback
 
+**Fine DDGI only** is the default runtime policy. Hybrid GI blends the
+camera's live fine grid into level-zero baked pages (2 m spacing). With
+no valid fine page, the configured ambient fallback applies. A coarse-only
+district therefore has no baked contribution in this mode. This setting
+does not resample pages or change the bake plan.
+
+Clear **Fine DDGI only** in the GI controls or set
+`TOURMALINE_DDGI_FINE_ONLY=0` to restore the previous multi-level policy.
+The far field loads on first request and can stay allocated while disabled
+so pending frames can finish safely.
+
 Set `TOURMALINE_AMBIENT=ddgibaked` to isolate the bake. A world with more
 than 32 pages automatically requests pages within 128 m. Set
 `TOURMALINE_DDGI_STREAM_RADIUS` to a positive radius up to 2048 m to force
@@ -206,7 +219,8 @@ otherwise use full residency. The streamed table selects at most 32 nearby
 pages, transfers one immutable page per frame within the shared 8 MiB
 scene upload allowance and waits for readers before reusing a slot.
 Previously uploaded pages can remain cached outside the active table.
-The window reserves up to ten entries for horizon pages, prioritizing the
+With coarse pages enabled, the window reserves up to ten entries for
+horizon pages, prioritizing the
 nearest broad page at startup. The remaining entries follow the closest
 local cells. Full pages win in order of increasing spacing, with manifest
 order breaking ties at a shared face.
@@ -214,7 +228,7 @@ order breaking ties at a shared face.
 Pak projects the coarsest level onto six directional lobes for each probe
 and sun key. The compact `.ddgifar` record also stores relocation and
 directional visibility moments. The renderer accepts only records matching
-validated source pages and uses this resident field when the full window
+validated source pages and, with coarse pages enabled, uses this field when the full window
 misses. Missing or invalid data can still leave holes. An indexed page
 count measures which inputs loaded, while the cascade view shows which
 probes contributed at the visible surfaces.

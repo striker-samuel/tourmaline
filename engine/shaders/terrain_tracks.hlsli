@@ -30,6 +30,13 @@ float3 TerrainBumps(float2 xz, float amplitude)
 
 // TerrainTracks::Directory contains the signed window origin, bump height,
 // snow line and 256 byte offsets. Missing or out-of-window pages are flat.
+// This is the count in this flight's published window, independent of
+// the number of page uploads or the number of stamps in the world.
+bool TerrainTracksMapped(uint64_t table)
+{
+    return vk::RawBufferLoad<uint>(table + 1040u) != 0u;
+}
+
 // Decode one signed centimetre without requiring 8-bit storage features.
 float TerrainTrackDepth(uint64_t table, int2 texel)
 {
@@ -46,6 +53,8 @@ float TerrainTrackDepth(uint64_t table, int2 texel)
 // the window before toroidal addressing wraps to an unrelated page.
 float3 TerrainTrackSample(uint64_t table, float2 xz, bool shade = false)
 {
+    [branch] if (!TerrainTracksMapped(table))
+        return 0;
     float2 center = (float2(vk::RawBufferLoad<int2>(table)) + 8.0f) * 16.0f;
     float2 delta = abs(xz - center);
     float edge = max(delta.x, delta.y);

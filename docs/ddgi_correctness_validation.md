@@ -22,7 +22,8 @@ millimeter either side of a cell boundary with the same seed and warmup.
 Use `ddgi_cascades` to check coverage before shadow lift. Green, blue
 and red show the fine, coarse and baked DDGI weights. Magenta shows the
 remaining ambient contribution (sky in live DDGI mode). At full strength,
-walk beyond the coarse grid without pages and check for a continuous
+set `TOURMALINE_DDGI_FINE_ONLY=0` for the two-grid test, then walk
+beyond the coarse grid without pages and check for a continuous
 blue-to-magenta fade. At zero strength the view should be magenta.
 
 ## Live probe filtering

@@ -221,6 +221,13 @@ bool PlacementInstanceVisible(GPU_PTR(RenderViewBuffer) views, uint view, uint f
     // Camera, depth, reflection and shadow draws use the same threshold.
     // Preserve the near edge of the rotated sphere as the distance metric.
     float limit = row.drawDistance;
+    // The view can shorten but never extend the species reach. Shadow and
+    // mirror passes use the same camera and stable fade as the main pass.
+    const float viewLimit = float(flags >> 16u);
+    if (viewLimit > 0.f && (limit <= 0.f || viewLimit < limit)) {
+        limit = viewLimit;
+        flags |= PLACEMENT_CULL_DISTANCE | PLACEMENT_CULL_DISTANCE_FADE;
+    }
     if ((flags & PLACEMENT_CULL_DISTANCE_FADE) && limit > 0.f) {
         float ticket = float(PlacementSplitMix32(inst.stableLow) >> 8u) * (1.f / 16777216.f);
         limit *= .8f + .2f * ticket;

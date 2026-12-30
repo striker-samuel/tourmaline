@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 #include "../tools/pak_cooker/ecotope_collections.h"
+#include "../tools/pak_cooker/terrain_roads.h"
 #include "editor_brush_path.h"
 #include "editor_brush_tip_ui.h"
 #include "editor_ecotope_panel.h"
+#include "editor_gallery_layout.h"
 #include "editor_map_path.h"
+#include "editor_nav_pages.h"
 #include "editor_pen_simulator.h"
 #include <Engine/App/input_sdl3.h>
 #include <Engine/App/world.h>
@@ -90,6 +93,14 @@ void canopyEdgeMix() {
 }
 
 void brushContacts() {
+    editor::RadiusDrag sizing;
+    float size = 8.f;
+    check(sizing.update(true, true, 10, size, .5f, 256) && size == 8, "size press");
+    check(sizing.update(false, true, 150, size, .5f, 256) && size == 16, "size drag");
+    check(sizing.update(false, true, -1500, size, 2, 256) && size == 2, "size minimum");
+    check(sizing.update(false, false, 10, size, 2, 256) && !sizing.active && size == 8,
+          "size release, stable when the pointer returns");
+    check(!sizing.update(false, true, 140, size, 2, 256), "next press paints normally");
     using editor::BrushPressure;
     const auto light = BrushPressure::scales(0.f, true, false);
     check(light.strength == .05f && light.radius == 1.f, "light pressure, fixed radius");
@@ -326,6 +337,80 @@ void fixture(const fs::path& dir) {
     m[0].a = 0;
     for (int i = 0; i < 4; ++i)
         write(smvk::terrain::STileName(i % 2, i / 2), 256, m);
+}
+
+void splineRoads(const fs::path& dir) {
+    namespace ts = tour::terrain_surfaces;
+    fs::create_directory(dir);
+    fixture(dir);
+    Document base;
+    base.load(dir);
+    base.ecotopes.rows = {{"Base", 0, 0}, {"Road", 230, 15}};
+    base.save();
+    const auto pristine = EcotopeTable::Read(dir);
+    auto path = [&](int z) {
+        std::ofstream(dir / "lane.shape") << "shape 1\nkind spline\nsegments 12\npoint -45 0 " << z
+                                          << "\npoint 45 0 " << z << "\n";
+    };
+    path(0);
+    std::ofstream(dir / "roads.placement") << "roads 1\nroad \"lane.shape\" 1 4 2 0.75 0\n";
+    Document d;
+    d.load(dir);
+    const auto v = d.sample({.5f, .5f});
+    check(v == Pixel(230, 0, 15, 0) && d.painted({-.5f, -.5f}).index[0] == 1 &&
+              d.sample({10, 3}).r > 0 && d.sample({10, 3}).r < 230 && d.sample({10, 5}).g == 77,
+          "spline paints across tiles, feather, density and hole");
+    std::string warning;
+    tour::TerrainSource source;
+    LoadTerrainPreview(dir, source, {}, warning, "art");
+    check(source.masks[3][0] == 230 && source.masks[3][1] == 0 &&
+              source.ecotopePaint.Sample(.5f, .5f).index[0] == 1,
+          "spline preview exports material, density and categorical row");
+    std::vector<MaskRevision> revisions;
+    std::vector<uint32_t> changed;
+    auto publish = [&] {
+        return d.publish(source.masks, d.resolution, revisions, changed, nullptr);
+    };
+    check(!publish(), "spline preview starts clean");
+    d.ecotopes.rows[1].heath = 204;
+    check(publish() == 4 && source.masks[3][0] == 204 && source.masks[3][1] == 0,
+          "procedural dependency republishes all affected tiles");
+    d.ecotopes.rows[1].heath = 230;
+    const auto layers = terraincook::RoadLayers::Read(dir, d.meta, 2);
+    std::vector<uint8_t> surfaces(ts::RoadOffset + (ts::RoadTableRows + 1) * ts::RoadRowBytes);
+    std::copy(ts::RoadMagic.begin(), ts::RoadMagic.end(), surfaces.begin());
+    layers.Compose(surfaces);
+    check(ts::Valid(surfaces), "valid road atlas after procedural");
+    const auto* atlas = surfaces.data() + ts::RoadOffset;
+    auto read = [&](unsigned page, unsigned x) {
+        const auto* entry = atlas + 2 * (312 * ts::RoadGrid + page);
+        const auto slot = unsigned(entry[0]) + 256 * entry[1];
+        check(slot >= ts::RoadTableRows * ts::RoadColumns, "real road page");
+        return atlas + 2 * ((slot / ts::RoadColumns * 64 + 32) * ts::RoadWidth +
+                            slot % ts::RoadColumns * 64 + x);
+    };
+    check(read(312, 63)[0] == read(313, 1)[0] && read(312, 62)[0] == read(313, 0)[0] &&
+              read(312, 32)[1] == 191,
+          "both bilinear guard samples and rut strength");
+    path(18);
+    Document moved;
+    moved.load(dir);
+    check(moved.sample({.5f, .5f}) == Pixel(0, 77, 0, 0) && moved.sample({.5f, 18}).r == 230 &&
+              pristine == EcotopeTable::Read(dir),
+          "moving spline restores untouched base");
+    for (const char* bad : {"\"../lane.shape\" 1 4 1 0 0",
+                            "\"lane.shape\" 2 4 1 0 0",
+                            "\"lane.shape\" 1 0 1 0 0",
+                            "\"lane.shape\" 1 4 1 1.1 0"}) {
+        std::ofstream(dir / "roads.placement") << "roads 1\nroad " << bad;
+        bool rejected = false;
+        try {
+            terraincook::RoadLayers::Read(dir, d.meta, 2);
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        check(rejected, "reject invalid road source");
+    }
 }
 
 void sourceResolution(const fs::path& dir) {
@@ -2256,6 +2341,97 @@ void test(const fs::path& dir) {
     check(refused && d.dirtyCount() && fs::file_size(dir / "m_00_01.png") == 8,
           "protect external edits");
 }
+void galleryLayout() {
+    editor::gallery::Layout original;
+    std::vector<std::string> ids;
+    for (int i = 1; i <= 37; ++i)
+        ids.push_back(std::string(30, 'a') + std::to_string(10 + i));
+    original.reconcile(ids);
+    auto text = original.serialize();
+    editor::gallery::Layout fresh;
+    std::reverse(ids.begin(), ids.end());
+    fresh.reconcile(ids);
+    check(fresh.serialize() == text, "gallery stable rebuild with reversed scan");
+    editor::gallery::Layout read;
+    check(!read.read(text.substr(0, text.size() - 4)) && !read.read("damage"),
+          "gallery corruption");
+    check(read.read(text) && read.slots == original.slots, "gallery index roundtrip");
+    ids.erase(ids.begin() + 10);
+    ids.emplace_back(32, 'f');
+    read.reconcile(ids);
+    for (auto& id : ids)
+        if (original.slots.contains(id))
+            check(original.slots.at(id) == read.slots.at(id), "gallery occupied bays stay put");
+}
+void navigationPages() {
+    using namespace editor::nav;
+    Recipe r;
+    auto& c = r.collection();
+    c.cell = 3;
+    c.radius = 1;
+    c.x = -.5f;
+    c.links.push_back({{-10, 0, 10}, {10, 0, 10}, false, false, 1});
+    c.nodes.push_back({"uuid", "wall", true});
+    std::istringstream input(save(r));
+    Recipe decoded;
+    check(load(input, decoded) && save(decoded) == save(r), "nav recipe roundtrip");
+    Bake b;
+    auto flat = [](double, double) -> std::optional<double> { return 0.; };
+    check(cook(r.profile(), c, {}, flat, b) && b.files.size() == 9, "nav cook");
+    tour::NavPageIndex idx;
+    check(idx.parse(b.manifest()), "nav index");
+    tour::NavPageWindow w;
+    int reads = 0;
+    auto read = [&](NavTile k, std::string& data) {
+        ++reads;
+        data = b.files.at(k);
+        return true;
+    };
+    std::string err;
+    std::vector<NavPoint> route;
+    auto cross = [&] { return tour::FindNavPath(w.mesh(), {-66, 0, 14}, {9, 0, 14}, route); };
+    check(w.move(idx, {-1, 0}, 0, read, err) && w.resident() == 1 && !w.connected() && !cross(),
+          "nav cold");
+    check(!w.move(
+              idx, {-1, 0}, 1, [](auto, auto&) { return false; }, err) &&
+              w.resident() == 1,
+          "nav missing payload");
+    check(w.move(idx, {-1, 0}, 1, read, err) && w.resident() == 9 && reads == 9 && w.connected() &&
+              cross(),
+          "nav seams");
+    check(w.move(idx, {-1, 0}, 0, read, err) && !cross() && !w.connected(), "nav evict");
+    check(w.move(idx, {-1, 0}, 1, read, err) && reads == 17 && cross(), "nav resume");
+    c.terrain = false;
+    check(!cook(r.profile(), c, {}, flat, b), "nav terrain opt out");
+    c.terrain = true;
+    auto gap = [](double x, double) -> std::optional<double> {
+        if (x > -5 && x < 5)
+            return {};
+        return 0.;
+    };
+    auto traverse = [&] {
+        w = {};
+        check(cook(r.profile(), c, {}, gap, b) && w.move(b.index, {-1, 0}, 1, read, err),
+              "nav portal read");
+    };
+    traverse();
+    check(cross() && !tour::FindNavPath(w.mesh(), {9, 0, 14}, {-66, 0, 14}, route), "nav one way");
+    c.links[0].width = .2;
+    traverse();
+    check(!cross(), "nav narrow link");
+    c.links[0].width = 10;
+    c.links[0].both = c.links[0].bridge = true;
+    traverse();
+    check(tour::LocateNavTriangle(w.mesh(), {0, 0, 10}).has_value() && cross(), "nav bridge deck");
+    c.links.clear();
+    c.radius = 0;
+    std::vector<Face> walls{{{-32, .1, 0}, {-32, 3, 0}, {-32, 3, 64}, true}};
+    check(cook(r.profile(), c, walls, flat, b), "nav obstacles");
+    w = {};
+    check(w.move(b.index, {-1, 0}, 0, read, err) &&
+              !tour::FindNavPath(w.mesh(), {-48, 0, 10}, {-12, 0, 10}, route),
+          "nav vertical wall");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2281,6 +2457,9 @@ int main(int argc, char** argv) {
         test(dir);
         firstMeadowDab(dir / "first_meadow");
         tileLoading(dir / "grid");
+        galleryLayout();
+        navigationPages();
+        splineRoads(dir / "roads");
         sourceResolution(dir / "resolution");
         indexedPaint(dir / "palette");
         restoreSource(dir / "restore");

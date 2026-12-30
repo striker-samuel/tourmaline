@@ -234,7 +234,7 @@ inputs actually affect the result.
 | Existing workload | Rule and scale | Earliest safe evaluation |
 | --- | --- | --- |
 | [Grass](../../samples/05_grass/05_grass.cpp) | One mask, one prototype, 64 x 64 x 16 = 65,536 candidates per tile at default density | Sample XZ mask, decide, fetch height for survivors. Omit normals. |
-| [Bistro](../../app/src/BistroTerrain.h) | 320 candidates per tile, suitability times optional water gate times optional inverse wetland mask | Water gate needs height. Otherwise defer height. One prototype needs no slope selection. Measure spacing separately. |
+| Bistro (external sample host) | 320 candidates per tile, suitability times optional water gate times optional inverse wetland mask | Water gate needs height. Otherwise defer height. One prototype needs no slope selection. Measure spacing separately. |
 | [Compound meadow fixture](../../tests/test_placement_gpu.cpp) | Altitude, slope, seeded noise, multiplies and remap | Height and normal feed density. Specialization can still remove interpretation. |
 
 For grass with N candidates and K accepted, the source-level height evaluation

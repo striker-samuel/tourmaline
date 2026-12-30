@@ -73,7 +73,9 @@ static const uint TERRAIN_REFINED = 1u << 28u;
 // edges pinned and let the scanned shore break up the low-water contour.
 float3 TerrainDisplacement(TerrainPatch leaf, float3 world, float4 paint)
 {
-    float radius = min(42.0f, leaf.region.z * 0.4f);
+    // Only refined leaves reach this function. Fade before the CPU
+    // subdivision cutoff, including when the artist reduces its radius.
+    float radius = max(leaf.sphere.x, 1.e-5f);
     float dist = length(world - pcT.frameUniforms.Get().cameraPos.xyz);
     float fade = 1.0f - smoothstep(radius * 0.55f, radius, dist);
     float shore = world.y - pcT.waterLevel;

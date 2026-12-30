@@ -62,16 +62,14 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
     // command persisted as a setExportAttr tour line; Cook.exe/Pak.exe
     // read the replayed scene (CLI flags still win). outPak/contentDir
     // stay session-only in the Cook panel (never scene state).
-    if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
-        return;
-    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    auto it = FindExport(scene, node);
+    const auto* it = ExportProfile(node);
     if (!it)
         return;
+    ImGui::TextUnformatted(it->name.c_str());
+    ImGui::TextDisabled("Export settings");
+    if (node != FindExportSettingsNode())
+        ImGui::TextWrapped("The first profile in the scene is active for export.");
     ImGui::Separator();
-    ImGui::Text("Export settings: '%s'", ::tour::getNodeName(scene, int(node)).c_str());
-    ImGui::TextDisabled("cook/export knobs (createNode -at "
-                        "exportSettings + setExportAttr; CLI flags still win)");
 
     auto beginDrag = [&](const char* attr) {
         if (m_pending.active && (m_pending.cmd.verb != EditVerb::SetExportAttr ||

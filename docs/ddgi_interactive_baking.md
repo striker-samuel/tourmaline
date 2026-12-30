@@ -49,7 +49,8 @@ The default is 1. Both grids have 8 probes per axis. The 2 m grid covers
 14 m per page, and the 4 m grid covers 28 m. Coarse files have a `c1_`
 prefix. The header spacing determines the level, so old files remain valid.
 Both levels share the 512-page budget. Auto-baking reserves coarse coverage
-first. The renderer samples the first valid page in fine-to-coarse order.
+first. Playback selects only fine pages by default. With coarse coverage
+enabled it samples the first valid page in fine-to-coarse order.
 For a smaller high-detail region, register separate bounds with
 `SetupBakePages(low, high, cascade)` using level 1 for broad coverage and
 level 0 for detail.
@@ -57,18 +58,23 @@ level 0 for detail.
 ## Runtime
 
 The default GI source is **DDGI** (`TOURMALINE_AMBIENT=ddgi`). On ray-query
-devices, two camera-following cascades provide mesh lighting. The outer
-cascade fades to sky IBL. Missing or invalid live samples also use sky.
+devices, one fine camera-following grid provides mesh lighting by default.
+The edge of the live field fades to sky IBL. Missing or invalid live samples also use sky.
 This mode excludes lightmaps, regular grids, convex SG volumes, terrain
 SH9, diffuse SSGI, screen-space probes and baked DDGI pages from normal
 live shading. Reflection cubemaps remain independent. Loaded bakes
 stay available for inspection and source changes.
 
+Select **Live + baked DDGI** (`TOURMALINE_AMBIENT=ddgihybrid`) to blend
+the live fine grid into fine baked pages. **Quality → GI / AO → Fine DDGI
+only** controls both sides of the transition. Clearing it or setting
+`TOURMALINE_DDGI_FINE_ONLY=0` allows coarse live grids and baked levels
+where supported. The setting does not affect the offline bake plan.
+
 Select **Automatic GI** (`TOURMALINE_AMBIENT=all`) for mixed lighting.
 It adds one camera-following DDGI grid in scenes with diffuse
-captures or matching DDGI pages. The default 16 × 8 × 16 grid has 1.5 m
-spacing. Its contribution fades out by about 10 m horizontally or 4 m
-vertically. Opaque and masked default-lit meshes use live irradiance
+captures or matching DDGI pages. Terrain worlds use 24 × 9 × 24 probes and other
+worlds use 16 × 8 × 16. The default spacing is 1.5 m. The fade follows the grid bounds. Opaque and masked default-lit meshes use live irradiance
 where valid, then matching pages wherever live lighting fades or has
 no history. Missing coverage keeps the existing lightmap, volume or sky.
 Only distant heightfield draws sample SH9.
@@ -77,7 +83,7 @@ Only distant heightfield draws sample SH9.
 | --- | --- |
 | Unset | Use the selected source. New sessions default to standalone DDGI. |
 | `0` | From the default, select Automatic GI with its near DDGI layer disabled. |
-| `1` | Select standalone DDGI with fine and coarse cascades. |
+| `1` | Select standalone DDGI using the selected grid policy. |
 | `baked` | Skip DDGI tracing and use matching pages throughout their coverage. |
 
 For comparisons, set one source selector. An explicit `TOURMALINE_AMBIENT`
@@ -123,8 +129,8 @@ for incremental updates only.
 - For a comparison pin exposure, clock, camera and seed. Use
   `TOURMALINE_DDGI=baked` on the staged pak and `TOURMALINE_DDGI=1` on
   the original package without pages. Use `TOURMALINE_DEBUGVIEW=ddgi`
-  for irradiance before shadow lift. Live DDGI uses two adaptive grids
-  in this explicit mode. The coarse cascade can span an entire archway,
+  for irradiance before shadow lift. With coarse coverage enabled,
+  the second grid can span an entire archway,
   so check `ddgi_cascades` before interpreting a brighter patch as a bounce.
 
 ## Editor and scheduling
@@ -247,7 +253,9 @@ listed files. Assembly checks page names, header and payload sizes,
 grid layout and consistent lighting. The runtime compares the fingerprints
 with the loaded world. Verify the loaded page count in the `[DDGI]` log.
 `TOURMALINE_DEBUGVIEW=ddgi_cascades` shows live fine coverage in green,
-coarse in blue and baked coverage in orange. Magenta means no DDGI
+coarse in blue and baked coverage in red. By default only fine live and
+fine baked grids contribute. Set `TOURMALINE_DDGI_FINE_ONLY=0` to inspect
+the full hierarchy. Magenta means no DDGI
 contribution. The lit view still uses the underlying ambient there.
 
 Fixed pages (DDGP v1) describe a single sun position. Loading skips

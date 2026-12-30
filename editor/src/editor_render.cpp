@@ -20,6 +20,7 @@
 
 #include "editor_app.h"
 #include "editor_brush_trace.h"
+#include <Engine/Graph/world_effects.h>
 #include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/Renderer/vertex_layouts.h>
 #include <Engine/Rendergraph/ddgi_types.h>
@@ -831,28 +832,8 @@ ViewportRect EditorApp::StageViewportRect(const ViewportRect& area, int vp, int 
         r.y = (vp >= 2) ? area.y + halfH : area.y;
         r.h = halfH;
     } else {
-        // Single: THE BIG 4:3 STAGE — the main view is an
-        // aspect-locked panel centered in the central area, not a
-        // stretch-to-fill rect. The letterbox margins around it show
-        // the editor's desk (the frame clear color), the projection
-        // derives from the LOCKED rect (a 4:3 render under any
-        // window aspect — no more reflowing perspective as side
-        // panels resize), and authoring eyeballs a fixed composition
-        // (the 4:3 target's framing stays stable across the layout).
-        // Fit the LARGER dimension, center on both axes.
-        constexpr float kStageAspect = 4.0f / 3.0f;
-        r.x = area.x;
-        r.y = area.y;
-        const float areaAspect = area.w / std::max(area.h, 1.0f);
-        if (areaAspect > kStageAspect) {
-            r.h = area.h;
-            r.w = area.h * kStageAspect;
-        } else {
-            r.w = area.w;
-            r.h = area.w / kStageAspect;
-        }
-        r.x = area.x + (area.w - r.w) * 0.5f;
-        r.y = area.y + (area.h - r.h) * 0.5f;
+        // Project into the actual pane. Drawing and picking both consume this rect.
+        r = area;
     }
     return r;
 }
@@ -887,13 +868,9 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
                                                   : ViewportRect{0.f, 0.f, 1.f, 1.f};
         }
     }
-    // A docked prefab world occupies the right portion of the
-    // CENTRAL editor stage, independently from the Inspector and
-    // asset browser. Keep the scene's native 4:3 aspect and camera
-    // projection inside the remaining left region.
     if (m_uiMode && m_prefabDocked && m_showPrefabWindow && m_prefab.world && m_vpLayout == 0 &&
-        area.w >= 800.0f)
-        area.w *= 0.54f;
+        area.w >= 600.f)
+        area.w = std::floor(area.w * .5f);
     area.w = std::max(area.w, 1.0f);
     area.h = std::max(area.h, 1.0f);
 
@@ -911,9 +888,7 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
     for (int i = 0; i < kMaxViewports; ++i)
         m_viewports[i].hovered = false;
     for (int i = 0; i < count; ++i) {
-        // A single view with panels hidden fills the client. Change the
-        // projection and hit-test rectangle together, never stretch a 4:3 image.
-        const auto r = !m_uiMode && !m_vpLayout ? area : StageViewportRect(area, i, m_vpLayout);
+        const auto r = StageViewportRect(area, i, m_vpLayout);
         m_viewports[i].rect = r;
         if (m_vpLayout == 2 && i == 1)
             continue; // a read-only lens
@@ -2368,7 +2343,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     };
     // Asset documents need no scene, camera, geometry buffers or depth/HDR
     // targets. Only an explicitly opened prefab owns a preview renderer.
-    if (m_workspace != Workspace::World) {
+    if (m_workspace != Workspace::World || (m_galleryWorld && m_prefabDocked)) {
         RenderPrefabLayer(fb, extent);
         // The isolated TCP replay holds each pose for several frames.
         // Capture at most eight settled poses, with no wire-controlled path.
@@ -2422,7 +2397,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                              smvk::AttachmentLoadOp::Clear,
                              smvk::ClearColor(0.1f, 0.1f, 0.1f, 1));
         }
-        m_context->UpdateDescriptors();
+        m_context->UpdateDescriptors(fb.frameIndex);
         smvk::FrameContext fc{};
         fc.rg = m_rendergraph.get();
         m_rendergraph->Execute(fb, &fc);
@@ -2607,15 +2582,34 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             }
         }
     } else if (BrushActive() && !m_mapPainting && m_world) {
-        auto apply = [&](const BrushPointerInput& p, bool navigating) {
+        auto apply = [&](const BrushPointerInput& p, bool navigating, bool resize) {
             const bool inset = insetActive && p.viewport == 0 && p.screenX >= float(insetXAbs);
             const bool visible = !m_uiMode || m_dockViewportVisible;
             const bool captured = !replay && m_imgui && m_imgui->WantsCaptureMouse() &&
                                   !(m_uiMode && m_dockViewportHovered);
-            ApplyBrushInput(p, visible && p.inViewport && !inset && !navigating && !captured);
+            const bool allowed = visible && p.inViewport && !inset && !navigating && !captured;
+            const bool start = !replay && resize && p.pressed && allowed && !m_brushPressed;
+            if (start || m_viewRadiusDrag.active) {
+                auto* doc = m_tool == Tool::Channels ? m_ecotopes.document() : nullptr;
+                if (m_tool == Tool::Channels && !doc) {
+                    m_viewRadiusDrag = {};
+                    return;
+                }
+                auto& radius = doc                       ? m_ecotopes.liveBrush().radius
+                               : m_tool == Tool::Scatter ? m_scatterBrushRadius
+                                                         : m_paintRadius;
+                m_viewRadiusDrag.update(start,
+                                        p.held && !p.released,
+                                        p.screenX,
+                                        radius,
+                                        doc ? doc->pitch() : .5f,
+                                        doc ? doc->maxBrushRadius() : 256.f);
+                return;
+            }
+            ApplyBrushInput(p, allowed);
         };
         if (replay || !contacts) {
-            apply(brushPointer, altNav);
+            apply(brushPointer, altNav, m_input.isKeyHeld(tour::Key::B));
         } else {
             for (size_t i = 0; i < contacts; ++i) {
                 const auto& c = m_brushPath.points[i];
@@ -2631,7 +2625,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                 p.released = c.released;
                 p.held = !c.released;
                 LocateBrushPointer(p);
-                apply(p, c.navigating);
+                apply(p, c.navigating, c.resize);
             }
             // Losing proximity can end a pen stroke without a final PenUp.
             if (m_brushPressed && !brushPointer.held)
@@ -2917,7 +2911,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             // Optick: the bindless flush split from the graph Execute it
             // precedes (resource-binding churn indicator).
             SMVK_PROFILE_RENDER("Editor_UpdateDescriptors");
-            m_context->UpdateDescriptors();
+            m_context->UpdateDescriptors(fb.frameIndex);
         }
         smvk::FrameContext fc{};
         fc.rg = m_rendergraph.get();
@@ -2988,6 +2982,9 @@ void EditorApp::ApplyPreviewQuality() {
     if (m_previewUnlit)
         quality.renderScale = m_unlitScale;
     m_wysiwyg->PushRenderQuality(quality);
+    auto& settings = m_wysiwyg->Settings();
+    settings.SetNearDdgiEnabled(m_litPreview.rtGi);
+    settings.SetDdgiSkyFallback(m_litPreview.skyFallback);
     m_previewScale = quality.renderScale;
 }
 
@@ -3043,6 +3040,9 @@ void EditorApp::LaunchWysiwyg() {
         // win over the on-when-baked defaults, so push them AFTER
         // the attach (and again per panel edit).
         m_litPasses = m_wysiwyg->Passes();
+        m_appliedPreview = m_litPreview;
+        m_wysiwyg->Passes() = m_litPreview.passes(m_litPasses);
+        m_lastLiveViewport = -1;
         m_previewUnlit = false;
         ApplyPreviewQuality();
     } else {
@@ -3089,6 +3089,22 @@ void EditorApp::PublishLandscapeMasks() {
     if (m_world && m_landscape.loaded()) {
         auto& source = m_world->terrainSource;
         if (const auto* d = m_ecotopes.bound(m_landscape.directory)) {
+            auto colors = d->palette;
+            if (source.effects)
+                source.effects->ecotopes.ApplyMaterials(colors);
+            source.hfield.meta.palette = colors;
+            // The serial advances for every dab, undo, redo and road rebuild.
+            // Avoid walking every mask tile between gestures. A newly bound
+            // document may start at the same serial as the previous one.
+            const auto& profile = source.hfield.meta.resolution;
+            const bool rowsChanged = source.ecotopes != d->ecotopes;
+            if (!rowsChanged && m_landscape.maskDocument == m_ecotopes.generation() &&
+                m_landscape.maskSerial == d->previewRevision() &&
+                m_landscape.maskProfile == profile && !m_landscape.maskRevisions.empty() &&
+                m_landscape.maskRevisions.size() == source.masks.size())
+                return;
+            if (rowsChanged)
+                source.ecotopes = d->ecotopes;
             std::vector<uint32_t> changed;
             SMVK_PROFILE_SCOPE("Editor_PublishWorldChannels");
             brush_trace::Span publish(&brush_trace::Sample::masks);
@@ -3098,6 +3114,9 @@ void EditorApp::PublishLandscapeMasks() {
                        m_landscape.maskRevisions,
                        changed,
                        placement);
+            m_landscape.maskDocument = m_ecotopes.generation();
+            m_landscape.maskSerial = d->previewRevision();
+            m_landscape.maskProfile = profile;
             if (brush_trace::current)
                 brush_trace::current->tiles += changed.size();
             if (!changed.empty() && m_wysiwyg && m_wysiwygWorld == m_world.get() &&
@@ -3135,6 +3154,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // the load — never a per-frame project scan). Runs even when
     // the live view is PARKED.
     ConsumeWatchedProjectChanges();
+    if (m_landscape.rebuildRoads)
+        RebuildRoadLayers();
     UpdatePrefabBoundary(dt);
     m_particleLab.clearPreview();
     // Launch housekeeping, lazy per frame: launch while a world + the
@@ -3156,8 +3177,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // for the REAL teardowns: the scene/world swap + the bake
     // completion relaunch (the witnesses) + CloseScene.
     const int liveVp = LiveViewViewport();
-    const bool wantLive = m_workspace == Workspace::World && liveVp >= 0 && m_world &&
-                          (!m_uiMode || m_dockViewportVisible);
+    const bool wantLive = !(m_galleryWorld && m_prefabDocked) && m_workspace == Workspace::World &&
+                          liveVp >= 0 && m_world && (!m_uiMode || m_dockViewportVisible);
     if (wantLive)
         PublishLandscapeMasks();
     if (wantLive) {
@@ -3184,9 +3205,15 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
         const bool matCap = m_viewports[liveVp].viewMode == ViewMode::MatCap;
         const bool lods = m_viewports[liveVp].viewMode == ViewMode::Lods;
         const bool unlit = matCap || lods || m_viewports[liveVp].viewMode == ViewMode::Unlit;
-        const auto passes = unlit ? m_litPasses.UnlitEditing(m_unlitDetail) : m_litPasses;
-        if (unlit != m_previewUnlit || (unlit && m_previewScale != m_unlitScale) ||
+        auto passes =
+            unlit ? m_litPasses.UnlitEditing(m_unlitDetail) : m_litPreview.passes(m_litPasses);
+        passes.placementLimit = m_litPreview.placementLimit;
+        const float scale = unlit ? m_unlitScale : m_renderQuality.renderScale;
+        if (unlit != m_previewUnlit || m_previewScale != scale ||
+            m_appliedPreview != m_litPreview ||
             passes.terrainDetail != m_wysiwyg->Passes().terrainDetail) {
+            m_appliedPreview = m_litPreview;
+            m_wysiwyg->NotifyCameraCut();
             m_previewUnlit = unlit;
             m_wysiwyg->Passes() = passes;
             ApplyPreviewQuality();
@@ -3269,6 +3296,10 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
         eye = EditorCamEye(cam);
     }
     const bool orthographic = proj[3][3] > .5f;
+    if (m_lastLiveViewport != liveVp || m_lastLiveOrtho != orthographic)
+        m_wysiwyg->NotifyCameraCut();
+    m_lastLiveViewport = liveVp;
+    m_lastLiveOrtho = orthographic;
     m_wysiwyg->SetOrthoHalfHeight(orthographic ? 1.f / std::abs(proj[1][1]) : 0.f);
     const glm::vec3 fwd(-view[0][2], -view[1][2], -view[2][2]);
     const glm::vec3 up(view[0][1], view[1][1], view[2][1]);
@@ -3299,9 +3330,18 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
         m_wysiwyg->InvalidateSceneLights();
     }
     const bool baked = m_viewports[liveVp].viewMode == ViewMode::Baked;
+    auto ambient = tour::AmbientModeFromQuality(m_renderQuality.giMode);
+    // Explicit live DDGI bypasses the automatic near-grid switch. Preserve
+    // authored probes and sky when tracing is masked, including in hybrid mode.
+    if (!m_litPreview.rtGi && ambient == tour::AmbientMode::Ddgi)
+        ambient = tour::AmbientMode::All;
+    if (m_renderQuality.ddgiPolicy == tour::DdgiPolicy::Pages)
+        ambient = tour::AmbientMode::DdgiBaked;
+    else if (m_renderQuality.ddgiPolicy == tour::DdgiPolicy::Hybrid)
+        ambient = m_litPreview.rtGi ? tour::AmbientMode::DdgiHybrid : tour::AmbientMode::DdgiBaked;
     m_wysiwyg->SetAmbientMode(m_previewUnlit ? tour::AmbientMode::Off
-                              : baked ? tour::AmbientMode::Baked
-                                      : tour::AmbientModeFromQuality(m_renderQuality.giMode));
+                              : baked        ? tour::AmbientMode::Baked
+                                             : ambient);
     m_wysiwyg->SetGiDebug(baked ? 1 : 0);
 #if defined(DS_DEBUG_VIZ)
     // The DS visualizers are implemented inside the same lit shader as
@@ -3454,6 +3494,9 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     }
     const smvk::Extent2D inlineAfter = m_wysiwyg->InlineTargetExtent();
     if (inlineAfter.width != inlineBefore.width || inlineAfter.height != inlineBefore.height) {
+        // The previous view-projection belongs to a different aspect. Do
+        // this before recording so static pixels get zero velocity immediately.
+        m_wysiwyg->NotifyCameraCut();
         m_wysiwygBoundaryQuiesce = true;
         // The recreate oracle (the post-resize parked-target chase):
         // every inline target recreate prints old -> new extent. If

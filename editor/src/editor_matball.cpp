@@ -132,6 +132,9 @@ bool EditorApp::QueueMaterialThumbnail() {
 
 tcp::Result EditorApp::TcpThumbnail(const tcp::Action& a) {
     using Op = tcp::Action::ThumbnailOp;
+    const int shape = a.thumbnail == Op::Plane || a.thumbnail == Op::SavePlane ? 2
+                      : a.thumbnail == Op::Cube || a.thumbnail == Op::SaveCube ? 1
+                                                                               : 0;
     if (a.thumbnail != Op::Inspect) {
         if (a.mode != tcp::WorkMode::Active)
             return {"active_required"};
@@ -141,12 +144,12 @@ tcp::Result EditorApp::TcpThumbnail(const tcp::Action& a) {
             return {"busy"};
         if (a.thumbnail == Op::Close) {
             CloseMaterialPreview();
-        } else if (a.thumbnail == Op::SaveCube || a.thumbnail == Op::SaveSphere) {
+        } else if (a.thumbnail == Op::SaveCube || a.thumbnail == Op::SaveSphere ||
+                   a.thumbnail == Op::SavePlane) {
             if (!m_tcpConfig.projectWrites)
                 return {"project_read_only"};
             if (!m_showMaterialPreview || !PreviewMaterial() || !m_previewReady ||
-                m_previewGuid != a.term.data() ||
-                (m_materialPreviewPrimitive == 1) != (a.thumbnail == Op::SaveCube))
+                m_previewGuid != a.term.data() || m_materialPreviewPrimitive != shape)
                 return {"stale_preview"};
             if (!QueueMaterialThumbnail())
                 return {"invalid_asset"};
@@ -155,14 +158,16 @@ tcp::Result EditorApp::TcpThumbnail(const tcp::Action& a) {
             if (mat < 0)
                 return {"material_not_loaded"};
             OpenMaterialPreview(uint32_t(mat));
-            m_materialPreviewPrimitive = (a.thumbnail == Op::Cube);
+            m_materialPreviewPrimitive = shape;
         }
     }
     tcp::Result result;
     result.scene = m_tcpScene;
     auto& info = result.data.emplace<tcp::ThumbnailInfo>();
     info.open = m_showMaterialPreview;
-    info.cube = m_materialPreviewPrimitive == 1;
+    info.shape = m_materialPreviewPrimitive == 2   ? "plane"
+                 : m_materialPreviewPrimitive == 1 ? "cube"
+                                                   : "sphere";
     info.ready = info.open && m_previewReady && PreviewMaterial();
     info.save = m_thumbnailSave;
     if (info.open && PreviewMaterial())
@@ -186,10 +191,11 @@ ImTextureID EditorApp::MaterialPreviewTexture() {
 bool EditorApp::RecordMaterialPreview() {
     const auto* material = m_showMaterialPreview ? PreviewMaterial() : nullptr;
     using Primitive = app::ThumbnailGenerator::Primitive;
-    m_previewReady =
-        material && m_thumbnails &&
-        m_thumbnails->Record(*material,
-                             m_materialPreviewPrimitive == 1 ? Primitive::Cube : Primitive::Sphere);
+    m_previewReady = material && m_thumbnails &&
+                     m_thumbnails->Record(*material,
+                                          m_materialPreviewPrimitive == 2   ? Primitive::Plane
+                                          : m_materialPreviewPrimitive == 1 ? Primitive::Cube
+                                                                            : Primitive::Sphere);
     if (m_matBallOutPath.empty())
         return false;
     if (m_previewReady)
@@ -211,10 +217,10 @@ void EditorApp::DrawMaterialPreview() {
     ImGui::SetNextWindowSize(ImVec2(360, 427), ImGuiCond_FirstUseEver);
     m_panelWindows.prepare("Material preview");
     if (ImGui::Begin("Material preview", &m_showMaterialPreview)) {
-        const char* names[] = {"Sphere", "Cube"};
+        const char* names[] = {"Sphere", "Cube", "Plane"};
         ImGui::SetNextItemWidth(std::min(150.0f, ImGui::GetContentRegionAvail().x));
         ImGui::BeginDisabled(!m_matBallOutPath.empty());
-        if (ImGui::Combo("Primitive", &m_materialPreviewPrimitive, names, 2)) {
+        if (ImGui::Combo("Primitive", &m_materialPreviewPrimitive, names, IM_ARRAYSIZE(names))) {
             m_previewReady = false;
             m_thumbnailSave = "none";
         }

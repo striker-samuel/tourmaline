@@ -6,6 +6,7 @@
 #include <Engine/Asset/asset_registry.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/mesh_preparation_policy.h>
+#include <Engine/Asset/prefab_reference.h>
 #include <Engine/Placement/canopy_indices.h>
 #include <Engine/Renderer/texture_streamer.h>
 #include <Engine/Renderer/vertex_pack.h>
@@ -3749,7 +3750,13 @@ bool loadPrefab(std::string& source,
         binding.firstLocalNode = root != layer.references.end() ? 1u : 0u;
         if (root != layer.references.end()) {
             source = root->source;
-            if (resolver && !root->guid.empty()) {
+            if (tour::PrefabById(*root)) {
+                source = resolver ? resolver->PathForGuid(root->guid) : std::string{};
+                if (!IsTourSource(source)) {
+                    error = "unresolved prefab base GUID " + root->guid;
+                    return false;
+                }
+            } else if (resolver && !root->guid.empty()) {
                 const auto current = resolver->PathForGuid(root->guid);
                 if (!current.empty())
                     source = current;
@@ -3968,7 +3975,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
             // an earlier occurrence is outside the editor working set.
             std::string localName;
             size_t ordinal = 0;
-            if (!isRoot && IsTourSource(r.source)) {
+            if (!isRoot && (tour::PrefabById(r) || IsTourSource(r.source))) {
                 localName = !r.nameSpace.empty() ? r.nameSpace
                             : !r.name.empty()    ? r.name
                                                  : std::filesystem::path(r.source).stem().string();
@@ -4049,11 +4056,19 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                 }
                 return std::nullopt;
             };
-            // GUID-FIRST resolution (asset identity survives moves/
-            // renames): the injected resolver maps the source file's
-            // .meta GUID to its CURRENT path. Unknown/invalid GUID or
-            // no resolver (cooker/baker/tests) keeps the recorded path.
-            if (!r.guid.empty() && guidResolver) {
+            // A stale path can now identify a completely different prefab.
+            // Only artifact sources use the standalone path fallback.
+            if (tour::PrefabById(r)) {
+                modelSource = guidResolver ? guidResolver->PathForGuid(r.guid) : std::string{};
+                if (!IsTourSource(modelSource)) {
+                    const auto message =
+                        "[References] unresolved prefab GUID " + r.guid + " (skipped)";
+                    std::cerr << message << "\n";
+                    issue(message);
+                    ++warnings;
+                    continue;
+                }
+            } else if (!r.guid.empty() && guidResolver) {
                 const std::string byGuid = guidResolver->PathForGuid(r.guid);
                 if (!byGuid.empty()) {
                     if (byGuid != modelSource)
@@ -4190,6 +4205,11 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                             hp = std::filesystem::path(ownerDir) / modelSource;
                             if (!std::filesystem::exists(hp, ec) && ownerDir != cur.baseDir)
                                 hp = std::filesystem::path(cur.baseDir) / modelSource;
+                            // A prefab may use a content-relative model path. Resolve
+                            // it from the project before falling back to the process cwd.
+                            if (!std::filesystem::exists(hp, ec) && !contentRoot.empty() &&
+                                std::filesystem::path(modelSource).is_relative())
+                                hp = std::filesystem::path(contentRoot) / "content" / modelSource;
                             if (!std::filesystem::exists(hp, ec))
                                 hp = modelSource;
                         }

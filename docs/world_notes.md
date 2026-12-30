@@ -30,7 +30,7 @@ the bottom center. Long messages scroll automatically. Move away to close.
 Markers use world coordinates and stay visible through intervening geometry.
 The overlay leaves picking, brushes and camera input available.
 
-**TCP pointers** shows recent spatial work by connection. Each pointer
+**TCP pointers** keeps the last spatial action per connection as a named marker or a distant dot. Each pointer
 uses the name in the TCP ownership banner. Read [Editor TCP](editor_tcp.md)
 for connection setup, authentication and the one-controller rule. Turning
 off either overlay affects only local display.

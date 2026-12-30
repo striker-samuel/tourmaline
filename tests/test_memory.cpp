@@ -401,6 +401,34 @@ void TestAllocatorStats() {
               "memory.stats.dump-names-lifetimes");
     }
 }
+void TestViewportDescriptorShards() {
+    struct Tag {};
+    using Slots = smvk::ShardedPool<Tag, uint32_t, 480, 992>;
+    static_assert(Slots::kMaxSize == smvk::kShardedMaxSize);
+    const auto previous = smvk::CurrentPoolShard();
+    auto pool = std::make_unique<Slots>();
+    uint32_t next = 0;
+    for (uint32_t shard = 0; shard < smvk::kNumPoolShards; ++shard) {
+        smvk::SetCurrentPoolShard(shard);
+        for (uint32_t i = 0; i < Slots::shardCapacity(shard); ++i) {
+            const auto h = pool->create(uint32_t(next));
+            Check(h.index() == next && Slots::shardOf(next) == shard && *pool->get(h) == next,
+                  "memory.viewport.disjoint-slots");
+            ++next;
+        }
+        Check(!pool->canCreate(), "memory.viewport.shard-full");
+        const auto last = pool->getHandle(next - 1);
+        pool->destroy(last);
+        const auto reuse = pool->create(0u);
+        Check(reuse.index() == last.index() && reuse.gen() != last.gen(),
+              "memory.viewport.retire-and-reuse");
+    }
+    smvk::SetCurrentPoolShard(previous);
+    Check(next == Slots::kMaxSize && pool->numObjects() == next, "memory.viewport.total");
+    pool->clear();
+    Check(pool->numObjects() == 0 && pool->canCreate(), "memory.viewport.clear");
+}
+
 void TestWideBufferShards() {
     struct Tag {};
     using Wide = smvk::ShardedPool<Tag, uint32_t, 1024>;
@@ -711,6 +739,7 @@ int main() {
     TestAllocatorStats();
     TestLifetimeCounters();
     TestWideBufferShards();
+    TestViewportDescriptorShards();
     TestThreadPool();
     TestThreadPoolShardLeases();
     TestFrameReset();

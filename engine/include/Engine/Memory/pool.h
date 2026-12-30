@@ -336,16 +336,20 @@ template <typename ObjectType, typename ImplObjectType> class Pool {
 };
 
 // Lock-free sharded pool for resources shared across threads.
-// Global handle index = shard * EntriesPerShard + localIndex, so every
-// handle is globally unique and routes to its owning shard without a
-// lookup. create() allocates in the CALLING thread's shard (see
+// Shard 0 may take a larger prefix of a fixed slot budget for render
+// targets. Worker shards remain equal sized. Every handle routes directly
+// to its owning shard without a lookup. create() allocates in the CALLING thread's shard (see
 // RegisterPoolShard); get()/destroy() decode the shard from the handle.
 // No mutexes on any path. forEach/clear/numObjects/findObject iterate
 // all shards and must only run when no other thread is mutating
 // (teardown / render-thread update after worker join).
-template <typename ObjectType, typename ImplObjectType, uint32_t EntriesPerShard = kShardCapacity>
+template <typename ObjectType,
+          typename ImplObjectType,
+          uint32_t EntriesPerShard = kShardCapacity,
+          uint32_t MainEntries = EntriesPerShard>
 class ShardedPool {
-    static_assert(EntriesPerShard > 0 && EntriesPerShard <= UINT32_MAX / kNumPoolShards);
+    static_assert(MainEntries && EntriesPerShard &&
+                  EntriesPerShard <= (UINT32_MAX - MainEntries) / (kNumPoolShards - 1));
     static constexpr uint32_t kListEndSentinel = 0xffffffff;
     struct ShardEntry {
         ImplObjectType obj_ = {};
@@ -354,7 +358,6 @@ class ShardedPool {
         bool occupied_ = false;
     };
     struct Shard {
-        ShardEntry objects_[EntriesPerShard] = {};
         uint32_t freeListHead_ = kListEndSentinel;
         uint32_t numObjects_ = 0;
         uint32_t nextIndex_ = 0;
@@ -362,26 +365,40 @@ class ShardedPool {
     Shard shards_[kNumPoolShards];
 
     static uint32_t localOf(uint32_t globalIndex) noexcept {
-        return globalIndex % EntriesPerShard;
+        if constexpr (MainEntries == EntriesPerShard)
+            return globalIndex % EntriesPerShard;
+        return globalIndex < MainEntries ? globalIndex
+                                         : (globalIndex - MainEntries) % EntriesPerShard;
     }
     static uint32_t globalOf(uint32_t shard, uint32_t local) noexcept {
-        return shard * EntriesPerShard + local;
+        if constexpr (MainEntries == EntriesPerShard)
+            return shard * EntriesPerShard + local;
+        return shard == 0 ? local : MainEntries + (shard - 1) * EntriesPerShard + local;
     }
 
   public:
     static constexpr uint32_t kEntriesPerShard = EntriesPerShard;
-    static constexpr uint32_t kMaxSize = kNumPoolShards * EntriesPerShard;
+    static constexpr uint32_t kMaxSize = MainEntries + (kNumPoolShards - 1) * EntriesPerShard;
+    static constexpr uint32_t shardCapacity(uint32_t shard) noexcept {
+        return shard == 0 ? MainEntries : EntriesPerShard;
+    }
 
+  private:
+    ShardEntry entries_[kMaxSize] = {};
+
+  public:
     // Sync tables must use the same stride as the handles they index.
     static constexpr uint32_t shardOf(uint32_t globalIndex) noexcept {
-        return globalIndex / EntriesPerShard;
+        if constexpr (MainEntries == EntriesPerShard)
+            return globalIndex / EntriesPerShard;
+        return globalIndex < MainEntries ? 0u : 1u + (globalIndex - MainEntries) / EntriesPerShard;
     }
 
     // A composite allocation can check its calling thread's exclusive
     // shard before acquiring any backing resources. No other shard is read.
     [[nodiscard]] bool canCreate() const {
         const uint32_t shard = CurrentPoolShard();
-        return shard < kNumPoolShards && shards_[shard].numObjects_ < EntriesPerShard;
+        return shard < kNumPoolShards && shards_[shard].numObjects_ < shardCapacity(shard);
     }
     Handle<ObjectType> create(ImplObjectType&& obj) {
         uint32_t shard = CurrentPoolShard();
@@ -392,21 +409,22 @@ class ShardedPool {
         uint32_t local = 0;
         if (s.freeListHead_ != kListEndSentinel) {
             local = s.freeListHead_;
-            s.freeListHead_ = s.objects_[local].nextFree_;
-            s.objects_[local].obj_ = std::move(obj);
+            s.freeListHead_ = entries_[globalOf(shard, local)].nextFree_;
+            entries_[globalOf(shard, local)].obj_ = std::move(obj);
         } else {
-            assert(s.nextIndex_ < EntriesPerShard && "Shard overflow – too many objects on one "
-                                                     "thread; rebalance or raise EntriesPerShard");
-            if (s.nextIndex_ >= EntriesPerShard)
+            assert(s.nextIndex_ < shardCapacity(shard) &&
+                   "Shard overflow – too many objects on one "
+                   "thread; rebalance or raise EntriesPerShard");
+            if (s.nextIndex_ >= shardCapacity(shard))
                 return {};
             local = s.nextIndex_++;
-            s.objects_[local].obj_ = std::move(obj);
-            s.objects_[local].gen_ = 1;
-            s.objects_[local].nextFree_ = kListEndSentinel;
+            entries_[globalOf(shard, local)].obj_ = std::move(obj);
+            entries_[globalOf(shard, local)].gen_ = 1;
+            entries_[globalOf(shard, local)].nextFree_ = kListEndSentinel;
         }
-        s.objects_[local].occupied_ = true;
+        entries_[globalOf(shard, local)].occupied_ = true;
         s.numObjects_++;
-        return Handle<ObjectType>(globalOf(shard, local), s.objects_[local].gen_);
+        return Handle<ObjectType>(globalOf(shard, local), entries_[globalOf(shard, local)].gen_);
     }
     void destroy(Handle<ObjectType> handle) {
         if (handle.empty())
@@ -415,16 +433,16 @@ class ShardedPool {
         assert(global < kMaxSize);
         uint32_t shard = shardOf(global);
         uint32_t local = localOf(global);
-        assert(shard < kNumPoolShards && local < EntriesPerShard);
+        assert(shard < kNumPoolShards && local < shardCapacity(shard));
         Shard& s = shards_[shard];
         assert(s.numObjects_ > 0);
-        assert(handle.gen() == s.objects_[local].gen_);
-        s.objects_[local].obj_ = ImplObjectType{};
-        s.objects_[local].gen_++;
-        if (s.objects_[local].gen_ == 0)
-            s.objects_[local].gen_ = 1;
-        s.objects_[local].nextFree_ = s.freeListHead_;
-        s.objects_[local].occupied_ = false;
+        assert(handle.gen() == entries_[global].gen_);
+        entries_[global].obj_ = ImplObjectType{};
+        entries_[global].gen_++;
+        if (entries_[global].gen_ == 0)
+            entries_[global].gen_ = 1;
+        entries_[global].nextFree_ = s.freeListHead_;
+        entries_[global].occupied_ = false;
         s.freeListHead_ = local;
         s.numObjects_--;
     }
@@ -433,32 +451,22 @@ class ShardedPool {
             return nullptr;
         uint32_t global = handle.index();
         assert(global < kMaxSize);
-        uint32_t shard = shardOf(global);
-        uint32_t local = localOf(global);
-        assert(shard < kNumPoolShards && local < EntriesPerShard);
-        const Shard& s = shards_[shard];
-        assert(handle.gen() == s.objects_[local].gen_);
-        return &s.objects_[local].obj_;
+        assert(handle.gen() == entries_[global].gen_);
+        return &entries_[global].obj_;
     }
     ImplObjectType* get(Handle<ObjectType> handle) {
         if (handle.empty())
             return nullptr;
         uint32_t global = handle.index();
         assert(global < kMaxSize);
-        uint32_t shard = shardOf(global);
-        uint32_t local = localOf(global);
-        assert(shard < kNumPoolShards && local < EntriesPerShard);
-        Shard& s = shards_[shard];
-        assert(handle.gen() == s.objects_[local].gen_);
-        return &s.objects_[local].obj_;
+        assert(handle.gen() == entries_[global].gen_);
+        return &entries_[global].obj_;
     }
     Handle<ObjectType> getHandle(uint32_t globalIndex) const {
         assert(globalIndex < kMaxSize);
         if (globalIndex >= kMaxSize)
             return {};
-        uint32_t shard = shardOf(globalIndex);
-        uint32_t local = localOf(globalIndex);
-        return Handle<ObjectType>(globalIndex, shards_[shard].objects_[local].gen_);
+        return Handle<ObjectType>(globalIndex, entries_[globalIndex].gen_);
     }
     Handle<ObjectType> findObject(const ImplObjectType* obj) {
         if (!obj)
@@ -466,8 +474,10 @@ class ShardedPool {
         for (uint32_t shard = 0; shard < kNumPoolShards; ++shard) {
             Shard& s = shards_[shard];
             for (uint32_t local = 0; local < s.nextIndex_; ++local) {
-                if (s.objects_[local].occupied_ && s.objects_[local].obj_ == *obj) {
-                    return Handle<ObjectType>(globalOf(shard, local), s.objects_[local].gen_);
+                if (entries_[globalOf(shard, local)].occupied_ &&
+                    entries_[globalOf(shard, local)].obj_ == *obj) {
+                    return Handle<ObjectType>(globalOf(shard, local),
+                                              entries_[globalOf(shard, local)].gen_);
                 }
             }
         }
@@ -477,10 +487,10 @@ class ShardedPool {
         for (uint32_t shard = 0; shard < kNumPoolShards; ++shard) {
             Shard& s = shards_[shard];
             for (uint32_t i = 0; i < s.nextIndex_; ++i) {
-                s.objects_[i] = ShardEntry{};
-                s.objects_[i].gen_ = 1;
-                s.objects_[i].nextFree_ = kListEndSentinel;
-                s.objects_[i].occupied_ = false;
+                entries_[globalOf(shard, i)] = ShardEntry{};
+                entries_[globalOf(shard, i)].gen_ = 1;
+                entries_[globalOf(shard, i)].nextFree_ = kListEndSentinel;
+                entries_[globalOf(shard, i)].occupied_ = false;
             }
             s.freeListHead_ = kListEndSentinel;
             s.numObjects_ = 0;
@@ -497,8 +507,8 @@ class ShardedPool {
         for (uint32_t shard = 0; shard < kNumPoolShards; ++shard) {
             Shard& s = shards_[shard];
             for (uint32_t i = 0; i < s.nextIndex_; ++i) {
-                if (s.objects_[i].occupied_)
-                    func(s.objects_[i].obj_);
+                if (entries_[globalOf(shard, i)].occupied_)
+                    func(entries_[globalOf(shard, i)].obj_);
             }
         }
     }
@@ -506,8 +516,8 @@ class ShardedPool {
         for (uint32_t shard = 0; shard < kNumPoolShards; ++shard) {
             Shard& s = shards_[shard];
             for (uint32_t i = 0; i < s.nextIndex_; ++i) {
-                if (s.objects_[i].occupied_) {
-                    func(Handle<ObjectType>(globalOf(shard, i), s.objects_[i].gen_));
+                if (entries_[globalOf(shard, i)].occupied_) {
+                    func(Handle<ObjectType>(globalOf(shard, i), entries_[globalOf(shard, i)].gen_));
                 }
             }
         }

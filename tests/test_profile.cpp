@@ -88,6 +88,9 @@ void TestGpuTracePasses() {
                                           {"GpuSceneTaskTemporalSeed", 3, true},
                                           {"GpuSceneTaskMeshDepth", .5, true},
                                           {"TerrainHiz", .25, true},
+                                          {"GpuScenePackSeed", .125, true},
+                                          {"GpuScenePackRemainder", .125, true},
+                                          {"GpuScenePackVisible", .25, true},
                                           {"MotionCameraSeed", .25, true},
                                           {"MotionVectors", 2, true},
                                           {"DDGITrace", .5, true},
@@ -95,7 +98,7 @@ void TestGpuTracePasses() {
     trace.Push({10, island});
     const auto& view = trace.At(Newest);
     Check(view[Trace::Depth] == 3.5f && view[Trace::TerrainDepth] == 1.f &&
-              view[Trace::PlacementDepth] == 1.5f && view[Trace::Culling] == .25f &&
+              view[Trace::PlacementDepth] == 1.5f && view[Trace::Culling] == .75f &&
               view[Trace::Motion] == 2.25f && view[Trace::GI] == .5f &&
               view[Trace::Post] == .125f && view[Trace::Other] < 0.f,
           "trace.island-pass-families");

@@ -374,6 +374,7 @@
     },
     {
       "id": "bistro-30km-live-flight",
+      "required_host": "IslandApp",
       "label": "Bistro 30 km, camera-relative detail, 3 km flight",
       "subsystem": "gfx-filter",
       "notes": "Same flight as bistro-30km-flight. Five reusable detail subtrees. Complete exterior groups follow the camera.",
@@ -409,6 +410,7 @@
     },
     {
       "id": "bistro-terrain-40km-flight",
+      "required_host": "IslandApp",
       "label": "Bistro terrain 40 km, valley flight",
       "subsystem": "gfx-filter",
       "notes": "3 km along the valley at 300 m/s. Camera-driven GPU placement from a shared shell on the 40 km tiled heightfield. See docs/bistro_terrain.md.",
@@ -447,6 +449,7 @@
     },
     {
       "id": "bistro-terrain-40km-river",
+      "required_host": "IslandApp",
       "label": "Bistro terrain 40 km, river flight",
       "subsystem": "gfx-filter",
       "notes": "3 km through the river valley with water at 29 m, planar reflections and directional shadows. See docs/bistro_terrain.md.",
@@ -486,6 +489,7 @@
     },
     {
       "id": "bistro-terrain-40km-zones",
+      "required_host": "IslandApp",
       "label": "Bistro terrain 40 km, valley fog and ecotopes",
       "subsystem": "gfx-filter",
       "notes": "3 km along a valley with five authored environment zones, GPU placement, ecotope masks and river reflections. See docs/bistro_terrain.md.",
@@ -527,6 +531,7 @@
     },
     {
       "id": "cinder-sound-flight",
+      "required_host": "IslandApp",
       "label": "Cinder Sound, volcanic inlet flight",
       "subsystem": "gfx-filter",
       "notes": "Travel 3 km up the inlet toward the eroded caldera. Includes heightfield shadows, sea reflections and local fog. See docs/cinder_sound.md.",
@@ -569,6 +574,7 @@
     },
     {
       "id": "cinder-sound-meadow",
+      "required_host": "IslandApp",
       "label": "Cinder Sound, West pasture grass",
       "subsystem": "gfx-filter",
       "notes": "Static grass view at eye height. Set TOURMALINE_TERRAIN_GRASS=0 for the ground-only control. See docs/cinder_sound.md.",
@@ -608,6 +614,7 @@
     },
     {
       "id": "cinder-sound-sun",
+      "required_host": "IslandApp",
       "label": "Cinder Sound, Reed inlet sun shafts",
       "subsystem": "gfx-filter",
       "notes": "Compare full and near terrain shadows at fixed exposure. The near setting disables the distant terrain shadow in both the fog and the surface shader. See docs/cinder_sound.md.",
@@ -649,6 +656,7 @@
     },
     {
       "id": "cinder-sound-bistro",
+      "required_host": "IslandApp",
       "label": "Cinder Sound, Wetland Bistro at street level",
       "subsystem": "gfx-filter",
       "notes": "Three resident Bistro blocks. Compare dynamic DDGI and sky ambient from the wetland street. See docs/cinder_sound.md.",

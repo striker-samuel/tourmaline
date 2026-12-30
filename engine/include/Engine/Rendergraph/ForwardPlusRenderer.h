@@ -105,7 +105,8 @@ struct ForwardPlusRenderer : public smvk::IFrameRenderer {
                                              const smvk::ShaderProgram& maskedGbuffer,
                                              bool hasMasked,
                                              bool hasMaskedDoubleSided,
-                                             bool hasProjectLit);
+                                             bool hasProjectLit,
+                                             uint32_t packedOffset = 0);
     // Compact-meshlet twin: four bins at binOffsets, each drawn with the
     // EXACT GPU survivor count read by the device (DrawIndexedIndirectCount
     // against classCounts[bin]) — the reserved tail beyond the count is

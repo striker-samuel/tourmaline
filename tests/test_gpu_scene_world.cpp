@@ -1334,6 +1334,32 @@ int main() {
         DrawIndexedRasterBin(cmds, 1, 8 * 65536, 7, false, 2, offsets, caps);
         CHECK(cmds.fixed == 2 && cmds.count == 1);
         CHECK(cmds.offset == (8 * 65536 - 1) * sizeof(RasterIndirectCommand));
+
+        // Count words and commands share a buffer. Exercise both shader
+        // families, a partial block and a bin larger than a fixed-draw chunk.
+        for (const bool project : {false, true}) {
+            const auto plan = PlanRasterPack(8 * 86900, project, 100000);
+            CHECK(plan.bins == (project ? 8u : 4u));
+            CHECK(plan.blocks == 340u && plan.stride == 86900u);
+            CHECK(plan.commandOffset % 16 == 0u);
+            CHECK(plan.commandOffset >= 4u * (8u + plan.bins * (plan.blocks + 1u)));
+            Commands packed;
+            for (uint32_t bin = 0; bin < plan.bins; ++bin) {
+                DrawIndexedRasterBin(
+                    packed, 1, 8 * plan.stride, bin, false, 0, offsets, caps, plan.commandOffset);
+                CHECK(packed.countOffset == bin * sizeof(uint32_t));
+                CHECK(packed.offset ==
+                      plan.commandOffset + bin * plan.stride * sizeof(RasterIndirectCommand));
+                CHECK(packed.count == plan.stride);
+            }
+            CHECK(packed.counted == plan.bins && !packed.fixed);
+            CHECK(packed.offset + packed.count * sizeof(RasterIndirectCommand) == plan.Bytes());
+        }
+        CHECK(PlanRasterPack(0, false, 65535).Bytes() == 0);
+        CHECK(PlanRasterPack(17, false, 65535).Bytes() == 0);
+        CHECK(PlanRasterPack(8 * 65536, false, 65535).Bytes() == 0);
+        CHECK(PlanRasterPack(8 * 1048576, true, 1048576).blocks == 4096);
+        CHECK(PlanRasterPack(8 * 1048577, true, 2000000).Bytes() == 0);
     }
     {
         RasterOwnershipEntry entries[] = {

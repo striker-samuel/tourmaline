@@ -1477,6 +1477,11 @@ enum GpuStageTimer : uint32_t {
     kGpuStageMotion,
     kGpuStageTransparent,
     kGpuStagePlanarCapture, // reflected geometry, excludes Main's water shading
+    // Optional placement diagnostics split ground from scatter in both passes.
+    kGpuStageGroundDepth,
+    kGpuStageScatterDepth,
+    kGpuStageGroundMain,
+    kGpuStageScatterMain,
     kGpuStageCount
 };
 

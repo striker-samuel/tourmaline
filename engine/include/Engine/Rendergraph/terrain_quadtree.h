@@ -46,22 +46,21 @@ struct SurfaceLookup {
     }
 };
 inline constexpr unsigned PatchIndices = 6 * Quads * Quads;
-// A patch includes its east and south endpoints, sampled from the next
-// mask tile. Republish those shared edges, including the diagonal corner.
+// A vertex sits between four source texels. All eight neighbouring
+// tiles can share a filtered edge or corner with the edited tile.
 inline void MarkMaskEdit(std::span<uint64_t> revisions,
                          uint32_t width,
                          uint32_t tile,
                          uint64_t serial) {
     if (!width || tile >= revisions.size())
         return;
-    revisions[tile] = serial;
-    if (tile % width)
-        revisions[tile - 1] = serial;
-    if (tile >= width) {
-        revisions[tile - width] = serial;
-        if (tile % width)
-            revisions[tile - width - 1] = serial;
-    }
+    const auto x = tile % width, z = tile / width;
+    for (auto j = z ? z - 1 : z; j <= z + 1; ++j)
+        for (auto i = x ? x - 1 : x; i < width && i <= x + 1; ++i) {
+            const size_t id = size_t(j) * width + i;
+            if (id < revisions.size())
+                revisions[id] = serial;
+        }
 }
 
 // One extra 16x16 grid per cell, only within a fraction of a leaf width.

@@ -350,7 +350,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "canopy": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "reference", "prefab", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "notes", "levelpages", "thumbnail", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "theme", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "reference", "prefab", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "notes", "levelpages", "nav", "gallery", "layered", "flags", "thumbnail", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "theme", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
                  "ray", "trace", "project", "terrain", "canopy", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -453,9 +453,16 @@ def main():
             cmd.add_argument("mode", nargs="?", choices=("clear", "pick", "map", "id", "value"))
             cmd.add_argument("points", nargs="*", metavar="ARG",
                              help="pick U V, map X Z PX_PER_M, id HEX32, or value SLOT")
+        elif name in ("nav","gallery","layered","flags"):
+            cmd.add_argument("operation", nargs="*", help={
+                "nav": "open | build | publish | terrain 0|1 | center X Z | include | block | agent HEIGHT RADIUS STEP SLOPE | portal|bridge AX AY AZ BX BY BZ",
+                "gallery": "open | page INDEX | pick INDEX | frame | all | place INDEX | close",
+                "layered": "BASE_MATERIAL_INDEX NEW_NAME",
+                "flags": "NODE [enabled|static BIT | receive|emit CHANNEL BIT]",
+            }[name])
         elif name == "thumbnail":
             cmd.add_argument("operation", nargs="*", help=(
-                "show GUID sphere|cube, save GUID sphere|cube, close or omit to inspect"))
+                "show GUID sphere|cube|plane, save GUID sphere|cube|plane, close or omit to inspect"))
         elif name == "levelpages":
             cmd.add_argument("operation", nargs="*", help=(
                 "open | close | refresh | selection | service | workspace GUID | compare ATTEMPT | page WS X Z | "
@@ -542,7 +549,13 @@ def main():
             matcap.add_argument("finish", choices=("clay", "silver", "terracotta"))
             matcap.add_argument("angle", type=float, help="light direction in degrees (-180 to 180)")
             matcap.add_argument("relief", type=float, help="slope exaggeration (0.5 to 4)")
-            controls.add_parser("overlay").add_argument("overlay", type=int, choices=(0, 1))
+            controls.add_parser("passes")
+            for key in ("overlay", "matcap_water", "lit"):
+                controls.add_parser(key).add_argument("overlay", type=int, choices=(0, 1))
+            controls.add_parser("map_layer").add_argument("channel")
+            gate = controls.add_parser("pass")
+            gate.add_argument("channel")
+            gate.add_argument("enabled", type=int, choices=(0, 1))
         elif name == "view":
             cmd.add_argument("mode", nargs="?", choices=("lit", "unlit", "matcap", "meshlets",
                              "cascades", "lods", "colors", "uv0", "uv1", "pom", "baked"))
@@ -607,8 +620,8 @@ def main():
         parts = args.operation
         if parts not in ([], ["close"]) and not (
                 len(parts) == 3 and parts[0] in ("show", "save") and
-                re.fullmatch(r"[a-f0-9]{32}", parts[1]) and parts[2] in ("sphere", "cube")):
-            parser.error("thumbnail expects show|save GUID sphere|cube, close or no arguments")
+                re.fullmatch(r"[a-f0-9]{32}", parts[1]) and parts[2] in ("sphere", "cube", "plane")):
+            parser.error("thumbnail expects show|save GUID sphere|cube|plane, close or no arguments")
     if args.command == "game":
         parts = args.operation
         if parts not in ([], ["status"], ["restart"], ["stop"]):
@@ -917,8 +930,12 @@ def main():
                         fields.extend((str(args.scale), str(args.detail)))
                     elif args.mode == "matcap":
                         fields.extend((args.finish, str(args.angle), str(args.relief)))
-                    elif args.mode == "overlay":
+                    elif args.mode in ("overlay", "lit", "matcap_water"):
                         fields.append(str(args.overlay))
+                    elif args.mode == "map_layer":
+                        fields.append(args.channel)
+                    elif args.mode == "pass":
+                        fields.extend((args.channel, str(args.enabled)))
                 if args.command == "ecotope":
                     fields.append(str(args.index))
                 if args.command == "prototype":
@@ -946,7 +963,7 @@ def main():
                     fields = search.split()
                 if args.command=="orient":
                     fields.extend((args.target, args.direction))
-                elif args.command in ("machine", "clip", "exchange", "resolution", "particle", "effect", "probe", "pages", "game", "levelpages", "thumbnail"):
+                elif args.command in ("machine", "clip", "exchange", "resolution", "particle", "effect", "probe", "pages", "game", "levelpages", "nav", "gallery", "layered", "flags", "thumbnail"):
                     fields.extend(args.operation)
                 if args.command in ("resolve", "openasset", "openprefab"):
                     fields.append(args.guid)

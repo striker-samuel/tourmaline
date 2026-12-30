@@ -1,5 +1,9 @@
 # Cinder Sound
 
+The placement and navigation examples require the [external sample host](map_nodes.md#which-host-to-use).
+Set `$islandHost` to its absolute path. Pass `--workdir` with the original
+Tourmaline build directory when replaying relative catalog paths.
+
 Cinder Sound is a 40 × 40 km volcanic archipelago. The southern flank
 opens toward an inlet below a broken rim. The main cone encloses a flooded
 caldera and a smaller central peak. Low shelves support grass and scattered
@@ -147,7 +151,7 @@ $env:TOURMALINE_CAM_POS = "-2400,585,5700"
 $env:TOURMALINE_CAM_FWD = "0.37,0.135,-0.918"
 Push-Location out/build/x64-Release
 try {
-    .\App.exe --pak ../../perf/CinderSound/CinderSound.pak
+    & $islandHost --pak ../../perf/CinderSound/CinderSound.pak
 } finally {
     Pop-Location
 }
@@ -171,6 +175,6 @@ The benchmark catalog includes a 3 km flight and a stationary grass view.
 Use `--env TOURMALINE_TERRAIN_GRASS=0` for a grass-off control.
 
 ```powershell
-python tools/perf_harness.py bench --scenario cinder-sound-flight --exe out/build/x64-Release/Benchmark.exe --repeat 5 --output out/perf/inlet
-python tools/perf_harness.py bench --scenario cinder-sound-meadow --exe out/build/x64-Release/Benchmark.exe --repeat 5 --output out/perf/pasture
+python tools/perf_harness.py bench --scenario cinder-sound-flight --exe $islandHost --workdir out/build/x64-Release --repeat 5 --output out/perf/inlet
+python tools/perf_harness.py bench --scenario cinder-sound-meadow --exe $islandHost --workdir out/build/x64-Release --repeat 5 --output out/perf/pasture
 ```

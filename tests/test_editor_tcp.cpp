@@ -208,6 +208,54 @@ void editingProtocol(const auto& action) {
     assert(action("v2 map 7 paint").action->map == MapAction::Paint);
     assert(action("v2 map 7 clear").action->map == MapAction::Clear);
     assert(action("v2 preview 7").action->verb == Verb::Preview);
+    using Studio = Action::StudioOp;
+    assert(action("v2 nav 7 build").action->studio == Studio::NavBuild);
+    assert(action("v2 nav 7 center -200 150").action->studio == Studio::NavCenter);
+    assert(action("v2 nav 7 portal -2 0 1 4 5 6").action->studio == Studio::NavPortal);
+    assert(!action("v2 nav 7 terrain 2").action);
+    assert(!action("v2 nav 7 bridge 1 2").action);
+    assert(action("v2 gallery 7 pick 0").action->studio == Studio::GalleryPick);
+    assert(action("v2 gallery 7 frame").action->studio == Studio::GalleryFrame);
+    assert(action("v2 gallery 7 all").action->studio == Studio::GalleryFrameAll);
+    assert(!action("v2 gallery 7 frame 1").action);
+    assert(!action("v2 gallery 7 pick -1").action);
+    assert(action("v2 layered 7 1 Carpet").action->studio == Studio::Layered);
+    assert(action("v2 flags 7 8").action->verb == Verb::NodeFlags);
+    assert(action("v2 flags 7 8 enabled 1").action->flagValue);
+    assert(!action("v2 flags 7 8 static 0").action->flagValue);
+    assert(action("v2 flags 7 8 receive 31 1").action->channelBit == 31);
+    assert(!action("v2 flags 7 8 emit 32 1").action);
+    assert(!action("v2 flags 7 8 enabled 2").action);
+    assert(action("v2 preview 7 passes").action->preview == PreviewSetting::Passes);
+    assert(action("v2 preview 7 lit 0").action->preview == PreviewSetting::Lit);
+    assert(action("v2 reference 7 3 open_prefab").action->reference == ReferenceOp::OpenPrefab);
+    assert(action("v2 reference 7 3 open_beside").action->reference == ReferenceOp::PrefabBeside);
+    assert(action("v2 reference 7 3 edit_prefab").action->reference == ReferenceOp::EditPrefab);
+    assert(!action("v2 preview 7 lit 2").action);
+    assert(action("v2 select 7 export").action->verb == Verb::SelectExport);
+    assert(!action("v2 preview 7 pass motion_blur 0.1").action);
+    assert(!action("v2 preview 7 pass anything 0").action);
+    {
+        editor::LitPreview preview;
+        for (const auto& sw : editor::viewSwitches) {
+            const auto v = action("v2 preview 7 pass " + std::string(sw.key) + " 0").action;
+            assert(v && v->preview == PreviewSetting::Pass);
+            assert(&sw == &editor::viewSwitches[v->viewSwitch]);
+        }
+        const auto defaults = preview.passes(tour::WorldRendererConfig::All());
+        assert(!defaults.msaa && !defaults.smaa);
+        preview.aa = true;
+        const auto enabled = preview.passes(tour::WorldRendererConfig::All());
+        const auto reduced = preview.passes(tour::WorldRendererConfig::Minimal());
+        assert(enabled.msaa && enabled.smaa && !reduced.msaa && !reduced.smaa);
+        preview.blur = false;
+        const auto lit = preview.passes(tour::WorldRendererConfig::All());
+        assert(!lit.motionBlur && lit.motionVectors && lit.directionalShadows && lit.ssr);
+        assert(!preview.passes(tour::WorldRendererConfig::Minimal()).particles);
+    }
+    assert(action("v2 preview 7 map_layer cloud_cover").action->preview ==
+           PreviewSetting::MapLayer);
+    assert(action("v2 preview 7 matcap_water 0").action->preview == PreviewSetting::MatCapWater);
     assert(action("v2 preview 7 overlay 0").action->preview == PreviewSetting::Overlay);
     assert(action("v2 preview 7 grid 1 .05 2").action->preview == PreviewSetting::Grid);
     assert(action("v2 preview 7 grid 0 50 512").action->points[2] == 512);
@@ -561,6 +609,10 @@ void renderProtocol(const auto& action, const std::string& guid) {
         assert(std::string(preview.action->term.data()) == "0123456789abcdef0123456789abcdef");
         assert(action("v2 thumbnail 1 save 0123456789abcdef0123456789abcdef sphere")
                    .action->thumbnail == Op::SaveSphere);
+        assert(action("v2 thumbnail 1 show 0123456789abcdef0123456789abcdef plane")
+                   .action->thumbnail == Op::Plane);
+        assert(action("v2 thumbnail 1 save 0123456789abcdef0123456789abcdef plane")
+                   .action->thumbnail == Op::SavePlane);
         assert(!action("v2 thumbnail 1 save ../out.png sphere").action);
         assert(!action("v2 thumbnail 1 show 0123456789abcdef0123456789abcdef grid").action);
         assert(!action("v2 thumbnail 1 save 0123456789abcdef0123456789abcdef").action);
@@ -569,7 +621,8 @@ void renderProtocol(const auto& action, const std::string& guid) {
         r.scene = UINT64_MAX;
         auto& info = r.data.emplace<ThumbnailInfo>();
         std::copy_n(preview.action->term.begin(), 32, info.guid.begin());
-        info.open = info.cube = info.ready = true;
+        info.open = info.ready = true;
+        info.shape = "cube";
         info.save = "pending";
         assert(format(r).size() <= maxReply);
         assert(format(r).ends_with(
@@ -1515,9 +1568,11 @@ void queries() {
     maps.maps.fill({TextureInfo::Map::State::Tracked, 31, 31, 32});
     assert(format(r).size() <= maxReply);
     auto& node = r.data.emplace<NodeInfo>();
-    std::copy_n("globals:A B", 11, node.name.data());
-    assert(format(r).ends_with(" node=0 parent=none mesh=0 visible=0 selected=0 ref=none"
-                               " guid=none name=globals:A%20B truncated=0\n"));
+    std::copy_n(":A B", 4, node.name.data());
+    std::copy_n("Pinned cubemap probe", 20, node.type.data());
+    assert(
+        format(r).ends_with(" node=0 parent=none mesh=0 visible=0 selected=0 ref=none"
+                            " guid=none name=:A%20B type=Pinned%20cubemap%20probe truncated=0\n"));
     node.node = node.parent = node.reference = UINT32_MAX - 1;
     std::fill_n(node.guid.data(), 32, 'f');
     std::fill_n(node.name.data(), 100, '\n');
@@ -1564,6 +1619,16 @@ void queries() {
     region.view = View::Cascades;
     region.samples.fill({Surface::Bounds, UINT32_MAX - 1});
     assert(format(r).size() <= maxReply);
+    {
+        Result opt;
+        opt.scene = UINT64_MAX;
+        auto& info = opt.data.emplace<PreviewInfo>();
+        info.mapLayer = "cloud_convection";
+        info.finish = Finish::Terracotta;
+        assert(format(opt).size() <= maxReply);
+        info.passes = true;
+        assert(format(opt).size() <= maxReply && format(opt).find(" aa=0") != std::string::npos);
+    }
     r.data = PreviewInfo{.75f, false, true, Finish::Terracotta, -35, 2.25f, true, .5f, 64};
     assert(
         format(r).ends_with(" scale=0.75 detail=0 overlay=1 finish=terracotta angle=-35 relief=2.25"

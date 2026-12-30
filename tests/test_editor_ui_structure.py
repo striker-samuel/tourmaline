@@ -69,7 +69,7 @@ outliner = (src / "ui" / "panels" / "outliner_panel.cpp").read_text(encoding="ut
 panel_header = (src / "ui" / "panel_registry.h").read_text(encoding="utf-8")
 assert '"Hierarchy"' not in panel_header and "InputTextWithHint" in registry
 assert "%zu nodes" not in outliner and " [locator]" not in outliner
-assert "globals:World" in outliner
+assert ":World" in outliner
 # Every registered image must ship on case-sensitive installations as well.
 icons = (src / "svg_icons.cpp").read_text(encoding="utf-8")
 registered_icons = re.findall(r'\{IconType::\w+, "([\w-]+\.svg)"\}', icons)
@@ -126,7 +126,8 @@ attrs = (src / "editor_attr_ui.h").read_text(encoding="utf-8")
 assert "const bool stacked = available < colW + 112.0f;" in attrs
 assert "ImGui::TextWrapped(\"%s\", shown)" in attrs
 assert "ImGui::PushClipRect(" not in attrs.split("inline void LabelCell(", 1)[1].split("// Component header", 1)[0]
-material = sections.index('attr::ComponentHeader("Material")')
+material = sections.index('attr::ComponentHeader(bound && bound->values.layerMaterials.w > 0')
+assert '"Layered material" : "Material"' in " ".join(sections[material:material + 250].split())
 picker = sections.index('Button("Add component...")')
 assert sections.index('SeparatorText("Node flags")') < material < picker
 assert 'DrawMaterialBody(curMat)' in sections[material:picker]
@@ -134,6 +135,8 @@ material_ui = (src / "ui" / "panels" / "material_panel.cpp").read_text(encoding=
 assert re.search(r'attr::Color\(\s*"Base color"', material_ui.split('SeparatorText("Texture slots")')[0])
 assert 'SeparatorText("Texture slots")' in material_ui
 assert 'SeparatorText("Material flags")' in material_ui
+assert 'New layered material...' in material_ui
+assert 'attr::Check("Layered material"' not in material_ui
 assert 'attr::LabelCell(s.label, nullptr)' in material_ui
 remove = sections[material:picker].split('} else {', 1)[0]
 assert 'EditVerb::AssignMaterial' in remove and 'c.material = UINT32_MAX;' in remove

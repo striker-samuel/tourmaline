@@ -4,6 +4,7 @@
 // .tour ASCII scene overlay: writer/parser + cook-cluster replay.
 // See Engine/Asset/tour.h for the format contract.
 
+#include <Engine/Asset/prefab_reference.h>
 #include <Engine/Asset/tour.h>
 #include <Engine/Asset/vertex_colors.h>
 #include <Engine/Placement/brush_tip_io.h>
@@ -362,6 +363,10 @@ static void WriteCommandLine(std::ostream& f,
         // Unified form (new files write ONLY this): createNode
         // -at <type> with the per-type payload below. -p is the
         // parent: bare id (legacy) or quoted name/path/uuid.
+        if (c.nodeType == "exportSettings") {
+            f << "createNode -at exportSettings -name " << Quote(c.text);
+            break;
+        }
         f << "createNode -at " << c.nodeType << " -p ";
         if (!c.parentRef.empty())
             f << Quote(c.parentRef);
@@ -778,8 +783,7 @@ static void WriteCommandLine(std::ostream& f,
         break;
     }
     case Verb::SetExportAttr: {
-        // Same addressing shape as the other typed attr verbs (-ref k
-        // of the k-th exportSettings create, else -n cluster id).
+        // -ref is the profile's file ordinal, independent of spatial nodes.
         // Bools ride -type "bool" -v on|off; strings ride -type
         // "string" -v quoted; scalars ride -v (the field set is
         // ::tour::SceneExportSettings — the WorldSettings-style export config).
@@ -962,13 +966,7 @@ bool ExportSettingsFromDoc(const Doc& doc, ::tour::SceneExportSettings& out, std
                         *warnOut += "\n";
                     *warnOut += w;
                 }
-            } else if (warnOut) {
-                if (!warnOut->empty())
-                    *warnOut += "\n";
-                *warnOut += "setExportAttr -n '" + c.text +
-                            "' left to the replay (pre-replay ids do not "
-                            "exist)";
-            }
+            } // Later profiles are inactive in this cook.
         }
     }
     if (have && createCount > 1 && warnOut) {
@@ -1093,6 +1091,10 @@ bool SaveTour(const std::string& path,
         }
     }
     for (const ReferenceCmd& r : doc.references) {
+        if (PrefabById(r) && !ValidPrefabId(r.guid)) {
+            err = "tour: invalid prefab repository GUID";
+            return false;
+        }
         if (!r.root && !ValidNodeName(r.name)) {
             err = "tour: non-root reference/source requires -name";
             return false;
@@ -1148,6 +1150,8 @@ bool SaveTour(const std::string& path,
     // meshes never ride `reference`. ROOT entries always keep
     // `reference -root` (the scene's own source is the sourcing
     // semantic itself; every existing model tour records it that way).
+    // A six-digit default can move a placed building by centimetres on save.
+    const auto priorPrecision = f.precision(std::numeric_limits<float>::max_digits10);
     for (const ReferenceCmd& r : doc.references) {
         const bool sourceVerb = r.asset && !r.root;
         f << (sourceVerb ? "source" : "reference");
@@ -1155,7 +1159,9 @@ bool SaveTour(const std::string& path,
             f << " -root"; // the scene's own source: no placeholder/ns
         if (r.instance)
             f << " -instance";
-        f << " -n " << r.parent << (sourceVerb ? " -p " : " -source ") << Quote(r.source);
+        f << " -n " << r.parent;
+        if (!PrefabById(r))
+            f << (sourceVerb ? " -p " : " -source ") << Quote(r.source);
         if (!r.guid.empty())
             f << " -guid " << r.guid;
         if (!r.name.empty())
@@ -1175,6 +1181,7 @@ bool SaveTour(const std::string& path,
             f << " -enabled off";
         f << ";\n";
     }
+    f.precision(priorPrecision);
     // fileInfo constants (Maya fileInfo block): fixed format metadata,
     // then anything the doc carries.
     {
@@ -1800,7 +1807,7 @@ static const CreateNodeType kCreateNodeTypes[] = {
     {"camera", CreateNodeKind::Dag},
     {"audioSource", CreateNodeKind::Dag},
     {"audioRoom", CreateNodeKind::Dag},
-    {"exportSettings", CreateNodeKind::Dag},
+    {"exportSettings", CreateNodeKind::System},
     {"material", CreateNodeKind::System},
     {"file", CreateNodeKind::System},
     {"image", CreateNodeKind::System},
@@ -2515,23 +2522,6 @@ bool LoadTourFromString(const std::string& text,
                 doc.commands.push_back(std::move(c));
                 continue;
             }
-            if (fl.at == "exportSettings") {
-                // The WorldSettings-style export config singleton: a DAG
-                // node with NO payload on the create line — the settings
-                // ride setExportAttr lines tabulated under the create
-                // (the createLight + setLightAttr pattern). -name is
-                // required exactly like every other createNode. Stays
-                // CreateNode downstream (no legacy verb to lower to —
-                // the replay + the editor both special-case the type).
-                c.verb = Verb::CreateNode;
-                c.nodeType = "exportSettings";
-                c.node = fl.hasP ? fl.p : 0;
-                if (fl.hasPStr)
-                    c.parentRef = fl.pStr;
-                c.text = fl.name;
-                doc.commands.push_back(std::move(c));
-                continue;
-            }
             const std::string tn = t->name;
             if (tn == "transform")
                 effVerb = "createTransform";
@@ -2781,7 +2771,7 @@ bool LoadTourFromString(const std::string& text,
             }
             doc.overrides.push_back(std::move(r));
             continue;
-        } else if (effVerb == "reference" && fl.hasSource) {
+        } else if (effVerb == "reference" && (fl.hasSource || fl.hasGuid)) {
             // Clarisse-style scene reference: placeholder under -n with a
             // linked source; the source_import loader inlines the subtree
             // (recursively, via each source's own tour) at scene build.
@@ -2800,9 +2790,11 @@ bool LoadTourFromString(const std::string& text,
                 r.asset = (dotGeo != std::string::npos && s.size() - dotGeo == 9) ||
                           (dotMesh != std::string::npos && s.size() - dotMesh == 5);
             }
-            // Stored verbatim (validated at resolve: malformed GUIDs
-            // fall back to the -source path silently).
             r.guid = fl.hasGuid ? fl.guid : "";
+            if ((!fl.hasSource || PrefabById(r)) && !ValidPrefabId(r.guid)) {
+                err = "tour:" + std::to_string(lineNo) + ": invalid prefab repository GUID";
+                return false;
+            }
             r.parent = fl.hasN ? fl.n : 0;
             r.root = fl.hasRoot;
             r.instance = fl.hasInstance;
@@ -3834,9 +3826,11 @@ bool LoadTourFromString(const std::string& text,
                 }
             }
         } else if (effVerb == "setExportAttr" && (fl.hasN || fl.hasRef) && fl.hasAt) {
-            // The exportSettings node's payload lines (one per field —
-            // ::tour::SceneExportSettings). Addressing: -ref k of the k-th
-            // createNode -at exportSettings, or -n cluster id. Bools ride
+            if (fl.hasN || !fl.hasRef || (fl.ref & kCreateRefFamilyMask)) {
+                err = "line " + std::to_string(lineNo) + ": setExportAttr requires a profile -ref";
+                return false;
+            }
+            // One attribute per field of the k-th profile. Bools ride
             // -type "bool" -v on|off; strings ride -type "string" -v
             // quoted; scalars ride -v.
             static const char* kAttrs[] = {"meshopt",
@@ -3899,7 +3893,7 @@ bool LoadTourFromString(const std::string& text,
                 return false;
             }
             c.verb = Verb::SetExportAttr;
-            c.node = fl.hasRef ? (kCreateExportRefBase | fl.ref) : fl.n;
+            c.node = kCreateExportRefBase | fl.ref;
             c.text = fl.at;
             if (inSet(kBoolAttrs, sizeof(kBoolAttrs) / sizeof(kBoolAttrs[0]), fl.at)) {
                 bool on = false;
@@ -4508,12 +4502,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
     // association verbs targeting created rooms OR created givolumes
     // (the -owner family).
     std::vector<uint32_t> createdAudioRooms;
-    // Same scheme for the created exportSettings node
-    // (kCreateExportRefBase | k), resolved by SetExportAttr below. The
-    // singleton semantic is authoring-side: the FIRST create wins the
-    // consumers (Cook.exe/editor read the first in node id order);
-    // a hand-authored duplicate warns + still replays (its attrs apply
-    // to ITS node).
+    // Map document-local export profile ordinals into the scene table.
     std::vector<uint32_t> createdExports;
     // Same scheme for created terrain (kCreateTerrainRefBase | k),
     // resolved for the generic verbs below (Rename/SetTranslate/...
@@ -4824,7 +4813,6 @@ bool ApplyTourToCluster(WorldPage& cluster,
             RemoveLight(scene, target);
             RemoveGiVolume(scene, target);
             RemoveCubemap(scene, target);
-            RemoveExport(scene, target);
             break;
         }
         case Verb::SetUuid: {
@@ -5957,79 +5945,28 @@ bool ApplyTourToCluster(WorldPage& cluster,
             break;
         }
         case Verb::SetExportAttr: {
-            // The exportSettings node's payload (::tour::SceneExportSettings — the
-            // cook block REPLACEMENT). One attr line per field; the singleton
-            // semantic is authoring-side (the first create wins consumers),
-            // so attrs apply to whichever node they address.
-            uint32_t target = c.node;
-            if ((target & kCreateRefFamilyMask) == kCreateExportRefBase) {
-                const uint32_t k = target & ~kCreateExportRefBase;
-                if (k >= createdExports.size()) {
-                    if (err)
-                        *err = "tour: setExportAttr ref out of range: " + std::to_string(k);
-                    if (!failCmd(c))
-                        return false;
-                    break;
-                }
-                target = createdExports[k];
-            } else if (!checkNode(target, c)) {
-                if (!failCmd(c))
-                    return false;
-                break;
-            }
-            ::tour::ExportRow* eit = FindExport(scene, target);
-            if (!eit) {
+            // The ordinal is local to this document, never a transform slot.
+            const uint32_t k = c.node & ~kCreateExportRefBase;
+            if ((c.node & kCreateRefFamilyMask) != kCreateExportRefBase ||
+                k >= createdExports.size()) {
                 if (err)
-                    *err =
-                        "tour: setExportAttr on non-exportSettings node " + std::to_string(target);
+                    *err = "tour: setExportAttr requires a valid export profile -ref";
                 if (!failCmd(c))
                     return false;
                 break;
             }
-            ::tour::SceneExportSettings& es = eit->settings;
+            auto& es = scene.tables.exports[createdExports[k]].settings;
             if (!ApplyExportAttr(es, c, nullptr)) {
                 warn("tour: unknown exportSettings attr '" + c.text + "' (skipped)");
             }
             break;
         }
         case Verb::CreateNode: {
-            // System node types (material/file/image): parsed +
-            // validated up front; replay defers to the editor — reported
-            // here, never silently dropped. (DAG types lower to their
-            // legacy verbs at parse time and never reach this case —
-            // EXCEPT exportSettings, which has no legacy verb: the
-            // WorldSettings-style export config singleton creates like
-            // the GI-volume/camera family, payload via SetExportAttr.)
             if (c.nodeType == "exportSettings") {
-                uint32_t parent = 0;
-                if (!resolveParent(c, "createNode exportSettings", c.node, parent)) {
-                    if (!failCmd(c))
-                        return false;
-                    break;
-                }
-                const int level = scene.hierarchy[parent].level + 1;
-                const int newId = addNode(scene, int(parent), level);
-                if (newId < 0) {
-                    if (err)
-                        *err = "tour: createNode exportSettings failed "
-                               "under parent " +
-                               std::to_string(parent);
-                    if (!failCmd(c))
-                        return false;
-                    break;
-                }
-                scene.localTransform[size_t(newId)] = glm::mat4(1.0f);
-                // Identity transform (a config node — no shape), default
-                // payload (attrs below override field by field).
-                SetExport(scene, uint32_t(newId), ::tour::SceneExportSettings{});
-                ::tour::setNodeName(
-                    scene, int(uint32_t(newId)), c.text.empty() ? "ExportSettings" : c.text);
-                createdExports.push_back(uint32_t(newId));
+                createdExports.push_back(uint32_t(scene.tables.exports.size()));
+                scene.tables.exports.push_back({c.text, {}});
                 if (createdExports.size() > 1)
-                    warn("tour: duplicate exportSettings node '" +
-                         ::tour::getNodeName(scene, int(newId)) +
-                         "' (the FIRST one wins the cook; remove the "
-                         "duplicates)");
+                    warn("tour: multiple export profiles, the first is active");
                 break;
             }
             warn("tour: system node type '" + c.nodeType + "' skipped at cook ('" + c.text +

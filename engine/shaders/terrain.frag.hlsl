@@ -38,7 +38,9 @@ uint TerrainSurfaceMode()
 #ifdef TERRAIN_SCATTER_ONLY
     return 1u;
 #else
-    return pcT.surfaceMode;
+    // Mode 1 always uses the dedicated scatter shader. Keep its lighting
+    // and interpolant interpretation out of the ground variant.
+    return pcT.surfaceMode > 1u ? pcT.surfaceMode : 0u;
 #endif
 }
 
@@ -123,6 +125,15 @@ float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceT
     float2 dir = L.xz / horizontal;
     float rise = dot(bedSlope, dir);
     float slope = SunDetailSlope(L.y / horizontal, rise);
+    // The dry noise interpolates [0,1] with cubic weights on a rotated
+    // 4.6 m grid. Its maximum gradient is sqrt(2)*1.5/4.6 per metre.
+    // Shore dampening can only lower a blocker above a fully dry receiver.
+    // Reserve 2 cm at the first tap for world-coordinate roundoff. Stamps
+    // can also raise the bed, so retain every tap for populated windows.
+    bool mapped = TerrainTracksMapped(pcT.tracks);
+    [branch] if (!mapped && amount >= 0.f && bed - pcT.waterLevel >= 1.3f &&
+                 slope > .462f * amount + .14f)
+        return 1.f;
     float receiver = TerrainBumps(xz, amount).x *
         smoothstep(.15f, 1.3f, bed - pcT.waterLevel) - rut;
     float visibility = 1.f;
@@ -131,6 +142,10 @@ float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceT
     static const float taps[8] = {.15f, .32f, .65f, 1.2f, 2.f, 3.3f, 5.4f, 8.6f};
     [loop] for (uint i = 0; i < 8; ++i) {
         float t = taps[i];
+        // Once the ray is above the maximum possible height, every
+        // remaining sample is fully lit, even at grazing incidence.
+        if (!mapped && receiver + slope*t > max(0.f,amount) + .001f)
+            break;
         float2 offset = dir * t;
         float2 sampleUv = uv + offset * pcT.invWorldSize;
         if (any(sampleUv < 0.f) || any(sampleUv > 1.f))

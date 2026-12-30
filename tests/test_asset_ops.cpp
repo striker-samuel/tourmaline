@@ -623,11 +623,11 @@ void TestOutlinerRows() {
     rows.update(scene, 0, {}, {}, "", child);
     Check(rows.order == Order{root, group, child, sibling, other}, "outliner.reveal.deep");
     std::string scratch;
-    Check(editor::OutlinerName(scene, root, scratch) == "globals:node0" &&
+    Check(editor::OutlinerName(scene, root, scratch) == ":node0" &&
               editor::OutlinerName(scene, group, scratch) == "Island:Forest" &&
               tour::getNodeName(scene, int(root)) == "node0",
           "outliner.display.namespace");
-    rows.update(scene, 0, {}, {}, "GLoBaLS:o", UINT32_MAX);
+    rows.update(scene, 0, {}, {}, ":O", UINT32_MAX);
     Check(rows.order == Order{child}, "outliner.namespace.search");
     rows.invalidate();
     rows.update(scene, 0, {}, {group}, "oak", UINT32_MAX);

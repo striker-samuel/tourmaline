@@ -478,17 +478,16 @@ void EditorApp::ModalModeLighting() {
 // ---- global handlers ----
 
 void EditorApp::ModalViewLit() {
-    ActiveViewMode() = ViewMode::Lit;
-    m_litView = 0; // F1 means the same Fully Lit preset as View > Fully Lit.
+    QuickView(ViewMode::Lit);
 }
 void EditorApp::ModalViewUnlit() {
-    ActiveViewMode() = ViewMode::Unlit;
+    QuickView(ViewMode::Unlit);
 }
 
 void EditorApp::ModalViewMatCap() {
     // Only the primary viewport can host live terrain. Don't send the
     // request to a helper, which only draws editor geometry.
-    m_viewports[0].viewMode = ViewMode::MatCap;
+    QuickView(ViewMode::MatCap);
 }
 
 void EditorApp::ModalFrameHistogramToggle() {
@@ -709,6 +708,13 @@ void EditorApp::ModalSaveIncremental() {
 bool EditorApp::AllowWindowClose() {
     if (m_tcpOwner)
         m_tcpInterrupt = true;
+    if (!m_fullPrefabParentSnapshot.empty() && m_fullPrefabParentDirty) {
+        if (!TourDirty() && !m_prefab.dirty && !m_ecotopes.dirty())
+            RequestReturnFromPrefab(false);
+        else
+            Log("Save or discard the prefab and return to the unsaved scene before closing.");
+        return false;
+    }
     if (!TourDirty() && !m_ecotopes.dirty() && !m_stateGraph.Dirty() && !m_effect.dirty &&
         m_cueEdits.empty() && !m_prefab.dirty && m_pendingHullFile.empty())
         return true;

@@ -323,6 +323,8 @@ int main() {
         world.Add(h, 300);
         // The opposite corner is twelve 112 m hash buckets away.
         assert(world.HasCandidate({-1, 200, -1}, 128));
+        assert(!world.HasCandidate({-1, 200, -1}, 128, true));
+        assert(world.Select({-1, 2, -1}, 512, 0, true).page == Index::Empty);
         for (unsigned i = 0; i < Index::Capacity; ++i) {
             h.spacing = 2;
             h.origin[0] = -14 * (1.f + float(i));
@@ -334,6 +336,10 @@ int main() {
         world.Commit(first);
         auto second = world.Select({-1, 2, -1}, 512, 1);
         assert(second.page == 0 && world.Slots()[first.slot].active);
+        world.Commit(second);
+        world.Publish(1);
+        world.Select({-1, 2, -1}, 512, 0, true);
+        assert(!world.Slots()[first.slot].active && world.Slots()[second.slot].active);
         assert(BakeTraceDistance(60, 192) >= 192 * std::sqrt(3.f));
         assert(BakeTraceDistance(60, 16) == 60);
         std::istringstream plan("-1 0 -1 3\n-1 0 -1 2\n");

@@ -1,5 +1,15 @@
 
 ## Scenario export and replay
+
+A catalog record may name a `required_host` (the executable stem without a
+directory or extension). `list` reports this field. Replay checks it before
+opening the scene. When exporting a scenario that uses a project driver,
+set this field while reviewing the catalog entry. For example, live Bistro
+detail, Bistro terrain placement and Cinder Sound use the
+[external sample host](map_nodes.md#which-host-to-use). Supply its path with
+`--exe` and the original scene working directory with `--workdir`.
+The ordinary `island-meadow` camera turn runs in `Benchmark`.
+
 ## Exclusive performance measurement and environment telemetry
 
 Uninstrumented `bench` measurements must run on a quiet machine. The harness

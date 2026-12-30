@@ -216,6 +216,8 @@ python tools/tour_grid.py --project-root $p --layout bistro @layout --name-prefi
 & "$build/Import.exe" "$p/${coarse}_$name.gltf"
 ```
 
+For the live flight only, replace `--exe "$build/Benchmark.exe"` with
+`--exe $islandHost --workdir $build` using the [external sample host](map_nodes.md#which-host-to-use).
 The live scenario enables `TOURMALINE_BISTRO_LIVE_DETAIL=1`. Set this
 pin when launching the live project directly. The pool contains repeated
 full sources at the origin until the provider assigns them. Keep this

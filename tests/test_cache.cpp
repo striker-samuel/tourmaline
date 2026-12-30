@@ -368,9 +368,9 @@ void TestAssetDatabase() {
     Check(adb.RescanProject(stats, err) && stats.moved == 1, "assetdb.rescan.moved");
     Check(adb.PathForGuid(guid, gotPath) && fs::path(gotPath) == fs::path(moved.generic_string()),
           "assetdb.rescan.healed");
-    for (const std::string kind : {"anim", "statemachine"}) {
+    for (const std::string kind : {"anim", "statemachine", "scene"}) {
         const auto typed = fs::path(proj) / "content" / ("hero." + kind);
-        const auto id = std::string(32, kind == "anim" ? 'c' : 'd');
+        const auto id = std::string(32, kind == "anim" ? 'c' : kind == "scene" ? 'e' : 'd');
         std::ofstream(typed) << "fixture";
         Check(WriteAssetMeta(typed.generic_string(), id, kind, err) &&
                   adb.AdoptFile(typed.generic_string(), id, "model", err),

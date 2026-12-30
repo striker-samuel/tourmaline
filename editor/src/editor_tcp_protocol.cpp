@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "editor_tcp_protocol.h"
+#include "editor_map_layers.h"
 #include "editor_presentation.h"
 #include "editor_tcp_names.h"
 #include <Engine/Core/utf8.h>
@@ -526,8 +527,75 @@ Request control(Text rest, Text token, bool& authorized) {
             a.sound = args[n - 2] == "sound";
         } else
             return {bad, {}};
+    } else if (cmd == "nav" || cmd == "gallery" || cmd == "layered") {
+        using Op = Action::StudioOp;
+        a.verb = Verb::Workshop;
+        const auto key = n > 2 ? args[2] : Text{};
+        if (cmd == "layered") {
+            if (n != 4 || !number(key, a.channelBit) || args[3].size() > 48 || args[3].empty())
+                return {bad, {}};
+            std::copy(args[3].begin(), args[3].end(), a.term.begin());
+            a.studio = Op::Layered;
+        } else if (cmd == "gallery") {
+            if (n == 2)
+                a.studio = Op::Gallery;
+            else if (n == 3 && key == "open")
+                a.studio = Op::GalleryOpen;
+            else if (n == 3 && key == "close")
+                a.studio = Op::GalleryClose;
+            else if (n == 3 && key == "frame")
+                a.studio = Op::GalleryFrame;
+            else if (n == 3 && key == "all")
+                a.studio = Op::GalleryFrameAll;
+            else if (n == 4 && number(args[3], a.channelBit) &&
+                     (key == "page" || key == "place" || key == "pick"))
+                a.studio = key == "page"   ? Op::GalleryPage
+                           : key == "pick" ? Op::GalleryPick
+                                           : Op::GalleryPlace;
+            else
+                return {bad, {}};
+        } else if (n == 2)
+            a.studio = Op::Nav;
+        else if (n == 3 && key == "open")
+            a.studio = Op::NavOpen;
+        else if (n == 3 && key == "build")
+            a.studio = Op::NavBuild;
+        else if (n == 3 && key == "publish")
+            a.studio = Op::NavPublish;
+        else if (n == 3 && key == "include")
+            a.studio = Op::NavInclude;
+        else if (n == 3 && key == "block")
+            a.studio = Op::NavBlock;
+        else if (key == "terrain" && coords(3, 1) && (a.points[0] == 0 || a.points[0] == 1))
+            a.studio = Op::NavTerrain;
+        else if (key == "center" && coords(3, 2) && std::abs(a.points[0]) <= 1e6f &&
+                 std::abs(a.points[1]) <= 1e6f)
+            a.studio = Op::NavCenter;
+        else if (key == "agent" && coords(3, 4))
+            a.studio = Op::NavAgent;
+        else if ((key == "portal" || key == "bridge") && coords(3, 6))
+            a.studio = key == "portal" ? Op::NavPortal : Op::NavBridge;
+        else
+            return {bad, {}};
+    } else if (cmd == "flags" && node()) {
+        using F = Action::NodeFlag;
+        a.verb = Verb::NodeFlags;
+        if (n == 3)
+            return {{}, a};
+        if (n == 5 && (args[3] == "enabled" || args[3] == "static"))
+            a.nodeFlag = args[3] == "enabled" ? F::Enabled : F::Static;
+        else if (n == 6 && (args[3] == "receive" || args[3] == "emit") &&
+                 number(args[4], a.channelBit) && a.channelBit < 32)
+            a.nodeFlag = args[3] == "emit" ? F::Emit : F::Receive;
+        else
+            return {bad, {}};
+        if (args[n - 1] != "0" && args[n - 1] != "1")
+            return {bad, {}};
+        a.flagValue = args[n - 1] == "1";
     } else if (n == 3 && cmd == "select" && args[2] == "world") {
         a.verb = Verb::SelectWorld;
+    } else if (n == 3 && cmd == "select" && args[2] == "export") {
+        a.verb = Verb::SelectExport;
     } else if (n == 3 && (cmd == "select" || cmd == "toggle" || cmd == "range" || cmd == "node" ||
                           cmd == "textures" || cmd == "transform" || cmd == "matrix")) {
         if (!node())
@@ -597,6 +665,12 @@ Request control(Text rest, Text token, bool& authorized) {
                 a.reference = ReferenceOp::Unload;
             else if (args[3] == "reload")
                 a.reference = ReferenceOp::Reload;
+            else if (args[3] == "open_prefab")
+                a.reference = ReferenceOp::OpenPrefab;
+            else if (args[3] == "open_beside")
+                a.reference = ReferenceOp::PrefabBeside;
+            else if (args[3] == "edit_prefab")
+                a.reference = ReferenceOp::EditPrefab;
             else
                 return {bad, {}};
         }
@@ -1073,7 +1147,30 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Preview;
         if (n == 2)
             return {{}, a};
-        if (args[2] == "quality" && coords(3, 2)) {
+        if (n == 3 && args[2] == "passes")
+            a.preview = PreviewSetting::Passes;
+        else if (args[2] == "lit" && coords(3, 1) && (a.points[0] == 0 || a.points[0] == 1)) {
+            a.preview = PreviewSetting::Lit;
+        } else if (args[2] == "pass" && coords(4, 1) && (a.points[0] == 0 || a.points[0] == 1)) {
+            a.preview = PreviewSetting::Pass;
+            while (a.viewSwitch < std::size(viewSwitches) &&
+                   viewSwitches[a.viewSwitch].key != args[3])
+                ++a.viewSwitch;
+            if (a.viewSwitch == std::size(viewSwitches))
+                return {bad, {}};
+        } else if (args[2] == "placement_limit" && n == 4 && number(args[3], a.channelBit) &&
+                   a.channelBit <= 40000) {
+            a.preview = PreviewSetting::PlacementLimit;
+        } else if (args[2] == "map_layer" && n == 4) {
+            const int layer = ecotope::LayerIndex(args[3]);
+            if (layer < 0)
+                return {bad, {}};
+            a.preview = PreviewSetting::MapLayer;
+            a.viewSwitch = size_t(layer);
+        } else if (args[2] == "matcap_water" && coords(3, 1) &&
+                   (a.points[0] == 0 || a.points[0] == 1)) {
+            a.preview = PreviewSetting::MatCapWater;
+        } else if (args[2] == "quality" && coords(3, 2)) {
             a.preview = PreviewSetting::Quality;
             if ((a.points[0] != .5f && a.points[0] != .75f && a.points[0] != 1) ||
                 (a.points[1] != 0 && a.points[1] != 1))
@@ -1099,12 +1196,14 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Thumbnail;
         if (n == 3 && args[2] == "close")
             a.thumbnail = Op::Close;
-        else if (n == 5 && projectGuid(args[3]) && (args[4] == "sphere" || args[4] == "cube")) {
+        else if (n == 5 && projectGuid(args[3]) &&
+                 (args[4] == "sphere" || args[4] == "cube" || args[4] == "plane")) {
+            const bool plane = args[4] == "plane";
             const bool cube = args[4] == "cube";
             if (args[2] == "show")
-                a.thumbnail = cube ? Op::Cube : Op::Sphere;
+                a.thumbnail = plane ? Op::Plane : cube ? Op::Cube : Op::Sphere;
             else if (args[2] == "save")
-                a.thumbnail = cube ? Op::SaveCube : Op::SaveSphere;
+                a.thumbnail = plane ? Op::SavePlane : cube ? Op::SaveCube : Op::SaveSphere;
             else
                 return {bad, {}};
             std::copy(args[3].begin(), args[3].end(), a.term.begin());
@@ -1860,15 +1959,32 @@ std::string format(const Result& r) {
         }
         return prefix + "\n";
     }
+    if (auto* s = std::get_if<StudioInfo>(&r.data))
+        return prefix + " " + s->fields + "\n";
+    if (auto* f = std::get_if<NodeFlagsInfo>(&r.data))
+        return prefix + " node=" + std::to_string(f->node) +
+               " enabled=" + std::to_string(f->enabled) +
+               " static=" + std::to_string(f->markedStatic) +
+               " visible=" + std::to_string(f->visible) +
+               " effective_static=" + std::to_string(f->effectiveStatic) +
+               " local_enabled=" + std::to_string(f->localEnabled) +
+               " local_static=" + std::to_string(f->localStatic) +
+               " receive=" + std::to_string(f->receive) +
+               " emit=" + (f->light ? std::to_string(f->emit) : "none") + "\n";
     if (auto* item = std::get_if<NodeInfo>(&r.data)) {
         const auto id = [](uint32_t n) { return n == UINT32_MAX ? "none" : std::to_string(n); };
         bool cut = item->truncated;
-        auto name = field(item->name.data(), 72, cut);
-        return prefix + " node=" + id(item->node) + " parent=" + id(item->parent) +
-               " mesh=" + std::to_string(item->mesh) + " visible=" + std::to_string(item->visible) +
-               " selected=" + std::to_string(item->selected) + " ref=" + id(item->reference) +
-               " guid=" + (item->guid[0] ? item->guid.data() : "none") + " name=" + name +
-               " truncated=" + std::to_string(cut) + "\n";
+        auto line = prefix + " node=" + id(item->node) + " parent=" + id(item->parent) +
+                    " mesh=" + std::to_string(item->mesh) +
+                    " visible=" + std::to_string(item->visible) +
+                    " selected=" + std::to_string(item->selected) + " ref=" + id(item->reference) +
+                    " guid=" + (item->guid[0] ? item->guid.data() : "none") + " name=";
+        const auto type = field(item->type.data(), 48, cut);
+        const auto reserved = line.size() + type.size() + Text(" type= truncated=1\n").size();
+        if (reserved > maxReply)
+            return "v2 error reply_too_long\n";
+        const auto name = field(item->name.data(), maxReply - reserved, cut);
+        return line + name + " type=" + type + " truncated=" + std::to_string(cut) + "\n";
     }
     if (auto* t = std::get_if<TransformInfo>(&r.data))
         return prefix + " node=" + std::to_string(t->node) + " t=" + vec(t->translation) +
@@ -2089,17 +2205,25 @@ std::string format(const Result& r) {
     }
     if (auto* v = std::get_if<ThumbnailInfo>(&r.data))
         return prefix + " open=" + std::to_string(v->open) +
-               " material=" + (v->guid[0] ? v->guid.data() : "none") +
-               " shape=" + (v->cube ? "cube" : "sphere") + " ready=" + std::to_string(v->ready) +
-               " save=" + v->save + "\n";
-    if (auto* v = std::get_if<PreviewInfo>(&r.data))
-        return prefix + " scale=" + decimal(v->scale) + " detail=" + std::to_string(v->detail) +
+               " material=" + (v->guid[0] ? v->guid.data() : "none") + " shape=" + v->shape +
+               " ready=" + std::to_string(v->ready) + " save=" + v->save + "\n";
+    if (auto* v = std::get_if<PreviewInfo>(&r.data)) {
+        auto line = prefix;
+        // Keep each independently queryable group within the wire reply budget.
+        if (v->passes) {
+            for (const auto& option : viewSwitches)
+                line += " " + std::string(option.key) + "=" + std::to_string(v->lit.*option.field);
+            return line + " placement_limit=" + std::to_string(v->lit.placementLimit) + "\n";
+        }
+        line += " matcap_water=" + std::to_string(v->water) + " map_layer=" + v->mapLayer;
+        return line + " scale=" + decimal(v->scale) + " detail=" + std::to_string(v->detail) +
                " overlay=" + std::to_string(v->overlay) +
                " finish=" + std::string(finishes[size_t(v->finish)]) +
                " angle=" + decimal(v->angle) + " relief=" + decimal(v->relief) +
                " grid_visible=" + std::to_string(v->gridVisible) +
                " grid_cell=" + decimal(v->gridCell) +
                " grid_extent=" + std::to_string(v->gridExtent) + "\n";
+    }
     if (auto* p = std::get_if<LevelInfo>(&r.data)) {
         const auto start = prefix + " busy=" + std::to_string(p->working);
         if (p->detail == LevelOp::GroupAt)

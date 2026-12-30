@@ -25,7 +25,8 @@ const EditorApp::SurfaceTargets& EditorApp::BrushTargets() {
                                    c.strength,
                                    c.radius,
                                    c.eraser,
-                                   c.hit.y);
+                                   c.hit.y,
+                                   c.smooth);
              },
              [](EditorApp& a) { a.m_paintLast = glm::vec2(-1e9f); },
              [](EditorApp& a, StrokeEnd end) { a.FinishTerrainStroke(end == StrokeEnd::Cancel); }});
@@ -106,6 +107,7 @@ void EditorApp::EndBrush(tour::brush::StrokeEnd reason) {
 }
 
 void EditorApp::CancelGesture() {
+    m_viewRadiusDrag = m_mapRadiusDrag = {};
     m_brushPath.count = 0;
     EndBrush(tour::brush::StrokeEnd::Cancel);
     if (m_world) {

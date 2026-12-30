@@ -13,11 +13,14 @@
 
 #include "editor_app.h"
 #include "editor_brush_trace.h"
+#include "editor_camera_gestures.h"
 #include "editor_change_ui.h"
 #include "editor_hierarchy.h"
 #include "editor_particle_stage.h"
+#include "editor_workshop.h"
 #include <Engine/App/input_sdl3.h>
 #include <Engine/Asset/content_registry.h>
+#include <Engine/Asset/prefab_reference.h>
 #include <Engine/Memory/alloc_config.h>
 
 #include <algorithm>
@@ -1181,6 +1184,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
                 std::to_string(refDoc.references.size()) + " top-level).");
             // Editor-side mirror of the definition (save round-trip).
             m_references = refDoc.references;
+            ResolvePrefabIds(m_references);
             if (m_references[0].root) {
                 rootSource = m_references[0].source;
                 // Canonical host path the source bound to (picking,
@@ -1408,25 +1412,27 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
 }
 
 std::string EditorApp::GuidResolverHook::PathForGuid(const std::string& guid) {
-    // Closed db (no project / cache off) answers "": the reference falls
-    // back to its recorded -source path — exactly the pre-GUID behavior.
-    // Unknown guid: ONE rescan before giving up (mirrors
-    // ResolveReferenceAssetEx) — a guid minted by another session's
-    // import (or a manifest entry the rescan had not seen yet: the
-    // geometry= parser gap) heals here instead of silently skipping the
-    // reference.
-    std::string path;
     if (!app.m_assetDb.IsOpen())
         return {};
-    if (!app.m_assetDb.PathForGuid(guid, path) || path.empty()) {
-        std::string dberr;
-        smvk::cache::RescanStats stats;
-        if (app.m_assetDb.RescanProject(stats, dberr))
-            app.m_assetDb.PathForGuid(guid, path);
-    }
-    if (path.empty())
-        return {};
-    return path;
+    auto current = [&]() -> std::string {
+        std::string path;
+        if (!app.m_assetDb.PathForGuid(guid, path) || path.empty())
+            return {};
+        // A file can be replaced at exactly the old path between rescans.
+        // Never bind a different prefab to an existing identity.
+        if (std::filesystem::path(path).extension() == ".tour") {
+            std::string actual, error;
+            if (!app.InProjectDir(path) || !smvk::cache::ReadAssetMeta(path, actual, error) ||
+                actual != guid)
+                return {};
+        }
+        return path;
+    };
+    if (auto path = current(); !path.empty())
+        return path;
+    std::string err;
+    smvk::cache::RescanStats stats;
+    return app.m_assetDb.RescanProject(stats, err) ? current() : std::string{};
 }
 
 std::string EditorApp::SceneIdForHost() const {
@@ -2024,10 +2030,8 @@ void EditorApp::UpdateCamera(float dt) {
             return;
     }
     EditorCam& cam = ActiveCam();
-    const bool isOrtho = cam.type == EditorCam::Type::Orthographic;
     const float maxZoom =
         m_world && m_world->terrainSource.hasTerrain ? std::max(500.f, cam.farClip * .9f) : 500.f;
-    const glm::vec3 fwd = glm::normalize(EditorCamEye(cam) - cam.target);
     // Docked Viewport is an ImGui window, not a tool: orbit gestures
     // still belong to the scene when its content is hovered.
     const bool sceneHovered = (!m_uiMode || m_dockViewportVisible) &&
@@ -2037,60 +2041,23 @@ void EditorApp::UpdateCamera(float dt) {
     const bool imguiEats =
         !sceneHovered || (m_imgui && m_imgui->WantsCaptureMouse() &&
                           !(m_uiMode && m_dockViewportHovered && m_viewports[m_activeVp].hovered));
-    const bool alt = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_ALT) ||
-                     m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_ALT);
-    if (!imguiEats && !m_gizmoDragging && !m_transposeDrag && !m_brushPressed) {
-        if (alt) {
-            if (m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT) && !isOrtho) {
-                cam.yaw -= float(m_input.getMouseDeltaX()) * 0.005f;
-                cam.pitch -= float(m_input.getMouseDeltaY()) * 0.005f;
-                cam.pitch = std::clamp(cam.pitch, -1.55f, 1.55f);
-            }
-            if (m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_MIDDLE)) {
-                glm::vec3 right = glm::cross(fwd, glm::vec3(0, 1, 0));
-                if (glm::length(right) < 1e-6f)
-                    right = glm::vec3(1, 0, 0);
-                right = glm::normalize(right);
-                const glm::vec3 camUp = glm::normalize(glm::cross(right, fwd));
-                const float k = isOrtho ? cam.orthoHalfH * 0.0018f : cam.dist * 0.0016f;
-                // Track: horizontal follows the pivot-follows-cursor
-                // convention; vertical is screen-space grab (the scene
-                // slides WITH the cursor). SDL deltas are Y-down
-                // (mouse down = +dy).
-                cam.target += right * float(m_input.getMouseDeltaX()) * k;
-                cam.target += camUp * float(m_input.getMouseDeltaY()) * k;
-            }
-            if (m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_RIGHT)) {
-                const float dy = float(m_input.getMouseDeltaY());
-                if (isOrtho)
-                    cam.orthoHalfH = std::clamp(
-                        cam.orthoHalfH * (1.0f + dy * 0.005f), 0.05f, std::max(5000.f, maxZoom));
-                else
-                    cam.dist = std::clamp(cam.dist * (1.0f + dy * 0.005f), 0.2f, maxZoom);
-            }
-        } else {
-            // The camera updates before the brush sees the press edge.
-            // Reserve LMB immediately, including the first frame of a stroke.
-            const bool orbitBtn =
-                m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_RIGHT) ||
-                (!BrushActive() && m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT) &&
-                 m_selected == UINT32_MAX && !m_vpBoxDragging);
-            if (orbitBtn && !isOrtho) {
-                cam.yaw -= float(m_input.getMouseDeltaX()) * 0.005f;
-                cam.pitch -= float(m_input.getMouseDeltaY()) * 0.005f;
-                cam.pitch = std::clamp(cam.pitch, -1.55f, 1.55f);
-            }
-        }
-    }
-    // Wheel zoom (perspective: distance; ortho: half-height).
-    const float wheel = float(m_input.getScrollDeltaY());
-    if (wheel != 0.0f && !imguiEats) {
-        if (cam.type == EditorCam::Type::Orthographic)
-            cam.orthoHalfH = std::clamp(
-                cam.orthoHalfH * (wheel > 0 ? 0.9f : 1.1f), 0.05f, std::max(5000.f, maxZoom));
-        else
-            cam.dist = std::clamp(cam.dist * (wheel > 0 ? 0.9f : 1.1f), 0.2f, maxZoom);
-    }
+    if (imguiEats)
+        return;
+    const bool drag = !m_gizmoDragging && !m_transposeDrag && !m_brushPressed;
+    const bool alt =
+        m_input.isKeyHeld(tour::TOUR_KEY_LEFT_ALT) || m_input.isKeyHeld(tour::TOUR_KEY_RIGHT_ALT);
+    const bool ctrl =
+        m_input.isKeyHeld(tour::Key::LeftControl) || m_input.isKeyHeld(tour::Key::RightControl);
+    const bool right = m_input.isMouseButtonHeld(tour::TOUR_MOUSE_BUTTON_RIGHT);
+    const bool left = m_input.isMouseButtonHeld(tour::TOUR_MOUSE_BUTTON_LEFT);
+    const bool emptyOrbit = !BrushActive() && m_selected == UINT32_MAX && !m_vpBoxDragging;
+    OrbitGesture{float(m_input.getMouseDeltaX()),
+                 float(m_input.getMouseDeltaY()),
+                 float(m_input.getScrollDeltaY()),
+                 drag && (right || (left && (alt || emptyOrbit))),
+                 drag && alt && m_input.isMouseButtonHeld(tour::TOUR_MOUSE_BUTTON_MIDDLE),
+                 drag && right && (ctrl || alt)}
+        .apply(cam, maxZoom);
 }
 
 bool EditorApp::FrameBounds(const tour::Aabb& bounds) {
@@ -2124,6 +2091,10 @@ bool EditorApp::FrameBounds(const tour::Aabb& bounds) {
 }
 
 bool EditorApp::FrameSelection() {
+    if (m_galleryWorld && m_prefabDocked) {
+        AuthorTools().framing = Workshop::Frame::Pick;
+        return true;
+    }
     if (!m_world)
         return false;
     tour::Aabb bounds;
@@ -2194,6 +2165,10 @@ bool EditorApp::SelectionBox(tour::Aabb& bounds) {
 }
 
 bool EditorApp::FrameAll() {
+    if (m_galleryWorld && m_prefabDocked) {
+        AuthorTools().framing = Workshop::Frame::All;
+        return true;
+    }
     return m_world && FrameBounds(m_world->ComputeLiveSceneBounds());
 }
 

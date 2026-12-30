@@ -216,12 +216,14 @@ still request the ray scene independently.
 
 Open **Tab → Debug → Debug view → RT world** or launch with
 `TOURMALINE_DEBUGVIEW=rtworld`. **RT inspection** starts in **Raster
-proxies + textures**. This draws the uploaded ground and placement
-triangles in place of the live terrain and procedural plants. Ordinary
-scene meshes provide textured context with their raster alpha tests.
-The preview itself needs no ray tracing acceleration structure.
+proxies + textures**. It shows the placement hulls with the current
+textured terrain and ordinary alpha-tested scene meshes for context.
+Turn off **Textured terrain context** or use `TOURMALINE_DEBUGVIEW=rt_proxy`
+to inspect the actual gray ground triangles used for rays. The two
+ground representations are mutually exclusive. The preview itself
+needs no ray tracing acceleration structure.
 
-Toggle **Ground** (grey), **Lower** (amber) and **Upper** (green)
+Toggle **Ground**, **Lower** (amber) and **Upper** (green)
 independently. **Hull opacity** uses a screen-door pattern to reveal
 objects behind the placement shells. The bake stores positions without
 UVs. Projected material colour helps identify the surface, and the facets
@@ -236,6 +238,13 @@ change the result, rebuild and save it in Editor and repack the world.
 The device still builds acceleration structures for submitted geometry.
 
 ### What the ray actually samples
+
+**Denoise probe lighting** applies a spatial filter to the camera probe
+readout. It compares logarithmic first-hit distances from the ray scene
+and keeps sky misses separate. Compare `rt_probe` with `rt_probe_raw`
+at the same camera. The filter has no history and leaves probe updates,
+bakes and the other inspection modes unchanged.
+
 
 | RT inspection ray mode | Displayed result |
 | --- | --- |

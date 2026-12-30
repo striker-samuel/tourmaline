@@ -250,6 +250,9 @@ def select_scenario(catalog, scenario_id):
     if not items:
         raise ValueError(f"scenario '{scenario_id}' not found in {catalog}")
     item = items[0]
+    host = item.get("required_host")
+    if "required_host" in item and (not isinstance(host, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", host)):
+        raise ValueError("required_host must be an executable name without a path or extension")
     src = item.get("source_args")
     pins = item.get("environment")
     extra = item.get("app_args", [])
@@ -279,6 +282,13 @@ def select_scenario(catalog, scenario_id):
     if any(p in ("", ".", "..") for p in sources):
         raise ValueError("empty or invalid scene path")
     return item
+
+
+def check_scenario_host(scenario, exe):
+    """Refuse a silent replay without a scenario's application-specific driver."""
+    required = scenario.get("required_host")
+    if required and exe.stem.casefold() != required.casefold():
+        raise ValueError(f"{scenario['id']} requires {required}. Supply --exe with that host.")
 
 
 def content_root(args, workdir, pins):
@@ -432,7 +442,9 @@ def main(argv=None):
             parser.error(str(exc))
         print(json.dumps({"catalog": str(args.catalog), "scenarios": [
             {"id": s["id"], "label": s.get("label", ""), "subsystem": s.get("subsystem", ""),
-             "frames": s.get("frames", 120)} for s in entries]}, indent=2))
+             "frames": s.get("frames", 120),
+             **({"required_host": s["required_host"]} if "required_host" in s else {})}
+            for s in entries]}, indent=2))
         return 0
 
     if args.mode == "compare":
@@ -507,6 +519,11 @@ def main(argv=None):
         binary = "Benchmark.exe" if os.name == "nt" else "Benchmark"
         host = "App.exe" if os.name == "nt" else "App"
         args.exe = Path("out/build/x64-Release") / (host if args.mode == "snapshot" else (binary if scenario else host))
+    if scenario:
+        try:
+            check_scenario_host(scenario, args.exe)
+        except ValueError as exc:
+            parser.error(str(exc))
     if not args.exe.is_file():
         parser.error(f"executable does not exist: {args.exe}")
     workdir = (args.workdir or args.exe.parent).resolve()

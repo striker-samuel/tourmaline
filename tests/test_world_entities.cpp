@@ -1321,7 +1321,7 @@ void TestResolveCarriesInlineTables() {
     SetCubemap(c2->m_hierarchy, 1, cb);
     ::tour::SceneExportSettings es{};
     es.lodError = 0.25f;
-    SetExport(c2->m_hierarchy, 1, es);
+    c2->m_hierarchy.tables.exports.push_back({"ExportSettings", es});
     SetNodeUuidRaw(c1->m_hierarchy, 1, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     ::tour::setNodeName(c1->m_hierarchy, 1, "GIV_a");
     w.RegisterPage(std::move(c1));

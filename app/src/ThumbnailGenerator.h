@@ -16,7 +16,7 @@ namespace app {
 // completes, before destroying the graph or context. Render thread only.
 class ThumbnailGenerator {
   public:
-    enum class Primitive { Sphere, Cube };
+    enum class Primitive { Sphere, Cube, Plane };
     static constexpr uint32_t Size = 256;
 
     ThumbnailGenerator() = default;

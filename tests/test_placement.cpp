@@ -3577,12 +3577,17 @@ void TestTerrainTracks() {
     };
     tracks.Stamp({-2, 0}, {2, 0}, .5f, .32f);
     publish({}, first);
-    Check(dirty == 4 && sample(-1, -1) == sample(0, 0) && sample(0, 0) >= 30,
+    Check(table.mapped == 4 && dirty == 4 && sample(-1, -1) == sample(0, 0) && sample(0, 0) >= 30,
           "terrain-tracks.swept-contact-crosses-four-pages");
     Check(sample(0, 4) < 0 && sample(0, 9) == 0, "terrain-tracks.raised-edges");
     tracks.Stamp({-2, 0}, {2, 0}, .5f, .08f);
     publish({}, first);
-    Check(!dirty && sample(0, 0) >= 30, "terrain-tracks.no-repeat-upload-or-shallow-overwrite");
+    Check(!dirty && table.mapped == 4 && sample(0, 0) >= 30,
+          "terrain-tracks.no-repeat-upload-or-shallow-overwrite");
+    publish({4096, 4096}, first);
+    Check(!dirty && table.mapped == 0 && tracks.Pages() == 4, "terrain-tracks.empty-window");
+    publish({}, first);
+    Check(!dirty && table.mapped == 4, "terrain-tracks.return-to-cached-window");
     publish({}, second);
     Check(dirty == 4, "terrain-tracks.independent-flights");
     tracks.Stamp({256, 0}, {257, 0}, .5f, .16f);
@@ -3593,7 +3598,8 @@ void TestTerrainTracks() {
     const size_t oldPages = tracks.Pages();
     tracks.RetirePages();
     publish({}, first);
-    Check(!dirty && !sample(0, 0) && !tracks.Pages(), "terrain-tracks.replay-clears-page-mapping");
+    Check(!dirty && !table.mapped && !sample(0, 0) && !tracks.Pages(),
+          "terrain-tracks.replay-clears-page-mapping");
     Check(oldPages > 1 && tracks.ReleaseRetiredPages(1) == oldPages - 1,
           "terrain-tracks.replay-bounded-release");
     tracks.Stamp({0, 0}, {0, 0}, .5f, .15f);

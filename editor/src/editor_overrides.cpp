@@ -78,23 +78,27 @@ bool EyeToggle(const char* str_id, bool on) {
 } // namespace
 
 bool EditorApp::HasLocalOverride(uint32_t node, tour::OverrideAttr attr) const {
+    plugs::FlagDelta delta;
     for (size_t i = 0; i < m_historyCursor && i < m_history.size(); ++i) {
         const EditCmd& c = m_history[i];
-        if (c.node == node && SameAttr(c.verb, attr))
+        if (c.node != node || !SameAttr(c.verb, attr))
+            continue;
+        if (!plugs::IsNodeFlag(c.verb))
             return true;
+        delta.add(c);
     }
-    return false;
+    return delta.changed();
 }
 
 bool EditorApp::HasLocalPlugOverride(uint32_t node, const std::string& plug) const {
+    for (const auto& flag : plugs::flags)
+        if (plug == flag.plug.path)
+            return HasLocalOverride(node, flag.rule);
     for (size_t i = 0; i < m_historyCursor && i < m_history.size(); ++i) {
         const EditCmd& c = m_history[i];
         if (c.node != node)
             continue;
         using EV = EditVerb;
-        for (const auto& flag : plugs::flags)
-            if (plug == flag.plug.path && c.verb == flag.edit)
-                return true;
         if ((plug == "node.material" && c.verb == EV::AssignMaterial) ||
             (plug == "node.noLightmap" && c.verb == EV::SetNoLightmap) ||
             (plug == "node.ignoreSdfBake" && c.verb == EV::SetIgnoreSdfBake))
@@ -886,60 +890,7 @@ void EditorApp::DrawInspectorOverrides(uint32_t node) {
     const std::string nm = ::tour::getNodeName(scene, int(node));
     ImGui::Separator();
     ImGui::Text("Overrides (Clarisse-style)");
-    // ---- VISIBILITY: the attribute is VISIBILITY with two states
-    // (on = visible, off = hidden) — a FLAG CHIP like the material's
-    // DS/Shadow row, never a negation-named checkbox ("Hidden" named
-    // the negation of the attribute; on/off reads cleaner). The
-    // effective state + the provenance ride the text below; the
-    // semantics (hierarchical effective visibility) on hover.
-    {
-        const bool local = HasLocalOverride(node, OverrideAttr::Visibility);
-        const OverrideRule* wide = LastWideRuleFor(OverrideAttr::Visibility, nm);
-        const bool visible = !::tour::IsHiddenNode(scene, int(node));
-        {
-            if (visible) {
-                ImGui::PushStyleColor(ImGuiCol_Button,
-                                      ImGui::GetStyleColorVec4(ImGuiCol_TabSelected));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                                      ImGui::GetStyleColorVec4(ImGuiCol_TabHovered));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive,
-                                      ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            }
-            const bool clicked = ImGui::Button("Visibility", ImVec2(0.0f, 0.0f));
-            if (visible)
-                ImGui::PopStyleColor(3);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("VISIBILITY — on: this node renders; off: hidden.\n"
-                                  "Effective visibility is hierarchical: a hidden\n"
-                                  "ancestor hides this node too. Overrides stack:\n"
-                                  "local beats wide (regex) beats inherited.");
-            if (clicked) {
-                // The command's flag is the HIDDEN state (the verb's
-                // legacy semantics) — the chip is visibility, so the
-                // write inverts: toggling OFF (hide) sets the flag.
-                EditCmd c{};
-                c.verb = EditVerb::SetVisibility;
-                c.node = node;
-                c.afterFlag = visible ? 1 : 0; // was hidden?
-                c.beforeFlag = visible ? 0 : 1;
-                Do(c);
-            }
-        }
-        ImGui::SameLine();
-        if (local)
-            ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.2f, 1.0f), "[local]");
-        else if (wide)
-            ImGui::TextColored(ImVec4(0.5f, 0.85f, 1.0f, 1.0f), "[wide #%u]", wide->id);
-        else
-            ImGui::TextDisabled("[inherited]");
-        if (local) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Clear##vis"))
-                ClearLocalOverrides(node, OverrideAttr::Visibility);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Drop the local visibility override (revert to inherited).");
-        }
-    }
+    // Enabled and its source indicator live at the top of the Inspector.
     // ---- per-attr status rows (edits live in their legacy controls and
     // in the Overrides tab; this section explains the evaluated value) ----
     auto statusRow = [&](const char* label, OverrideAttr attr, const char* effText) {

@@ -12,6 +12,32 @@ void EditorApp::DrawOutliner() {
     // The scene graph. The old cooked-VFS/pak browsing tab is GONE:
     // paks run in the App (the editor is WYSIWYG authoring over source
     // assets); tools/pak_browser.py remains the standalone inspector.
+    if (!m_fullPrefabParentSnapshot.empty()) {
+        ImGui::TextWrapped("Prefab  %s",
+                           std::filesystem::path(TourTarget()).filename().string().c_str());
+        if (!TourDirty()) {
+            if (ImGui::Button("Return to scene"))
+                RequestReturnFromPrefab(false);
+        } else {
+            if (ImGui::Button("Save and return"))
+                RequestReturnFromPrefab(true);
+            ImGui::SameLine();
+            if (ImGui::Button("Discard..."))
+                ImGui::OpenPopup("Discard prefab edits?");
+            if (ImGui::BeginPopupModal(
+                    "Discard prefab edits?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                if (ImGui::Button("Discard and return")) {
+                    ImGui::CloseCurrentPopup();
+                    RequestReturnFromPrefab(false);
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel"))
+                    ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+        }
+        ImGui::Separator();
+    }
     DrawSceneOutliner();
 }
 
@@ -180,11 +206,28 @@ void EditorApp::DrawSceneOutliner() {
                               m_revealNode))
             ImGui::SetScrollY(0);
 
-        if (NameMatches("globals:World", m_filterBuf)) {
+        if (NameMatches(":World", m_filterBuf)) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
-            if (ImGui::Selectable("globals:World", m_worldSelected))
+            if (ImGui::Selectable(":World", m_worldSelected))
                 SelectWorldNode();
             ImGui::PopStyleColor();
+        }
+        // Scene settings stay visible beside World, even when the asset
+        // groups are hidden. They have no transform, tree links or drag target.
+        const auto& profiles = m_world->m_hierarchy.tables.exports;
+        for (size_t i = 0; i < profiles.size(); ++i) {
+            const auto& name = profiles[i].name;
+            const auto label = name.find(':') == std::string::npos ? ":" + name : name;
+            if (!NameMatches(label.c_str(), m_filterBuf))
+                continue;
+            const auto key = tour::kCreateExportRefBase | uint32_t(i);
+            ImGui::PushID(int(key));
+            if (ImGui::Selectable(label.c_str(),
+                                  m_nonDagSel.valid &&
+                                      m_nonDagSel.kind == NonDagKind::ExportSettings &&
+                                      m_nonDagSel.index == key))
+                SelectNonDag(NonDagKind::ExportSettings, key);
+            ImGui::PopID();
         }
         if (m_showNonDag && !filtering)
             DrawNonDagSection();
@@ -268,8 +311,6 @@ void EditorApp::DrawOutlinerNode(uint32_t node, bool filtering) {
                 return IconType::GI;
             if (FindCubemap(scene, node))
                 return IconType::Texture;
-            if (FindExport(scene, node))
-                return IconType::Settings;
             if (IsEnvNode(node))
                 return IconType::Env;
             if (IsRefPlaceholder(node))
@@ -326,11 +367,21 @@ void EditorApp::DrawOutlinerNode(uint32_t node, bool filtering) {
     }
     if (ImGui::BeginPopupContextItem("##nodeActions")) {
         const auto index = ReferenceForNode(node);
+        if (IsPrefabReference(index)) {
+            if (ImGui::MenuItem("Open prefab",
+                                nullptr,
+                                false,
+                                m_fullPrefabParentSnapshot.empty() && !m_prefab.dirty))
+                OpenReferencePrefab(index, true);
+            if (ImGui::MenuItem("Open by the side"))
+                OpenReferencePrefab(index, false);
+            if (m_referenceLayout.prefab(index) && ImGui::MenuItem("Prefab overrides..."))
+                ShowPrefabOverrides(index);
+            ImGui::Separator();
+        }
         if (index < m_references.size() && ImGui::BeginMenu("Reference")) {
             const bool unloaded = m_referenceLayout.unloaded.contains(index);
             ImGui::TextDisabled("%s", m_references[index].name.c_str());
-            if (m_referenceLayout.prefab(index) && ImGui::MenuItem("Prefab overrides..."))
-                ShowPrefabOverrides(index);
             if (ImGui::MenuItem(unloaded ? "Load" : "Unload"))
                 QueueReference(index, unloaded ? RefAction::Load : RefAction::Unload);
             if (!unloaded && ImGui::MenuItem("Reload"))

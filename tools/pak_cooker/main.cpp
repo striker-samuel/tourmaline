@@ -53,6 +53,7 @@
 // --dump-manifest reads the data back through ::tour::PakReader and prints it to
 // stdout, so the report cannot drift from the written bytes.
 
+#include <Engine/Asset/prefab_reference.h>
 #include <Engine/Utils/staged_output.h>
 #include <algorithm>
 #include <cctype>
@@ -1221,7 +1222,8 @@ int Run(const PakArgs& c) {
                 std::string src = ref.source;
                 for (char& c : src)
                     c = char(std::tolower(static_cast<unsigned char>(c)));
-                if (src.size() >= 5 && src.compare(src.size() - 5, 5, ".tour") == 0) {
+                if (tour::PrefabById(ref) ||
+                    (src.size() >= 5 && src.compare(src.size() - 5, 5, ".tour") == 0)) {
                     tool::err() << "Tour rejected: "
                                 << (ref.root ? "the ROOT reference"
                                              : "reference '" + ref.name + "'")

@@ -138,7 +138,8 @@ struct MapEcotopes {
                     for (const auto& [bank, row] : value.items()) {
                         auto input = result.materials;
                         uint32_t bit = 0;
-                        if (!row.is_string() || !tour::worldchannels::ParsePaletteRow(
+                        if (!row.is_string() ||
+                            !tour::worldchannels::ParsePaletteRow(
                                 input, bit, bank + "." + mask, row.get<std::string>()))
                             throw std::runtime_error("invalid ecotope material " + bank);
                         const auto i = std::countr_zero(bit);
@@ -163,8 +164,12 @@ struct MapEcotopes {
 
     void ApplyMaterials(Palette& target) const {
         for (unsigned bank = 0; bank < Palette::banks.size(); ++bank) {
+            // An authored world bank overrides the shared effect defaults as a
+            // unit. Check before applying keys, which enable the bank themselves.
+            const auto b = tour::worldchannels::PaletteBank(bank);
+            if (target.Enabled(b))
+                continue;
             for (unsigned k = 0; k < Palette::keys.size(); ++k) {
-                const auto b = tour::worldchannels::PaletteBank(bank);
                 const auto i = Palette::Index(b, tour::worldchannels::PaletteKey(k));
                 if (overrides & (1u << i)) {
                     target.words[i] = materials.words[i];

@@ -26,6 +26,7 @@
 #include <set>
 #include <utility>
 
+#include <Engine/Asset/prefab_reference.h>
 #include <Engine/Asset/tour.h>
 
 #include <source_import/asset_export.h>
@@ -230,6 +231,11 @@ bool CollectSceneArtifacts(const Project& project,
     }
     for (size_t i = 1; i < doc.references.size(); ++i) {
         const tour::ReferenceCmd& ref = doc.references[i];
+        if (ref.enabled && tour::PrefabById(ref)) {
+            err = "nested scene reference by GUID " + ref.guid + " (" + scene +
+                  "): paks do not support scene-to-scene references";
+            return false;
+        }
         if (!ref.enabled || ref.source.empty())
             continue; // an unloaded placeholder carries no dependency
         if (!ProjectReference(project, ref.source)) {

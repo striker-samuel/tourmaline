@@ -464,6 +464,7 @@ class EditorApp : public tour::App {
     // opened at Initialize (see m_bootProject's block below).
     void SetBootProject(const std::string& dir, const tour::RunConfig& run) {
         m_runConfig = run;
+        m_litPreview.aa = run.aa && *run.aa != tour::AaPin::Off;
         m_bootProject = dir;
     }
 
@@ -641,6 +642,14 @@ class EditorApp : public tour::App {
                                    const std::optional<glm::mat4>& main = {},
                                    bool trianglesOnly = false) const;
     const PickBounds& PickCandidates() const;
+    mutable PickBounds m_prefabPickBounds;
+    const PickBounds& PickCandidatesFor(tour::World& world, PickBounds& cache) const;
+    std::optional<PickHit> PickWorldRay(tour::World& world,
+                                        const PickBounds& bounds,
+                                        glm::vec3 origin,
+                                        glm::vec3 dir,
+                                        const std::optional<glm::mat4>& main = {},
+                                        bool trianglesOnly = false) const;
     std::optional<PickHit> PickNode(int vpIdx,
                                     float mouseX,
                                     float mouseY,
@@ -838,7 +847,7 @@ class EditorApp : public tour::App {
     void AddToSelection(uint32_t node);
     void ToggleSelection(uint32_t node); // ctrl-click add/remove
     void SelectRange(uint32_t node);     // shift-click visible range
-    enum class InspectorPage { Empty, World, Node, Asset, Material };
+    enum class InspectorPage { Empty, World, Node, Asset, Material, ExportSettings };
     InspectorPage ActiveInspectorPage() const;
     void ResetInspectorFocus(InspectorPage next);
     void ClearSelection(InspectorPage next = InspectorPage::Empty);
@@ -857,7 +866,7 @@ class EditorApp : public tour::App {
     // World selection: selecting any one clears the others. Extend
     // NonDagKind + CollectNonDagEntries for future node sets — the
     // section rendering and picking below stay kind-driven.
-    enum class NonDagKind : uint8_t { Image = 0, Material = 1, Terrain = 2 };
+    enum class NonDagKind : uint8_t { Image = 0, Material = 1, Terrain = 2, ExportSettings = 3 };
     struct NonDagSel {
         bool valid = false;
         NonDagKind kind = NonDagKind::Image;
@@ -1043,6 +1052,33 @@ class EditorApp : public tour::App {
     void DrawOutliner();
     void DrawOutlinerNode(uint32_t node, bool filtering);
     void DrawInspector();
+    const char* InspectorNodeType(uint32_t node) const;
+    bool SetInspectorFlag(uint32_t node, EditVerb verb, bool enabled);
+    bool SetInspectorChannels(uint32_t node, bool emit, uint32_t mask);
+    void DrawInspectorChannels(uint32_t node, bool emit, uint32_t mask);
+    std::array<std::string, 32> m_lightChannels{};
+    void ReadLightChannels();
+    void QuickView(ViewMode mode, bool rays = false);
+    struct Workshop;
+    std::shared_ptr<Workshop> m_workshop;
+    Workshop& AuthorTools();
+    bool m_showNavigation = false, m_showGallery = false;
+    bool m_galleryWorld = false;
+    void DrawWorkshop();
+    void DrawNavigation();
+    void DrawGallery();
+    void DrawGalleryStrip();
+    void SelectGalleryNode(uint32_t node);
+    void QueueGalleryPage();
+    void RefreshGallery();
+    bool PlaceGalleryAsset(size_t index);
+    void ArrangeGallery(tour::WorldPage& page, const std::vector<int>& roots);
+    bool BuildNavigation(bool publish);
+    void NavSelection(bool block);
+    tcp::Result TcpWorkshop(const tcp::Action& a);
+    std::array<std::array<char, 49>, 32> m_lightNameDraft{};
+    std::string m_lightNameError;
+    bool CreateLayeredMaterial(uint32_t mat, const std::string& name, std::string& error);
     void DrawComponentTable(); // scene-wide undoable component data grid
     bool m_showComponentTable = false;
     char m_componentTableFilter[128] = {};
@@ -1520,6 +1556,10 @@ class EditorApp : public tour::App {
         return m_tool == Tool::Sculpt || m_tool == Tool::Scatter || m_tool == Tool::Channels;
     }
     void ActivateTool(Tool tool);
+    void ToggleBrush();
+    void BrushShortcuts();
+    bool m_brushTap = false;
+    BrushPointerInput m_sizingPointer{};
     void ChooseTransform(GizmoMode mode);
     void ChooseGizmoSpace(GizmoSpace space);
     void ChooseGizmoPivot(GizmoPivot pivot);
@@ -1553,6 +1593,7 @@ class EditorApp : public tour::App {
     void ReleaseBrush();
     void EndBrush(tour::brush::StrokeEnd reason);
     void CancelGesture();
+    RadiusDrag m_viewRadiusDrag, m_mapRadiusDrag;
     bool m_brushPressed = false;
     int m_dragVp = -1;
     int m_paintOp = 0; // 0 raise, 1 lower, 2 flatten, 3 smooth, 4 rake
@@ -1590,7 +1631,8 @@ class EditorApp : public tour::App {
                          float strengthScale,
                          float radiusScale,
                          bool penEraser,
-                         float sceneHeight = 0.f);
+                         float sceneHeight = 0.f,
+                         bool smooth = false);
     // ---- material editor (right-dock tab) ----
     // Lists materials + their textures; textures can be added as file
     // path refs (KTX2 loaded into the cluster texture pool, path kept
@@ -1723,7 +1765,7 @@ class EditorApp : public tour::App {
     // Export-settings property channels — the ::tour::SceneExportSettings
     // field names (see EditCmd::exportAttr) — the inspector's
     // before-state + live-write path for SetExportAttr. False when the
-    // node is not the exportSettings node.
+    // profile key is not valid.
     bool ReadNodeExportAttr(uint32_t node,
                             const std::string& attr,
                             double& num,
@@ -1742,8 +1784,8 @@ class EditorApp : public tour::App {
                         double num,
                         bool flag,
                         const std::string& text);
-    // The scene's exportSettings node (the FIRST in node id order —
-    // the singleton rule), or UINT32_MAX when the scene carries none.
+    // The active non-spatial profile, or UINT32_MAX before it is seeded.
+    ::tour::ExportRow* ExportProfile(uint32_t key) const;
     uint32_t FindExportSettingsNode() const;
     // The live export settings (the node's payload; the DEFAULTS when
     // the scene carries none — transient: EnsureExportSettingsNode
@@ -1751,17 +1793,15 @@ class EditorApp : public tour::App {
     // this, never session state.
     const ::tour::SceneExportSettings& ExportCfg() const;
     // The AUTO-SEED (WorldSettings scaffold): every open scene carries
-    // exactly one exportSettings node. Plain Do() (joins history, so
+    // at least one profile. Plain Do() (joins history, so
     // the save emits it like any create; undo removes it — the next
     // scene open re-seeds). No-op when one exists.
     void EnsureExportSettingsNode();
     // Inspector "Export settings" section for the exportSettings node
     // (every field via undoable SetExportAttr).
     void DrawExportSettingsSection(uint32_t node);
-    // Created-exportSettings execution (ExecCmd cases): append/remove
-    // the world node + the node-local ::tour::SceneExportSettings payload.
-    // ExecCreateExportSettings records the assigned id back into the
-    // command (c.node).
+    // Export profiles use a tagged table ordinal on history commands.
+    // They never allocate a transform or enter the spatial selection.
     void DraftCreateExportSettings();
     void ExecCreateExportSettings(EditCmd& c);
     void ExecUncreateExportSettings(EditCmd& c);
@@ -2029,7 +2069,13 @@ class EditorApp : public tour::App {
     float m_unlitScale = .75f;
     bool m_previewUnlit = false;
     float m_previewScale = 1.f;
+    LitPreview m_litPreview{};
+    LitPreview m_appliedPreview{};
+    int m_lastLiveViewport = -1;
+    bool m_lastLiveOrtho = false;
     void DrawPreviewSettings();
+    void DrawViewportQuality();
+    void SetLitPreview(const LitPreview& preview, bool activate);
     void ApplyPreviewQuality();
     bool m_wysiwygValid = false;           // onAttach succeeded (else the hint shows)
     tour::World* m_wysiwygWorld = nullptr; // relaunch witness (the world object swapped)
@@ -2094,7 +2140,7 @@ class EditorApp : public tour::App {
     smvk::ImageViewHandle m_legacyStagePhysical{};
 
     // One viewport's rect from an UNCLAMPED dock stage area (the quad
-    // split / the aspect-locked 4:3 fit). The shared authority for
+    // split / the full panel). The shared authority for
     // ComputeViewportRects and the detached-stage live-view capture.
     static ViewportRect StageViewportRect(const ViewportRect& area, int vp, int layout);
     ImVec2 m_wysiwygCanvasSize{
@@ -2137,7 +2183,8 @@ class EditorApp : public tour::App {
                        float strengthScale,
                        float radius,
                        bool eraser,
-                       const tour::brush::Tip& tip);
+                       const tour::brush::Tip& tip,
+                       int operation);
     void ReplayTerrainStroke(const EditCmd& cmd, bool forward);
     SceneTerrain m_landscape;
     struct ExchangeJob {
@@ -2175,6 +2222,7 @@ class EditorApp : public tour::App {
     void PollTerrainCopy();
     tcp::Result TcpResolution(const tcp::Action& action);
     bool m_terrainRefreshPending = false;
+    void RebuildRoadLayers();
     void StopWysiwyg();
     // The synchronized-tick halves (WorldLayer's phases drive these —
     // the element contract replaced the mid-frame monolithic drive):
@@ -2443,6 +2491,7 @@ class EditorApp : public tour::App {
     // Bind-time existence probe for the panel (GUID-first, recorded
     // path second — mirrors ApplySceneReferences).
     bool RefSourceResolves(const std::string& source, const std::string& guid);
+    void ResolvePrefabIds(std::vector<tour::ReferenceCmd>& refs);
     bool RemoveSceneReference(uint32_t refWorldNode);
     bool RemoveSceneReferenceAt(size_t idx); // panel path (index-exact)
     // Bulk path (Delete key on several placeholders): erases all
@@ -2463,6 +2512,8 @@ class EditorApp : public tour::App {
     std::optional<RefRequest> m_pendingReference;
     size_t ReferenceForNode(uint32_t node) const;
     std::string PrefabSource(size_t index) const;
+    bool IsPrefabReference(size_t index) const;
+    bool OpenReferencePrefab(size_t index, bool full);
     bool QueueReference(size_t index = SIZE_MAX, RefAction action = RefAction::Rebind);
     void ProcessReferenceRequest();
     prefab::Inspector m_prefabInspector;
@@ -2743,6 +2794,12 @@ class EditorApp : public tour::App {
     std::string m_fullPrefabRequestedPath;
     std::string m_fullPrefabParentSnapshot;
     std::string m_fullPrefabParentTarget;
+    std::string m_fullPrefabParentFilter;
+    tour::ReferenceLayout m_fullPrefabParentReferences;
+    std::vector<uint32_t> m_fullPrefabParentExpanded;
+    int m_fullPrefabParentLayout = 0;
+    int m_fullPrefabParentViewport = 0;
+    bool m_focusPrefabTools = false;
     bool m_fullPrefabParentDirty = false;
     std::vector<EditorCam> m_fullPrefabParentCameras;
     std::vector<uint32_t> m_fullPrefabParentSelection;
@@ -2756,6 +2813,7 @@ class EditorApp : public tour::App {
     bool m_prefabDocked = true; // share the central stage with parent world
     tour::LinearPtr<tour::WorldRenderer> m_prefabRenderer;
     bool m_prefabRendererValid = false;
+    bool m_prefabMsaa = false, m_prefabSmaa = false;
     bool m_prefabRendererRenderable = false;
     ImVec2 m_prefabRectMin{0, 0}, m_prefabRectMax{0, 0};
     ImVec2 m_prefabCanvasSize{0, 0};
@@ -2780,6 +2838,7 @@ class EditorApp : public tour::App {
     smvk::LogicalImageViewHandle m_prefabComposeLogical{};
     smvk::ImageViewHandle m_prefabComposePhysical{};
     void RequestOpenPrefab(const std::string& path);
+    void RequestPrefabBeside(const std::string& path);
     bool LoadPrefabWorld(const std::string& path);
     void ClosePrefabWorld();
     void UpdatePrefabBoundary(float dt);
@@ -3038,6 +3097,22 @@ class EditorApp : public tour::App {
         TransposeInactive,
         Count
     };
+    struct AssetGridEntry {
+        std::string name, abs;
+        bool dir = false;
+        IconType icon{};
+        bool gltf = false, back = false, dragMesh = false, dragMaterial = false;
+        int vfilter = -1;
+    };
+    struct AssetGridCache {
+        std::string root, directory, expanded, search;
+        int filter = -1;
+        double checkAfter = 0;
+        std::filesystem::file_time_type stamp{};
+        std::vector<AssetGridEntry> directories, files;
+        std::vector<const AssetGridEntry*> visible;
+        bool hasBack = false;
+    } m_assetGrid;
     struct IconTex {
         smvk::Holder<smvk::TextureHandle> tex; // keeps the image alive
         ImTextureID imgui = 0;                 // user texture id; 0 = shape fallback
@@ -4027,7 +4102,7 @@ class EditorApp : public tour::App {
     std::optional<app::ThumbnailGenerator> m_thumbnails;
     uint32_t m_matBallQueuedMat = UINT32_MAX; // live preview material
     bool m_showMaterialPreview = false;
-    int m_materialPreviewPrimitive = 0; // 0 sphere, 1 cube
+    int m_materialPreviewPrimitive = 0; // 0 sphere, 1 cube, 2 plane
     ImTextureID m_matBallPreviewTex = 0;
     bool RecordMaterialPreview();
     const tour::Material* PreviewMaterial() const;
@@ -4069,6 +4144,13 @@ class EditorApp : public tour::App {
         ImTextureID imgui = 0; // backend binding; 0 = none
     };
     std::vector<AssetThumb> m_assetThumbs;
+    struct ThumbnailPixels {
+        std::string path;
+        std::filesystem::file_time_type mtime{};
+        std::vector<unsigned char> rgba;
+    };
+    std::future<ThumbnailPixels> m_thumbnailDecode;
+    std::unordered_map<std::string, double> m_thumbnailCheck;
     ImTextureID AssetSidecarThumb(const std::string& pngPath);
     // Floating cook/bake tools (View menu). Export itself opens the
     // native save dialog and starts the cook immediately.

@@ -32,7 +32,7 @@
 //                                                   # their create
 //   override -pattern "Building_.*" -at visibility -v 1 -enabled on;   # wide
 //   override -pattern "Tree.*" -at material -m 3 -enabled on;          # wide
-//   createNode -at exportSettings -p 0 -name "ExportSettings"; # the WorldSettings
+//   createNode -at exportSettings -name "ExportSettings"; # the WorldSettings
 //       setExportAttr -ref 0 -at cubemap -type "bool" -v on;  # tabulated: -ref
 //                                                   # props ride under
 //                                                   # their create

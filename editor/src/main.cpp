@@ -385,8 +385,9 @@ void PrintUsage(const char* prog) {
            "digits).\n"
         << "  --matcap[=clay|silver|terracotta] starts terrain relief inspection (Shift+F2).\n"
         << "  --unlit starts the primary viewport in fast editing mode (F2).\n"
-        << "  --present selects the editor window presentation mode. Immediate may tear.\n"
-        << "  --max-fps limits interactive rendering to 1..1000 FPS. Zero removes the cap.\n"
+        << "  --present selects the editor window presentation mode. Default is immediate (may "
+           "tear).\n"
+        << "  --max-fps limits interactive rendering to 1..1000 FPS. Default is 0 (uncapped).\n"
         << "  --display selects a connected display by number, starting at 1.\n"
         << "  --fullscreen fills that display at its current resolution.\n"
         << "  --project is REQUIRED: the editor never picks a project\n"
@@ -680,10 +681,9 @@ int main(int argc, const char* argv[]) {
     static_assert(int(smvk::PresentMode::Fifo) == 0 && int(smvk::PresentMode::Mailbox) == 1 &&
                   int(smvk::PresentMode::Immediate) == 2 &&
                   int(smvk::PresentMode::FifoRelaxed) == 3);
-    if (present)
-        app.SetPresentMode(smvk::PresentMode(*present));
-    if (limit)
-        app.SetMaxFps(*limit);
+    // Editor-only defaults. Leave player hosts and benchmark pacing independent.
+    app.SetPresentMode(present ? smvk::PresentMode(*present) : smvk::PresentMode::Immediate);
+    app.SetMaxFps(limit.value_or(0u));
     app.SetFullscreen(fullscreen);
     app.SetStartupDisplay(display);
     if (!app.ConfigureBrushReplay(std::getenv("TOURMALINE_EDITOR_BRUSH_REPLAY"))) {

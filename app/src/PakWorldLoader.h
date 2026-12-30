@@ -7,7 +7,7 @@
 // see Host.h's layer note). Owns: consuming the background preload,
 // scene discovery + cluster load, the skinning clip attach, static-flag
 // application (the cooked marks — the viewer never invents them), the
-// scene-prep diagnostics (SSR wax / KD dump), and mounting the pak
+// scene-prep diagnostics (KD dump), and mounting the pak
 // backend into the content VFS.
 #include "PakPreload.h"
 
@@ -15,8 +15,11 @@
 #include <Engine/Memory/memory.h> // ::tour::LinearPtr
 
 #include <cstddef>
+#include <optional>
 #include <ostream>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace tour {
@@ -29,6 +32,15 @@ class ResourceManager;
 } // namespace smvk
 
 namespace app {
+
+struct TerrainProvider {
+    std::string_view name;
+    bool hasTerrain;
+};
+
+std::optional<size_t> SelectTerrainPak(std::span<const TerrainProvider> providers,
+                                       size_t entry,
+                                       std::string_view requested);
 
 class ProjectRuntime; // the content session (ProjectRuntime.h)
 
@@ -88,7 +100,8 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
                                               tour::TextureStreamer* sceneStreamer,
                                               app::ProjectRuntime* session,
                                               size_t nodeBudget,
-                                              const tour::GeometryBudget& geometry);
+                                              const tour::GeometryBudget& geometry,
+                                              std::string_view terrainPak = {});
 
 // STATIC-FLAG APPLICATION (the loader's decision seam — public for
 // PakHostTests, which drives it on hand-built value worlds). Cooked

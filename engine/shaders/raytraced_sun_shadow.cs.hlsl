@@ -108,6 +108,14 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
                 sp.indirectScale, sp.sunScale);
             float3 radiance = max(path.radiance, 0.0f);
             rgb = radiance / (1.0f + radiance);
+            // Keep the first hit in the same R32F as the RGB24 payload. Six
+            // bins per octave, 126 for a miss. Codes 2..126 guarantee normal
+            // finite floats for every color. The composite must use Load.
+            float stops = clamp(log2(max(path.distance, 0.0625f)) + 4.0f, 0.0f, 20.0f);
+            uint guide = path.flags == 0u ? 126u : 2u + uint(round(stops * 6.0f));
+            contactStorage[sp.outImageIndex][tid.xy] =
+                asfloat((guide << 24u) | uint(EncodeCameraRGB(rgb)));
+            return;
         }
         else
         {

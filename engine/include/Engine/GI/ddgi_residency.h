@@ -40,20 +40,20 @@ class DdgiResidency {
 
     // UI availability is a spatial query. It must not retire readers or
     // require the inspection pass to have already uploaded a page.
-    bool HasCandidate(std::array<float, 3> eye, float radius) const {
-        return VisitNearby(eye, radius, [](Hit) { return true; });
+    bool HasCandidate(std::array<float, 3> eye, float radius, bool fineOnly = false) const {
+        return VisitNearby(eye, radius, fineOnly, [](Hit) { return true; });
     }
 
     // Only the flight whose previous commands have retired releases a read.
     // Stage at most one new immutable page. The caller commits after upload.
-    Request Select(std::array<float, 3> eye, float radius, uint32_t flight) {
+    Request Select(std::array<float, 3> eye, float radius, uint32_t flight, bool fineOnly = false) {
         hits_.clear();
         outer_.clear();
         for (auto& s : slots_) {
             s.readers &= ~(1u << flight);
             s.active = false;
         }
-        VisitNearby(eye, radius, [&](Hit hit) {
+        VisitNearby(eye, radius, fineOnly, [&](Hit hit) {
             (hit.size >= WorldSpan ? outer_ : hits_).push_back(hit);
             return false;
         });
@@ -108,11 +108,11 @@ class DdgiResidency {
         auto operator<=>(const Hit&) const = default;
     };
     template <class Visitor>
-    bool VisitNearby(std::array<float, 3> eye, float radius, Visitor visit) const {
+    bool VisitNearby(std::array<float, 3> eye, float radius, bool fineOnly, Visitor visit) const {
         if (!(radius > 0) ||
             !std::all_of(eye.begin(), eye.end(), [](float f) { return std::isfinite(f); }))
             return false;
-        for (size_t level = 0; level < cells_.size(); ++level) {
+        for (size_t level = 0; level < (fineOnly ? 1u : cells_.size()); ++level) {
             const auto& cells = cells_[level];
             if (cells.empty())
                 continue;

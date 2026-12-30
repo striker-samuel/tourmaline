@@ -340,7 +340,7 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
                     return {"invalid_asset"};
                 if (m_prefab.dirty || !m_prefabRequestedPath.empty() || m_prefabRequestClose)
                     return {"busy"};
-                RequestOpenPrefab(path);
+                RequestPrefabBeside(path);
             } else if (!OpenWorkspaceAsset(path))
                 return {"asset_unavailable"};
         }
@@ -515,6 +515,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     }
     if (a.verb == Verb::Panel)
         return TcpPanel(a);
+    if (a.verb == Verb::Workshop)
+        return TcpWorkshop(a);
     if (a.node != UINT32_MAX) {
         if (!tour::IsLiveSlot(m_world->m_hierarchy, a.node) || m_deletedNodes.contains(a.node) ||
             (InDisabledRefSubtree(a.node) && !m_disabledRefRoots.contains(a.node)))
@@ -530,6 +532,14 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     switch (a.verb) {
     case Verb::State:
         break;
+    case Verb::SelectExport: {
+        const auto key = FindExportSettingsNode();
+        if (key == UINT32_MAX)
+            return {"not_found"};
+        SelectNonDag(NonDagKind::ExportSettings, key);
+        m_revealNode = UINT32_MAX;
+        break;
+    }
     case Verb::SelectWorld:
         SelectWorldNode();
         m_revealNode = UINT32_MAX;
@@ -705,6 +715,9 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         break;
     case InspectorPage::Node:
         result.inspector = "node";
+        break;
+    case InspectorPage::ExportSettings:
+        result.inspector = "export";
         break;
     case InspectorPage::World:
         result.inspector = "world";

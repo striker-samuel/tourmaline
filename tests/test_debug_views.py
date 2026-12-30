@@ -37,6 +37,36 @@ class DebugViewTests(unittest.TestCase):
         self.assertIn("selectView(viewNames[i], kComboViews[i])", UI)
         self.assertIn("const auto& viewButton = selectView", UI)
 
+    def test_forward_plus_reads_only_the_surface_list(self):
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        tonemap = (ROOT / "engine/include/Engine/Rendergraph/tonemap.h").read_text(encoding="utf-8")
+        shader = (SHADERS / "tonemap.frag.hlsl").read_text(encoding="utf-8")
+        for view, alias in (("LightCost", "light_cost"), ("ForwardPlusTiles", "light_tiles")):
+            self.assertIn(f'dv == "{alias}"', renderer)
+            self.assertIn(f"ViewMode::{view}", HEADER.split("bool IsForwardPlusView(", 1)[1].split("}", 1)[0])
+        for name in ("tileCounts", "tileIndices", "tileLights"):
+            self.assertIn(f"pass.AddBufferHint(overrideDesc.{name}", tonemap)
+        self.assertIn("counts[row] & 65535u", shader)
+        self.assertIn("slots + MAX_FP_PROBE_TILE_SLOTS", shader)
+        self.assertIn("FpTileLightSlots(tp.tileCapacity)", shader)
+        self.assertIn("light.outerAngle", shader)
+
+    def test_probe_filter_uses_exact_finite_first_hit_guide(self):
+        import struct
+        trace = (SHADERS / "raytraced_sun_shadow.cs.hlsl").read_text(encoding="utf-8")
+        shader = (SHADERS / "tonemap.frag.hlsl").read_text(encoding="utf-8")
+        self.assertIn("path.distance", trace)
+        self.assertIn("asfloat((guide << 24u)", trace)
+        self.assertIn("asuint(textures[id].Load", shader)
+        self.assertIn("tp.debugView == 8u || depth == 126u", shader)
+        for guide in [*range(2, 123), 126]:
+            for rgb in (0, 0x7fffff, 0x800000, 0xffffff):
+                packed = guide << 24 | rgb
+                self.assertIn((packed >> 23) & 255, range(1, 255))
+                value, = struct.unpack("<f", struct.pack("<I", packed))
+                bits, = struct.unpack("<I", struct.pack("<f", value))
+                self.assertEqual((bits >> 24, bits & 0xffffff), (guide, rgb))
+
     def test_ssr_signed_view_uses_ordinary_compose(self):
         renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
         self.assertNotIn("ssrContributionDebugProgram", renderer)
@@ -101,6 +131,21 @@ class DebugViewTests(unittest.TestCase):
         self.assertEqual(re.findall(r'"([^"]+)"', modes)[raster_id], "Raster proxies + textures")
         for layer in ("Ground", "Lower", "Upper"):
             self.assertIn(f'CheckboxFlags("{layer}", &m_rayRasterLayers, kRay{layer})', UI)
+
+    def test_terrain_only_uses_the_current_class_mask_for_all_consumers(self):
+        task = (SHADERS / "gpu_scene_meshlet.task.hlsl").read_text(encoding="utf-8")
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        # The append backend shares one window across classes. A wrong-class
+        # zero must never race the owning class on a terrain-only submission.
+        owner = task.index("group.rasterClass==pc.rasterClass")
+        mask = task.index("const bool writeMask=valid && temporal")
+        self.assertLess(owner, mask)
+        self.assertLess(mask, task.index("work=pc.work.Get()"))
+        self.assertIn("if (writeMask && lane==0u)", task)
+        self.assertIn("motionFrame.sceneTaskTemporalActive = taskMasksActive", renderer)
+        self.assertIn("const bool sceneTaskTemporalActive = taskMasksActive", renderer)
+        self.assertIn('TreeNode("Visibility and occlusion")', UI)
+        self.assertIn('Checkbox("Water mirror Hi-Z"', UI)
 
     def test_freeze_holds_selection_without_live_depth(self):
         renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")

@@ -1166,7 +1166,7 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // DeferDestroy. Render-thread only, like the download itself.
     bool EnsureReadbackStaging(VkDeviceSize size);
 
-    void UpdateDescriptors(uint32_t frameIndex = 0);
+    void UpdateDescriptors(uint32_t frameIndex);
 
     // Retire a freed bindless descriptor-array slot with the 1x1 nil
     // texture's view (see destroy(BindlessImageHandle) in impl.cpp):
@@ -1271,10 +1271,8 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // Bindless table sets, ONE PER FLIGHT: each set's kBinding_EngineGlobals
     // permanently points at its OWN EngineGlobals slice (baked once at init),
     // and CommandBuffer binds the recording flight's set (see
-    // RenderGraph::flightSlot_). UpdateDescriptors / NullBindlessSlotWrites
-    // keep every flight's set in sync; the engine-globals binding itself is
-    // never rewritten after init, so in-flight siblings never see each
-    // other's slices.
+    // RenderGraph::flightSlot_). Each acquired flight catches up to the
+    // current bindless revision independently, after its fence retires.
     VkDescriptorSet defaultDescriptorSets_[smvk::limits::MaxFramesInFlight]{};
     struct RtAcceleration {
         VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
@@ -1363,13 +1361,20 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // Thread-safe arena copy (see above — images AND buffers). Empty
     // view for a null name.
     StringViewT CopyResourceName(const char* name);
-    ShardedPool<ImageTag, Image> images_;
-    ShardedPool<TextureTag, Texture> textures_;
+    // Give the rendering thread room for two live viewports and retiring
+    // targets. Repartition the same 8192 descriptor slots (992 + 15 * 480).
+    static constexpr uint32_t kWorkerSlots = 480;
+    static constexpr uint32_t kRenderSlots = kShardedMaxSize - kWorkerSlots * (kNumPoolShards - 1);
+    ShardedPool<ImageTag, Image, 1024> images_;
+    ShardedPool<TextureTag, Texture, kWorkerSlots, kRenderSlots> textures_;
     // CPU handles only, independent of bindless descriptor capacity. Budget
     // for 128 placement tiles (source, harvest, per-flight visible lists)
     // plus scene scratch and buffers waiting for frame retirement.
     ShardedPool<BufferTag, Buffer, 4096> buffers_;
-    ShardedPool<ImageViewTag, ImageView> imageViews_;
+    // Physical views have no descriptor index. An editor world plus a prefab
+    // needs depth, stencil, attachment and mip views for both renderers while
+    // the previous extent retires. Keep the shader-visible slot budget fixed.
+    ShardedPool<ImageViewTag, ImageView, 1024> imageViews_;
 
     ShardedPool<SamplerTag, VkSampler> samplers_;
     // Bindless pools alias their sharded handle index as the
@@ -1381,7 +1386,8 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // itself is RHI-owned (Engine/RHI/DescriptorLimits.h).
     static_assert(::tour::config::kShardedMaxSize <= smvk::limits::MaxTextures,
                   "bindless descriptor budget must cover the full ShardedPool index space");
-    ShardedPool<BindlessImageTag, BindlessImage> bindlessImages_;
+    ShardedPool<BindlessImageTag, BindlessImage, kWorkerSlots, kRenderSlots> bindlessImages_;
+    static_assert(decltype(bindlessImages_)::kMaxSize == kShardedMaxSize);
     // Each texture takes one slot in each of these thread-owned pools.
     bool CanCreateTexture() const {
         return images_.canCreate() && imageViews_.canCreate() && bindlessImages_.canCreate() &&
@@ -1395,8 +1401,13 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     VkSampler m_defaultShadowSampler{};
     ::tour::LinearPtr<VulkanSamplerCache> samplerCache_;
 
-    mutable std::atomic<bool> m_needToUpdateTextures{true};
-    mutable std::atomic<bool> m_needToUpdateSamplers{true};
+    // A streamed replacement may keep the slot but change its image view.
+    // Dirty every replica without publishing into an in-flight descriptor set.
+    mutable std::atomic<uint64_t> bindlessRevision_{1};
+    uint64_t publishedBindless_[smvk::limits::MaxFramesInFlight]{};
+    void InvalidateBindless() const {
+        bindlessRevision_.fetch_add(1, std::memory_order_release);
+    }
 
     // SamplerCache API – stable index into sampler descriptor array [0, smvk::limits::MaxSamplers)
     uint32_t GetOrCreateSampler(const SamplerCreateInfo& ci);

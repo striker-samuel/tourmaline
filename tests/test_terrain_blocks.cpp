@@ -442,11 +442,11 @@ int main() {
         using tour::terrain_lod::MarkMaskEdit;
         std::array<uint64_t, 9> changed{};
         MarkMaskEdit(changed, 3, 4, 1);
-        Check(changed == std::array<uint64_t, 9>{1, 1, 0, 1, 1, 0, 0, 0, 0}, "paint.shared-edges");
+        Check(changed == std::array<uint64_t, 9>{1, 1, 1, 1, 1, 1, 1, 1, 1}, "paint.shared-edges");
         MarkMaskEdit(changed, 3, 6, 2);
         MarkMaskEdit(changed, 3, 0, 3);
         MarkMaskEdit(changed, 3, 9, 4);
-        Check(changed == std::array<uint64_t, 9>{3, 1, 0, 2, 1, 0, 2, 0, 0}, "paint.no-row-wrap");
+        Check(changed == std::array<uint64_t, 9>{3, 3, 1, 3, 3, 1, 2, 2, 1}, "paint.no-row-wrap");
     }
     {
         namespace tr = tour::terrain_relief;

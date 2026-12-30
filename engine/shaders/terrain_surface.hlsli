@@ -176,8 +176,6 @@ TerrainSurface TerrainScatterSurface(VSOut IN)
 // ecotopes and damp shoreline. Compute derivatives before discarding holes.
 TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
 {
-    if (pcT.surfaceMode == 1u)
-        return TerrainScatterSurface(IN);
     float2 xz = IN.worldPos.xz;
     float3 dxWorld = ddx(IN.worldPos), dyWorld = ddy(IN.worldPos);
     float footprint = max(length(dxWorld.xz), length(dyWorld.xz));

@@ -224,6 +224,13 @@ int main() {
     CHECK(editor::AssetStageHeight(680) >= 300 && editor::AssetStageHeight(680) <= 380);
     CHECK(editor::AssetStageHeight(1020) == 460);
     using namespace editor::prefab_sync;
+    UniqueNodes identities;
+    identities.add("", 12);
+    CHECK(!identities.contains("") && identities.lookup("a") == UINT32_MAX);
+    identities.add("a", 0);
+    CHECK(identities.lookup("a") == 0);
+    identities.add("a", 15);
+    CHECK(identities.contains("a") && identities.lookup("a") == UINT32_MAX);
     std::unordered_map<uint32_t, glm::mat4> original, applied;
     glm::mat4 sceneA = At(1), sceneB = At(1), overridden = At(8);
     const glm::mat4 authored = At(1);

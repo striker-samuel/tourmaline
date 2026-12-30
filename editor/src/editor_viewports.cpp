@@ -297,8 +297,34 @@ void EditorApp::SelectNextNode() {
     m_revealNode = cur;
 }
 
+void EditorApp::QuickView(ViewMode mode, bool rays) {
+    if (rays) {
+        auto inspector = m_raySettings;
+        inspector.view = RayInspection::index(RayInspection::views, "layers");
+        m_activeVp = 0;
+        SetRayInspection(&inspector);
+        return;
+    }
+    if (m_rayPanel)
+        SetRayInspection(nullptr);
+#if defined(DS_DEBUG_VIZ)
+    if (m_lightReport.active())
+        SetLightingMode(lighting::Mode::Off);
+#endif
+    if (mode == ViewMode::Meshlets)
+        ModalViewMeshlets();
+    else if (mode == ViewMode::Baked)
+        ModalViewBaked();
+    else if (mode == ViewMode::MatCap || mode == ViewMode::Lods)
+        m_viewports[0].viewMode = mode;
+    else
+        ActiveViewMode() = mode;
+    if (mode == ViewMode::Lit)
+        m_litView = 0;
+}
+
 void EditorApp::DrawSelectionRadial() {
-    // Q radial: Mesh / Face / Vertex highlight modes (selection only).
+    // Q hosts view sequences and selection tools. All accelerators are local to the popup.
     if (m_showSelRadial) {
         ImGui::OpenPopup("##selRadial");
         m_selRadialPos = ImGui::GetIO().MousePos;
@@ -316,6 +342,37 @@ void EditorApp::DrawSelectionRadial() {
     m_selRadialOpen = radialOpen; // modal keys pause while it owns 1/2/3
     if (!radialOpen)
         return;
+    ImGui::TextDisabled("Quick views  (Q)");
+    struct Choice {
+        ImGuiKey key;
+        const char* text;
+        ViewMode mode;
+        bool rays = false;
+    };
+    constexpr Choice views[] = {
+        {ImGuiKey_A, "A   Lit", ViewMode::Lit},
+        {ImGuiKey_S, "S   Unlit", ViewMode::Unlit},
+        {ImGuiKey_D, "D   MatCap", ViewMode::MatCap},
+        {ImGuiKey_R, "R   RT world", ViewMode::Lit, true},
+        {ImGuiKey_F, "F   Baked GI", ViewMode::Baked},
+        {ImGuiKey_G, "G   Meshlets", ViewMode::Meshlets},
+        {ImGuiKey_Z, "Z   LODs", ViewMode::Lods},
+        {ImGuiKey_X, "X   Cascades", ViewMode::Cascades},
+    };
+    const bool hotkeys =
+        !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() && ImGui::GetIO().KeyMods == 0;
+    for (size_t i = 0; i < std::size(views); ++i) {
+        const auto& item = views[i];
+        if (i % 2)
+            ImGui::SameLine();
+        const bool active = ActiveViewMode() == item.mode && item.rays == m_rayPanel;
+        if (ImGui::Selectable(item.text, active, 0, ImVec2(ImGui::GetFontSize() * 7.5f, 0)) ||
+            (hotkeys && ImGui::IsKeyPressed(item.key, false))) {
+            QuickView(item.mode, item.rays);
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::Separator();
     ImGui::TextDisabled("Select mode (Q)");
     ImGui::Separator();
     const SelMode modes[3] = {SelMode::Mesh, SelMode::Face, SelMode::Vertex};
@@ -863,7 +920,7 @@ void EditorApp::DrawViewportChrome() {
             const tour::notes::View view{vp.viewProj, lo, {hi.x - lo.x, hi.y - lo.y}};
             dl->PushClipRect(lo, hi, true);
             if (m_showPointers)
-                m_presence.draw(*dl, view, m_tcpScene);
+                m_presence.draw(*dl, view, m_tcpScene, glm::vec3(vp.frame.cameraPos));
             if (m_showMarkers) {
                 const auto focus =
                     m_uiMode ? ImGui::GetMousePos() : ImVec2((lo.x + hi.x) / 2, (lo.y + hi.y) / 2);
@@ -939,6 +996,38 @@ void EditorApp::DrawViewportChrome() {
             dl->AddRectFilled(
                 a, {b.x, a.y + ImGui::GetTextLineHeight() + 10}, IM_COL32(15, 18, 22, 220));
             dl->AddText({a.x + 7, a.y + 5}, IM_COL32(255, 214, 149, 255), label);
+            dl->PopClipRect();
+        }
+        // Shared present cadence across all panes. ImGui averages the SDL
+        // frame intervals, including throttling. This is not a GPU timer.
+        const float fps = ImGui::GetIO().Framerate;
+        if (m_uiMode && i == LiveViewViewport() && m_wysiwygValid && fps > 0 && vp.rect.w >= 196 &&
+            vp.rect.h >= 80) {
+            char label[180];
+            BoundCameraPose pose{};
+            if (!BoundCameraPoseFor(i, pose)) {
+                const auto& cam = m_editorCams[vp.camIdx];
+                pose.eye = EditorCamEye(cam);
+                pose.fwd = glm::normalize(cam.target - pose.eye);
+            }
+            std::snprintf(label,
+                          sizeof(label),
+                          "%.0f FPS   %.1f ms\ncam  %.2f  %.2f  %.2f\nfwd  %.3f  %.3f  %.3f",
+                          fps,
+                          1000.f / fps,
+                          pose.eye.x,
+                          pose.eye.y,
+                          pose.eye.z,
+                          pose.fwd.x,
+                          pose.fwd.y,
+                          pose.fwd.z);
+            const auto size = ImGui::CalcTextSize(label);
+            const auto p = OverlayScreenPx(vp.rect.x + 10, vp.rect.y + 10);
+            const auto end = OverlayScreenPx(vp.rect.x + vp.rect.w, vp.rect.y + vp.rect.h);
+            dl->PushClipRect(p, end, true);
+            dl->AddRectFilled(
+                p, {p.x + size.x + 16, p.y + size.y + 8}, IM_COL32(17, 20, 24, 202), 4);
+            dl->AddText({p.x + 8, p.y + 4}, IM_COL32_WHITE, label);
             dl->PopClipRect();
         }
         if (HelperMain(vp) && vp.rect.w >= 165 && vp.rect.h >= 65)
@@ -1050,6 +1139,22 @@ void EditorApp::DrawViewportChrome() {
     // the same scene raycast as stamping, not a fixed pixel-size cursor.
     if (m_world && BrushActive()) {
         const BrushPointerInput pointer = GetBrushPointerInput();
+        if (m_viewRadiusDrag.active && pointer.inViewport) {
+            const auto& r = m_viewports[pointer.viewport].rect;
+            const auto lo = OverlayScreenPx(r.x, r.y);
+            const auto hi = OverlayScreenPx(r.x + r.w, r.y + r.h);
+            const auto p = OverlayScreenPx(pointer.screenX + 16, pointer.screenY + 18);
+            char size[48];
+            std::snprintf(size, sizeof(size), "Radius %.2f m", BrushRadius(1.f));
+            const auto dims = ImGui::CalcTextSize(size);
+            dl->PushClipRect(lo, hi, true);
+            dl->AddRectFilled({p.x - 6, p.y - 4},
+                              {p.x + dims.x + 6, p.y + dims.y + 4},
+                              IM_COL32(17, 20, 24, 215),
+                              4.f);
+            dl->AddText(p, IM_COL32_WHITE, size);
+            dl->PopClipRect();
+        }
         const int index = pointer.viewport;
         const EditorViewport& brushVp = m_viewports[index];
         const ViewportRect& rect = brushVp.rect;

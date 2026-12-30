@@ -4,6 +4,7 @@
 // Read back the real task producer before graphics. Indirect arguments alone
 // cannot detect stale ranks, duplicate spans or holes on block boundaries.
 #include <Engine/RHI/swapchain.h>
+#include <Engine/Renderer/gpu_scene_raster_pack.h>
 #include <Engine/Renderer/gpu_scene_task_mesh.h>
 #include <Engine/Renderer/gpu_scene_task_mesh_runtime.h>
 #include <Engine/Rendergraph/renderer.h>
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <tuple>
 #include <vector>
@@ -23,6 +25,80 @@ using namespace tour::gpu_scene;
 void Require(bool ok, const char* message) {
     if (!ok)
         throw std::runtime_error(message);
+}
+
+// Exercise the actual stable pack shader across block and scan boundaries.
+// Poison the unused halves of dead commands. A count alone cannot show
+// that the survivors kept the exact instance identity and raster order.
+void TestRasterPack(ResourceManager& rm, RenderGraph& rg, Swapchain& swap) {
+    constexpr auto path = "content/shaders/gpu_scene_raster_pack.cs.hlsl.spv";
+    auto module = rm.CreateShaderModule(tour::Read(path), path);
+    Require(!module.empty(), path);
+    Shader cs{.module = module, .entryPoint = "mainCS", .stage = ShaderStage::Compute};
+    ShaderProgram program{.shaders = {cs}, .shaderCount = 1};
+    for (uint32_t stride : {1u, 256u, 257u, 65537u, 86900u}) {
+        const auto plan =
+            PlanRasterPack(stride * kRasterPipelineClassCount, stride != 65537, UINT32_MAX);
+        std::vector<RasterIndirectCommand> input(plan.bins * stride);
+        for (uint32_t i = 0; i < input.size(); ++i) {
+            const uint32_t bin = i / stride, slot = i % stride;
+            const bool alive =
+                bin == 1 ||
+                (bin > 1 &&
+                 (slot + 1 == stride || (slot / 256 % 3 != 1 &&
+                                         (slot % 256 == 0 || slot % 256 == 255 || i % 23 == bin))));
+            input[i] = {alive || i % 2 ? 3u : 0u,
+                        alive || !(i % 2) ? 2u : 0u,
+                        i * 3,
+                        -int32_t(slot),
+                        i + 13};
+        }
+        rg.NewFrame();
+        const size_t bytes = input.size() * sizeof(input[0]);
+        auto src = rm.CreateBuffer(bytes, BufferType_Storage, "pack sparse");
+        auto dst = rm.CreateBuffer(plan.Bytes(), BufferType_Storage, "pack output");
+        Require(!src.empty() && !dst.empty(), "raster pack buffers");
+        rm.UploadDataToBuffer(
+            src, input.data(), bytes, PipelineStageBit_Compute, AccessFlags::ShaderRead);
+        const auto source = rg.AddExternalBuffer(src, "sparse");
+        const auto output = rg.AddExternalBuffer(dst, "packed");
+        AppendRasterPack(rg,
+                         "RasterPackParity",
+                         program,
+                         plan,
+                         source,
+                         rm.GetBufferDeviceAddress(src),
+                         output,
+                         rm.GetBufferDeviceAddress(dst));
+        auto fb = swap.AcquireFramebuffer();
+        rm.UpdateDescriptors(fb.frameIndex);
+        FrameContext fc{};
+        fc.rg = &rg;
+        rg.Execute(fb, &fc);
+        swap.EndAndPresentFramebuffer(fb);
+        rm.FlushUploads();
+        rm.WaitForUploads();
+        std::vector<uint32_t> result(plan.Bytes() / sizeof(uint32_t));
+        const BufferDownload read{dst, result.data(), plan.Bytes()};
+        const bool ok = rm.DownloadDataFromBuffers(std::span(&read, 1));
+        rg.FreeBuffer(source);
+        rg.FreeBuffer(output);
+        Require(ok, "read raster pack");
+        const auto* commands = reinterpret_cast<const uint8_t*>(result.data()) + plan.commandOffset;
+        for (uint32_t bin = 0; bin < plan.bins; ++bin) {
+            uint32_t count = 0;
+            for (uint32_t i = 0; i < stride; ++i) {
+                const auto& expected = input[bin * stride + i];
+                if (!expected.indexCount || !expected.instanceCount)
+                    continue;
+                const auto* actual = commands + (bin * stride + count++) * sizeof(expected);
+                Require(std::memcmp(actual, &expected, sizeof(expected)) == 0,
+                        "packed draw identity");
+            }
+            Require(result[bin] == count, "packed draw count");
+        }
+    }
+    std::fprintf(stderr, "[task-gpu] raster pack cases passed\n");
 }
 
 struct Kernels {
@@ -156,8 +232,8 @@ void RunCase(ResourceManager& rm,
     pass.AddBufferHint(plan.indirectLogical, output);
     rg.PassFrameData<Frame>(pass) = {plan, &kernels, c.append};
     pass.SetRecordFn(&Record);
-    rm.UpdateDescriptors();
     auto fb = swap.AcquireFramebuffer();
+    rm.UpdateDescriptors(fb.frameIndex);
     FrameContext fc{};
     fc.rg = &rg;
     rg.Execute(fb, &fc);
@@ -208,6 +284,12 @@ void RunCase(ResourceManager& rm,
 } // namespace
 
 bool TestSceneTaskGroups(smvk::ResourceManager& rm, smvk::RenderGraph& rg, smvk::Swapchain& swap) {
+    try {
+        TestRasterPack(rm, rg, swap);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[task-gpu] raster pack: %s\n", e.what());
+        return false;
+    }
     if (!smvk::SupportsMeshShaders()) {
         std::fprintf(stderr, "[task-gpu] mesh shaders unavailable, skipping producer\n");
         return true;

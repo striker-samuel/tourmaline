@@ -19,7 +19,7 @@ struct TerrainPatch {
     GPU_PTR_READ(TerrainSamples) samples;
     uint first;
     uint grid;
-    float4 sphere;
+    float4 sphere; // refined cells: radius of displacement, center Y, unused, half height
 };
 // 512^2 roots, 64 pages of 64 leaves, and up to four refined 16x16 leaves.
 struct TerrainPatches { TerrainPatch items[267264]; };

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include "editor_brush_path.h"
 #include "editor_ecotope.h"
 #include <Engine/App/world_map_view.h>
 #include <Engine/ImGui/canopy_inspector.h>
@@ -13,10 +14,17 @@
 #include <span>
 #include <string_view>
 
+namespace tour {
+struct World;
+struct AtmosphereSettings;
+} // namespace tour
 namespace editor::ecotope {
 class Panel {
   public:
     bool attach(std::unique_ptr<Document> source);
+    uint64_t generation() const {
+        return documentGeneration;
+    }
     bool draw(glm::vec3& target,
               tour::worldmap::Command command,
               std::string& readout,
@@ -25,7 +33,9 @@ class Panel {
               bool pressureFlow,
               const std::filesystem::path& scene = {},
               const smvk::terrain::TerrainHField* surface = nullptr,
-              uint64_t heightRevision = 0);
+              uint64_t heightRevision = 0,
+              const tour::World* world = nullptr,
+              const tour::AtmosphereSettings* air = nullptr);
     bool loadingSource() const {
         return loading.valid();
     }
@@ -45,6 +55,9 @@ class Panel {
         return active;
     }
     void selectMap(bool enabled);
+    bool layerPicker(const tour::World* world, const std::filesystem::path& scene);
+    const char* layerName() const;
+    void selectLayer(int index);
     void toggleSource() {
         showSource = !showSource;
     }
@@ -60,6 +73,13 @@ class Panel {
         return mapSample;
     }
     void sourceControls();
+    bool paletteOpen = false;
+    void paletteControls(const tour::World* world);
+    bool registerRow(std::string_view name, unsigned red, unsigned blue, int index = -1);
+    void paintRow(int index);
+    void cancelSize() {
+        radiusDrag = {};
+    }
     bool resolutions(bool scene = false, bool busy = false);
     bool applyPreset(const editor::brush::Preset& preset);
     void paintOnly(int layer);
@@ -112,10 +132,12 @@ class Panel {
     std::string message;
 
   private:
+    uint64_t documentGeneration = 0;
     std::unique_ptr<Document> doc;
     std::future<std::unique_ptr<Document>> loading;
     tour::worldmap::State map;
     Brush brush;
+    RadiusDrag radiusDrag;
     bool active = false, focus = false, suppress = false, picking = false;
     // A visible map and a separate 3D view share the same document.
     // Only the canvas that started a gesture may break or commit its path.
@@ -143,6 +165,9 @@ class Panel {
     void ecotopeControls();
     void presets();
     int overlayChannel = 0;
+    int requestedLayer = -1;
+    float displayedDatum = 0, displayedHeightScale = 0;
+    const void* displayedChannels = nullptr;
     glm::vec2 mapSample{};
     void open();
     void poll();

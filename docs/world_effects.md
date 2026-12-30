@@ -261,7 +261,7 @@ direct light. This is a local approximation without an extra screen pass
 or neighbour reads.
 
 The forest descent uses three rolling pressure textures and eight
-loose snow masks. [SnowTrackStamps](../app/src/SnowTrackStamps.h)
+loose snow masks. The external sample host’s `SnowTrackStamps`
 generates the 20 KiB of linear R8 texels once per session. A sphere
 cuts a rounded groove, a cylinder compresses a broad strip and a capsule
 rounds the shoulders of its flatter centre. The profile repeats every

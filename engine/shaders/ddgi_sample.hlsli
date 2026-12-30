@@ -96,7 +96,7 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
             continue;
 
         const float3 probePos = origin + float3(coord) * spacing
-            + DdgiHistoryOffset(desc.irradiance[slot], probe);
+            + DdgiHistoryOffset(desc.irradiance[slot].address, probe);
 
         // Bilinear irradiance toward the surface normal; .w = validity.
         float4 irr = 0.0f;
@@ -104,9 +104,9 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
         [unroll]
         for (uint t = 0; t < 4; ++t) {
             const uint index = probe * irrStride + irrBin[t];
-            float4 value = desc.irradiance[slot].Get().values[keyOffsets.x + index];
+            float4 value = desc.irradiance[slot].address.Get().values[keyOffsets.x + index];
             if (keyWeight > 0.0f) {
-                const float4 other = desc.irradiance[slot].Get().values[keyOffsets.y + index];
+                const float4 other = desc.irradiance[slot].address.Get().values[keyOffsets.y + index];
                 value.rgb = lerp(value.rgb, other.rgb, keyWeight);
             }
             irr += value * irrW[t];
@@ -114,7 +114,7 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
         if (wantSpecular) {
             [unroll]
             for (uint j = 0; j < 4; ++j)
-                spec += desc.irradiance[slot].Get().values[probe * irrStride + specBin[j]] * specW[j];
+                spec += desc.irradiance[slot].address.Get().values[probe * irrStride + specBin[j]] * specW[j];
         }
         if (irr.w <= 0.0f && spec.w <= 0.0f)
             continue;
@@ -130,7 +130,7 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
         DdgiOctBilinearTaps(recDir, DDGI_DIST_RES, distBin, distW);
         [unroll]
         for (uint t = 0; t < 4; ++t)
-            moments += desc.distance[slot].Get().values[probe * distStride + distBin[t]] * distW[t];
+            moments += desc.distance[slot].address.Get().values[probe * distStride + distBin[t]] * distW[t];
         float visibility = DdgiVisibility(moments, dist);
         // Only offline pages accumulate a stable distribution over the
         // complete sweep. Short, changing live histories can produce
@@ -260,9 +260,9 @@ DdgiSamplePair DdgiGatherAtlas(DdgiVolumeDesc d, uint slot, float3 worldPos,
     const float2 specUV = irrStart + DdgiOctEncode(R) * DDGI_IRR_RES;
     Texture2D atlas = textures[NonUniformResourceIndex(d.atlasPlusOne - 1u)];
     float4 sum = 0.0f, reflected = 0.0f;
-    GPU_PTR_READ(DdgiIrrBuffer) history = d.irradiance[0];
+    GPU_PTR_READ(DdgiIrrBuffer) history = d.irradiance[0].address;
     if (slot != 0u)
-        history = d.irradiance[1];
+        history = d.irradiance[1].address;
     // Each cooperating lane takes a pair of corners along Z. At edges
     // each pixel walks all eight, issuing two independent reads at a time.
     [loop]

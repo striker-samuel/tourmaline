@@ -489,26 +489,27 @@ class DdgiContractTests(unittest.TestCase):
             "m_ambientMode != AmbientMode::Ddgi && m_ambientMode != AmbientMode::DdgiBaked",
             renderer,
         )
-        # The SSGI diffuse gbuffer leg stays off in both DDGI modes (live and
-        # baked). Extract the declaration so the check survives clang-format
+        # The SSGI diffuse gbuffer leg stays off in all DDGI modes (live, baked
+        # and hybrid). Extract the declaration so the check survives clang-format
         # line-wrapping.
         ssgi = renderer.split("const bool ssgiDiffuseWantsGbuffer", 1)[1].split(";", 1)[0]
         self.assertIn("AmbientMode::Ddgi", ssgi)
         self.assertIn("AmbientMode::DdgiBaked", ssgi)
+        self.assertIn("AmbientMode::DdgiHybrid", ssgi)
         self.assertIn("case AmbientMode::DdgiBaked:", header)
 
     def test_live_ddgi_cannot_publish_pages_on_a_transient_trace_miss(self):
         renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
         upload = renderer.split("void WorldRenderer::UploadDdgiParams(", 1)[1].split("\n}", 1)[0]
         gate = upload.split("const bool usePages =", 1)[1].split(";", 1)[0]
-        for condition in ("AmbientMode::All", "AmbientMode::DdgiBaked", "ddgiBakedOnly",
-                          "ViewMode::DdgiBakedIrradiance", "ViewMode::DdgiBakedOnly",
-                          "!m_context->SupportsRayQueries()"):
+        for condition in ("AmbientMode::All", "AmbientMode::DdgiBaked", "AmbientMode::DdgiHybrid",
+                          "ddgiBakedOnly", "ViewMode::DdgiBakedIrradiance",
+                          "ViewMode::DdgiBakedOnly", "!m_context->SupportsRayQueries()"):
             self.assertIn(condition, gate)
         self.assertNotIn("dynamicReady", gate)
-        # Live Ddgi must NOT gate pages; only DdgiBaked does. "AmbientMode::Ddgi"
-        # only ever appears here as the "DdgiBaked" prefix, so a newline-boundary
-        # check keeps the standalone live-DDGI term out.
+        # Live Ddgi must NOT gate pages; only DdgiBaked/DdgiHybrid do.
+        # "AmbientMode::Ddgi" only ever appears here as a prefix of those, so a
+        # newline-boundary check keeps the standalone live-DDGI term out.
         self.assertNotIn("AmbientMode::Ddgi\n", gate)
         self.assertIn("if (usePages && DdgiRequested() && BakedDdgiAvailable())", upload)
 

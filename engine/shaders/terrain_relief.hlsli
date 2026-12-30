@@ -22,22 +22,27 @@ float4 ReliefTrace(uint slot, inout float2 uv, float lod, float2 ray, float amou
     // instead of dissolving between two shifted copies of the texture.
     ray *= amount;
     uv += 0.5f * ray;
-    float4 hit = ReliefSample(slot, uv, lod);
-    float gap = 1.0f - hit.b;
-    [loop] for (int i = 1; i <= 8; ++i)
+    // Every probe lies on the original ray. Issue the texture reads
+    // independently and select the first crossing, including overhangs
+    // in the height profile. Only the final filtered tap depends on it.
+    float gaps[9];
+    [unroll] for (int i = 0; i <= 8; ++i)
     {
-        float depth = i * 0.125f;
-        float4 next = ReliefSample(slot, uv - depth * ray, lod);
-        float remaining = 1.0f - depth - next.b;
-        if (remaining <= 0.0f)
-        {
-            float t = saturate(gap / max(gap - remaining, 1e-5f));
-            uv -= (depth + (t - 1.0f) * 0.125f) * ray;
-            return ReliefSample(slot, uv, lod);
-        }
-        gap = remaining;
+        float depth = i * .125f;
+        gaps[i] = 1.f - depth - ReliefSample(slot, uv - depth * ray, lod).b;
     }
-    uv -= ray;
+    // The last gap is non-positive for UNORM heights. Walk backwards
+    // using selects so an earlier hit always replaces a later one.
+    float2 bracket = float2(gaps[7], gaps[8]);
+    float depth = 1.f;
+    [unroll] for (int j = 7; j >= 1; --j)
+    {
+        bool hit = gaps[j] <= 0.f;
+        bracket = hit ? float2(gaps[j-1], gaps[j]) : bracket;
+        depth = hit ? j * .125f : depth;
+    }
+    float t = saturate(bracket.x / max(bracket.x - bracket.y, 1.e-5f));
+    uv -= (depth + (t - 1.f) * .125f) * ray;
     return ReliefSample(slot, uv, lod);
 }
 

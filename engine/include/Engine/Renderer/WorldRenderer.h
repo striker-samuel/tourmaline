@@ -296,18 +296,21 @@ inline bool TextureFilteringFromString(std::string_view s, TextureFiltering& out
 //   Ddgi:       live DDGI tracing only (baked pages only on non-RT).
 //   DdgiBaked:  baked DDGI pages only (no live tracing); uncovered
 //               pixels fall back to sky IBL.
+//   DdgiHybrid: live near cascade + baked DDGI pages beyond it (no
+//               bright sky fallback in the far field).
 // ---------------------------------------------------------------------------
 enum class AmbientMode : int {
     All = 0, // automatic near DDGI, baked GI, SH9 and sky fallback
     // Lightmaps = 1, // baked lightmaps only (RETIRED: lightmaps are
     //                 // deprecated; the value stays reserved so Probes keeps
     //                 // its stable ID — see "Preserve existing IDs" below)
-    Probes = 2,    // baked probe systems only (grids + volume)
-    SkyIbl = 3,    // analytic sky IBL only
-    Off = 4,       // direct light only
-    Baked = 5,     // All minus the sky fallback (baked GI isolation)
-    Ddgi = 6,      // live only, or baked DDGI on non-RT devices
-    DdgiBaked = 7, // baked DDGI pages ONLY (no live tracing)
+    Probes = 2,     // baked probe systems only (grids + volume)
+    SkyIbl = 3,     // analytic sky IBL only
+    Off = 4,        // direct light only
+    Baked = 5,      // All minus the sky fallback (baked GI isolation)
+    Ddgi = 6,       // live only, or baked DDGI on non-RT devices
+    DdgiBaked = 7,  // baked DDGI pages ONLY (no live tracing)
+    DdgiHybrid = 8, // live near cascade + baked DDGI pages beyond it
 };
 // Preserve existing IDs. Legacy screen-space probe settings (7) use DDGI,
 // so AmbientModeFromQuality clamps at Ddgi — DdgiBaked is UI-only and never
@@ -335,6 +338,8 @@ inline const char* AmbientModeName(AmbientMode m) {
         return "DDGI";
     case AmbientMode::DdgiBaked:
         return "DDGI (baked)";
+    case AmbientMode::DdgiHybrid:
+        return "DDGI (live + baked)";
     }
     return "?";
 }
@@ -694,6 +699,8 @@ enum class ViewMode : int {
     RayWorld = 43, // raster proxy inspector or explicit camera rays through the TLAS
     DdgiClay = 44, // probe irradiance on a neutral diffuse receiver
     SsgiClay = 45, // screen-space bounce on the same neutral receiver
+    LightCost = 46,
+    ForwardPlusTiles = 47,
 };
 
 // GPU Scene palette IDs shared by task/mesh and indexed raster.
@@ -739,8 +746,16 @@ enum class ViewMode : int {
 
 // The tonemap pass's debugView push value for a view (0 = the normal
 // composite, 5 reserved for linear capture in tonemap.frag.hlsl).
+[[nodiscard]] inline bool IsForwardPlusView(ViewMode v) {
+    return v == ViewMode::LightCost || v == ViewMode::ForwardPlusTiles;
+}
+
 [[nodiscard]] inline uint32_t TonemapDebugViewId(ViewMode v) {
     switch (v) {
+    case ViewMode::LightCost:
+        return 10u;
+    case ViewMode::ForwardPlusTiles:
+        return 11u;
     case ViewMode::MotionVectors:
         return 1u;
     case ViewMode::ClippingCombined:
@@ -891,7 +906,8 @@ enum class DebugFs : int {
 
 // Placement IDs preserve scene shading but put false colors into HDR.
 [[nodiscard]] inline bool UsesLitScene(ViewMode v) {
-    return CanMeterView(v) || IsPlacementIdView(v) || v == ViewMode::SsrContribution;
+    return CanMeterView(v) || IsForwardPlusView(v) || IsPlacementIdView(v) ||
+           v == ViewMode::SsrContribution;
 }
 
 // Real radiance uses the camera exposure, held while the meter is paused.
@@ -2422,6 +2438,7 @@ class WorldRenderer : public IRenderer {
                                (DdgiActive() || BakedDdgiAvailable()) && !m_giDebug;
         switch (nearDebug ? AmbientMode::Ddgi : m_ambientMode) {
         case AmbientMode::Ddgi:
+        case AmbientMode::DdgiHybrid:
             if (m_debugView == ViewMode::DdgiIrradiance)
                 m_debugView = ViewMode::DdgiCascades;
             else if (nearDebug &&
@@ -3524,6 +3541,14 @@ class WorldRenderer : public IRenderer {
     // GPU-scene temporal visibility, separate from GfxFilter's CPU seed.
     // Per-flight command rings contain CURRENT work, partitioned by the
     // LAST flight's persistent instance (slot,generation) visibility map.
+    struct RasterPackScratch {
+        smvk::Holder<smvk::BufferHandle> buffer{};
+        smvk::LogicalBufferHandle logical{};
+        size_t bytes = 0;
+    };
+    std::array<RasterPackScratch, smvk::limits::MaxFramesInFlight> m_gpuSceneRasterPack{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneRasterPackModule{};
+    smvk::ShaderProgram m_gpuSceneRasterPackProgram{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneRasterSeedModule{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneRasterHizCullModule{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneRasterHistoryModule{};
@@ -4814,6 +4839,7 @@ class WorldRenderer : public IRenderer {
         // leg submits a few indirect draws instead of a per-node walk.
         bool rasterMotionActive = false;
         smvk::BufferHandle rasterMotionCommands{};
+        uint32_t rasterMotionPackedOffset = 0;
         uint32_t rasterMotionCommandCount = 0;
         tour::gpu_scene::RasterMotionVsPush rasterMotionPush{};
         // The task/mesh motion leg must re-rasterize the SAME set the Main
@@ -4854,6 +4880,7 @@ class WorldRenderer : public IRenderer {
         // recording. Bind only the variants prepared for this frame.
         ViewMode debugView = ViewMode::Lit;
         bool rayRaster = false;
+        bool rayContextGround = false;
         uint32_t rayRasterLayers = 0;
         uint32_t rayHullOpacity = 255;
         int meshletMode = 0;
@@ -4874,6 +4901,7 @@ class WorldRenderer : public IRenderer {
         bool sceneRasterMaskedTwoSided = false;
         bool sceneRasterProjectLit = false;
         smvk::BufferHandle sceneRasterCommands{};
+        uint32_t sceneRasterPackedOffset = 0;
         uint32_t sceneRasterCommandCount = 0;
         tour::gpu_scene::RasterVsPush sceneRasterVsPush{};
         // Stage-B transparent GPU draw (gpu_bucket): the drawbuild's command
@@ -5019,17 +5047,22 @@ class WorldRenderer : public IRenderer {
         const auto policy = ActiveDdgiPolicy();
         if (policy != DdgiPolicy::Default)
             return policy == DdgiPolicy::Hybrid && m_settings.NearDdgiEnabled();
+        if (m_ambientMode == AmbientMode::DdgiHybrid)
+            return m_settings.NearDdgiEnabled();
         return m_ambientMode == AmbientMode::All && HasNearGiSource() &&
                m_settings.NearDdgiEnabled() && m_headlessPins.ddgi != OnOffPin::Off;
     }
     bool DdgiRequested() const {
         return ActiveDdgiPolicy() != DdgiPolicy::Default || m_ambientMode == AmbientMode::Ddgi ||
-               m_ambientMode == AmbientMode::DdgiBaked || NearDdgiRequested() ||
+               m_ambientMode == AmbientMode::DdgiBaked ||
+               m_ambientMode == AmbientMode::DdgiHybrid || NearDdgiRequested() ||
                (m_ambientMode == AmbientMode::All && m_headlessPins.ddgiBakedOnly);
     }
     bool LiveDdgiRequested() const {
         if (ActiveDdgiPolicy() != DdgiPolicy::Default)
             return NearDdgiRequested();
+        if (m_ambientMode == AmbientMode::DdgiHybrid)
+            return m_settings.NearDdgiEnabled();
         return DdgiRequested() && m_ambientMode != AmbientMode::DdgiBaked &&
                !m_headlessPins.ddgiBakedOnly;
     }
@@ -5133,13 +5166,10 @@ class WorldRenderer : public IRenderer {
                                        const IRenderer::PushConstants& pc);
     tour::LinearPtr<smvk::ThreadPool> m_shadowWorkers;
     std::vector<std::future<void>> m_shadowFutures;
-    // ---- Option A: occluder-only HZB depth ----
-    // (The m_hizOccluderDepth toggle is GONE: the occluder-depth fill +
-    // the HZB pyramid are a FIXED COST of the renderer - the fill is the
-    // pyramid's only source, hizDepth is not used for anything else. The
-    // lever for HZB CULLING is the filter's occlusion cull flag
-    // (CullFlagBit_HzbOcclusion - TOURMALINE_HIZ=0, TOURMALINE_CULLFLAGS,
-    // or the UI checkbox), never the fill/build.)
+    // Last main-view consumers, independent of the requested visibility policy.
+    tour::VisibilityPlan m_lastVisibility{};
+    // Thresholds for the dedicated occluder pass. Shared camera depth and
+    // terrain visibility instead follow the per-consumer visibility policy.
     float m_hizOccluderMinPixels = 24.0f; // projected bound-diameter threshold (px)
     float m_hizOccluderMinRadius = 0.5f;  // world-space bound-radius threshold (m)
     bool m_useFilteredMotion = true;      // false = motion stays fully direct
@@ -5395,7 +5425,8 @@ class WorldRenderer : public IRenderer {
         if (!m_settings.DdgiSkyFallback() && DdgiRequested())
             return false;
         return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::SkyIbl ||
-               m_ambientMode == AmbientMode::Ddgi || m_ambientMode == AmbientMode::DdgiBaked;
+               m_ambientMode == AmbientMode::Ddgi || m_ambientMode == AmbientMode::DdgiBaked ||
+               m_ambientMode == AmbientMode::DdgiHybrid;
     }
     // Regular grids and convex SG volumes belong to the baked and mixed modes.
     bool ProbesWanted() const {
@@ -5432,8 +5463,8 @@ class WorldRenderer : public IRenderer {
     void CycleAmbientMode() {
         m_ddgiPolicy = DdgiPolicy::Default;
         // N cycles All -> Probes -> SkyIbl -> Off -> Baked -> Ddgi -> DdgiBaked
-        // -> All. (Lightmaps retired: the mode is gone from the cycle, so the
-        // modulo-based walk is an explicit switch that skips the gap.)
+        // -> DdgiHybrid -> All. (Lightmaps retired: the mode is gone from the
+        // cycle, so the modulo-based walk is an explicit switch that skips the gap.)
         switch (m_ambientMode) {
         case AmbientMode::All:
             m_ambientMode = AmbientMode::Probes;
@@ -5454,6 +5485,9 @@ class WorldRenderer : public IRenderer {
             m_ambientMode = AmbientMode::DdgiBaked;
             break;
         case AmbientMode::DdgiBaked:
+            m_ambientMode = AmbientMode::DdgiHybrid;
+            break;
+        case AmbientMode::DdgiHybrid:
             m_ambientMode = AmbientMode::All;
             break;
         }
@@ -5646,7 +5680,7 @@ class WorldRenderer : public IRenderer {
     bool TileCullWillRun() const {
         if (!m_passes.forwardPlusCull)
             return false;
-        if (!DsActive())
+        if (!DsActive() || IsForwardPlusView(m_debugView))
             return true;
         return (DecalsActive() && m_decalFrameCount > 0) || ProbeTileListsWanted() ||
                GiVolumesActive();
@@ -6036,9 +6070,10 @@ class WorldRenderer : public IRenderer {
     float m_ddgiCoarseSpacing = 6.0f;
     // User-tunable cascade distances (the Debug panel sliders).
     float m_ddgiFineSpacing = 1.5f;       // fine cascade probe spacing (m)
-    float m_ddgiFarOverride = -1.0f;      // manual coarse reach (m); <0 = auto (SDSM fit)
+    float m_ddgiFarOverride = 45.0f;      // manual coarse reach (m); <0 = auto (SDSM fit)
     float m_ddgiBuiltFineSpacing = -1.0f; // fine spacing the volumes were built with
-    float m_ddgiCrossFade = 0.45f;        // fine->coarse cross-fade start (fraction of fine reach)
+    bool m_ddgiFineOnly = true;
+    float m_ddgiCrossFade = 0.45f; // fine->coarse cross-fade start (fraction of fine reach)
     // DDGI probe-grid visualization (the "Probe debug view"): the dynamic
     // probe positions as lattice markers over the scene (reuses giprobe.h's
     // mode-2 lattice, no bake fetch). Strided to the draw cap; rebuilt when
@@ -6086,6 +6121,7 @@ class WorldRenderer : public IRenderer {
     bool m_ddgiBakedPagesEnabled = true;
     void LoadBakedDdgiPages();
     std::shared_ptr<DdgiPageWindow> m_ddgiWindow;
+    void EnsureDdgiFarField();
     void StreamDdgiPages(uint32_t flight, smvk::ddgi::DdgiParams& params);
     void FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& header);
     std::shared_ptr<DdgiBakeFingerprintCache> m_ddgiBakeFingerprintCache;
@@ -6295,6 +6331,8 @@ class WorldRenderer : public IRenderer {
     bool m_hullsEnabled = false, m_hullsFailed = false;
     static constexpr int kRayRaster = 7; // Keep existing ray inspection API values 0..6.
     int m_rayCameraMode = kRayRaster;
+    bool m_rayTexturedGround = true;
+    bool m_rayProbeDenoise = true;
     static constexpr uint32_t kRayGround = 1u, kRayLower = 2u, kRayUpper = 4u;
     uint32_t m_rayRasterLayers = kRayGround | kRayLower | kRayUpper;
     float m_rayHullOpacity = 1.f;
@@ -6307,6 +6345,9 @@ class WorldRenderer : public IRenderer {
     uint64_t m_hullSceneTopology{}, m_hullMaterialTopology{};
     bool RayCamera() const {
         return m_debugView == ViewMode::RayWorld && m_rayCameraMode != kRayRaster;
+    }
+    bool RayContextGround() const {
+        return RayRaster() && m_rayTexturedGround && (m_rayRasterLayers & kRayGround);
     }
     bool RayRaster() const {
         return m_debugView == ViewMode::RayWorld && m_rayCameraMode == kRayRaster;

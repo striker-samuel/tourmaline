@@ -282,6 +282,14 @@ void WorldRenderer::ExportBenchmarkScenario() {
     pin("TOURMALINE_SDSM", m_sdsmEnabled);
     s.environment["TOURMALINE_CASCADE_MAX_DISTANCE"] = scalar(m_cascadeMaxDistance);
     s.environment["TOURMALINE_SHADOW_FADE"] = scalar(m_shadowFadeFraction);
+    const auto& visibility = m_headlessPins.visibility;
+    pin("TOURMALINE_HIZ", (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_HzbOcclusion) != 0);
+    s.environment["TOURMALINE_SCENE_VISIBILITY"] = SceneVisibilityName(visibility.scene);
+    pin("TOURMALINE_GPU_SCENE_TASK_TEMPORAL", visibility.taskTemporal);
+    pin("TOURMALINE_GPU_SCENE_TEMPORAL", visibility.indexedTemporal);
+    pin("TOURMALINE_TERRAIN_HIZ", visibility.terrain);
+    pin("TOURMALINE_PLACEMENT_HIZ", visibility.placement);
+    pin("TOURMALINE_MIRROR_HIZ", visibility.mirror);
     pin("TOURMALINE_GPU_SCENE_RASTER", m_gpuSceneRasterEnabled);
     pin("TOURMALINE_GPU_SCENE_TASK_MESH", m_gpuSceneTaskMeshRequested);
     pin("TOURMALINE_GPU_SCENE_INDEXED_MESHLETS", m_gpuSceneIndexedMeshletsRequested);
@@ -322,19 +330,12 @@ void WorldRenderer::ExportBenchmarkScenario() {
             s.environment["TOURMALINE_NIGHT_PROBES"] = m_headlessPins.nightProbes;
         }
     }
-    if (m_headlessPins.bistroLiveDetail)
-        pin("TOURMALINE_BISTRO_LIVE_DETAIL", true);
-    if (m_headlessPins.bistroLiveDetail || m_headlessPins.detailRadius)
+    for (const auto& [key, value] : m_headlessPins.benchmarkPins)
+        s.environment.emplace(key, value);
+    if (m_detailProvider || m_headlessPins.detailRadius)
         s.environment["TOURMALINE_DETAIL_RADIUS"] = scalar(m_settings.DetailRadius());
-    if (m_headlessPins.bistroTerrain) {
-        pin("TOURMALINE_BISTRO_TERRAIN", true);
-        pin("TOURMALINE_BISTRO_TERRAIN_SHADOWS", m_headlessPins.bistroTerrainShadows);
-        if (m_headlessPins.bistroTerrainZones) {
-            pin("TOURMALINE_BISTRO_TERRAIN_ZONES", true);
-            pin("TOURMALINE_TERRAIN_GRASS", m_terrain.grass);
-        }
-    }
-    if (m_terrainEnabled || m_headlessPins.bistroTerrain) {
+    if (m_terrainEnabled) {
+        pin("TOURMALINE_TERRAIN_GRASS", m_terrain.grass);
         s.environment["TOURMALINE_TERRAIN_HFSHADOW"] = std::to_string(m_terrainHfShadow);
         s.environment["TOURMALINE_TERRAIN_HFSHADOW_STEPS"] = std::to_string(m_terrainHfSteps);
         if (m_terrain.waterLevel)

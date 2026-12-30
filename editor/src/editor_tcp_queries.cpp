@@ -458,13 +458,47 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                       int(Finish::Terracotta) == int(tcp::Finish::Terracotta));
         switch (a.preview) {
         case tcp::PreviewSetting::Current:
+        case tcp::PreviewSetting::Passes:
             break;
+        case tcp::PreviewSetting::Lit:
+        case tcp::PreviewSetting::PlacementLimit:
+            if (a.mode != tcp::WorkMode::Active)
+                return {"active_required"};
+            m_litPreview.placementLimit = a.channelBit;
+            break;
+        case tcp::PreviewSetting::Pass: {
+            if (a.mode != tcp::WorkMode::Active)
+                return {"active_required"};
+            if (m_gizmoDragging || m_transposeDrag)
+                return {"busy"};
+            if (a.preview == tcp::PreviewSetting::Lit)
+                SetLitPreview({.rtGi = p[0] != 0}, true);
+            else {
+                if (a.viewSwitch >= std::size(viewSwitches))
+                    return {"invalid_pass"};
+                auto preview = m_litPreview;
+                preview.*viewSwitches[a.viewSwitch].field = p[0] != 0;
+                SetLitPreview(preview, false);
+            }
+            break;
+        }
         case tcp::PreviewSetting::Quality:
             m_unlitScale = p[0];
             m_unlitDetail = p[1] != 0;
             break;
         case tcp::PreviewSetting::MatCap:
-            m_matCap = {Finish(a.finish), p[0], p[1]};
+            m_matCap = {Finish(a.finish), p[0], p[1], m_matCap.water};
+            break;
+        case tcp::PreviewSetting::MapLayer:
+            if (a.mode != tcp::WorkMode::Active)
+                return {"active_required"};
+            if (m_brushPressed || m_mapPainting)
+                return {"busy"};
+            SelectMapSource(true);
+            m_ecotopes.selectLayer(int(a.viewSwitch));
+            break;
+        case tcp::PreviewSetting::MatCapWater:
+            m_matCap.water = p[0] != 0;
             break;
         case tcp::PreviewSetting::Grid:
             if (a.mode != tcp::WorkMode::Active)
@@ -487,7 +521,13 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                        m_matCap.relief,
                                        m_showGrid,
                                        m_gridSize,
-                                       m_gridExtent};
+                                       m_gridExtent,
+                                       m_litPreview,
+                                       m_matCap.water,
+                                       m_ecotopes.layerName(),
+                                       a.preview == tcp::PreviewSetting::Passes ||
+                                           a.preview == tcp::PreviewSetting::Lit ||
+                                           a.preview == tcp::PreviewSetting::Pass};
         return result;
     }
     if (a.verb == Verb::Brush && a.setting >= tcp::BrushSetting::Presets) {
@@ -1128,6 +1168,52 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         }
         return result;
     }
+    if (a.verb == Verb::NodeFlags) {
+        using F = tcp::Action::NodeFlag;
+        const auto& scene = m_world->m_hierarchy;
+        const auto receive = [&] {
+            return a.node < scene.metadata.size() ? scene.metadata[a.node].lightLayerMask
+                                                  : UINT32_MAX;
+        };
+        if (a.node >= scene.hierarchy.size() || InDisabledRefSubtree(a.node))
+            return {"invalid_node"};
+        if (a.nodeFlag != F::Inspect) {
+            if (a.mode != tcp::WorkMode::Active)
+                return {"active_required"};
+            if (m_gizmoDragging || m_transposeDrag || m_interaction)
+                return {"busy"};
+            if (a.nodeFlag == F::Receive || a.nodeFlag == F::Emit) {
+                const bool emit = a.nodeFlag == F::Emit;
+                const auto* light = FindNodeLight(a.node, nullptr);
+                if (emit && !light)
+                    return {"not_light"};
+                if (a.channelBit >= 32)
+                    return {"invalid_channel"};
+                const uint32_t mask = emit ? light->layerMask : receive();
+                const uint32_t bit = 1u << a.channelBit;
+                if (!SetInspectorChannels(a.node, emit, a.flagValue ? mask | bit : mask & ~bit))
+                    return {"invalid_channel"};
+            } else if (!SetInspectorFlag(a.node,
+                                         a.nodeFlag == F::Enabled ? EditVerb::SetVisibility
+                                                                  : EditVerb::SetStatic,
+                                         a.flagValue))
+                return {"invalid_flag"};
+        }
+        auto& info = result.data.emplace<tcp::NodeFlagsInfo>();
+        info.node = a.node;
+        info.receive = receive();
+        if (const auto* light = FindNodeLight(a.node, nullptr)) {
+            info.light = true;
+            info.emit = light->layerMask;
+        }
+        info.enabled = !m_isolateVisibility.authoredHidden(a.node, scene.hidden);
+        info.visible = tour::IsVisibleNode(scene, int(a.node));
+        info.markedStatic = a.node < scene.staticRoot.size() && scene.staticRoot[a.node];
+        info.effectiveStatic = tour::IsStaticNode(scene, int(a.node));
+        info.localEnabled = HasLocalOverride(a.node, tour::OverrideAttr::Visibility);
+        info.localStatic = HasLocalOverride(a.node, tour::OverrideAttr::Static);
+        return result;
+    }
     if (a.verb == Verb::Node) {
         const auto& scene = m_world->m_hierarchy;
         auto& info = result.data.emplace<tcp::NodeInfo>();
@@ -1135,6 +1221,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         const auto parent = scene.hierarchy[a.node].parent;
         if (parent >= 0)
             info.parent = uint32_t(parent);
+        copyLabel(info.type, InspectorNodeType(a.node));
         info.mesh = tour::FindMesh(scene, a.node) != nullptr;
         info.visible =
             !m_disabledRefRoots.contains(a.node) && tour::IsVisibleNode(scene, int(a.node));
@@ -1279,7 +1366,13 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                           (ref.root ? index < m_refResolved.size() && !m_refResolved[index].empty()
                                     : info.anchor != UINT32_MAX);
             info.truncated = copyLabel(info.name, ref.name);
-            if (a.reference != Op::Inspect) {
+            if (a.reference == Op::OpenPrefab || a.reference == Op::EditPrefab ||
+                a.reference == Op::PrefabBeside) {
+                if (a.mode != tcp::WorkMode::Active)
+                    return {"active_required"};
+                if (!OpenReferencePrefab(index, a.reference != Op::PrefabBeside))
+                    return {"prefab_unavailable"};
+            } else if (a.reference != Op::Inspect) {
                 if (ref.root)
                     return {"root_reference"};
                 const auto operation = a.reference == Op::Load     ? RefAction::Load

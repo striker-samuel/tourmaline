@@ -71,7 +71,6 @@ inline bool Append(std::vector<uint8_t>& out,
                    const Header& h,
                    const uint8_t* irr,
                    const uint8_t* dist) {
-    using namespace smvk::ddgi;
     if (!DdgiPageLayoutMatches(h) || DdgiPageCascade(h) != Level || !irr || !dist ||
         out.size() >= sizeof(Magic) + MaxPages * RecordBytes)
         return false;
@@ -85,13 +84,16 @@ inline bool Append(std::vector<uint8_t>& out,
     auto* dst = out.data() + start + sizeof(h);
     for (uint32_t i = 0; i < Probes; ++i) {
         Probe p{};
-        std::memcpy(
-            p.offset, irr + (i * kIrrStride + kIrrBins) * sizeof(Irradiance), sizeof(p.offset));
+        std::memcpy(p.offset,
+                    irr + (i * smvk::ddgi::kIrrStride + smvk::ddgi::kIrrBins) *
+                              sizeof(smvk::ddgi::Irradiance),
+                    sizeof(p.offset));
         for (unsigned a = 0; a < AxisCount; ++a) {
             float mean = 0, second = 0;
-            for (auto tap : Axis(a, kDistanceResolution)) {
-                auto sample = Read<DistanceMoments>(dist + (i * kDistanceBins + tap) *
-                                                               sizeof(DistanceMoments));
+            for (auto tap : Axis(a, smvk::ddgi::kDistanceResolution)) {
+                auto sample = Read<smvk::ddgi::DistanceMoments>(
+                    dist +
+                    (i * smvk::ddgi::kDistanceBins + tap) * sizeof(smvk::ddgi::DistanceMoments));
                 mean += .25f * sample.mean;
                 second += .25f * sample.second;
             }
@@ -102,9 +104,10 @@ inline bool Append(std::vector<uint8_t>& out,
             p.visibility[a] = quant(mean / range) | (quant(second / (range * range)) << 16);
             for (unsigned k = 0; k < (h.Solar() ? SolarKeyCount : 1u); ++k) {
                 float rgb[3]{};
-                for (auto tap : Axis(a, kIrrResolution)) {
-                    const auto idx = (k * Probes + i) * kIrrStride + tap;
-                    auto s = Read<Irradiance>(irr + idx * sizeof(Irradiance));
+                for (auto tap : Axis(a, smvk::ddgi::kIrrResolution)) {
+                    const auto idx = (k * Probes + i) * smvk::ddgi::kIrrStride + tap;
+                    auto s =
+                        Read<smvk::ddgi::Irradiance>(irr + idx * sizeof(smvk::ddgi::Irradiance));
                     if (s.valid > 0) {
                         p.valid |= 1u << a;
                         for (unsigned c = 0; c < 3; ++c)

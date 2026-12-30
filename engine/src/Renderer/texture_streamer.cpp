@@ -907,7 +907,12 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
                 e.demand.desiredBase > e.residentBase)
                 cands.push_back(&e);
         }
+        // An RT opacity input also backs micromaps. Changing even one
+        // such mip can invalidate the acceleration structure. Reclaim stale
+        // ordinary mips first. Masks remain evictable under real pressure.
         std::sort(cands.begin(), cands.end(), [&](Entry* a, Entry* b) {
+            if (a->opacityInput != b->opacityInput)
+                return !a->opacityInput;
             return bytes(*a, a->residentBase) > bytes(*b, b->residentBase);
         });
         uint32_t attempts = 0;

@@ -133,6 +133,11 @@ WorldPage& World::LoadPageFromPak(ResourceManager& ctx,
                                   ::tour::TextureStreamer* streamer,
                                   std::shared_ptr<const tour::PakImage> imagePin,
                                   const ExternalTextureResolver* externalTexture) {
+    // A missing heightfield is valid. A declared but unreadable one is a
+    // load failure. Do not register a page from a failed load.
+    std::string terrErr;
+    if (!terrainSource.hasTerrain && !LoadTerrainFromPak(reader, terrErr, imagePin))
+        throw std::runtime_error("Invalid terrain: " + terrErr);
     std::string err;
     auto cluster = DeserializeCluster(ctx,
                                       reader,
@@ -146,11 +151,6 @@ WorldPage& World::LoadPageFromPak(ResourceManager& ctx,
         throw std::runtime_error("LoadPageFromPak failed: " + err);
     WorldPage& ref = *cluster;
     RegisterPage(std::move(cluster));
-    // Terrain rides the pak independent of scenes: harvest non-fatally
-    // (a broken height tile must never fail the scene load).
-    std::string terrErr;
-    if (!terrainSource.hasTerrain && !LoadTerrainFromPak(reader, terrErr, std::move(imagePin)))
-        std::cerr << "[World] terrain harvest skipped: " << terrErr << "\n";
     return ref;
 }
 
@@ -252,6 +252,12 @@ std::optional<glm::vec4> TerrainSource::SamplePalette(worldchannels::PaletteBank
     const smvk::terrain::MaskSet grid{&masks, axis, smvk::terrain::kMaskTileRes, maskPages};
     const auto paint = smvk::terrain::SampleMaskBytes(grid, meta, meta.worldSize, x, z);
     return meta.palette.Blend(bank, meta.palette.Weights(paint.r / 255.f, paint.b / 255.f));
+}
+
+std::optional<float> TerrainSource::WaterLevel(std::optional<float> overrideLevel) const {
+    if (overrideLevel || !effects)
+        return overrideLevel;
+    return effects->water;
 }
 
 bool World::LoadTerrainFromPak(const PakReader& reader,
@@ -2129,9 +2135,8 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         for (const CubemapRow& row : cs.tables.cubemaps)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetCubemap(m_hierarchy, nodeMap[row.node], row.cubemap);
-        for (const ::tour::ExportRow& row : cs.tables.exports)
-            if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
-                SetExport(m_hierarchy, nodeMap[row.node], row.settings);
+        m_hierarchy.tables.exports.insert(
+            m_hierarchy.tables.exports.end(), cs.tables.exports.begin(), cs.tables.exports.end());
         // Audio sources (the emitter association) ride the same
         // remap: payloads verbatim (the sounds list is asset
         // references), nodes through the map — the audio manager

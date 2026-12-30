@@ -659,11 +659,9 @@ void EditorApp::DrawCookPanel() {
     {
         const uint32_t esNode = FindExportSettingsNode();
         if (esNode != UINT32_MAX) {
-            ImGui::Text("Export settings: node '%s' (#%u)",
-                        ::tour::getNodeName(m_world->m_hierarchy, int(esNode)).c_str(),
-                        esNode);
-            if (ImGui::Button("Select ExportSettings node")) {
-                SetSelection(esNode);
+            ImGui::Text("Export settings  %s", ExportProfile(esNode)->name.c_str());
+            if (ImGui::Button("Inspect export settings")) {
+                SelectNonDag(NonDagKind::ExportSettings, esNode);
                 ImGui::SetWindowFocus("Inspector");
             }
             if (ImGui::IsItemHovered())

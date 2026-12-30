@@ -7,6 +7,7 @@
 #include "terrain_cook.h"
 #include "ecotope_collections.h"
 #include "terrain_channels.h"
+#include "terrain_roads.h"
 #include "world_height_bake.h"
 #include <Engine/Graph/world_effects.h>
 #include <Engine/WorldPartition/EcotopeTable.h>
@@ -71,6 +72,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
 
     using tour::worldchannels::EcotopeTable;
     EcotopeTable ecotopes;
+    RoadLayers roads;
     std::vector<EcotopeTable::Tile> paint(size_t(nS) * nS);
     try {
         auto bytes = EcotopeTable::Read(terrainDir);
@@ -79,6 +81,10 @@ bool CookTerrainBlobs(const std::string& terrainDir,
                 bytes, nS, smvk::terrain::kMaskTileRes, [&](unsigned i, auto tile) {
                     paint[i] = std::move(tile);
                 });
+        }
+        roads = RoadLayers::Read(terrainDir, meta, ecotopes.rows.size());
+        roads.ApplyAll(paint, bytes, nS, ecotopes);
+        if (!bytes.empty()) {
             if (!writer.AddBlob(
                     tour::PakAssetKind::Terrain, EcotopeTable::Blob, std::move(bytes))) {
                 err = "terrain: cannot store ecotope palette";
@@ -240,6 +246,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
             if (!collections.tiles.empty())
                 collections.tiles[tile].rows = ContributingRows({px, bytes}, paint[tile], ecotopes);
             ecotopes.Apply({px, bytes}, paint[tile]);
+            roads.ApplyDensity(tile, {px, bytes});
             if (!green.empty() && !paint[tile].empty())
                 green[tile] = CanopyMixtures::Green({px, bytes});
             auto payload = CookMasks({px, bytes}, unsigned(w), meta.resolution);
@@ -274,10 +281,17 @@ bool CookTerrainBlobs(const std::string& terrainDir,
               << " raised texel write(s) from placed static meshes\n";
     std::cout << "Terrain S: " << (nS * nS) << " mask tiles\n";
     std::vector<uint8_t> surfaces;
-    if (!tour::terrain_surfaces::Read(terrainDir, surfaces) ||
-        (!surfaces.empty() && !writer.AddBlob(tour::PakAssetKind::Terrain,
-                                              tour::terrain_surfaces::Blob,
-                                              std::move(surfaces)))) {
+    try {
+        if (!tour::terrain_surfaces::Read(terrainDir, surfaces))
+            throw std::runtime_error("Invalid surfaces.bin");
+        roads.Compose(surfaces);
+    } catch (const std::exception& e) {
+        err = std::string("terrain: ") + e.what();
+        return false;
+    }
+    if (!surfaces.empty() && !writer.AddBlob(tour::PakAssetKind::Terrain,
+                                             tour::terrain_surfaces::Blob,
+                                             std::move(surfaces))) {
         err = "terrain: failed to load or write " + terrainDir + "/surfaces.bin";
         return false;
     }

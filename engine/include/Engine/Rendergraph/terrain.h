@@ -109,6 +109,7 @@ struct TerrainGeometry {
     uint64_t surfaceLookup = 0; // camera-selected patch table for canopy pivots and emitters
     uint32_t driftRiverAtlas = UINT32_MAX;
     bool mainLoadsTerrainDepth = false;
+    bool profileDraws = false;
     uint64_t riverAddress = 0;
     uint64_t rapidAddress = 0; // optional emitter index list in this flight's input
     uint32_t riverCount = 0;
@@ -158,6 +159,7 @@ struct TerrainMatCap {
     Finish finish = Finish::Clay;
     float angle = -45.f;
     float relief = 1.5f;
+    bool water = true; // CPU geometry selection only, independent of surface scatter
 
     uint32_t Pack() const {
         const float radians = glm::radians(angle);
@@ -305,7 +307,7 @@ struct TerrainField {
     std::optional<float> waterLevel;
     float perimeterHigh = 0;
     bool basalt = false;
-    uint32_t reliefMode = 3; // RunConfig::terrainRelief, selected before BuildFromSource
+    uint32_t reliefMode = 2; // RunConfig::terrainRelief, selected before BuildFromSource
     // Packed Q8 projected areas per square metre at full planting
     // density, for the terrain lighting proxy beyond the shadow cascades.
     uint32_t canopyArea = 0;
@@ -327,6 +329,10 @@ struct TerrainField {
     bool spatialWater = false; // interpolate existing root mask samples across water
     tour::TerrainChannelView channelView = tour::TerrainChannelView::Material;
     tour::TerrainMatCap matCap;
+    bool ShowWater(bool detailEnabled) const {
+        return waterProgram.shaderCount == 2 &&
+               (channelView == tour::TerrainChannelView::MatCap ? matCap.water : detailEnabled);
+    }
     bool ecotopes = false; // R = heath, B = wetland, remainder = meadow
     Holder<ShaderModuleHandle> waterVsModule, waterPsModule;
     ShaderProgram waterProgram{};
@@ -379,6 +385,7 @@ struct TerrainField {
                       uint32_t maxBlocks = UINT32_MAX) const;
 
     void ReleasePatchBindings(RenderGraph& graph);
+    [[nodiscard]] bool CanCullPatches(const tour::TerrainGeometry& geometry, uint32_t flight) const;
     void CullPatches(ResourceManager& ctx,
                      RenderGraph& graph,
                      tour::TerrainGeometry& geometry,

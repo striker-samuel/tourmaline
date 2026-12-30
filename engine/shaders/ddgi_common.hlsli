@@ -47,12 +47,17 @@ float3 DdgiPosition(GPU_PTR_READ(GpuPositions) positions, uint vertex) {
                   asfloat(positions.Get().word[base + 1u]),
                   asfloat(positions.Get().word[base + 2u]));
 }
+// Keep each history address in an eight-byte record. With a bare array of
+// physical pointers SPIRV-Reflect follows the array ID as a pointer ID
+// when a fragment shader indexes a history slot through FrameUniforms.
+struct DdgiIrrSlot { GPU_PTR_READ(DdgiIrrBuffer) address; };
+struct DdgiDistanceSlot { GPU_PTR_READ(DdgiDistanceBuffer) address; };
 // One probe volume's lookup descriptor (mirror of smvk::ddgi::VolumeDesc,
 // 64 bytes). Carries both history-slot BDAs; the lit shader picks the
 // published slot via DdgiParams::slot.
 struct DdgiVolumeDesc {
-    GPU_PTR_READ(DdgiIrrBuffer) irradiance[2];
-    GPU_PTR_READ(DdgiDistanceBuffer) distance[2];
+    DdgiIrrSlot irradiance[2];
+    DdgiDistanceSlot distance[2];
     float originX, originY, originZ;
     float spacing;
     uint dimX, dimY, dimZ;

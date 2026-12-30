@@ -41,7 +41,7 @@
 
 namespace smvk {
 
-// Must match tonemap.frag.hlsl TonemapPush (128 bytes).
+// Must match tonemap.frag.hlsl TonemapPush (192 bytes).
 struct TonemapPush {
     uint32_t hdrTextureIndex = UINT32_MAX;
     uint32_t samplerIndex = 0;
@@ -49,9 +49,9 @@ struct TonemapPush {
     uint32_t tonemapMode = 1;                // 0=Reinhard, 1=ACES, 2=Uncharted2, 3=GT7
     uint32_t bloomTextureIndex = UINT32_MAX; // UINT32_MAX = disabled
     float bloomIntensity = 0.0f;
-    uint32_t debugView = 0;                   // 0=scene, 1=motion, 2..4=clipping, 5=linear, 6=depth, 7=ray world
+    uint32_t debugView = 0; // 0=scene, 1=motion, 2..4=clipping, 5=linear, 6=depth, 7=ray world
     uint32_t debugTextureIndex = UINT32_MAX; // UINT32_MAX = disabled
-    float motionDebugScale = 16.0f;           // velocity amplification for debugView 1
+    float motionDebugScale = 16.0f;          // velocity amplification for debugView 1
     uint32_t gammaEncode =
         0; // 1 = write encoded bytes (UNORM LDR target), 0 = linear into the sRGB swapchain
     // Half-res SSAO composite (pre-bloom, pre-tonemap):
@@ -100,8 +100,14 @@ struct TonemapPush {
     uint32_t lensFlareTextureIndex = UINT32_MAX; // immutable optical lookup atlas
     float lensFlareIntensity = 0.0f;
     glm::vec2 sunUv{-1.f};
+    struct TileInputs {
+        uint64_t counts = 0, indices = 0, lights = 0, frame = 0;
+        uint32_t width = 0, height = 0, tileSize = 0, columns = 0, capacity = 0, lightCount = 0;
+    } tiles{};
 };
-static_assert(sizeof(TonemapPush) == 136 && offsetof(TonemapPush, sunUv) == 128);
+static_assert(sizeof(TonemapPush) == 192 && offsetof(TonemapPush, sunUv) == 128);
+static_assert(offsetof(TonemapPush, tiles) == 136 &&
+              offsetof(TonemapPush::TileInputs, width) == 32);
 
 inline constexpr uint32_t kTonemapReinhard = 0;
 inline constexpr uint32_t kTonemapACES = 1;
@@ -124,6 +130,8 @@ struct TonemapDesc {
     // Local to the source window. An offscreen sun disables all optical taps.
     glm::vec2 sunUv{-1.f};
     float lensFlareIntensity = 0.0f;
+    TonemapPush::TileInputs tiles{};
+    LogicalBufferHandle tileCounts{}, tileIndices{}, tileLights{};
 };
 
 // Default SPVs (fullscreen-triangle VS + tonemap PS).
@@ -315,7 +323,7 @@ struct Tonemapper {
         const bool bloomOn =
             !bloomView.empty() && bloomBindlessIndex != UINT32_MAX && bloomIntensity > 0.0f;
         // Motion and depth share one slot. Clipping and linear capture need no extra image.
-        const bool needsDebugTexture = debugView == 1u || debugView == 6u || debugView == 7u;
+        const bool needsDebugTexture = debugView == 1u || (debugView >= 6u && debugView <= 10u);
         const bool hasDebugTexture =
             needsDebugTexture && !debugTextureView.empty() && debugBindlessIndex != UINT32_MAX;
         const bool aoOn = !aoView.empty() && aoBindlessIndex != UINT32_MAX && aoIntensity > 0.0f;
@@ -326,6 +334,8 @@ struct Tonemapper {
         push.motionTexelSizeX = motionTexelSizeX;
         push.motionTexelSizeY = motionTexelSizeY;
         push.exposure = overrideDesc.exposure;
+        if (debugView == 10u || debugView == 11u)
+            push.tiles = overrideDesc.tiles;
         push.tonemapMode = overrideDesc.tonemapMode;
         push.bloomTextureIndex = bloomOn ? bloomBindlessIndex : UINT32_MAX;
         push.bloomIntensity = bloomOn ? bloomIntensity : 0.0f;
@@ -374,6 +384,18 @@ struct Tonemapper {
             .SetExtent(swapExtent)
             .SetInputImages(inputs)
             .SetColor(swapViews, colorLoad, AttachmentStoreOp::Store, ClearColor(0, 0, 0, 1));
+        // Include both the screen and capture consumers in the graph even
+        // when the scene's lighting backend itself skips surface lists.
+        if (push.tiles.counts) {
+            BufferSyncRequest read{};
+            read.barrierMasks.accessMask = AccessFlags::ShaderRead;
+            read.barrierMasks.stageMask = PipelineStageBit_Fragment;
+            pass.AddBufferHint(overrideDesc.tileCounts, read);
+            if (debugView == 10u) {
+                pass.AddBufferHint(overrideDesc.tileIndices, read);
+                pass.AddBufferHint(overrideDesc.tileLights, read);
+            }
+        }
         Frame& frame = rg.PassFrameData<Frame>(pass);
         frame.program = const_cast<ShaderProgram*>(&program);
         frame.push = push;

@@ -13,6 +13,9 @@ namespace tour {
 // are the full pipeline (previous behavior).
 // ---------------------------------------------------------------------------
 struct WorldRendererConfig {
+    // View-only controls. Zero keeps each procedural layer's authored reach.
+    unsigned placementLimit = 0;
+    bool clouds = true;
     bool directionalShadows = true; // CSM cascade passes
     bool spotShadows = true;        // spot atlas selection + tile passes
     bool forwardPlusPrepass = true; // depth prepass feeding the tile cull

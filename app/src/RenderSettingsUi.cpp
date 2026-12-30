@@ -412,6 +412,50 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
         }
         if (ImGui::BeginTabBar("TourmalineTabs")) {
 
+            const auto drawVisibilityStatus = [&]() {
+                const auto& active = m_lastVisibility;
+                const auto state = [](bool on) { return on ? "on" : "off"; };
+                ImGui::TextDisabled("Last frame   Task Hi-Z %s   Indexed %s",
+                                    active.taskTemporal  ? "temporal"
+                                    : active.taskTerrain ? "terrain"
+                                                         : "off",
+                                    state(active.indexedTemporal));
+                ImGui::TextDisabled("Patches %s   Placement %s   Mirror %s",
+                                    state(active.terrainPatches),
+                                    state(active.placement),
+                                    state(active.mirror));
+            };
+            const auto drawVisibility = [&]() {
+                auto& flags = m_gfxRenderer.config.cullFlags;
+                auto& policy = m_headlessPins.visibility;
+                bool enabled = (flags & tour::CullFlagBit_HzbOcclusion) != 0;
+                ImGui::BeginDisabled(m_freezeCullingView);
+                if (ImGui::Checkbox("Visibility Hi-Z", &enabled))
+                    flags = enabled ? flags | tour::CullFlagBit_HzbOcclusion
+                                    : flags & ~tour::CullFlagBit_HzbOcclusion;
+                ImGui::BeginDisabled(!enabled);
+                int mode = static_cast<int>(policy.scene);
+                constexpr const char* modes[] = {"Frustum only", "Terrain only", "Temporal"};
+                if (ImGui::Combo("Scene occlusion", &mode, modes, IM_ARRAYSIZE(modes)))
+                    policy.scene = static_cast<tour::SceneVisibility>(mode);
+                if (policy.scene == tour::SceneVisibility::Temporal) {
+                    ImGui::Checkbox("Task meshlet Hi-Z", &policy.taskTemporal);
+                    ImGui::Checkbox("Indexed Hi-Z", &policy.indexedTemporal);
+                } else if (policy.scene == tour::SceneVisibility::Terrain) {
+                    ImGui::TextWrapped("Task meshlets use terrain depth. Indexed draws and views "
+                                       "without terrain keep frustum culling.");
+                }
+                ImGui::Checkbox("Terrain patch Hi-Z", &policy.terrain);
+                ImGui::Checkbox("Placement Hi-Z", &policy.placement);
+                ImGui::Checkbox("Water mirror Hi-Z", &policy.mirror);
+                ImGui::EndDisabled();
+                ImGui::EndDisabled();
+                drawVisibilityStatus();
+                ImGui::TextDisabled(m_freezeCullingView
+                                        ? "Resume culling to change visibility."
+                                        : "Screen-space effects use their own depth.");
+            };
+
             // The full view selector stays in Debug. Quality opens just the diagnostics
             // relevant to the selected section. Both edit the same live renderer state.
             constexpr const char* sections[]{"Display",
@@ -484,8 +528,11 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                            "Emissive radiance",
                                            "Raster proxies + textures"};
                     ImGui::Combo("RT inspection", &m_rayCameraMode, modes, IM_ARRAYSIZE(modes));
+                    if (m_rayCameraMode == 2)
+                        ImGui::Checkbox("Denoise probe lighting", &m_rayProbeDenoise);
                 }
                 if (RayRaster()) {
+                    ImGui::Checkbox("Textured terrain context", &m_rayTexturedGround);
                     ImGui::CheckboxFlags("Ground", &m_rayRasterLayers, kRayGround);
                     ImGui::SameLine();
                     ImGui::CheckboxFlags("Lower", &m_rayRasterLayers, kRayLower);
@@ -498,7 +545,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                        "%.2f",
                                        ImGuiSliderFlags_AlwaysClamp);
                     ImGui::TextWrapped(
-                        "Textured scene for context. Solid baked hulls use projected color. "
+                        "Disable terrain context to see the actual gray ground proxy. "
                         "Select a ray view to check actual hits.");
                     if (m_resources.rayProxyProgram.shaderCount != 2)
                         ImGui::TextDisabled("Raster proxy shader unavailable");
@@ -604,10 +651,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::TextDisabled("DDGI cascades:");
                         ImGui::SameLine();
                         ImGui::TextColored(ImVec4(0.20f, 0.90f, 0.90f, 1.0f), "fine");
-                        ImGui::SameLine();
-                        ImGui::TextDisabled("|");
-                        ImGui::SameLine();
-                        ImGui::TextColored(ImVec4(1.00f, 0.60f, 0.20f, 1.0f), "coarse");
+                        if (m_ddgiVolumes.size() > 1) {
+                            ImGui::SameLine();
+                            ImGui::TextColored(ImVec4(1.00f, 0.60f, 0.20f, 1.0f), "coarse");
+                        }
                     }
                     // Cascade distance knobs. Fine spacing rebuilds the fine
                     // cascade (dims fixed, spacing is the distance between
@@ -618,7 +665,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         // Rebuild is picked up by the update loop's compare
                         // against m_ddgiBuiltFineSpacing.
                     }
-                    if (!NearDdgiRequested()) {
+                    if (!m_ddgiFineOnly && m_ddgiVolumes.size() > 1) {
                         bool autoReach = m_ddgiFarOverride < 0.0f;
                         if (ImGui::Checkbox("Automatic coarse DDGI range", &autoReach))
                             m_ddgiFarOverride = autoReach ? -1.0f : 40.0f;
@@ -626,7 +673,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             ImGui::SliderFloat(
                                 "Coarse DDGI range (m)", &m_ddgiFarOverride, 5.0f, 160.0f, "%.0f");
                     }
-                    ImGui::SliderFloat("DDGI cascade blend", &m_ddgiCrossFade, 0.15f, 0.8f, "%.2f");
+                    ImGui::SliderFloat("DDGI fade start", &m_ddgiCrossFade, 0.15f, 0.8f, "%.2f");
                     if (m_regLoaded || m_giVolumesLoaded) {
                         // All R / F8 stops (including off).
                         // Select Lit so the debug shader is visible.
@@ -706,6 +753,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     viewButton("Shadow cascades", ViewMode::Cascades);
                     viewButton("Contact shadows", ViewMode::ContactShadows);
                     viewButton("RT world", ViewMode::RayWorld);
+                    viewButton("Light cost", ViewMode::LightCost);
+                    viewButton("Forward+ tiles", ViewMode::ForwardPlusTiles);
                     if (quality)
                         drawRayOptions();
                     ImGui::Checkbox("Light points overlay", &m_showLightPoints);
@@ -870,19 +919,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                             tour::CullFlagBit_HzbSkipMasked
                                       : m_gfxRenderer.config.cullFlags &
                                             ~tour::CullFlagBit_HzbSkipMasked;
-                            // HZB occlusion CULL toggle: the occluder-depth fill +
-                            // the pyramid are a FIXED COST; the flag gates only the
-                            // filter's occlusion TEST.
-                            {
-                                bool occ = (m_gfxRenderer.config.cullFlags &
-                                            tour::CullFlagBit_HzbOcclusion) != 0;
-                                if (ImGui::Checkbox("HZB occlusion cull", &occ))
-                                    m_gfxRenderer.config.cullFlags =
-                                        occ ? (m_gfxRenderer.config.cullFlags |
-                                               tour::CullFlagBit_HzbOcclusion)
-                                            : (m_gfxRenderer.config.cullFlags &
-                                               ~tour::CullFlagBit_HzbOcclusion);
-                            }
+                            drawVisibility();
                             static bool s_aliasingOn = smvk::TargetHeapAliasingEnabled();
                             if (ImGui::Checkbox("Target-heap memory aliasing (next rebuild)",
                                                 &s_aliasingOn))
@@ -1087,6 +1124,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 "Sky lighting only (IBL)",
                                 "DDGI (live)",
                                 "DDGI (baked)",
+                                "DDGI (live + baked)",
                             };
                             static const AmbientMode kGiSourceModes[] = {
                                 AmbientMode::Off,
@@ -1096,6 +1134,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 AmbientMode::SkyIbl,
                                 AmbientMode::Ddgi,
                                 AmbientMode::DdgiBaked,
+                                AmbientMode::DdgiHybrid,
                             };
                             int giSrc = 0;
                             static_assert(std::size(kGiSourceNames) == std::size(kGiSourceModes));
@@ -1113,7 +1152,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             const bool msaa = m_passes.msaa && m_viewportResources.msaaEnabled &&
                                               m_viewportResources.msaa.Valid();
                             const bool exclusive = m_ambientMode == AmbientMode::Ddgi ||
-                                                   m_ambientMode == AmbientMode::DdgiBaked;
+                                                   m_ambientMode == AmbientMode::DdgiBaked ||
+                                                   m_ambientMode == AmbientMode::DdgiHybrid;
                             const bool available = m_passes.ssgiDiffuse && !msaa;
                             bool ssgi = available && !exclusive && m_ssgiDiffuseEnabled &&
                                         m_ssgiDiffuseIntensity > 0.f;
@@ -1181,8 +1221,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 "Use baked world-space probes in regular grids and convex GI "
                                 "volumes.",
                                 "Use the sky for indirect lighting.",
-                                "Trace DDGI in two camera-following grids.",
+                                "Trace DDGI on a camera-following grid with optional coarse "
+                                "coverage.",
                                 "Read baked DDGI pages without live tracing.",
+                                "Use live DDGI near the camera and baked pages beyond it.",
                             };
                             static_assert(sizeof(kGiSourceHelp) == sizeof(kGiSourceNames));
                             ImGui::TextWrapped("%s", kGiSourceHelp[giSrc]);
@@ -1194,6 +1236,12 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                     m_settings.SetNearDdgiEnabled(nearEnabled);
                             }
                             if (DdgiRequested()) {
+                                ImGui::Checkbox("Fine DDGI only", &m_ddgiFineOnly);
+                                if (ImGui::IsItemHovered())
+                                    ImGui::SetTooltip(
+                                        "Restrict live tracing and baked pages to their finest "
+                                        "grids.\n"
+                                        "Outside coverage the configured fallback applies.");
                                 bool sky = m_settings.DdgiSkyFallback();
                                 if (ImGui::Checkbox("DDGI sky fallback", &sky))
                                     m_settings.SetDdgiSkyFallback(sky);
@@ -1773,6 +1821,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                     "On: GPU-driven meshlet raster (default).\n"
                                     "Off: legacy direct per-node draw path (CPU cull +\n"
                                     "full meshes) — same as the U key.");
+                            if (ImGui::TreeNode("Visibility and occlusion")) {
+                                drawVisibility();
+                                ImGui::TreePop();
+                            }
                             ImGui::Checkbox("Enable LODs (L)", &m_lodEnabled);
                             ImGui::SliderFloat(
                                 "Pixel budget (px)", &m_lodPixelBudget, 0.25f, 8.0f, "%.2f");
@@ -2136,9 +2188,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     if (ImGui::Button("Splat at crosshair (J)"))
                         SpawnDecalAtCrosshair();
                 }
-                ImGui::SeparatorText("Runtime fixtures");
-                if (m_extraUi)
+                if (m_extraUi) {
+                    ImGui::SeparatorText("Runtime fixtures");
                     m_extraUi();
+                }
 
                 ImGui::EndTabItem();
             }
@@ -2185,10 +2238,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     ImGui::InputFloat3("Camera position", &camPos.x, "%.1f");
                     if (ImGui::IsItemDeactivatedAfterEdit())
                         m_cameraPositioner.setPosition(camPos);
-                    // Fly-camera velocity knobs: base speed, the Shift
-                    // "fast" multiplier, and the response shape. The
-                    // island is ~28 km, so the slider tops out well past
-                    // the walking default.
                     ImGui::SeparatorText("Camera speed");
                     ImGui::SliderFloat(
                         "Base speed (m/s)", &m_cameraPositioner.maxSpeed_, 0.1f, 1000.0f, "%.1f");
@@ -2240,6 +2289,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "Motion vectors (V)",
                         "Sun contact shadows (contribution)",
                         "RT world",
+                        "Light cost (Forward+ estimate)",
+                        "Forward+ tiles (local lights)",
                         "PBR / Material Health",
                         "PBR / Base Color",
                         "PBR / Diffuse Reflectance",
@@ -2291,6 +2342,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ViewMode::MotionVectors,
                         ViewMode::ContactShadows,
                         ViewMode::RayWorld,
+                        ViewMode::LightCost,
+                        ViewMode::ForwardPlusTiles,
                         ViewMode::PbrHealth,
                         ViewMode::PbrBaseColor,
                         ViewMode::PbrDiffuse,
@@ -2874,34 +2927,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 (unsigned)m_gfxRenderer.LastMaterialRangeCount(),
                                 (unsigned)m_gfxRenderer.LastBatchCount());
                     {
-                        const bool occOn =
-                            (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_HzbOcclusion) != 0;
-                        uint32_t hw = 0, hh = 0, hm = 0;
-                        const uint32_t gfxSlot = m_gfxRenderer.LastSlot();
-                        if (gfxSlot != smvk::RenderViewSet::kInvalidIndex &&
-                            gfxSlot < m_gfxRenderer.State().temporals.size()) {
-                            const tour::HizResources& hz =
-                                tour::Hiz(m_gfxRenderer.State(), gfxSlot);
-                            hw = hz.width;
-                            hh = hz.height;
-                            hm = hz.mipCount;
-                        }
-                        const bool depthOk =
-                            m_viewportResources.hizDepth.bindlessIndex != UINT32_MAX;
-                        const bool cullingFrozen = m_freezeCullingView && m_frozenViewValid;
-                        ImGui::Text("hzb: %ux%u/%u mips depthIdx=%s occ=%s cull=%s",
-                                    hw,
-                                    hh,
-                                    hm,
-                                    depthOk ? "ok" : "INVALID",
-                                    occOn ? "on" : "OFF",
-                                    cullingFrozen ? "FROZEN" : "live");
-                        if (!occOn)
-                            ImGui::TextDisabled("HZB flag OFF: no occlusion culls possible.");
-                        else if (hm == 0)
-                            ImGui::TextDisabled("HZB empty: occlusion test disabled (extent 0?).");
-                        else if (!depthOk)
-                            ImGui::TextDisabled("Depth bindless INVALID: HZB reads garbage.");
+                        drawVisibilityStatus();
                     }
                     ImGui::Separator();
                     ImGui::Text("LODs: %u meshes / %u siblings cooked%s",
@@ -3140,10 +3166,23 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[0] = "Green brightens, red darkens, black means no change.";
             lines[1] = "After probe replacement. Display gain 8x on square root.";
             break;
+        case ViewMode::LightCost:
+            title = "Light cost (Forward+ estimate)";
+            lines[0] = "In range and cone, 1 per light, +2 shadow, +1 cookie, +1 function.";
+            lines[1] = "Green 1, yellow 4, red 8+ units. Estimated work before occlusion.";
+            break;
+        case ViewMode::ForwardPlusTiles:
+            title = "Forward+ surface tiles";
+            lines[0] = "Local lights only. Green 1, yellow 4, red 8+.";
+            lines[1] = "Magenta marks full tiles. Reflection probes are excluded.";
+            break;
         case ViewMode::RayWorld:
             title = "RT world";
             if (RayRaster()) {
-                lines[0] = "Raster preview. Amber lower hulls, green upper hulls, grey ground.";
+                lines[0] = "Raster preview. Amber lower hulls, green upper hulls.";
+                lines[1] = RayContextGround()
+                               ? "Textured terrain for context. Disable it for proxy geometry."
+                               : "Gray ground shows the ray geometry.";
                 break;
             }
             lines[0] =
@@ -3212,8 +3251,9 @@ void WorldRenderer::DrawDebugViewHint() {
             break;
         case ViewMode::DdgiCascades:
             title = "DDGI cascade coverage";
-            lines[0] = "Green = fine grid, blue = coarse grid,";
-            lines[1] = "red = distant baked grid. Mixed colors show transitions.";
+            lines[0] = m_ddgiFineOnly ? "Green = live fine grid. Red = fine baked pages."
+                                      : "Green = fine, blue = coarse, red = baked.";
+            lines[1] = "Mixed colors show transitions.";
             lines[2] = "Magenta = outside all grids.";
             break;
         case ViewMode::DdgiBakedIrradiance:
@@ -3951,7 +3991,7 @@ void WorldRenderer::DrawWorldMapWindow() {
         // NOTE: these are lattice SITES — not proof every sample is
         // valid or inside the convex hull.
         //
-        // BIN SIZE TRACKS THE LATTICE PITCH (the sponza_3 report):
+        // BIN SIZE TRACKS THE LATTICE PITCH:
         // the original fixed ~6px bin moired against a 0.5 m lattice
         // at fit zoom (~8.4 px pitch) — two regular grids beat against
         // each other and 279 of 2644 covered bins came up EMPTY, so

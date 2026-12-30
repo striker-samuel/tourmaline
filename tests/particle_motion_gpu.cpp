@@ -91,7 +91,7 @@ struct ScreenFixture {
         return captured;
     }
     void submit(Framebuffer& fb) {
-        rm.UpdateDescriptors();
+        rm.UpdateDescriptors(fb.frameIndex);
         FrameContext fc{};
         fc.rg = &rg;
         rg.Execute(fb, &fc);
@@ -279,7 +279,7 @@ struct Fixture {
         else
             draw.SetRecordFn(&RecordNoop);
         submitMs = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
-        rm.UpdateDescriptors();
+        rm.UpdateDescriptors(fb.frameIndex);
         FrameContext fc{};
         fc.rg = &rg;
         rg.Execute(fb, &fc);
@@ -544,7 +544,7 @@ struct Fixture {
                          extent,
                          color.logical,
                          depth.logical);
-            rm.UpdateDescriptors();
+            rm.UpdateDescriptors(fb.frameIndex);
             FrameContext fc{};
             fc.rg = &rg;
             rg.Execute(fb, &fc);

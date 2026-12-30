@@ -43,7 +43,7 @@ struct MatBallFrame {
     smvk::ShaderProgram* program = nullptr;
     MatBallPush push{};
     smvk::BufferHandle skyVB{}, sphereVB{}, sphereIB{};
-    uint32_t sphereIdx = 0;
+    uint32_t sphereIdx = 0, firstIndex = 0;
 };
 void RecordMatBall(smvk::CommandBuffer& cmd,
                    const smvk::FrameContext& fc,
@@ -63,7 +63,7 @@ void RecordMatBall(smvk::CommandBuffer& cmd,
     cmd.Draw(3, 1, 0, 0);
     cmd.BindVertexBuffer(f.sphereVB, 0, 0);
     cmd.BindIndexBuffer(f.sphereIB, 0);
-    cmd.DrawIndexed(f.sphereIdx, 1, 0, 0, 0);
+    cmd.DrawIndexed(f.sphereIdx, 1, f.firstIndex, 0, 0);
 }
 } // namespace
 
@@ -188,23 +188,32 @@ bool ThumbnailGenerator::Prepare(smvk::ResourceManager& context, smvk::RenderGra
                                       smvk::AccessFlags::IndexRead);
         m_matBallSphereIdx = uint32_t(si.size());
     }
-    // A second selectable primitive: six faces with independent UVs and
-    // flat normals. The shared shader and material bindings are unchanged.
+    // A seventh quad shares the cube buffers. Face it squarely toward the same
+    // camera so the plane shows UV 0..1 without perspective distortion.
+    const glm::vec3 eye(2.0f, 1.52f, 2.9f);
+    constexpr float fov = glm::radians(38.0f);
     {
         std::vector<tour::TerrainVertex> vertices;
         std::vector<uint32_t> indices;
-        const glm::vec3 normals[6] = {
-            {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        const glm::vec3 normals[] = {{1, 0, 0},
+                                     {-1, 0, 0},
+                                     {0, 1, 0},
+                                     {0, -1, 0},
+                                     {0, 0, 1},
+                                     {0, 0, -1},
+                                     glm::normalize(eye)};
         for (const glm::vec3& n : normals) {
             const glm::vec3 u = std::abs(n.y) > 0.5f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
             const glm::vec3 right = glm::normalize(glm::cross(u, n));
             const glm::vec3 up = glm::cross(n, right);
             const uint32_t base = uint32_t(vertices.size());
+            const bool plane = base == 6 * 4;
+            const float halfSize = plane ? .94f * glm::length(eye) * std::tan(fov * .5f) : .66f;
             for (int k = 0; k < 4; ++k) {
                 const float x = (k == 0 || k == 3) ? -1.0f : 1.0f;
                 const float y = (k < 2) ? -1.0f : 1.0f;
                 tour::TerrainVertexSrc src{};
-                src.pos = 0.66f * (n + right * x + up * y);
+                src.pos = halfSize * (right * x + up * y + (plane ? glm::vec3(0) : n));
                 src.normal = n;
                 src.tangent = glm::vec3((x + 1.0f) * 0.5f, (1.0f - y) * 0.5f, 0.0f);
                 src.color = glm::vec4(1.0f);
@@ -232,16 +241,15 @@ bool ThumbnailGenerator::Prepare(smvk::ResourceManager& context, smvk::RenderGra
                                       sizeof(uint32_t) * indices.size(),
                                       smvk::PipelineStage(smvk::PipelineStageBit_AllGraphics),
                                       smvk::AccessFlags::IndexRead);
-        m_matBallCubeIdx = uint32_t(indices.size());
+        m_matBallCubeIdx = uint32_t(indices.size()) - 6;
     }
     // ---- The sky triangle: NDC corners + the CPU-built world RAYS in
     // the normal slot. Leave a margin around both primitives.
     // Position the eye beyond all three visible faces of the cube.
-    glm::vec3 eye(2.0f, 1.52f, 2.9f);
     glm::vec3 at(0.0f, 0.0f, 0.0f);
     glm::vec3 up(0.0f, 1.0f, 0.0f);
     const glm::mat4 view = glm::lookAtRH(eye, at, up);
-    glm::mat4 proj = tour::MakeReversedZProjRH(glm::radians(38.0f), 1.0f, 0.05f, 20.0f);
+    glm::mat4 proj = tour::MakeReversedZProjRH(fov, 1.0f, 0.05f, 20.0f);
     proj[1][1] *= -1.0f; // Vulkan Y-flip before applying the view rotation
     m_matBallViewProj = proj * view;
     m_matBallEye = eye;
@@ -312,7 +320,7 @@ bool ThumbnailGenerator::Record(const tour::Material& material, Primitive primit
 
     // The recorded pass borrows these handles from the generator.
     const smvk::BufferHandle skyVB = m_matBallSkyVB;
-    const bool cube = primitive == Primitive::Cube;
+    const bool cube = primitive != Primitive::Sphere;
     const smvk::BufferHandle sphereVB =
         cube ? smvk::BufferHandle(m_matBallCubeVB) : smvk::BufferHandle(m_matBallSphereVB);
     const smvk::BufferHandle sphereIB =
@@ -331,7 +339,8 @@ bool ThumbnailGenerator::Record(const tour::Material& material, Primitive primit
     frame.skyVB = skyVB;
     frame.sphereVB = sphereVB;
     frame.sphereIB = sphereIB;
-    frame.sphereIdx = sphereIdx;
+    frame.firstIndex = primitive == Primitive::Plane ? m_matBallCubeIdx : 0;
+    frame.sphereIdx = primitive == Primitive::Plane ? 6 : sphereIdx;
     matBallPass.SetRecordFn(&RecordMatBall);
     m_recorded = true;
 

@@ -4,6 +4,7 @@
 
 #include "editor_mask_revision.h"
 #include <Engine/Rendergraph/terrain_height_edit.h>
+#include <Engine/WorldPartition/ChannelResolution.h>
 #include <algorithm>
 #include <filesystem>
 #include <map>
@@ -27,10 +28,13 @@ struct SceneTerrain {
     std::string guid, name;
     std::filesystem::path directory;
     std::vector<ecotope::MaskRevision> maskRevisions;
+    uint64_t maskDocument = 0, maskSerial = 0;
+    tour::worldchannels::ResolutionProfile maskProfile{};
     std::shared_ptr<ecotope::PlacementPreview> placement;
     glm::vec2 samplePoint{};
     uint32_t width = 0;
     bool ready = false;
+    bool rebuildRoads = false;
     std::optional<float> water;
     // Recovery serializes the whole sparse height layer after every gesture.
     // Keep it in the document's row-major order. Only the current stroke
