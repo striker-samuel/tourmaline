@@ -824,6 +824,19 @@ set_target_properties(WorldMapCanvasTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME world_map_canvas_tests COMMAND WorldMapCanvasTests)
 
+# Software virtual texture residency and the matching shader consumer.
+add_executable(VirtualTextureTests test_virtual_texture.cpp)
+target_include_directories(VirtualTextureTests PRIVATE "${CMAKE_SOURCE_DIR}/engine/include")
+target_compile_features(VirtualTextureTests PRIVATE cxx_std_20)
+add_test(NAME virtual_texture_tests COMMAND VirtualTextureTests)
+if(DXC)
+    add_test(NAME virtual_texture_shader_tests COMMAND "${DXC}"
+        -T cs_6_6 -E main -spirv -fspv-target-env=vulkan1.3
+        -I "${CMAKE_SOURCE_DIR}/engine/shaders"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/virtual_texture.cs.hlsl"
+        -Fo "${CMAKE_CURRENT_BINARY_DIR}/virtual_texture.spv")
+endif()
+
 # Level authoring page address contract: standalone, no Vulkan/engine link.
 add_executable(LevelPageAddressTests test_level_page_address.cpp)
 target_include_directories(LevelPageAddressTests PRIVATE "${CMAKE_SOURCE_DIR}/engine/include")
