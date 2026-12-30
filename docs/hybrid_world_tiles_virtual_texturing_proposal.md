@@ -1,6 +1,8 @@
 # Proposal: hybrid world-tile streaming and virtual texturing
 
 **Status:** Design proposal only. No runtime, cooker, asset format, or shader behavior changes in this PR.
+See [the experimental page cache](virtual_texture_pages.md) for the standalone CPU implementation and HLSL sampling contract.
+
 
 ## Decision proposed
 
