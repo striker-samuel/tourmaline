@@ -3861,9 +3861,24 @@ void TestTextureCacheConsult() {
 // stale; a miss falls back to the recorded path exactly as before).
 void TestReferenceGuid() {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "tourmaline_refguid";
+    // ImportMeshSource reuses sidecars. Do not let an interrupted run's
+    // partial artifact or a concurrent importer supply this fixture.
     std::error_code ec;
-    fs::create_directories(dir, ec);
+    const auto temp = fs::temp_directory_path();
+    fs::path dir;
+    for (unsigned attempt = 0; attempt < 256; ++attempt) {
+        const auto candidate = temp / ("tourmaline_refguid_" + std::to_string(attempt));
+        if (fs::create_directory(candidate, ec)) {
+            dir = candidate;
+            break;
+        }
+        if (ec && ec != std::errc::file_exists)
+            break;
+    }
+    if (dir.empty()) {
+        Check(false, "refguid create temporary directory");
+        return;
+    }
     // The referenced asset lives at a NEW path; the tour still records
     // the OLD one (a rename that happened outside the editor). A mesh
     // blob (the sourced-asset semantic: `source -n ... -p ...`).
@@ -4067,6 +4082,8 @@ void TestReferenceGuid() {
                                                     nullptr);
         Check(applied == 0 && !issues.empty(), "refguid miss falls back + skips cleanly");
     }
+    fs::remove_all(dir, ec);
+    Check(!ec, "refguid remove temporary directory");
 }
 
 // ::tour::Material-asset pool imports: round-trip as ordered materialAsset lines
