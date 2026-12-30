@@ -431,6 +431,28 @@ Profile character{"character", graphId, steps, 2};
 GraphBackend backend(ctx.audio(), &character, 1);
 ```
 
+### Weighted variations
+
+Use relative integer weights to make a common impact more frequent than
+two rare variants. The profile borrows both arrays until binding completes.
+
+```cpp
+using namespace app::audio;
+const char* variants[] = {"common", "crack", "ring"};
+const uint32_t chances[] = {8, 1, 1};
+Route hit{"Impact", "", "", variants, 3, Selection::Weighted, 0, chances, 3};
+```
+
+Weighted draws with replacement, giving the common impact an 80% chance on
+each post. WeightedNoRepeat removes the previous cue and redistributes its
+probability among the remaining choices in proportion to their weights.
+This changes long-run frequencies. Two choices alternate and a single cue
+can repeat. The seed and route order determine the sequence.
+
+Both modes require distinct cues and one positive weight per cue. The sum
+must fit in uint32_t. Omit the weight table for Sequence and RandomNoRepeat.
+A failed bind preserves the previous program and its variation history.
+
 ### Adding a Wwise adapter
 
 Implement the two interfaces in a separate SDK-dependent target. Replace
