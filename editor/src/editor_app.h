@@ -3104,6 +3104,7 @@ class EditorApp : public tour::App {
         IconType icon{};
         bool gltf = false, back = false, dragMesh = false, dragMaterial = false;
         int vfilter = -1;
+        bool textureSidecar = false;
     };
     struct AssetGridCache {
         std::string root, directory, expanded, search;

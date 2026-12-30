@@ -506,6 +506,11 @@ set_target_properties(ReferenceSceneTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME reference_scene_tests COMMAND ReferenceSceneTests)
 
+add_executable(TextureTilesetTests test_texture_tileset.cpp)
+target_link_libraries(TextureTilesetTests PRIVATE engine KTX::ktx)
+set_target_properties(TextureTilesetTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME texture_tileset_tests COMMAND TextureTilesetTests)
+
 add_executable(StreamingTests test_streaming.cpp)
 
 target_link_libraries(StreamingTests
