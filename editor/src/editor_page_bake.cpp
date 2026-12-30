@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_app.h"
-#include "editor_ddgi_coverage.h"
-#include <Engine/Scene/spatial_volume.h>
 #include "editor_bake_progress.h"
+#include "editor_ddgi_coverage.h"
 #include <Engine/GI/ddgi_page.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
+#include <Engine/Scene/spatial_volume.h>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -145,9 +145,13 @@ tcp::PageInfo EditorApp::PageAction(PageOp op, const tcp::PagePlan& p, float hou
                             high = std::max(high, h);
                         }
                     if (low <= high) {
-                        info.issue = coverage::AddBox(pages, {double(x) * side, low, double(z) * side},
+                        info.issue = coverage::AddBox(
+                            pages,
+                            {double(x) * side, low, double(z) * side},
                             {(double(x) + 1) * side, double(high) + 1.6, (double(z) + 1) * side},
-                            side, uint32_t(p.cascade), limitPages);
+                            side,
+                            uint32_t(p.cascade),
+                            limitPages);
                         if (info.issue)
                             return;
                     }
@@ -184,7 +188,8 @@ tcp::PageInfo EditorApp::PageAction(PageOp op, const tcp::PagePlan& p, float hou
         const auto& scene = m_world->m_hierarchy;
         for (uint32_t node = 0; node < scene.hierarchy.size(); ++node) {
             if (m_deletedNodes.contains(node) ||
-                !std::string_view(tour::getNodeName(scene, int(node))).starts_with(coverage::Prefix))
+                !std::string_view(tour::getNodeName(scene, int(node)))
+                     .starts_with(coverage::Prefix))
                 continue;
             if (node >= scene.globalTransform.size()) {
                 info.issue = "invalid_volume";
@@ -202,8 +207,12 @@ tcp::PageInfo EditorApp::PageAction(PageOp op, const tcp::PagePlan& p, float hou
                 lo = glm::min(lo, corner);
                 hi = glm::max(hi, corner);
             }
-            info.issue = coverage::AddBox(pages, {lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z},
-                                          side, uint32_t(p.cascade), limitPages);
+            info.issue = coverage::AddBox(pages,
+                                          {lo.x, lo.y, lo.z},
+                                          {hi.x, hi.y, hi.z},
+                                          side,
+                                          uint32_t(p.cascade),
+                                          limitPages);
             if (info.issue)
                 return status();
         }
@@ -246,7 +255,9 @@ void EditorApp::DrawPageBakeTool() {
     ImGui::BeginDisabled(state.running);
     ImGui::PushItemWidth(-116.f);
     int area = int(p.area);
-    if (ImGui::Combo("Coverage", &area, "Camera pivot\0Follow terrain\0Reflection pins\0"
+    if (ImGui::Combo("Coverage",
+                     &area,
+                     "Camera pivot\0Follow terrain\0Reflection pins\0"
                      "DDGI volumes\0Terrain relief + all DDGI volumes\0")) {
         p.area = PageArea(area);
         if (p.area == PageArea::Pins || p.area == PageArea::Volumes)
@@ -255,7 +266,9 @@ void EditorApp::DrawPageBakeTool() {
     ImGui::Combo("Spacing",
                  &p.cascade,
                  "2 m / fine\0"
-                 "4 m / broad\0");
+                 "4 m / broad\0"
+                 "16 m / district\0"
+                 "192 m / island\0");
     if (p.area == PageArea::Volumes || p.area == PageArea::Landscape) {
         ImGui::TextWrapped("All SpatialVolume_DDGI_ boxes are included. Scale Y for building "
                            "height. Radius affects terrain only.");

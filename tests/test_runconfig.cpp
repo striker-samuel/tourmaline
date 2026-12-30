@@ -51,6 +51,46 @@ void UnsetVar(const char* n) {
 
 int main() {
     {
+        const auto all = tour::VisibilityPolicy{}.Resolve(true, true);
+        Check(all.taskTemporal && all.indexedTemporal && !all.taskTerrain && all.placement &&
+                  all.terrainPatches && all.mirror,
+              "visibility.defaults");
+        SetVar("TOURMALINE_SCENE_VISIBILITY", "terrain");
+        SetVar("TOURMALINE_PLACEMENT_HIZ", "0");
+        SetVar("TOURMALINE_MIRROR_HIZ", "off");
+        SetVar("TOURMALINE_TERRAIN_HIZ", "0");
+        SetVar("TOURMALINE_TASK_NO_HIZ", "0");
+        const auto policy = tour::RunConfig::Parse().visibility;
+        const auto terrain = policy.Resolve(true, true);
+        Check(terrain.taskTerrain && !terrain.taskTemporal && !terrain.indexedTemporal &&
+                  !terrain.terrainPatches && !terrain.placement && !terrain.mirror &&
+                  terrain.NeedsTerrainDepthPyramid(true, false) &&
+                  !terrain.NeedsTerrainDepthPyramid(false, true),
+              "visibility.task-only");
+        Check(!policy.Resolve(true, false).NeedsTerrainDepthPyramid(true, true),
+              "visibility.no-terrain");
+        const auto disabled = tour::VisibilityPolicy{}.Resolve(false, true);
+        Check(!disabled.NeedsTerrainDepthPyramid(true, true) && !disabled.mirror &&
+                  !disabled.taskTemporal && !disabled.indexedTemporal,
+              "visibility.master-off");
+        SetVar("TOURMALINE_SCENE_VISIBILITY", "temporal");
+        SetVar("TOURMALINE_GPU_SCENE_TEMPORAL", "1");
+        SetVar("TOURMALINE_TASK_NO_HIZ", "1");
+        SetVar("TOURMALINE_PLACEMENT_HIZ", "on");
+        const auto indexed = tour::RunConfig::Parse().visibility.Resolve(true, true);
+        Check(!indexed.taskTemporal && indexed.indexedTemporal && indexed.placement &&
+                  !indexed.NeedsTerrainDepthPyramid(true, false) &&
+                  indexed.NeedsTerrainDepthPyramid(false, true),
+              "visibility.independent");
+        for (const char* key : {"TOURMALINE_SCENE_VISIBILITY",
+                                "TOURMALINE_TASK_NO_HIZ",
+                                "TOURMALINE_GPU_SCENE_TEMPORAL",
+                                "TOURMALINE_PLACEMENT_HIZ",
+                                "TOURMALINE_TERRAIN_HIZ",
+                                "TOURMALINE_MIRROR_HIZ"})
+            UnsetVar(key);
+    }
+    {
         tour::WorldRendererSettings settings;
         Check(settings.NearDdgiEnabled(), "settings.sh9-near-ddgi-default");
         settings.SetNearDdgiEnabled(false);
@@ -65,6 +105,22 @@ int main() {
         SetVar("TOURMALINE_DDGI", "0");
         Check(tour::RunConfig::Parse().ddgi == tour::OnOffPin::Off, "settings.ddgi-off");
         UnsetVar("TOURMALINE_DDGI");
+        Check(settings.DdgiSkyFallback(), "settings.ddgi-sky-default");
+        settings.SetDdgiSkyFallback(false);
+        Check(!settings.DdgiSkyFallback() && settings.DiffuseProbesEnabled(),
+              "settings.ddgi-sky-independent");
+        SetVar("TOURMALINE_DDGI_FINE_ONLY", "off");
+        Check(!tour::RunConfig::Parse().ddgiFineOnly, "settings.ddgi-coarse-opt-in");
+        UnsetVar("TOURMALINE_DDGI_FINE_ONLY");
+        Check(tour::RunConfig::Parse().ddgiFineOnly, "settings.ddgi-fine-default");
+        SetVar("TOURMALINE_DDGI_SKY_FALLBACK", "off");
+        Check(tour::RunConfig::Parse().ddgiSkyFallback == false, "settings.ddgi-sky-off");
+        SetVar("TOURMALINE_DDGI_SKY_FALLBACK", "1");
+        Check(tour::RunConfig::Parse().ddgiSkyFallback == true, "settings.ddgi-sky-on");
+        SetVar("TOURMALINE_DDGI_SKY_FALLBACK", "invalid");
+        Check(!tour::RunConfig::Parse().ddgiSkyFallback.has_value(), "settings.ddgi-sky-invalid");
+        UnsetVar("TOURMALINE_DDGI_SKY_FALLBACK");
+        Check(!tour::RunConfig::Parse().ddgiSkyFallback.has_value(), "settings.ddgi-sky-unset");
         Check(settings.DdgiShadowLift() == 0.f, "settings.ddgi-linear-default");
         Check(settings.SetDdgiShadowLift(0.65f) && settings.DdgiShadowLift() == 0.65f,
               "settings.ddgi-lift-opt-in");
@@ -136,21 +192,17 @@ int main() {
         Check(!settings.WarmTextureStreaming(shot, 1.0f), "settings.warm-shot-invalid-matrix");
         settings.CancelTextureWarmup();
         Check(settings.TextureWarmupFramesLeft() == 0, "settings.warm-shot-cancel");
-        SetVar("TOURMALINE_BISTRO_LIVE_DETAIL", "1");
-        UnsetVar("TOURMALINE_BISTRO_TERRAIN");
-        UnsetVar("TOURMALINE_VOLUMETRIC");
-        SetVar("TOURMALINE_BISTRO_TERRAIN_ZONES", "1");
-        Check(!tour::RunConfig::Parse().bistroTerrainZones, "settings.no-zones-outside-bistro");
         SetVar("TOURMALINE_BISTRO_TERRAIN", "1");
-        const auto valley = tour::RunConfig::Parse();
-        Check(valley.bistroTerrainZones && valley.volumetric == tour::OnOffPin::On,
-              "settings.valley-enables-fog");
-        SetVar("TOURMALINE_VOLUMETRIC", "0");
-        Check(tour::RunConfig::Parse().volumetric == tour::OnOffPin::Off,
-              "settings.valley-fog-override");
-        UnsetVar("TOURMALINE_BISTRO_TERRAIN_ZONES");
+        SetVar("TOURMALINE_BISTRO_TERRAIN_ZONES", "1");
+        SetVar("TOURMALINE_FOREST_DESCENT", "1");
         UnsetVar("TOURMALINE_VOLUMETRIC");
-        UnsetVar("TOURMALINE_BISTRO_TERRAIN_SHADOWS");
+        const auto plain = tour::RunConfig::Parse();
+        Check(!plain.terrainEcotopes && !plain.terrainCascades && !plain.placementPrototype &&
+                  !plain.volumetric && plain.worldStartSeconds == 0.f,
+              "settings.project-pins-do-not-affect-engine");
+        UnsetVar("TOURMALINE_BISTRO_TERRAIN");
+        UnsetVar("TOURMALINE_BISTRO_TERRAIN_ZONES");
+        UnsetVar("TOURMALINE_FOREST_DESCENT");
         tour::AtmosphereSettings atmosphere;
         Check(atmosphere.ObserverKm(6500) == .002f && atmosphere.distanceScale == 1 &&
                   atmosphere.heightScale == 1 && atmosphere.aerialPerspective == 0,
@@ -209,8 +261,7 @@ int main() {
         UnsetVar("TOURMALINE_NIGHT_PROBES");
         SetVar("TOURMALINE_DETAIL_RADIUS", " 80.5 ");
         const auto run = tour::RunConfig::Parse();
-        Check(run.bistroLiveDetail && run.detailRadius == 80.5f, "settings.detail-startup");
-        Check(run.bistroTerrain, "settings.bistro-terrain");
+        Check(run.detailRadius == 80.5f, "settings.detail-startup");
         SetVar("TOURMALINE_PLACEMENT_DIAG", "1");
         Check(tour::RunConfig::Parse().placementDiag, "settings.placement-diag");
         UnsetVar("TOURMALINE_PLACEMENT_DIAG");
@@ -266,16 +317,10 @@ int main() {
         Check(!tour::RunConfig::Parse().placementFields, "settings.placement-fields-invalid");
         UnsetVar("TOURMALINE_PLACEMENT_FIELDS");
         Check(!tour::RunConfig::Parse().placementFields, "settings.placement-fields-opt-in");
-        Check(run.bistroTerrainShadows, "settings.bistro-casters-default");
-        SetVar("TOURMALINE_BISTRO_TERRAIN_SHADOWS", "0");
-        Check(!tour::RunConfig::Parse().bistroTerrainShadows, "settings.bistro-casters-off");
-        UnsetVar("TOURMALINE_BISTRO_TERRAIN_SHADOWS");
         for (const char* bad : {"-1", "nan", "inf", "12m", "1e90"}) {
             SetVar("TOURMALINE_DETAIL_RADIUS", bad);
             Check(!tour::RunConfig::Parse().detailRadius, "settings.bad-radius");
         }
-        UnsetVar("TOURMALINE_BISTRO_LIVE_DETAIL");
-        UnsetVar("TOURMALINE_BISTRO_TERRAIN");
         UnsetVar("TOURMALINE_DETAIL_RADIUS");
     }
     // Loader layer filter is deterministic, retains caller filters, and leaves
@@ -417,7 +462,9 @@ int main() {
     SetVar("TOURMALINE_STATS_HUD", "0");
     Check(!tour::RunConfig::Parse().statsHud, "hud.start-hidden");
     UnsetVar("TOURMALINE_STATS_HUD");
-    Check(tour::RunConfig::Parse().terrainRelief == 3, "terrain.relief-default");
+    Check(tour::RunConfig::Parse().terrainRelief == 2, "terrain.relief-default");
+    SetVar("TOURMALINE_TERRAIN_RELIEF", "3");
+    Check(tour::RunConfig::Parse().terrainRelief == 3, "terrain.relief-opt-in");
     SetVar("TOURMALINE_TERRAIN_RELIEF", "-1");
     Check(tour::RunConfig::Parse().terrainRelief == 0, "terrain.relief-off");
     SetVar("TOURMALINE_TERRAIN_RELIEF", "1");
@@ -432,7 +479,7 @@ int main() {
     SetVar("TOURMALINE_TERRAIN_SCATTER_MESH", "0");
     Check(!tour::RunConfig::Parse().terrainScatterMesh, "terrain.scatter-vertex");
     UnsetVar("TOURMALINE_TERRAIN_SCATTER_MESH");
-    Check(!tour::RunConfig::Parse().terrainScatterMesh, "terrain.scatter-mesh-opt-in");
+    Check(tour::RunConfig::Parse().terrainScatterMesh, "terrain.scatter-mesh-default");
     Check(tour::RunConfig::Parse().terrainGrass, "terrain.grass-default");
     SetVar("TOURMALINE_TERRAIN_GRASS", "0");
     Check(!tour::RunConfig::Parse().terrainGrass, "terrain.grass-off");
@@ -536,6 +583,20 @@ int main() {
         Check(!tour::RunConfig::Parse().rngSeed.has_value(), "runconfig.rng-invalid-rejected");
     }
     UnsetVar("TOURMALINE_RNG_SEED");
+
+    UnsetVar("TOURMALINE_GI_CLAY_EV");
+    Check(!tour::RunConfig::Parse().giClayEv, "runconfig.clay-default-no-override");
+    SetVar("TOURMALINE_GI_CLAY_EV", "-6");
+    Check(tour::RunConfig::Parse().giClayEv == -6.f, "runconfig.clay-lower-bound");
+    SetVar("TOURMALINE_GI_CLAY_EV", "0");
+    Check(tour::RunConfig::Parse().giClayEv == 0.f, "runconfig.clay-same-exposure");
+    SetVar("TOURMALINE_GI_CLAY_EV", "12");
+    Check(tour::RunConfig::Parse().giClayEv == 12.f, "runconfig.clay-upper-bound");
+    for (const char* invalid : {"-6.1", "12.1", "1ev", "nan", "inf"}) {
+        SetVar("TOURMALINE_GI_CLAY_EV", invalid);
+        Check(!tour::RunConfig::Parse().giClayEv, "runconfig.clay-invalid-rejected");
+    }
+    UnsetVar("TOURMALINE_GI_CLAY_EV");
 
     // Validated pin parsing (authored scene wins invalid values).
     SetVar("TOURMALINE_AA", "msaa2xcustom");
@@ -929,6 +990,25 @@ int main() {
     }
     UnsetVar("TOURMALINE_GPU_SCENE_VISIBILITY");
     UnsetVar("TOURMALINE_GPU_SCENE_VISIBILITY_PROD");
+
+    // A/B glass and decal captures use the same visibility switch as the inspector.
+    {
+        constexpr auto key = "TOURMALINE_BLENDED_GEOMETRY";
+        const char* old = std::getenv(key);
+        const std::string saved = old ? old : "";
+        UnsetVar(key);
+        Check(tour::RunConfig::Parse().blendedGeometry, "blend.default-visible");
+        SetVar(key, "off");
+        Check(!tour::RunConfig::Parse().blendedGeometry, "blend.hide");
+        SetVar(key, "1");
+        Check(tour::RunConfig::Parse().blendedGeometry, "blend.show");
+        SetVar(key, "bad");
+        Check(tour::RunConfig::Parse().blendedGeometry, "blend.bad-keeps-visible");
+        if (saved.empty())
+            UnsetVar(key);
+        else
+            SetVar(key, saved.c_str());
+    }
 
     // (6) GPU-cull baseline dump frame (TOURMALINE_CULL_DUMP): default
     // off (-1), a valid frame parses, and a frame below 2 warns and

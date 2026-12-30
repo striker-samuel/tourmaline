@@ -393,6 +393,8 @@ void EditorApp::DrawAssetsPanel() {
                                             side,
                                             "Rescan project assets and refresh identity mappings");
         if (rescan) {
+            m_assetGrid.filter = -1;
+            m_assetsMetaScanDir.clear();
             smvk::cache::RescanStats stats;
             std::string rerr;
             if (m_assetDb.RescanProject(stats, rerr))
@@ -617,353 +619,355 @@ void EditorApp::DrawAssetsPanel() {
         drawNewAssetMenu();
         ImGui::EndPopup();
     }
-    m_assetIndex.refresh(m_assetDb);
+    const bool indexChanged = m_assetIndex.refresh(m_assetDb);
     const auto& guidByAbs = m_assetIndex.guidByAbs;
     // Entries: directories first, then files, both by name (skip
     // .meta sidecars + dotfiles).
-    // FRAME-ARENA STRINGS (the App's pattern — Memory/arena.h): the
-    // per-frame entry storage rides smvk::FrameArena() (AllocateString
-    // copies in, NUL-terminated, zero heap churn; the arena resets at
-    // the frame boundary — MainLoop's ResetFrameArena). The views are
-    // FRAME-SCOPED: everything that OUTLIVES the frame (the selection,
-    // the expand state, the drag payload SINKS) copies out via Str().
-    auto& fArena = smvk::FrameArena();
-    auto put = [&](const std::string& s) { return fArena.AllocateString(smvk::StringViewT(s)); };
-    struct Entry {
-        smvk::StringViewT name;
-        smvk::StringViewT abs;
-        bool dir = false;
-        IconType icon{};
-        bool gltf = false; // .gltf with a manifest: presents as folder
-        bool back = false; // the expanded view's ".." tile
-        // Drag-drop payload kinds ("" = not draggable).
-        bool dragMesh = false;
-        bool dragMaterial = false;
-        // >= 0: a VIRTUAL FOLDER tile — the canon collection view of
-        // that filter index (see the kVFolders table below). Chrome,
-        // not an asset: never selects, never deletes, never drags.
-        int vfilter = -1;
-    };
-    std::vector<Entry> dirs, files;
-    // ---- VIRTUAL FOLDERS (the canon collection views) ---------------
-    // At the project root, the header filter views appear as FOLDER
-    // TILES in the grid: each enters its collection
-    // on double-click; the active view's ".." leaves back to All. The
-    // tile ids ride the "vfolder://<n>" scheme — never a real path
-    // (plus the per-tile numeric uid below makes every tile id unique
-    // regardless — the duplicate-abs conflict fix).
-    {
-        struct VFolderDef {
-            const char* label;
-            int filter;
-            IconType icon;
-        };
-        static const VFolderDef kVFolders[6] = {
-            {"Meshes", 1, IconType::Model},
-            {"Materials", 2, IconType::Material},
-            {"Animation Clips", 3, IconType::Animation},
-            {"GI bakes", 4, IconType::GI},
-            {"Lightmap cooks", 5, IconType::GI},
-            {"GI volumes", 6, IconType::GI},
-        };
-        if (m_assetsFilter != 0) {
-            // The active collection view's leave tile (".." -> All).
-            // The expanded glTF view builds its own back tile.
-            Entry back{};
-            back.name = "..";
-            back.abs = put("vfolder://up");
-            back.dir = true;
-            back.back = true;
-            back.icon = IconType::Folder;
-            dirs.push_back(back);
-        } else if (ShowAssetBrowserCollectionFolders(
-                       m_projectRoot, m_assetsDir, !m_assetsExpandGltf.empty())) {
-            // Only the project root shows collection tiles; keep them
-            // ahead of real directories in the stable sort below.
-            for (const VFolderDef& v : kVFolders) {
-                Entry t{};
-                t.name = put(v.label);
-                t.abs = put("vfolder://" + std::to_string(v.filter));
-                t.dir = true;
-                t.vfilter = v.filter;
-                t.icon = v.icon;
-                dirs.push_back(t);
-            }
-        }
+    using Entry = AssetGridEntry;
+    auto& grid = m_assetGrid;
+    auto& dirs = grid.directories;
+    auto& files = grid.files;
+    const auto now = ImGui::GetTime();
+    bool rebuild = indexChanged || grid.root != m_projectRoot || grid.directory != m_assetsDir ||
+                   grid.expanded != m_assetsExpandGltf || grid.filter != m_assetsFilter;
+    // The watcher invalidates edits. Poll names as a fallback for external file managers.
+    if (rebuild || now >= grid.checkAfter) {
+        std::error_code error;
+        auto stamp = fs::last_write_time(m_assetsDir, error);
+        rebuild |= grid.stamp != stamp || m_assetsFilter != 0 || !m_assetsExpandGltf.empty();
+        grid.stamp = stamp;
+        grid.checkAfter = now + (m_assetsFilter == 0 ? 0.75 : 3.0);
     }
-    const auto iconForAsset = [&](smvk::assets::AssetKind k) {
-        switch (k) {
-        case smvk::assets::AssetKind::Geometry:
-            return IconType::Model;
-        case smvk::assets::AssetKind::Material:
-            return IconType::Material;
-        case smvk::assets::AssetKind::Anim:
-            return IconType::Animation;
-        }
-        return IconType::File;
-    };
-    // A glTF's derived assets (its manifest children), for BOTH the
-    // expanded view and the collection filters.
-    const std::string expandGltf = m_assetsExpandGltf;
-    auto manifestChildren =
-        [&](const std::string& gltfAbs, int kindFilter, std::vector<Entry>& out) {
-            smvk::assets::AssetManifest man;
-            std::string merr;
-            if (!smvk::assets::LoadAssetManifest(gltfAbs, man, merr))
-                return;
-            const std::string base = fs::path(gltfAbs).parent_path().generic_string();
-            for (const auto& e : man.entries) {
-                if (kindFilter >= 0 && int(e.kind) != kindFilter)
-                    continue;
-                const fs::path assetPath = fs::path(base) / e.file;
-                if (HideAssetBrowserFile(assetPath))
-                    continue;
-                Entry t{};
-                t.name = put(e.name.empty() ? e.file : e.name);
-                t.abs = put(assetPath.generic_string());
-                t.icon = iconForAsset(e.kind);
-                t.dragMesh = (e.kind == smvk::assets::AssetKind::Geometry);
-                t.dragMaterial = (e.kind == smvk::assets::AssetKind::Material);
-                out.push_back(std::move(t));
-            }
-        };
-    // Scan mesh manifests and standalone clips together. Manifest rows
-    // supply the display name for imported clips regardless of traversal
-    // order. CACHED: the O(tree) filesystem walk + manifest
-    // parse must not run every frame while a filter is active (the
-    // large-project browser stalls). Rebuilt on a directory change or
-    // every kAssetMetaScanRefreshFrames (~2s at 60 fps) so new files
-    // still surface without a per-frame rescan.
-    if (m_assetsFilter >= 1 && m_assetsFilter <= 3) {
-        static constexpr uint64_t kAssetMetaScanRefreshFrames = 120;
-        if (m_assetsMetaScanDir != m_assetsDir ||
-            m_frameCounter >= m_assetsMetaScanFrame + kAssetMetaScanRefreshFrames) {
-            m_assetsMetaScanDir = m_assetsDir;
-            m_assetsMetaScanFrame = m_frameCounter;
-            m_assetsMetaCache.clear();
-            std::vector<fs::path> clips;
-            std::unordered_set<std::string> importedClips;
-            std::vector<fs::path> stack{fs::path(m_assetsDir)};
-            while (!stack.empty()) {
-                const fs::path d = stack.back();
-                stack.pop_back();
-                std::error_code sec;
-                for (fs::directory_iterator it(d, sec), end; !sec && it != end; it.increment(sec)) {
-                    if (sec)
-                        break;
-                    std::error_code fec;
-                    if (it->is_directory(fec) && !fec) {
-                        stack.push_back(it->path());
-                        continue;
-                    }
-                    if (!it->is_regular_file(fec) || fec)
-                        continue;
-                    const std::string n = it->path().filename().string();
-                    if (ClassifyBrowserInspector(it->path()) == BrowserInspectorKind::AnimationClip)
-                        clips.push_back(it->path());
-                    if (!smvk::assets::IsMeshSourceMetaSidecar(n))
-                        continue;
-                    const std::string meta = it->path().string();
-                    const std::string gltf = meta.substr(0, meta.size() - 5); // strip ".meta"
-                    smvk::assets::AssetManifest man;
-                    std::string merr;
-                    if (!smvk::assets::LoadAssetManifest(gltf, man, merr))
-                        continue;
-                    const std::string base = fs::path(gltf).parent_path().generic_string();
-                    for (const auto& e : man.entries) {
-                        CachedAssetRow row;
-                        row.abs = (fs::path(base) / e.file).generic_string();
-                        row.name = e.name.empty() ? e.file : e.name;
-                        row.kind = static_cast<int>(e.kind);
-                        if (e.kind == smvk::assets::AssetKind::Anim)
-                            importedClips.insert(row.abs);
-                        m_assetsMetaCache.push_back(std::move(row));
-                    }
+    if (rebuild) {
+        grid.root = m_projectRoot;
+        grid.directory = m_assetsDir;
+        grid.expanded = m_assetsExpandGltf;
+        grid.filter = m_assetsFilter;
+        grid.visible.clear();
+        dirs.clear();
+        files.clear();
+        // ---- VIRTUAL FOLDERS (the canon collection views) ---------------
+        // At the project root, the header filter views appear as FOLDER
+        // TILES in the grid: each enters its collection
+        // on double-click; the active view's ".." leaves back to All. The
+        // tile ids ride the "vfolder://<n>" scheme — never a real path
+        // (plus the per-tile numeric uid below makes every tile id unique
+        // regardless — the duplicate-abs conflict fix).
+        {
+            struct VFolderDef {
+                const char* label;
+                int filter;
+                IconType icon;
+            };
+            static const VFolderDef kVFolders[6] = {
+                {"Meshes", 1, IconType::Model},
+                {"Materials", 2, IconType::Material},
+                {"Animation Clips", 3, IconType::Animation},
+                {"GI bakes", 4, IconType::GI},
+                {"Lightmap cooks", 5, IconType::GI},
+                {"GI volumes", 6, IconType::GI},
+            };
+            if (m_assetsFilter != 0) {
+                // The active collection view's leave tile (".." -> All).
+                // The expanded glTF view builds its own back tile.
+                Entry back{};
+                back.name = "..";
+                back.abs = "vfolder://up";
+                back.dir = true;
+                back.back = true;
+                back.icon = IconType::Folder;
+                dirs.push_back(back);
+            } else if (ShowAssetBrowserCollectionFolders(
+                           m_projectRoot, m_assetsDir, !m_assetsExpandGltf.empty())) {
+                // Only the project root shows collection tiles; keep them
+                // ahead of real directories in the stable sort below.
+                for (const VFolderDef& v : kVFolders) {
+                    Entry t{};
+                    t.name = v.label;
+                    t.abs = "vfolder://" + std::to_string(v.filter);
+                    t.dir = true;
+                    t.vfilter = v.filter;
+                    t.icon = v.icon;
+                    dirs.push_back(t);
                 }
             }
-            for (const auto& clip : clips) {
-                if (!importedClips.contains(clip.generic_string()))
-                    m_assetsMetaCache.push_back({clip.generic_string(),
-                                                 clip.filename().string(),
-                                                 int(smvk::assets::AssetKind::Anim)});
-            }
         }
-    }
-    if (m_assetsFilter != 0) {
-        if (m_assetsFilter <= 3) {
-            // Collection view: every derived asset of the kind under the
-            // current directory tree (served from the cached scan above).
-            for (const CachedAssetRow& row : m_assetsMetaCache) {
-                if (row.kind != m_assetsFilter - 1)
-                    continue;
-                if (HideAssetBrowserFile(fs::path(row.abs)))
-                    continue;
-                Entry t{};
-                t.name = put(row.name);
-                t.abs = put(row.abs);
-                t.icon = iconForAsset(static_cast<smvk::assets::AssetKind>(row.kind));
-                t.dragMesh = (row.kind == static_cast<int>(smvk::assets::AssetKind::Geometry));
-                t.dragMaterial = (row.kind == static_cast<int>(smvk::assets::AssetKind::Material));
-                files.push_back(std::move(t));
+        const auto iconForAsset = [&](smvk::assets::AssetKind k) {
+            switch (k) {
+            case smvk::assets::AssetKind::Geometry:
+                return IconType::Model;
+            case smvk::assets::AssetKind::Material:
+                return IconType::Material;
+            case smvk::assets::AssetKind::Anim:
+                return IconType::Animation;
             }
-        } else {
-            // Visible bake/cook collections (GI bakes / lightmap cooks /
-            // GI volumes): the assetdb rows adopted from
-            // the .meta sidecars (see Engine/Asset/bake_asset.h for the
-            // bake rows, Engine/Asset/cook_asset.h for the cook rows) —
-            // moves/renames heal through the rescan, so these stay
-            // correct where stem-named loose listings would rot. Rows
-            // whose file is gone are skipped (the db keeps them as
-            // retargets).
-            const char* want = (m_assetsFilter == 4)   ? "gi"
-                               : (m_assetsFilter == 5) ? "lmcook"
-                                                       : "givolume";
-            for (const auto& r : m_assetIndex.collections) {
-                if (r.kind != want)
-                    continue;
-                const auto& abs = r.path;
-                if (HideAssetBrowserFile(abs, r.kind))
-                    continue;
-                std::error_code fec;
-                if (abs.empty() || !fs::is_regular_file(abs, fec) || fec)
-                    continue;
-                Entry t{};
-                t.name = put(fs::path(abs).filename().generic_string());
-                t.abs = put(abs);
-                t.icon = IconType::GI;
-                files.push_back(std::move(t));
-            }
-        }
-    } else if (!expandGltf.empty()) {
-        // Expanded glTF: its derived assets + a back tile (Unity-style
-        // folder view; the glTF itself stays listed as the source).
-        Entry back{};
-        back.name = "..";
-        back.abs = put(expandGltf);
-        back.dir = true;  // plain-directory styling
-        back.back = true; // double-click = leave the folder
-        back.icon = IconType::Folder;
-        dirs.push_back(back);
-        manifestChildren(expandGltf, -1, files);
-        Entry src{};
-        src.name = put(fs::path(expandGltf).filename().string());
-        src.abs = put(expandGltf);
-        src.icon = IconType::Model;
-        src.gltf = false; // inside the folder, double-click opens the source
-        files.push_back(src);
-    } else {
-        std::unordered_set<std::string> importedClips;
-        for (fs::directory_iterator it(m_assetsDir, ec), end; !ec && it != end; it.increment(ec)) {
-            if (ec)
-                break;
-            std::error_code fec;
-            const bool isDir = it->is_directory(fec) && !fec;
-            if (!isDir && (!it->is_regular_file(fec) || fec))
-                continue;
-            const fs::path& p = it->path();
-            std::string name = p.filename().string();
-            if (name.empty() || name[0] == '.')
-                continue;
-            bool isGltf = false;
-            bool dragMesh = false;
-            bool dragMaterial = false;
-            IconType icon = IconTypeFor(name, isDir);
-            if (!isDir) {
-                std::string e = p.extension().string();
-                for (char& c : e)
-                    c = char(std::tolower((unsigned char)c));
-                // The ordinary folder lists authored source files only.
-                // Derived geometry/material/animation files remain accessible
-                // as logical subassets through their source manifest, rather
-                // than appearing again as loose sibling files.
-                const bool generated = e == ".geometry" || e == ".mesh" || e == ".material";
-                if (e == ".meta" || generated || HideAssetBrowserFile(p))
-                    continue; // generated output or internal bake artifact
-                if (smvk::assets::IsMeshSourceExtension(e)) {
-                    // With a manifest the source presents as a FOLDER
-                    // of its derived assets; without one it opens as
-                    // a scene (the legacy path).
-                    std::string merr;
-                    smvk::assets::AssetManifest man;
-                    isGltf = smvk::assets::LoadAssetManifest(p.generic_string(), man, merr);
-                    if (isGltf) {
-                        icon = IconType::Folder;
-                        for (const auto& child : man.entries)
-                            if (child.kind == smvk::assets::AssetKind::Anim)
-                                importedClips.insert(child.file);
-                    }
-                } else if (ClassifyBrowserInspector(p) == BrowserInspectorKind::AnimationClip)
-                    icon = IconType::Animation;
-                else if (e == ".geometry" || e == ".mesh")
-                    dragMesh = true;
-                else if (e == ".material")
-                    dragMaterial = true;
-            }
-            (isDir ? dirs : files)
-                .push_back({put(name),
-                            put(p.generic_string()),
-                            isDir,
-                            icon,
-                            isGltf,
-                            false, // back
-                            dragMesh,
-                            dragMaterial});
-        }
-        std::erase_if(files, [&](const Entry& file) {
-            return file.icon == IconType::Animation && importedClips.contains(file.name.Str());
-        });
-    }
-    if (m_assetSearch.IsActive()) {
-        auto hidden = [&](const Entry& entry) {
-            return !entry.back && !m_assetSearch.PassFilter(entry.name.data(),
-                                                            entry.name.data() + entry.name.size());
+            return IconType::File;
         };
-        std::erase_if(dirs, hidden);
-        std::erase_if(files, hidden);
-        if (dirs.empty() && files.empty())
-            ImGui::TextDisabled("No matching assets");
-    }
-    const auto byName = [](const Entry& a, const Entry& b) {
-        std::string la = a.name.Str(), lb = b.name.Str();
-        for (char& c : la)
-            c = char(std::tolower((unsigned char)c));
-        for (char& c : lb)
-            c = char(std::tolower((unsigned char)c));
-        return la < lb;
-    };
-    // The canon VIRTUAL FOLDERS stay PINNED to the front of the dirs
-    // row (pre-sort push order preserved: a stable partition — the
-    // vfolders first in their authored order, the real directories
-    // byName behind them). The Unity feel: the collection roots are
-    // the affordance, the real folders follow.
-    const auto vfolderFirst = [](const Entry& a, const Entry& b) {
-        if ((a.vfilter >= 0) != (b.vfilter >= 0))
-            return a.vfilter >= 0;
-        if (a.vfilter >= 0 && b.vfilter >= 0)
-            return a.vfilter < b.vfilter;
-        return false;
-    };
-    std::stable_sort(dirs.begin(), dirs.end(), [&](const Entry& a, const Entry& b) {
-        if (vfolderFirst(a, b))
-            return true;
-        if (vfolderFirst(b, a))
+        // A glTF's derived assets (its manifest children), for BOTH the
+        // expanded view and the collection filters.
+        const std::string expandGltf = m_assetsExpandGltf;
+        auto manifestChildren =
+            [&](const std::string& gltfAbs, int kindFilter, std::vector<Entry>& out) {
+                smvk::assets::AssetManifest man;
+                std::string merr;
+                if (!smvk::assets::LoadAssetManifest(gltfAbs, man, merr))
+                    return;
+                const std::string base = fs::path(gltfAbs).parent_path().generic_string();
+                for (const auto& e : man.entries) {
+                    if (kindFilter >= 0 && int(e.kind) != kindFilter)
+                        continue;
+                    const fs::path assetPath = fs::path(base) / e.file;
+                    if (HideAssetBrowserFile(assetPath))
+                        continue;
+                    Entry t{};
+                    t.name = e.name.empty() ? e.file : e.name;
+                    t.abs = assetPath.generic_string();
+                    t.icon = iconForAsset(e.kind);
+                    t.dragMesh = (e.kind == smvk::assets::AssetKind::Geometry);
+                    t.dragMaterial = (e.kind == smvk::assets::AssetKind::Material);
+                    out.push_back(std::move(t));
+                }
+            };
+        // Scan mesh manifests and standalone clips together. Manifest rows
+        // supply the display name for imported clips regardless of traversal
+        // order. CACHED: the O(tree) filesystem walk + manifest
+        // parse must not run every frame while a filter is active (the
+        // large-project browser stalls). Rebuilt on a directory change or
+        // every kAssetMetaScanRefreshFrames (~2s at 60 fps) so new files
+        // still surface without a per-frame rescan.
+        if (m_assetsFilter >= 1 && m_assetsFilter <= 3) {
+            static constexpr uint64_t kAssetMetaScanRefreshFrames = 120;
+            if (m_assetsMetaScanDir != m_assetsDir ||
+                m_frameCounter >= m_assetsMetaScanFrame + kAssetMetaScanRefreshFrames) {
+                m_assetsMetaScanDir = m_assetsDir;
+                m_assetsMetaScanFrame = m_frameCounter;
+                m_assetsMetaCache.clear();
+                std::vector<fs::path> clips;
+                std::unordered_set<std::string> importedClips;
+                std::vector<fs::path> stack{fs::path(m_assetsDir)};
+                while (!stack.empty()) {
+                    const fs::path d = stack.back();
+                    stack.pop_back();
+                    std::error_code sec;
+                    for (fs::directory_iterator it(d, sec), end; !sec && it != end;
+                         it.increment(sec)) {
+                        if (sec)
+                            break;
+                        std::error_code fec;
+                        if (it->is_directory(fec) && !fec) {
+                            stack.push_back(it->path());
+                            continue;
+                        }
+                        if (!it->is_regular_file(fec) || fec)
+                            continue;
+                        const std::string n = it->path().filename().string();
+                        if (ClassifyBrowserInspector(it->path()) ==
+                            BrowserInspectorKind::AnimationClip)
+                            clips.push_back(it->path());
+                        if (!smvk::assets::IsMeshSourceMetaSidecar(n))
+                            continue;
+                        const std::string meta = it->path().string();
+                        const std::string gltf = meta.substr(0, meta.size() - 5); // strip ".meta"
+                        smvk::assets::AssetManifest man;
+                        std::string merr;
+                        if (!smvk::assets::LoadAssetManifest(gltf, man, merr))
+                            continue;
+                        const std::string base = fs::path(gltf).parent_path().generic_string();
+                        for (const auto& e : man.entries) {
+                            CachedAssetRow row;
+                            row.abs = (fs::path(base) / e.file).generic_string();
+                            row.name = e.name.empty() ? e.file : e.name;
+                            row.kind = static_cast<int>(e.kind);
+                            if (e.kind == smvk::assets::AssetKind::Anim)
+                                importedClips.insert(row.abs);
+                            m_assetsMetaCache.push_back(std::move(row));
+                        }
+                    }
+                }
+                for (const auto& clip : clips) {
+                    if (!importedClips.contains(clip.generic_string()))
+                        m_assetsMetaCache.push_back({clip.generic_string(),
+                                                     clip.filename().string(),
+                                                     int(smvk::assets::AssetKind::Anim)});
+                }
+            }
+        }
+        if (m_assetsFilter != 0) {
+            if (m_assetsFilter <= 3) {
+                // Collection view: every derived asset of the kind under the
+                // current directory tree (served from the cached scan above).
+                for (const CachedAssetRow& row : m_assetsMetaCache) {
+                    if (row.kind != m_assetsFilter - 1)
+                        continue;
+                    if (HideAssetBrowserFile(fs::path(row.abs)))
+                        continue;
+                    Entry t{};
+                    t.name = row.name;
+                    t.abs = row.abs;
+                    t.icon = iconForAsset(static_cast<smvk::assets::AssetKind>(row.kind));
+                    t.dragMesh = (row.kind == static_cast<int>(smvk::assets::AssetKind::Geometry));
+                    t.dragMaterial =
+                        (row.kind == static_cast<int>(smvk::assets::AssetKind::Material));
+                    files.push_back(std::move(t));
+                }
+            } else {
+                // Visible bake/cook collections (GI bakes / lightmap cooks /
+                // GI volumes): the assetdb rows adopted from
+                // the .meta sidecars (see Engine/Asset/bake_asset.h for the
+                // bake rows, Engine/Asset/cook_asset.h for the cook rows) —
+                // moves/renames heal through the rescan, so these stay
+                // correct where stem-named loose listings would rot. Rows
+                // whose file is gone are skipped (the db keeps them as
+                // retargets).
+                const char* want = (m_assetsFilter == 4)   ? "gi"
+                                   : (m_assetsFilter == 5) ? "lmcook"
+                                                           : "givolume";
+                for (const auto& r : m_assetIndex.collections) {
+                    if (r.kind != want)
+                        continue;
+                    const auto& abs = r.path;
+                    if (HideAssetBrowserFile(abs, r.kind))
+                        continue;
+                    std::error_code fec;
+                    if (abs.empty() || !fs::is_regular_file(abs, fec) || fec)
+                        continue;
+                    Entry t{};
+                    t.name = fs::path(abs).filename().generic_string();
+                    t.abs = abs;
+                    t.icon = IconType::GI;
+                    files.push_back(std::move(t));
+                }
+            }
+        } else if (!expandGltf.empty()) {
+            // Expanded glTF: its derived assets + a back tile (Unity-style
+            // folder view; the glTF itself stays listed as the source).
+            Entry back{};
+            back.name = "..";
+            back.abs = expandGltf;
+            back.dir = true;  // plain-directory styling
+            back.back = true; // double-click = leave the folder
+            back.icon = IconType::Folder;
+            dirs.push_back(back);
+            manifestChildren(expandGltf, -1, files);
+            Entry src{};
+            src.name = fs::path(expandGltf).filename().string();
+            src.abs = expandGltf;
+            src.icon = IconType::Model;
+            src.gltf = false; // inside the folder, double-click opens the source
+            files.push_back(src);
+        } else {
+            std::unordered_set<std::string> importedClips;
+            for (fs::directory_iterator it(m_assetsDir, ec), end; !ec && it != end;
+                 it.increment(ec)) {
+                if (ec)
+                    break;
+                std::error_code fec;
+                const bool isDir = it->is_directory(fec) && !fec;
+                if (!isDir && (!it->is_regular_file(fec) || fec))
+                    continue;
+                const fs::path& p = it->path();
+                std::string name = p.filename().string();
+                if (name.empty() || name[0] == '.')
+                    continue;
+                bool isGltf = false;
+                bool dragMesh = false;
+                bool dragMaterial = false;
+                IconType icon = IconTypeFor(name, isDir);
+                if (!isDir) {
+                    std::string e = p.extension().string();
+                    for (char& c : e)
+                        c = char(std::tolower((unsigned char)c));
+                    // The ordinary folder lists authored source files only.
+                    // Derived geometry/material/animation files remain accessible
+                    // as logical subassets through their source manifest, rather
+                    // than appearing again as loose sibling files.
+                    const bool generated = e == ".geometry" || e == ".mesh" || e == ".material";
+                    if (e == ".meta" || generated || HideAssetBrowserFile(p))
+                        continue; // generated output or internal bake artifact
+                    if (smvk::assets::IsMeshSourceExtension(e)) {
+                        // With a manifest the source presents as a FOLDER
+                        // of its derived assets; without one it opens as
+                        // a scene (the legacy path).
+                        std::string merr;
+                        smvk::assets::AssetManifest man;
+                        isGltf = smvk::assets::LoadAssetManifest(p.generic_string(), man, merr);
+                        if (isGltf) {
+                            icon = IconType::Folder;
+                            for (const auto& child : man.entries)
+                                if (child.kind == smvk::assets::AssetKind::Anim)
+                                    importedClips.insert(child.file);
+                        }
+                    } else if (ClassifyBrowserInspector(p) == BrowserInspectorKind::AnimationClip)
+                        icon = IconType::Animation;
+                    else if (e == ".geometry" || e == ".mesh")
+                        dragMesh = true;
+                    else if (e == ".material")
+                        dragMaterial = true;
+                }
+                (isDir ? dirs : files)
+                    .push_back({name,
+                                p.generic_string(),
+                                isDir,
+                                icon,
+                                isGltf,
+                                false, // back
+                                dragMesh,
+                                dragMaterial});
+            }
+            std::erase_if(files, [&](const Entry& file) {
+                return file.icon == IconType::Animation && importedClips.contains(file.name);
+            });
+        }
+        const auto byName = [](const Entry& a, const Entry& b) {
+            std::string la = a.name, lb = b.name;
+            for (char& c : la)
+                c = char(std::tolower((unsigned char)c));
+            for (char& c : lb)
+                c = char(std::tolower((unsigned char)c));
+            return la < lb;
+        };
+        // The canon VIRTUAL FOLDERS stay PINNED to the front of the dirs
+        // row (pre-sort push order preserved: a stable partition — the
+        // vfolders first in their authored order, the real directories
+        // byName behind them). The Unity feel: the collection roots are
+        // the affordance, the real folders follow.
+        const auto vfolderFirst = [](const Entry& a, const Entry& b) {
+            if ((a.vfilter >= 0) != (b.vfilter >= 0))
+                return a.vfilter >= 0;
+            if (a.vfilter >= 0 && b.vfilter >= 0)
+                return a.vfilter < b.vfilter;
             return false;
-        return byName(a, b);
-    });
-    std::sort(files.begin(), files.end(), byName);
-
+        };
+        std::stable_sort(dirs.begin(), dirs.end(), [&](const Entry& a, const Entry& b) {
+            if (vfolderFirst(a, b))
+                return true;
+            if (vfolderFirst(b, a))
+                return false;
+            return byName(a, b);
+        });
+        std::sort(files.begin(), files.end(), byName);
+    }
+    // Search changes never walk the filesystem. Preserve sorted order for range selection.
+    if (rebuild || grid.search != m_assetSearch.InputBuf) {
+        grid.visible.clear();
+        grid.search = m_assetSearch.InputBuf;
+        grid.hasBack = false;
+        for (const auto* entries : {&dirs, &files})
+            for (const auto& entry : *entries) {
+                if (!entry.back && m_assetSearch.IsActive() &&
+                    !m_assetSearch.PassFilter(entry.name.c_str()))
+                    continue;
+                grid.hasBack |= entry.back;
+                grid.visible.push_back(&entry);
+            }
+    }
     const bool dense =
         ImGui::GetContentRegionAvail().x < 270.f || ImGui::GetContentRegionAvail().y < 160.f;
     const float tileW = dense ? 80.f : 96.f, tileH = dense ? 86.f : 104.f,
                 iconS = dense ? 40.f : 56.f;
     int cols = std::max(1, int(ImGui::GetContentRegionAvail().x / tileW));
-    int col = 0;
-    // Collection views can produce duplicate paths/names. A per-frame
-    // ordinal scopes EVERY tile uniquely, including filter/back tiles;
-    // the remaining path/name IDs still distinguish its child controls.
-    int tileOrdinal = 0;
-    auto tile = [&](const Entry& e) {
-        ImGui::PushID(tileOrdinal++);
+    auto tile = [&](const Entry& e, int tileOrdinal) {
+        ImGui::PushID(tileOrdinal);
         ImGui::PushID(e.abs.data());
         ImGui::PushID(e.name.data());
         ImGui::PushID(e.back ? 1 : 0);
@@ -977,9 +981,9 @@ void EditorApp::DrawAssetsPanel() {
         // VIRTUAL FOLDERS are chrome the same way.
         const bool chrome = e.back || e.vfilter >= 0;
         const bool sel =
-            !chrome && (std::find(m_assetsSelSet.begin(), m_assetsSelSet.end(), e.abs.Str()) !=
+            !chrome && (std::find(m_assetsSelSet.begin(), m_assetsSelSet.end(), e.abs) !=
                             m_assetsSelSet.end() ||
-                        m_assetsSel == e.abs.Str());
+                        m_assetsSel == e.abs);
         const ImVec2 tileSz(tileW - 8.0f, tileH);
         (void)ImGui::InvisibleButton("##tile", tileSz);
         const bool hovered = ImGui::IsItemHovered();
@@ -1001,14 +1005,14 @@ void EditorApp::DrawAssetsPanel() {
         ImTextureID sidecar = 0;
         if (!e.dir) {
             // Manifest rows use friendly display names without a suffix.
-            std::string ext = fs::path(e.abs.Str()).extension().string();
+            std::string ext = fs::path(e.abs).extension().string();
             for (char& c : ext)
                 c = char(std::tolower((unsigned char)c));
             if (ext == ".material")
-                sidecar = AssetSidecarThumb(e.abs.Str() + ".png");
+                sidecar = AssetSidecarThumb(e.abs + ".png");
             else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
                      ext == ".tga")
-                sidecar = AssetSidecarThumb(e.abs.Str());
+                sidecar = AssetSidecarThumb(e.abs);
         }
         if (sidecar != 0) {
             dl->AddImage(sidecar, ico, ImVec2(ico.x + iconS, ico.y + iconS));
@@ -1026,17 +1030,16 @@ void EditorApp::DrawAssetsPanel() {
         }
         // Keep drafts discoverable after switching the inspected asset.
         const bool pending =
-            !e.dir &&
-            (m_cueEdits.contains(e.abs.Str()) || (m_prefab.dirty && m_prefab.path == e.abs.Str()) ||
-             (m_effect.dirty && m_effect.path == e.abs.Str()) ||
-             (m_stateGraph.Dirty() && m_stateGraph.Path() == e.abs.Str()));
+            !e.dir && (m_cueEdits.contains(e.abs) || (m_prefab.dirty && m_prefab.path == e.abs) ||
+                       (m_effect.dirty && m_effect.path == e.abs) ||
+                       (m_stateGraph.Dirty() && m_stateGraph.Path() == e.abs));
         if (pending) {
             const auto ink = ImGui::GetColorU32(ui::changeColors.pending);
             dl->AddRectFilled(bmin, {bmin.x + 3, bmax.y}, ink);
             dl->AddText({bmin.x + 6, bmin.y + 1}, ink, "*");
         }
         // Registered-asset badge (green dot, bottom-right of icon).
-        const auto registered = guidByAbs.find(e.abs.Str());
+        const auto registered = guidByAbs.find(e.abs);
         const bool changed = registered != guidByAbs.end() &&
                              registered->second == m_assetUpdateGuid &&
                              ImGui::GetTime() < m_assetNoticeUntil;
@@ -1060,7 +1063,7 @@ void EditorApp::DrawAssetsPanel() {
             auto textW = [&](const char* s) {
                 return font->CalcTextSizeA(fsize, 10000.0f, 0.0f, s).x;
             };
-            std::string l1 = e.name.Str(), l2;
+            std::string l1 = e.name, l2;
             if (textW(l1.c_str()) > maxW) {
                 // Longest fitting prefix, preferring a separator.
                 std::string growing;
@@ -1078,8 +1081,8 @@ void EditorApp::DrawAssetsPanel() {
                         cut = i;
                         break;
                     }
-                l1 = e.name.Str().substr(0, cut);
-                l2 = e.name.Str().substr(cut);
+                l1 = e.name.substr(0, cut);
+                l2 = e.name.substr(cut);
                 if (textW(l2.c_str()) > maxW) {
                     while (!l2.empty() && textW((l2 + "...").c_str()) > maxW)
                         l2.pop_back();
@@ -1120,44 +1123,43 @@ void EditorApp::DrawAssetsPanel() {
         if (clicked && !e.back && e.vfilter < 0) {
             const bool ctrl = ImGui::GetIO().KeyCtrl;
             const bool shift = ImGui::GetIO().KeyShift;
-            m_assetsSel = e.abs.Str();
+            m_assetsSel = e.abs;
             if (e.back) {
                 // Navigation-only; handled on double-click below.
             } else if (ctrl) {
                 // Toggle; the anchor moves (the next shift ranges
                 // from HERE).
-                auto it = std::find(m_assetsSelSet.begin(), m_assetsSelSet.end(), e.abs.Str());
+                auto it = std::find(m_assetsSelSet.begin(), m_assetsSelSet.end(), e.abs);
                 if (it != m_assetsSelSet.end())
                     m_assetsSelSet.erase(it);
                 else
-                    m_assetsSelSet.push_back(e.abs.Str());
-                m_assetsAnchor = e.abs.Str();
+                    m_assetsSelSet.push_back(e.abs);
+                m_assetsAnchor = e.abs;
             } else if (shift && !m_assetsAnchor.empty()) {
                 // The anchor..entry range over the display order.
-                const auto span = [&](const Entry& en) {
-                    return en.abs.Str() == e.abs.Str() || en.abs.Str() == m_assetsAnchor;
-                };
-                auto collectRange = [&](const std::vector<Entry>& v) {
+                auto collectRange = [&] {
+                    const auto& v = grid.visible;
+                    const auto span = [&](const Entry* en) {
+                        return en->abs == e.abs || en->abs == m_assetsAnchor;
+                    };
                     auto first = std::find_if(v.begin(), v.end(), span);
-                    if (first == v.end())
-                        return;
                     auto last = std::find_if(v.rbegin(), v.rend(), span).base();
-                    for (auto it = first; it != last; ++it)
-                        if (!(it->back || it->vfilter >= 0)
-                            // chrome never ranges in
-                            && std::find(m_assetsSelSet.begin(),
-                                         m_assetsSelSet.end(),
-                                         it->abs.Str()) == m_assetsSelSet.end())
-                            m_assetsSelSet.push_back(it->abs.Str());
+                    for (auto it = first; it < last; ++it) {
+                        const auto& item = **it;
+                        if (!item.back && item.vfilter < 0 &&
+                            std::find(m_assetsSelSet.begin(), m_assetsSelSet.end(), item.abs) ==
+                                m_assetsSelSet.end())
+                            m_assetsSelSet.push_back(item.abs);
+                    }
                 };
                 // Clear the non-range picks? Shift-select ADDS the
                 // range to the set (the ctrl-picks survive — the
                 // standard additive model).
-                collectRange(dirs);
-                collectRange(files);
+                collectRange();
+
             } else {
-                m_assetsSelSet = {e.abs.Str()};
-                m_assetsAnchor = e.abs.Str();
+                m_assetsSelSet = {e.abs};
+                m_assetsAnchor = e.abs;
             }
         }
         if (dbl) {
@@ -1171,9 +1173,9 @@ void EditorApp::DrawAssetsPanel() {
                 clearAssetSelection();
             } else {
                 if (!e.back) {
-                    m_assetsSel = e.abs.Str();
-                    m_assetsSelSet = {e.abs.Str()};
-                    m_assetsAnchor = e.abs.Str();
+                    m_assetsSel = e.abs;
+                    m_assetsSelSet = {e.abs};
+                    m_assetsAnchor = e.abs;
                 }
                 if (e.back) {
                     // Leave the expanded glTF folder or collection view.
@@ -1184,31 +1186,29 @@ void EditorApp::DrawAssetsPanel() {
                     // A glTF with a manifest: open the FOLDER (the derived
                     // assets) — never the scene (the .tour references the
                     // .mesh asset; the glTF is the container/source).
-                    m_assetsExpandGltf = e.abs.Str();
+                    m_assetsExpandGltf = e.abs;
                     clearAssetSelection();
                 } else if (e.dir) {
-                    navigateAssetDirectory(e.abs.Str());
+                    navigateAssetDirectory(e.abs);
                 } else if (e.dragMaterial && m_workspace == Workspace::World) {
                     std::string guid;
-                    const int index = m_assetDb.GuidForPath(e.abs.Str(), guid)
-                                          ? MatWorldForUri("asset://" + guid)
-                                          : -1;
+                    const int index =
+                        m_assetDb.GuidForPath(e.abs, guid) ? MatWorldForUri("asset://" + guid) : -1;
                     if (index >= 0)
                         OpenMaterialPreview(uint32_t(index));
                     else
                         Log("Open a scene that uses this material to preview its textures.");
-                } else if (std::filesystem::path(e.abs.Str()).extension() == ".tourfx" ||
-                           std::filesystem::path(e.abs.Str()).extension() == ".statemachine" ||
-                           ClassifyBrowserInspector(e.abs.Str()) ==
-                               BrowserInspectorKind::AnimationClip) {
-                    if (!OpenWorkspaceAsset(e.abs.Str()))
+                } else if (std::filesystem::path(e.abs).extension() == ".tourfx" ||
+                           std::filesystem::path(e.abs).extension() == ".statemachine" ||
+                           ClassifyBrowserInspector(e.abs) == BrowserInspectorKind::AnimationClip) {
+                    if (!OpenWorkspaceAsset(e.abs))
                         Log("Could not switch asset. Save or discard the current graph first.");
-                } else if (std::filesystem::path(e.abs.Str()).extension() == ".terrain" &&
+                } else if (std::filesystem::path(e.abs).extension() == ".terrain" &&
                            m_workspace == Workspace::World) {
-                    AttachTerrainAsset(e.abs.Str());
-                } else if (isOpenable(e.abs.Str())) {
+                    AttachTerrainAsset(e.abs);
+                } else if (isOpenable(e.abs)) {
                     if (!m_cookRunning)
-                        OpenAnySceneFile(e.abs.Str());
+                        OpenAnySceneFile(e.abs);
                     else
                         Log("Assets: a cook is running - wait for it "
                             "to finish.");
@@ -1256,50 +1256,54 @@ void EditorApp::DrawAssetsPanel() {
         if (!e.back && e.vfilter < 0 && ImGui::BeginPopupContextItem("##assettile_ctx")) {
             // DCC link resolves manifest-derived tiles to their source.
             std::error_code dccEc;
-            if (fs::is_regular_file(e.abs.Str(), dccEc) && !dccEc) {
-                const std::string assetExt = fs::path(e.abs.Str()).extension().string();
+            if (fs::is_regular_file(e.abs, dccEc) && !dccEc) {
+                const std::string assetExt = fs::path(e.abs).extension().string();
                 if (ImGui::MenuItem("Reimport",
                                     nullptr,
                                     false,
                                     !m_cookRunning &&
-                                        (smvk::assets::IsMeshSourceFile(fs::path(e.abs.Str())) ||
+                                        (smvk::assets::IsMeshSourceFile(fs::path(e.abs)) ||
                                          assetExt == ".texture")))
-                    ReimportAsset(e.abs.Str());
+                    ReimportAsset(e.abs);
                 if (assetExt == ".terrain" &&
                     ImGui::MenuItem(
                         "Attach terrain to scene", nullptr, false, m_world && !m_cookRunning))
-                    AttachTerrainAsset(e.abs.Str());
-                if (assetExt == ".tour" &&
-                    ImGui::MenuItem(
-                        "Edit in main editor", nullptr, false, m_fullPrefabParentSnapshot.empty()))
-                    RequestFullPrefabEdit(e.abs.Str());
+                    AttachTerrainAsset(e.abs);
+                if (assetExt == ".tour") {
+                    if (ImGui::MenuItem("Open prefab",
+                                        nullptr,
+                                        false,
+                                        m_fullPrefabParentSnapshot.empty() && !m_prefab.dirty))
+                        RequestOpenPrefab(e.abs);
+                    if (ImGui::MenuItem("Open by the side"))
+                        RequestPrefabBeside(e.abs);
+                }
                 if (ImGui::MenuItem("Open in DCC"))
-                    OpenAssetInDcc(e.abs.Str());
+                    OpenAssetInDcc(e.abs);
                 if (ImGui::MenuItem("Link DCC source..."))
-                    LinkAssetToDcc(e.abs.Str());
+                    LinkAssetToDcc(e.abs);
                 if (ImGui::MenuItem("Publish glTF", nullptr, false, !m_dccPublishRunning))
-                    PublishAssetFromDcc(e.abs.Str());
+                    PublishAssetFromDcc(e.abs);
                 if (ImGui::MenuItem("Unlink DCC source"))
-                    UnlinkAssetFromDcc(e.abs.Str());
+                    UnlinkAssetFromDcc(e.abs);
                 ImGui::Separator();
             }
             if (ImGui::MenuItem(
                     "Rename", nullptr, false, !m_cookRunning && m_assetsSelSet.size() <= 1))
-                requestRename(e.abs.Str());
+                requestRename(e.abs);
             // MULTI-AWARE: deleting a tile that sits in a multi-
             // selection (>1) requests the WHOLE set (one confirm,
             // every plan executes); a single/unselected tile keeps
             // the single flow.
-            const bool inSet =
-                std::find(m_assetsSelSet.begin(), m_assetsSelSet.end(), e.abs.Str()) !=
-                m_assetsSelSet.end();
+            const bool inSet = std::find(m_assetsSelSet.begin(), m_assetsSelSet.end(), e.abs) !=
+                               m_assetsSelSet.end();
             if (ImGui::MenuItem(m_assetsSelSet.size() > 1 && inSet ? "Delete (selection)"
                                                                    : "Delete")) {
-                m_assetsSel = e.abs.Str();
+                m_assetsSel = e.abs;
                 if (inSet && m_assetsSelSet.size() > 1)
                     tileDeleteMulti = true;
                 else
-                    tileDeleteRequested = e.abs.Str();
+                    tileDeleteRequested = e.abs;
             }
             ImGui::EndPopup();
         }
@@ -1309,28 +1313,22 @@ void EditorApp::DrawAssetsPanel() {
         ImGui::PopID();
         ImGui::PopID();
     };
-    // Folder/collection count reflects the visible entries, not hidden
-    // sidecars or generated artifacts. A virtual ".." tile is navigation.
-    const size_t visibleItems =
-        dirs.size() + files.size() -
-        size_t(std::count_if(dirs.begin(), dirs.end(), [](const Entry& e) { return e.back; }));
+    const size_t visibleItems = grid.visible.size() - size_t(grid.hasBack);
     ImGui::TextDisabled("%zu item%s", visibleItems, visibleItems == 1 ? "" : "s");
-    for (const Entry& e : dirs) {
-        if (col != 0)
-            ImGui::SameLine(0.0f, 4.0f);
-        tile(e);
-        if (++col == cols)
-            col = 0;
+    ImGuiListClipper rows;
+    rows.Begin((int(grid.visible.size()) + cols - 1) / cols,
+               tileH + ImGui::GetStyle().ItemSpacing.y);
+    while (rows.Step()) {
+        for (int row = rows.DisplayStart; row < rows.DisplayEnd; ++row) {
+            for (int i = row * cols; i < (row + 1) * cols && i < int(grid.visible.size()); ++i) {
+                if (i != row * cols)
+                    ImGui::SameLine(0.0f, 4.0f);
+                tile(*grid.visible[i], i);
+            }
+        }
     }
-    for (const Entry& e : files) {
-        if (col != 0)
-            ImGui::SameLine(0.0f, 4.0f);
-        tile(e);
-        if (++col == cols)
-            col = 0;
-    }
-    if (dirs.empty() && files.empty())
-        ImGui::TextDisabled("(empty folder)");
+    if (grid.visible.empty())
+        ImGui::TextDisabled(m_assetSearch.IsActive() ? "No matching assets" : "(empty folder)");
     ImGui::EndChild(); // ##assetgrid
     // MULTIDELETE on the Delete KEY while the grid holds the focus
     // (the key + the context menu are the two delete gestures).

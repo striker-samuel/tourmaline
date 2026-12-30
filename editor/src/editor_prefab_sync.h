@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <glm/mat4x4.hpp>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -31,6 +32,28 @@ inline std::vector<std::pair<uint32_t, uint32_t>> LegacyIdentityCandidates(
     }
     return result;
 }
+
+// A duplicate identity must remain distinguishable from a missing one:
+// only a missing UUID may fall back to a unique legacy name.
+class UniqueNodes {
+    std::unordered_map<std::string, uint32_t> nodes;
+
+  public:
+    void add(const std::string& key, uint32_t node) {
+        if (key.empty())
+            return;
+        auto [it, inserted] = nodes.try_emplace(key, node);
+        if (!inserted)
+            it->second = UINT32_MAX;
+    }
+    bool contains(const std::string& key) const {
+        return nodes.contains(key);
+    }
+    uint32_t lookup(const std::string& key) const {
+        const auto it = nodes.find(key);
+        return it == nodes.end() ? UINT32_MAX : it->second;
+    }
+};
 
 // Resolve exactly one node by a stable identity within an occurrence.
 // Never choose the first match when records are ambiguous or missing.

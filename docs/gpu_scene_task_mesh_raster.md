@@ -166,6 +166,14 @@ compatible draws batched, or `direct` for reference submission.
 `TOURMALINE_BLEND_AUDIT=1` synchronously checks the emitted GPU commands
 against the CPU at frame 60. Leave it unset for timing runs.
 
+To compare glass and alpha-blended decals with the underlying surface,
+capture the same view with `TOURMALINE_BLENDED_GEOMETRY=0`. This sets
+the initial state of the debug panel's **Hide transparent** control.
+Opaque and masked meshes stay visible. The switch leaves particles and
+water alone. The `transparent gpu` timing in Main covers scene draws
+for the sorted, bucket and direct paths. It excludes the separate sort
+dispatches. A counted draw can have zero survivors.
+
 ## Directional shadow depth
 
 The flat GPU Scene PCF path compacts eligible shadow draws into existing

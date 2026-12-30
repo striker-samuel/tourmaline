@@ -29,8 +29,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,8 +44,7 @@
 namespace app {
 namespace {
 
-// Pak stem -> scene id (GI bake files resolve gi/<id>.*, check-scene
-// extras key on it; see WorldRenderer::SetSceneId).
+// Pak stem used to resolve baked GI.
 std::string StemOf(const std::string& p) {
     const size_t slash = p.find_last_of("/\\");
     const std::string file = (slash == std::string::npos) ? p : p.substr(slash + 1);
@@ -51,32 +52,8 @@ std::string StemOf(const std::string& p) {
     return (dot == std::string::npos || dot == 0) ? file : file.substr(0, dot);
 }
 
-// (The sponza CHECK-SCENE EXTRAS were REMOVED — the chrome probe
-// ball and the knight companion + its ground quad: the Asteroids
-// game owns the atrium now and the plain pak content is the whole
-// scene. The ball recipe (procedural UV sphere + PBR material)
-// lives on in asteroids/src/InvadersGame.cpp.)
-
-// THE SKINNING CLIP (the Northlight bone-eval box's input): a
-// loaded .tourAnim clip attaches to the first cluster carrying a
-// skeleton (the knight pak's cluster). Resolution order (the
-// self-contained ladder — the old discovery DEPENDED on loose
-// files / a live demo-dir enumeration):
-//   1. TOURMALINE_ANIM=<vfs path> (the explicit headless pin),
-//   2. the cluster's RECORDED anim refs (scene.animClipRefs —
-//      the cooked asset names its clips; the pak-carrying blobs
-//      resolve through the session's providers),
-//   3. legacy: '<stem>.anim*' beside the pak under demo/ (old
-//      paks that predate the recorded refs — content/demo-style
-//      layouts where the .anim0_* asset sits next to the scene).
-// No clip = the bind-pose palette (the pass still runs, nothing
-// moves - the deformed heap exists, the fetch swap works).
-// Attaches the first loadable clip to a skinned cluster.
-// EVERY byte + every enumeration resolves through the SESSION
-// (the registry's provider union — overrides + paks, the SAME
-// selection every other content read uses): the host overlay
-// is no longer a content source on any runtime path.
-void AttachClips(tour::WorldPage& c, const std::string& stem, app::ProjectRuntime& session) {
+// Explicit override first, followed by the asset's recorded clip references.
+void AttachClips(tour::WorldPage& c, app::ProjectRuntime& session) {
     if (c.HasAnimClip())
         return;
     std::vector<std::string> candidates;
@@ -88,20 +65,6 @@ void AttachClips(tour::WorldPage& c, const std::string& stem, app::ProjectRuntim
     for (const std::string& ref : c.m_hierarchy.animClipRefs)
         if (!ref.empty())
             candidates.push_back(ref);
-    // 3) Legacy demo-dir enumeration (pre-ref paks only) —
-    // through the registry's ONE enumeration surface (the
-    // provider union under the prefix; the importer names clips
-    // '<stem>.anim<idx>_<sanitized glTF animation name>.anim',
-    // so enumerate the demo dir for '<stem>.anim*' rather than
-    // guessing a label — the union is sorted, so this is stable).
-    if (c.m_hierarchy.animClipRefs.empty()) {
-        const std::string prefix = "demo/" + stem + ".anim";
-        for (const std::string& e : session.Registry().ListPathsUnder("demo")) {
-            if (e.size() >= prefix.size() + 5 && e.compare(0, prefix.size(), prefix) == 0 &&
-                e.compare(e.size() - 5, 5, ".anim") == 0)
-                candidates.push_back(e);
-        }
-    }
     for (const std::string& path : candidates) {
         const std::string norm = smvk::NormalizeAssetUri(path).Str();
         std::string rErr;
@@ -143,7 +106,7 @@ void PostLoadTail(tour::World& world, const std::string& pakStem, app::ProjectRu
             tour::WorldPage* c = clusterPtr.get();
             if (!c || !c->hasSkeleton)
                 continue;
-            AttachClips(*c, pakStem, session);
+            AttachClips(*c, session);
             break;
         }
     }
@@ -197,36 +160,6 @@ void PostLoadTail(tour::World& world, const std::string& pakStem, app::ProjectRu
         ApplyCookedStaticFlags(world, pakStem);
         world.ResolveAndFixup_pages();
     }
-    // SSR wax (test amplification, TOURMALINE_SSR_WAX=1; the sponza
-    // check scene is the target): every opaque lit material's roughness
-    // -> 0.04 (the shader-side clamp floor - a dielectric mirror). The
-    // sponza floor's cooked roughness leaves a legitimate but FAINT
-    // dielectric reflection lobe (grazing F0 ~0.04) that is easy to
-    // misread as "SSR contributes nothing"; the wax makes every
-    // receiver - the floor especially, its grazing-angle pillar
-    // reflections - a mirror so the trace's hit/miss + the compose are
-    // plainly visible (the removed chrome probe ball used to be the
-    // calibrated reference; the waxed floor carries that role now).
-    // AFTER ResolveAndFixup (the material location table is the resolve's
-    // product); the mutations flow to the GPU per frame through
-    // UpdateMaterials' world reads.
-    if (const char* waxEnv = std::getenv("TOURMALINE_SSR_WAX");
-        waxEnv && *waxEnv && *waxEnv != '0') {
-        uint32_t waxed = 0, total = 0;
-        for (uint32_t mi = 0;; ++mi) {
-            tour::Material* m = world.GetMaterial(mi);
-            if (!m)
-                break;
-            ++total;
-            if (m->shadingModel != tour::ShadingModel::DefaultLit ||
-                m->alphaMode != tour::AlphaMode::Opaque)
-                continue;
-            m->values.params.z = 0.04f; // roughness -> the clamp floor
-            ++waxed;
-        }
-        std::cerr << "[Scene] SSR wax: " << waxed << "/" << total
-                  << " opaque lit materials -> roughness 0.04 (mirror)\n";
-    }
     if (std::getenv("TOURMALINE_KD")) {
         int n = 0;
         for (const ::tour::MeshRow& row : world.m_hierarchy.tables.meshes) {
@@ -273,7 +206,7 @@ void ApplyCookedStaticFlags(tour::World& world, const std::string& pakName) {
         // freeze (mark every node static) so a scene with no authored
         // static marking still engages the GPU-scene path — the meshes need
         // the Static flag to be admitted. This is the testing lever to put
-        // bistro-class content on the GPU-driven culling + seed-history
+        // large static scenes on the GPU-driven culling + seed-history
         // chain without a recook.
         if (world.legacyStaticFallback) {
             std::cerr << "[App] cluster '" << pakName
@@ -443,6 +376,38 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
     return world;
 }
 
+// Prefer terrain packaged with the entry. A detached heightfield may be
+// inferred only if there is exactly one candidate. Never pick by mount order.
+std::optional<size_t> SelectTerrainPak(std::span<const TerrainProvider> providers,
+                                       size_t entry,
+                                       std::string_view requested) {
+    std::optional<size_t> selected;
+    if (entry >= providers.size())
+        throw std::invalid_argument("invalid entry provider");
+    if (requested.empty() && providers[entry].hasTerrain)
+        return entry;
+    for (size_t i = 0; i < providers.size(); ++i) {
+        const auto& p = providers[i];
+        if (!requested.empty()) {
+            if (p.name != requested &&
+                std::filesystem::path(p.name).filename().generic_string() != requested)
+                continue;
+            if (!p.hasTerrain)
+                throw std::invalid_argument("no terrain in " + std::string(p.name));
+        } else if (!p.hasTerrain)
+            continue;
+        if (selected)
+            throw std::invalid_argument(
+                "ambiguous terrain providers, specify a unique --terrain-pak");
+        selected = i;
+    }
+    if (!requested.empty() && !selected)
+        throw std::invalid_argument("terrain provider not mounted: " + std::string(requested));
+    if (providers[entry].hasTerrain && selected != entry)
+        throw std::invalid_argument("cannot override terrain embedded in the entry pak");
+    return selected;
+}
+
 tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
                                               size_t entryPakIndex,
                                               const std::string& entrySceneName,
@@ -451,7 +416,8 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
                                               tour::TextureStreamer* sceneStreamer,
                                               app::ProjectRuntime* session,
                                               size_t nodeBudget,
-                                              const tour::GeometryBudget& geometry) {
+                                              const tour::GeometryBudget& geometry,
+                                              std::string_view terrainPak) {
     SMVK_PROFILE_IO("ProjectWorld_Load");
     // EVERY listed pak must have preloaded clean — one missing or
     // corrupt archive fails the launch, NAMED, before anything loads
@@ -464,6 +430,18 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
     }
     if (entryPakIndex >= preloads.size()) {
         std::cerr << "[App] project entry pak index out of range\n";
+        return nullptr;
+    }
+    std::optional<size_t> terrainIndex;
+    try {
+        std::vector<TerrainProvider> providers;
+        for (const auto& p : preloads)
+            providers.push_back(
+                {p.scenePak,
+                 !p.backend->Reader().BlobsOfKind(tour::PakAssetKind::Terrain).empty()});
+        terrainIndex = SelectTerrainPak(providers, entryPakIndex, terrainPak);
+    } catch (const std::exception& e) {
+        std::cerr << "[App] terrain selection failed: " << e.what() << "\n";
         return nullptr;
     }
     // Mount ALL the backends FIRST (manifest order) — BEFORE the
@@ -568,6 +546,13 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
     {
         SMVK_PROFILE_IO("ProjectWorld_LoadPage");
         try {
+            if (terrainIndex && *terrainIndex != entryPakIndex) {
+                const auto& p = preloads[*terrainIndex];
+                std::string error;
+                if (!world->LoadTerrainFromPak(p.backend->Reader(), error, p.image))
+                    throw std::runtime_error("invalid terrain in " + p.scenePak + ": " + error);
+                std::cerr << "[App] terrain from '" << p.scenePak << "'\n";
+            }
             // ENTRYPOINT: load the ENTRY scene synchronously (the world
             // goes live) and DEFER the partitioned-family part scenes to
             // the camera-driven page streamer. Each scene is one cluster;
@@ -579,26 +564,6 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
             std::cerr << "[App] project pak load failed: " << e.what() << "\n";
             ctx.WaitForUploads();
             return nullptr;
-        }
-    }
-    // Terrain rides ANY session pak, not just the entry pak: when the entry
-    // carries no Terrain blobs (the island mesh pak) but another mounted pak
-    // does (a separate terrain pak), harvest from the first such pak so the
-    // heightfield ground joins the world without re-cooking the mesh pak.
-    if (!world->terrainSource.hasTerrain) {
-        for (const PakPreload& p : preloads) {
-            if (!p.backend)
-                continue;
-            const tour::PakReader& r = p.backend->Reader();
-            if (r.BlobsOfKind(tour::PakAssetKind::Terrain).empty())
-                continue;
-            std::string terrErr;
-            if (!world->LoadTerrainFromPak(r, terrErr, p.image)) {
-                std::cerr << "[App] terrain harvest failed: " << terrErr << "\n";
-            } else {
-                std::cerr << "[App] terrain harvested from '" << p.scenePak << "'\n";
-            }
-            break;
         }
     }
     // Arm the camera-driven page streamer (manifest-carrying paks only).

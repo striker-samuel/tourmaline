@@ -41,7 +41,7 @@ def silhouette():
 
 
 def placements(records, surface):
-    """Stand on the local bed and turn towards the specified camera about Y only."""
+    """Face cameraXZ about Y, standing on the terrain or an explicit floor at footY."""
     if not isinstance(records, list) or not records:
         raise ValueError("Expected a list of scale references")
     poses = []
@@ -54,6 +54,13 @@ def placements(records, surface):
                 or not (np.abs(foot) < 20000).all() or np.linalg.norm(camera-foot) < .1):
             raise ValueError("Invalid scale reference footXZ or cameraXZ")
         yaw = np.arctan2(*(camera-foot))
+        if "footY" in row:
+            y = row["footY"]
+            if (isinstance(y, bool) or not isinstance(y, (int, float, np.floating, np.integer))
+                    or not -np.finfo("f").max <= y <= np.finfo("f").max):
+                raise ValueError("Invalid scale reference footY")
+            poses.append(([foot[0], float(y), foot[1]], float(yaw)))
+            continue
         # Keep the original footprint and vertical scale on a slight
         # cross-slope. Try a small turn towards the contour only if the
         # camera-facing stance fails. Even the last pose keeps over 92%
@@ -74,12 +81,21 @@ def stage(out, tools, records, lines):
     from forest_descent import load_height
     from island_population import near_ground
     from nvforest_scene import read
-    terrain = out/"terrain"
-    effects = read(terrain/"world.effects")
-    snow = effects.get("assetPalettes", {}).get("powder", {}).get("altitudeLine", 0.)
-    bumps = .01*effects.get("snowBumpsCm", 0.) if snow > 0 else 0.
-    height = load_height(terrain)
-    poses = placements(records, lambda p: near_ground(height, p, bumps, effects.get("waterLevel", 29.)))
+    # A building-only scale study can use surveyed floors with no heightfield.
+    height = None
+    def surface(points):
+        nonlocal height, bumps, water
+        if height is None:
+            terrain = out/"terrain"
+            effects = read(terrain/"world.effects")
+            snow = effects.get("assetPalettes", {}).get("powder", {}).get("altitudeLine", 0.)
+            bumps = .01*effects.get("snowBumpsCm", 0.) if snow > 0 else 0.
+            water = effects.get("waterLevel", 29.)
+            height = load_height(terrain)
+        return near_ground(height, points, bumps, water)
+
+    bumps, water = 0., 29.
+    poses = placements(records, surface)
     folder = out/"content/models/ScaleReference"
     folder.mkdir(exist_ok=True, parents=True)
     mask = silhouette()

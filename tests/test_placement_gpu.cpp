@@ -268,8 +268,8 @@ struct GpuHost {
     void RunFrame(const std::function<void(smvk::RenderGraph&)>& record) {
         rg->NewFrame();
         record(*rg);
-        rm->UpdateDescriptors();
         smvk::Framebuffer fb = swap->AcquireFramebuffer();
+        rm->UpdateDescriptors(fb.frameIndex);
         smvk::FrameContext fc{};
         fc.rg = rg;
         rg->Execute(fb, &fc);

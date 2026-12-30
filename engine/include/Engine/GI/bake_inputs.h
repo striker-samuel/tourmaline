@@ -151,7 +151,8 @@ std::string BakeEnvHash(const ::tour::TransformHierarchy& scene);
 // inputs are already folded by BakeEnvHash, and the cook/pak seed it at
 // different pipeline points, so folding it would make one authored scene
 // hash differently per tool (the capture-vs-gate refusal class).
-std::string BakeLightsHash(const WorldPage& cluster);
+// DDGI can also bake the indirect term of opted-in, directly lit fixtures.
+std::string BakeLightsHash(const WorldPage& cluster, bool includeDdgiBounce = false);
 
 // ---------------------------------------------------------------------------
 // Unit reach + config hashes

@@ -44,8 +44,8 @@ GpuTrace::Lane PassLane(std::string_view name) {
         return GpuTrace::GI;
     if (name.find("Cull") != std::string_view::npos || name.starts_with("GpuSceneHierarchy") ||
         name.starts_with("GpuSceneLeaf") || name.starts_with("GpuSceneHiz") ||
-        name.starts_with("TerrainHiz") || name.starts_with("GfxHiz") || name.starts_with("Hzb") ||
-        name.starts_with("HiZ"))
+        name.starts_with("GpuScenePack") || name.starts_with("TerrainHiz") ||
+        name.starts_with("GfxHiz") || name.starts_with("Hzb") || name.starts_with("HiZ"))
         return GpuTrace::Culling;
     if (name.starts_with("Bloom") || name.starts_with("Tonemap") || name.starts_with("Dof") ||
         name.starts_with("MotionBlur") || name.starts_with("Smaa") || name.starts_with("Taa") ||

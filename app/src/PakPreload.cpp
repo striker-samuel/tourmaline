@@ -31,7 +31,7 @@ std::string ResolvePakOpenPath(const std::string& scenePak) {
     // EXPLICIT, consistent resolution ladder (the old code only added the
     // exe-relative candidate when the path had LEADING SLASHES to strip —
     // a vfs-style "/content/..." — so an ORDINARY relative path
-    // ("content/paks/bistro.pak") never received the intended
+    // ("content/paks/level.pak") never received the intended
     // executable-relative fallback and failed whenever the CWD wasn't
     // the build root):
     //   1. as-is (absolute paths + CWD-relative),

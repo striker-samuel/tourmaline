@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <unordered_map>
@@ -24,8 +25,11 @@ class TerrainTracks {
         float bumps;
         float snowLine;
         std::array<uint32_t, Slots> offsets;
+        // Count mapped pages, including unchanged pages already on this flight.
+        uint32_t mapped = 0;
+        uint32_t reserved[3]{};
     };
-    static_assert(sizeof(Directory) == 16 + Slots * 4);
+    static_assert(offsetof(Directory, mapped) == 1040 && sizeof(Directory) == 1056);
     static constexpr size_t Bytes = sizeof(Directory) + sizeof(Samples) * Slots;
     struct Cache {
         std::array<uint64_t, Slots> revision{};
@@ -113,6 +117,7 @@ class TerrainTracks {
                     (uint32_t(z) & (Side - 1)) * Side + (uint32_t(x) & (Side - 1));
                 const uint32_t offset = uint32_t(sizeof(Directory) + sizeof(Samples) * slot);
                 table.offsets[slot] = offset;
+                ++table.mapped;
                 if (cache.revision[slot] != page.revision) {
                     upload(offset, page.data.data(), sizeof(Samples));
                     cache.revision[slot] = page.revision;

@@ -17,14 +17,14 @@
 //   w_i = bilinear_i * exp(-|z_i - z_full| / max(0.1, 0.02 * z_full))
 //   out = hdr * fog.a + fog.rgb
 //
-// z_i = the half-res sample's representative VIEW DISTANCE (the
+// z_i = the half-res sample's representative RAY LENGTH (the
 // integrate pass's R32F target - LINEAR distance, never raw
 // reversed-Z, which is non-linear and would misweight the band);
 // z_full = this pixel's view distance (background clamps to the fog
 // max distance, matching the sky-side reps). At a silhouette, if the
 // bilateral weights collapse (the neighborhood spans surfaces at very
-// different depths), the NEAREST-DEPTH tap takes over (the plan's
-// fallback - never a normalized average of unrelated fog).
+// different depths), try the surrounding sky for a distant ray through
+// foliage before falling back to the closest representative depth.
 //
 // The output extent is the SAME full-res HDR target the old combined
 // pass wrote (the old half-res fog mode broke exposure/DLSS/tonemap
@@ -90,7 +90,7 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
     float3 toHit = 0;
     bool clouds = frame.clouds.cloudUvScale > 0;
     [branch]
-    if (((cp.aerialPerspective > 0.0 || cp.heatPixels > 0.0) && surface) || clouds)
+    if (((cp.compositeFog != 0u || cp.aerialPerspective > 0.0 || cp.heatPixels > 0.0) && surface) || clouds)
     {
         float3 v = DofUnprojectView(IN.uv * 2.0 - 1.0, surface ? ndcDepth : 1.0, frame.invProj);
         toHit = mul(frame.invView, float4(v, 0.0)).xyz;
@@ -176,22 +176,17 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
 
     Texture2D fogTex = textures[NonUniformResourceIndex(cp.fogTextureIndex)];
     Texture2D fogDepthTex = textures[NonUniformResourceIndex(cp.fogDepthTextureIndex)];
-    float zFull;
-    if (DofIsBackgroundOrGarbage(ndcDepth))
-    {
-        zFull = max(cp.maxDistance, 1.0);
-    }
-    else
-    {
-        float2 ndc = IN.uv * 2.0 - 1.0;
-        zFull = min(DofViewDist(ndcDepth, ndc, frame.invProj),
-            max(cp.maxDistance, 1.0));
-    }
+    // Integration stores distance along the ray. Using axial depth (-Z)
+    // here can reject every correct tap near the edges of a wide view.
+    const float limit = max(cp.maxDistance, 1.f);
+    const float zFull = DofIsBackgroundOrGarbage(ndcDepth) ? limit : min(length(toHit), limit);
 
     // The four neighboring half-res texels (the 2x2 tent addressing of
     // the SSR/AO upsamples): half-res grid position of this pixel.
-    float2 halfSize = depthSize * 0.5;
-    float2 prevPx = IN.uv * halfSize - 0.5;
+    // Integration uses ceil(full / 2) and groups by fullPx / 2, even
+    // when the final block is only one pixel wide or high.
+    float2 halfSize = ceil(round(depthSize) * 0.5);
+    float2 prevPx = pos.xy * 0.5 - 0.5;
     int2 p0 = int2(floor(prevPx));
     float2 f = frac(prevPx);
     const int2 halfMax = int2(halfSize) - 1;
@@ -213,7 +208,6 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
             int2 hp = p0 + int2(tx, ty);
             if (hp.x < 0 || hp.y < 0 || hp.x > halfMax.x || hp.y > halfMax.y)
                 continue; // border candidate: skip, the normalization absorbs
-            const float2 tapUv = (float2(hp) + 0.5) / halfSize;
             // Point taps (the four-texel tent is the filter - a linear
             // sample would double-blur across the same neighborhood).
             const float4 tapFog = fogTex.Load(int3(hp, 0));
@@ -236,9 +230,37 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
         }
     }
 
-    // Collapse (a silhouette: every tap's depth is far from this
-    // pixel's): the NEAREST-DEPTH tap stands in - never a normalized
-    // mix of unrelated surfaces' fog.
+    // A small gap between needles can have no matching sky tap. Every
+    // 2x2 block picked the nearest leaf, leaving the bright sky behind
+    // it with only a few metres of extinction. Search only for missing
+    // far samples. Never put a long column of fog in front of a leaf.
+    [branch] if (wSum <= 1.e-4f && zFull >= limit && bestDz > band)
+    {
+        const int2 center = fullPx >> 1;
+        // An isolated gap can sit more than 16 full-res pixels inside
+        // a 4K crown. Expand only until we find matching distant taps.
+        [loop] for (int radius = 2; radius <= 32; radius *= 2)
+        {
+            float4 sameDepth = 0.f;
+            float count = 0.f;
+            [unroll] for (int axis = 0; axis < 4; ++axis)
+            {
+                const int2 offsets[4] = {int2(-1,0), int2(1,0), int2(0,-1), int2(0,1)};
+                int2 tap = clamp(center + radius * offsets[axis], int2(0,0), halfMax);
+                float z = fogDepthTex.Load(int3(tap, 0)).r;
+                if (abs(zFull - z) <= band)
+                {
+                    sameDepth += fogTex.Load(int3(tap, 0));
+                    count += 1.f;
+                }
+            }
+            if (count > 0.f)
+            {
+                bestFog = sameDepth / count;
+                break;
+            }
+        }
+    }
     const float4 fog = (wSum > 1e-4) ? fogAcc / wSum : bestFog;
 
     const float3 outColor = max(

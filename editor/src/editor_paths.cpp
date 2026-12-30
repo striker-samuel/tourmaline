@@ -301,14 +301,15 @@ void EditorApp::DrawPathsPanel() {
                 std::string picked;
                 if (NativeOpenFile(picked) && !picked.empty() &&
                     size_t(pendingReplace) < m_references.size()) {
-                    m_references[size_t(pendingReplace)].source = picked;
-                    // A new source means new identity: never keep the old
-                    // GUID (empty without a project = path-only, as before).
-                    m_references[size_t(pendingReplace)].guid = ProjectAssetGuid(picked);
-                    SaveTour();
-                    Log("Path editor: reference replaced: '" + picked + "' — reloading to rebind.");
-                    if (!m_gltfPath.empty())
-                        QueueReference();
+                    auto& ref = m_references[size_t(pendingReplace)];
+                    std::string abs, rel, guid;
+                    if (ResolveReferenceAssetEx(picked, ref.asset, abs, rel, guid)) {
+                        ref.source = rel;
+                        ref.guid = guid;
+                        ref.asset = std::filesystem::path(rel).extension() != ".tour";
+                        if (SaveTour() && !m_gltfPath.empty())
+                            QueueReference();
+                    }
                 }
             }
             if (pendingReload >= 0 && !m_gltfPath.empty() &&

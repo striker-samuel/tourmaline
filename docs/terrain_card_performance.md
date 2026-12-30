@@ -147,3 +147,60 @@ For captures use the same environment with `TOURMALINE_PLACEMENT_DIAG=1`,
 `tools/tourcapture.py`. Request five more frames than the capture frame.
 Run `tools/pixel_compare.py` with `--stride 1 --threshold 6`. The harness
 comparison uses only uninstrumented runs.
+
+## Meadow turn
+
+The `island-meadow` camera starts at `7880,348.6719,5200` and faces
+`-1,-0.064,0`. Run 360 frames with `--bench_turn 30`, visible immediate
+presentation and the shared pipeline cache. This is the eye-level turn,
+separate from the 200 m/s flight above and the Highlands station interior.
+The catalog uses SMAA T2x and linear scaling from 2880 × 1620 to
+3840 × 2160, full canopy, SSAO, SSR, contact and heightfield shadows,
+with GI, SDSM, DLSS and volumetrics disabled.
+
+The ground shader excludes the separately drawn grass shading path.
+It now issues the eight relief steps independently, then
+selects the earliest intersection and interpolates its depth. The last
+sample is still filtered at the hit. An empty track directory skips
+stamp lookups. The count includes pages already uploaded to that flight,
+so a stationary camera still sees tracks. On dry ground without stamps,
+a ray steeper than the maximum bump gradient cannot meet a blocker.
+The full local trace remains available near water and with stamped ground.
+These changes leave the grass site budget, placement rules, density,
+alpha test and distance fade intact.
+
+The following RTX 5070 Ti numbers are in milliseconds. Each cell reports
+the median across runs. Loop and GPU p95 are percentiles within a run.
+Main and TerrainDepth are GPU means from `--bench-passes`. The two
+visibility modes change GPU Scene culling independently of grass.
+
+| Visibility | Version | Runs | Loop p95 | GPU p95 | Main | TerrainDepth |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Temporal | Before | 3 | 17.18 | 16.55 | 6.18 | 2.45 |
+| Temporal | Updated | 5 | 16.18 | 15.60 | 5.35 | 2.27 |
+| Terrain | Before | 3 | 16.65 | 16.27 | 6.22 | 2.44 |
+| Terrain | Updated | 5 | 15.77 | 15.32 | 5.39 | 2.27 |
+
+The first updated runs with a shared cache had 15.84 ms and 15.68 ms
+loop p95 respectively. The ten subsequent runs ranged from 15.65 to
+16.20 ms p95, with 51 of 3,600 frames above 16.67 ms. The longest
+frame took 18.39 ms. Replaying both paths after separating the sample
+host produced 15.99 and 15.88 ms p95. The final build with the test lab
+removed measured 16.18 and 15.66 ms p95. No cold-cache measurements were made.
+
+Separate diagnostic runs with terrain visibility and
+`TOURMALINE_PLACEMENT_DIAG=1` isolate the grass path. The pass timers
+also include other work, such as mesh draws in Main.
+
+| GPU interval | Original vertex | Original task/mesh | Updated task/mesh |
+| --- | ---: | ---: | ---: |
+| Main ground | 4.68 | 4.81 | 4.16 |
+| Main scatter | 1.05 | 0.69 | 0.68 |
+| TerrainDepth ground | 1.60 | 1.57 | 1.55 |
+| TerrainDepth scatter | 0.84 | 0.69 | 0.72 |
+
+For an A/B comparison, use [the terrain scatter switch](gpu_placement.md#terrain-scatter-on-task-and-mesh-shaders)
+and check the selected backend in the log. At frames 86, 146 and 208,
+the maximum RGB difference between the original vertex and updated mesh
+paths was 2, 2 and 3 out of 255 respectively. These three captures are
+a sample of this turn on one GPU.

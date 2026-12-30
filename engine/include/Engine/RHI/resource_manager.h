@@ -352,7 +352,9 @@ class ResourceManager {
                                    PipelineStage dstStages,
                                    AccessFlags dstAccess);
 
-    void UpdateDescriptors(uint32_t frameIndex = 0);
+    // Publish bindless changes only to the acquired framebuffer's flight.
+    // Call after AcquireFramebuffer and before recording its first consumer.
+    void UpdateDescriptors(uint32_t frameIndex);
     uint32_t GetBindlessIndex(BindlessImageHandle handle) const;
     // Bindless descriptor-array slot of a TextureHandle (its sampled view).
     uint32_t GetTextureBindlessIndex(TextureHandle handle) const;

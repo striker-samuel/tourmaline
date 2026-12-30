@@ -37,8 +37,9 @@ mesh with one opaque surface. In [ecotope rules](ecotope_palette.md),
 species and paint the green density channel to admit sites. Check for
 `[Placement] canopy species=` or `[Placement] spline` with terrain enabled.
 
-**Custom layers.** [PakApp](../app/src/PakApp.cpp) owns the
-[Bistro binding](../app/src/BistroTerrain.h) through renderer teardown.
+**Custom layers.** Register a project binding with
+[`PakAppConfig::prepareWorld`](../app/src/Host.h) after assets have loaded.
+Capture its owner by value so it lives through renderer teardown.
 The renderer copies the indexed command seeds and borrows the runtime.
 Keep its layer, masks and heightfield alive. Supply a material for textured
 drawing. The seeds reference the resident prototype's index and vertex
@@ -192,9 +193,10 @@ for both solid trees and terrain scatter.
 
 ### Terrain scatter on task and mesh shaders
 
-Set `TOURMALINE_TERRAIN_SCATTER_MESH=1` to try grass, folded ground
-cards and small surface meshes independently of the tree path. The default
-uses the vertex shader. Both paths use the same site IDs, placement tests,
+Grass, folded ground cards and small surface meshes default to task and
+mesh shaders when supported, independently of the tree path. Set
+`TOURMALINE_TERRAIN_SCATTER_MESH=0` to force the vertex fallback.
+Both paths use the same site IDs, placement tests,
 root deformation, wind, material, fade and triangle order. The terrain
 patches and water keep their existing draws.
 
@@ -210,7 +212,15 @@ available. If a stream exceeds the device's task dispatch limits, all
 layers in both camera passes fall back together. The main pass tests
 equal depth for the ground and scatter when the same geometry has already
 populated the loaded single-sample depth buffer. This also helps the
-default vertex path. Water and views without matching depth are excluded.
+vertex fallback. Water and views without matching depth are excluded.
+
+For a GPU breakdown, set `TOURMALINE_PLACEMENT_DIAG=1`. Look for
+`[TerrainProfile]` in stderr during the benchmark. The four fields give
+milliseconds for ground and scatter in TerrainDepth and Main. These
+intervals exclude the mirror. They are part of the corresponding pass
+times. Adding them to the pass times would double-count the work.
+The diagnostic also enables placement logging, so disable it for
+frame-time comparisons. See the [meadow profile](terrain_card_performance.md#meadow-turn).
 
 #### Highlands ground routes, 29 December 2026
 
@@ -352,7 +362,7 @@ Scene backend stays fixed. The global `TOURMALINE_MESH=0` switch also
 disables this path. When counted mesh draws are unavailable, the
 renderer skips the extra per-view task command allocation entirely.
 The [terrain scatter switch](#terrain-scatter-on-task-and-mesh-shaders)
-is independent and remains off by default.
+is independent and defaults to task/mesh on supported devices.
 
 #### Fitted card measurements, 29 December 2026
 
@@ -464,9 +474,10 @@ frame still included significant CPU recording and presentation time.
 ## Run and verify
 
 For a standalone baseline without a pak, follow [05_grass](../samples/05_grass/README.md).
-It drives the runtime directly. Use App to exercise the renderer's field
-override. For example, after [building the Bistro terrain pak](bistro_terrain.md),
-run from the repository root in PowerShell.
+It drives the runtime directly. To exercise the renderer's field override
+with the [Bistro terrain pak](bistro_terrain.md), set `$islandHost` to the
+[external sample host](map_nodes.md#which-host-to-use) and run from the
+repository root in PowerShell.
 
 ```powershell
 $env:TOURMALINE_TERRAIN = "1"
@@ -476,7 +487,7 @@ Push-Location out/build/x64-Release
 try {
     foreach ($mode in "baseline", "schedule", "direct", "combined") {
         $env:TOURMALINE_PLACEMENT_FIELDS = $mode
-        .\App.exe --pak ../../perf/BistroTerrain40/BistroTerrain40.pak
+        & $islandHost --pak ../../perf/BistroTerrain40/BistroTerrain40.pak
     }
 } finally {
     Pop-Location

@@ -53,6 +53,7 @@
 // --dump-manifest reads the data back through ::tour::PakReader and prints it to
 // stdout, so the report cannot drift from the written bytes.
 
+#include <Engine/Asset/prefab_reference.h>
 #include <Engine/Utils/staged_output.h>
 #include <algorithm>
 #include <cctype>
@@ -103,6 +104,7 @@
 #include <Engine/GI/bake.h>
 #include <Engine/GI/bake_inputs.h> // the invalidation model (the pak gate)
 #include <Engine/GI/cubemap_volume.h>
+#include <Engine/GI/ddgi_far_field.h>
 #include <Engine/GI/ddgi_page.h>
 #include <Engine/GI/lightmap.h>
 #include <Engine/Particles/effect_plan.h>
@@ -378,6 +380,7 @@ bool StageDdgiPages(const std::string& dir,
     std::string name, manifest;
     std::set<std::string> seen;
     uint64_t env = 0, lights = 0;
+    std::vector<uint8_t> farField;
     uint32_t pageVersion = 0;
     while (std::getline(input, name)) {
         if (!name.empty() && name.back() == '\r')
@@ -387,7 +390,7 @@ bool StageDdgiPages(const std::string& dir,
         // Three signed int32 coordinates and two separators. Never use a
         // directory component from the manifest, even for a missing page.
         std::string_view cell(name);
-        if (cell.starts_with("c1_"))
+        if (cell.starts_with("c1_") || cell.starts_with("c2_") || cell.starts_with("c3_"))
             cell.remove_prefix(3);
         if (cell.size() > 3 * 11 + 2 + suffix.size() || !cell.ends_with(suffix) ||
             cell.find_first_not_of("-0123456789_") != cell.size() - suffix.size() ||
@@ -405,6 +408,12 @@ bool StageDdgiPages(const std::string& dir,
             tool::err() << "Invalid or inconsistent DDGI page '" << name << "'\n";
             return false;
         }
+        if (tour::gi::DdgiPageCascade(h) == tour::gi::far_ddgi::Level &&
+            !tour::gi::far_ddgi::Append(farField, h, irr, dist)) {
+            tool::err()
+                << "DDGI far field exceeds the 64 MiB pool. Split the world into districts.\n";
+            return false;
+        }
         pageVersion = h.version;
         env = h.envHash;
         lights = h.lightsHash;
@@ -420,6 +429,8 @@ bool StageDdgiPages(const std::string& dir,
                         ? unsigned(tour::gi::SolarKeyCount)
                         : 1u)
                 << " lighting keys\n";
+    if (!farField.empty())
+        blobs.emplace_back(prefix + "ddgifar", std::move(farField));
     blobs.emplace_back(prefix + "ddgimanifest",
                        std::vector<uint8_t>(manifest.begin(), manifest.end()));
     return true;
@@ -1211,7 +1222,8 @@ int Run(const PakArgs& c) {
                 std::string src = ref.source;
                 for (char& c : src)
                     c = char(std::tolower(static_cast<unsigned char>(c)));
-                if (src.size() >= 5 && src.compare(src.size() - 5, 5, ".tour") == 0) {
+                if (tour::PrefabById(ref) ||
+                    (src.size() >= 5 && src.compare(src.size() - 5, 5, ".tour") == 0)) {
                     tool::err() << "Tour rejected: "
                                 << (ref.root ? "the ROOT reference"
                                              : "reference '" + ref.name + "'")

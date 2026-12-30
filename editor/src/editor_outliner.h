@@ -29,13 +29,13 @@ inline std::string_view OutlinerName(const tour::TransformHierarchy& scene,
                                      std::string& scratch) {
     const auto index = tour::GetNodeNameIndex(scene, n);
     if (index >= scene.nodeNames.size() || scene.nodeNames[index].empty()) {
-        scratch = "globals:node" + std::to_string(n);
+        scratch = ":node" + std::to_string(n);
         return scratch;
     }
     const auto& name = scene.nodeNames[index];
     if (name.find(':') != std::string::npos)
         return name;
-    scratch = "globals:";
+    scratch = ":";
     scratch += name;
     return scratch;
 }

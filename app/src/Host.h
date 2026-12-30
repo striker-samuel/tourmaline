@@ -6,8 +6,7 @@
 // scene index), loads it into a World and runs it through the engine's
 // WorldRenderer (Engine/Renderer/WorldRenderer.h). The engine knows nothing
 // about paks-as-host-content — it renders whatever world the host hands it
-// through SetWorldSource; pak preload/parse, the sponza check-scene extras
-// and the demo-content seeding all live here.
+// through SetWorldSource. Projects install their own world and renderer hooks.
 //
 // Layer split (the PakApp.cpp responsibilities, extracted):
 //   - ViewerOptions (below): the PURE CLI surface — every --flag the
@@ -46,6 +45,7 @@ class ResourceManager;
 namespace tour {
 class IAppElement;
 class WorldRenderer;
+struct WorldRendererConfig;
 } // namespace tour
 
 namespace app {
@@ -56,10 +56,7 @@ class ProjectRuntime; // the content session (ProjectRuntime.h)
 // this object and nothing else — see the layer note above).
 struct ViewerOptions {
     std::string contentDir;
-    // The entry-point pak(s) — REQUIRED, no default: a bare App.exe must
-    // refuse instead of silently running whatever pak happens to sit at
-    // some hard-coded path (the old default content/paks/sponza.pak
-    // launched stale builds' content by accident). REPEATABLE: one --pak
+    // The entry paks must be explicit. One --pak
     // runs the legacy single-pak lane (index-based), several run the
     // MULTI-PAK discovery lane (the .tapp-free form — every pak joins
     // one content session, entry scene by --scene or the first
@@ -81,7 +78,19 @@ struct ViewerOptions {
     std::string withoutCsv;
     int benchFrames = 0;
     bool benchPasses = false;
-    bool descent500 = false;
+    // A movement-only launch is a timed benchmark too. Keep explicit
+    // budgets distinguishable for the strictly bounded Benchmark host.
+    bool implicitBench = false;
+    bool IsBenchmark() const {
+        return benchFrames > 0;
+    }
+    void NormalizeBenchmark() {
+        if (!IsBenchmark() && (benchMoveSpeed > 0 || benchTurnRate != 0)) {
+            benchFrames = 300;
+            implicitBench = true;
+        }
+    }
+    std::string terrainPak; // exact mounted name or unique filename
     float benchMoveSpeed = 0.0f;
     float benchTurnRate = 0.0f; // --bench_turn <deg/s>: yaw during measured frames
     // --mem-* CLI memory-budget overrides (alloc_config.h's MemCliOverrides;
@@ -144,7 +153,7 @@ struct ViewerOptions {
     // --pak and --scene-index (the legacy single-pak surface stands
     // unchanged beside it).
     std::string project;
-    // Scene id (GI bake stem + check-scene gating). Empty = pak stem.
+    // Scene id (GI bake stem). Empty = pak stem.
     std::string sceneId;
 };
 
@@ -157,6 +166,18 @@ struct PakAppConfig {
     // Central run config (parsed once in main; Log/WarnUnknown there).
     // Carried by value so the renderer consumes the same snapshot.
     tour::RunConfig run;
+    // A project may supply pass defaults, an optional scenario driver and
+    // a world preparation step. The driver also runs during benchmarks.
+    // Preparation runs after asset registration, before GPU scene creation.
+    // Throw on failure. The renderer owns the callback through teardown.
+    std::function<void(tour::WorldRendererConfig&)> passDefaults;
+    std::function<std::shared_ptr<tour::IAppElement>(tour::WorldRenderer&,
+                                                     std::shared_ptr<tour::World*>)>
+        createDriver;
+    std::function<void(tour::World&, tour::WorldRenderer&)> prepareWorld;
+    bool EnableExtensions(bool optIn) const {
+        return !extraElements.empty() && (!cli.IsBenchmark() || optIn);
+    }
     // ---- Host extension elements (the game-host hook) ----
     // A game host installs factories that RunPakApp stacks OVER the
     // renderer element (after its onAttach loaded the world), IN THE
@@ -164,8 +185,8 @@ struct PakAppConfig {
     // game element drops off the stack before the renderer tears the
     // world down). Returning null from a factory skips that element
     // (the env kill switch lives there). Bench runs never stack them
-    // (capture determinism — RunPakApp gates). The plain App host
-    // leaves the list empty: the clean viewer.
+    // (capture determinism — RunPakApp gates). The plain viewer
+    // installs the authored audio service here.
     // `session` is the launch's SHARED content session (the
     // ProjectRuntime over the content registry): present on a
     // --project launch (the manifest adopted, every listed pak's
@@ -210,8 +231,11 @@ bool ParsePakAppArgs(int argc, const char* argv[], ViewerOptions& opts, int& exi
 
 // One-call run: InitMemory, background pak preload overlapped with renderer
 // init, world-source install, renderer wiring (passes/bench/DLSS/control,
-// demo-content opt-in), Run(), ShutdownMemory. Returns the process exit
+// host extensions), Run(), ShutdownMemory. Returns the process exit
 // code.
 int RunPakApp(PakAppConfig cfg);
+
+// Shared viewer startup for executables that serve authored scene audio.
+void InitializeViewer(PakAppConfig& cfg);
 
 } // namespace app

@@ -1,12 +1,16 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "light.hlsli"
 #include "common.hlsli"
+#include "shadows.hlsli"
 #include "material_coverage.hlsli"
 #include "environment.hlsli"
+#include "ddgi_surface.hlsli"
+#include "local_lighting.hlsli"
 
 // Gray clay debug view (combo/env only — no free F-key; see ViewMode::Clay):
-// a uniform neutral-gray Lambert material (sun + analytic sky, no textures,
+// a uniform neutral-gray Lambert material (sun + local lamps + diffuse GI, no textures,
 // no specular, no emissive) so the geometry FORM and lighting read without
 // albedo noise — the lookdev "clay render" discipline. Pairs with the flat
 // FS family contract: same PSIn as default_unlit over default.vert (direct
@@ -33,6 +37,7 @@ struct PSIn
     // FS does not consume (lightmapUv 5 / lmChunk 6) stay undeclared -
     // decorations of the declared set must match the VS exactly.
     [[vk::location(8)]] nointerpolation uint ditherCloseup : TEXCOORD7;
+    [[vk::location(10)]] nointerpolation uint lightLayerMask : TEXCOORD9;
     bool isFrontFace : SV_IsFrontFace;
 };
 
@@ -67,14 +72,9 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     const float alphaModeF = mat.params2.w;
     const bool ditheredTransp = (pc.pad_pc == 0);
 
-    float texelAlpha = 1.0f;
-    const int baseColorIdx = mat.tex.x;
-    if (baseColorIdx >= 0)
-    {
-        texelAlpha = textures[NonUniformResourceIndex((uint)baseColorIdx)]
-                         .Sample(samplers[0], IN.uv).a;
-    }
-    const float baseAlpha = TM_CoverageAlpha(mat.diffuse.a, texelAlpha, IN.color.a);
+    // A painted layer's fourth weight is not opacity. Evaluate cutout and
+    // blend coverage exactly as the masked depth pass does.
+    const float baseAlpha = TM_LayeredCoverageAlpha(IN.meshMaterial, IN.color, IN.uv);
     if (!TM_CoverageKeep(baseAlpha, alphaCutoff, shadingModelF, alphaModeF,
                          ditheredTransp, clipPos.xy))
         discard;
@@ -90,19 +90,28 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     if (FlipMaterialNormal(mat, IN.isFrontFace))
         n = -n;
 
-    // Neutral clay albedo (a warm matte gray — reads as the "clay" tone).
-    const float3 clay = float3(0.72f, 0.71f, 0.70f);
+    // Match the diffuse albedo used for the probe-only view.
+    const float3 clay = 0.72f;
 
-    // Sun Lambert diffuse + analytic sky ambient. The sun rides the env
+    // Shadowed Lambert diffuse plus indirect light. The sun rides the env
     // block (same values the lit path's sky/IBL read), so the clay's form
     // and terminator match F1 without textures or specular.
     const float3 sunDir = normalize(env.sunDirection.xyz + 1e-9f);
     const float ndl = max(dot(n, sunDir), 0.0f);
-    const float3 sunLight = env.sunColor.rgb * max(env.sunColor.w, 0.0f) * ndl;
-    const float3 sky = EvaluateIrradiance(n, env);
+    Light sun = pc.bLights.Get().lights[0];
+    float visibility = (asuint(sun.flags) & IN.lightLayerMask) != 0u ? 1.f : 0.f;
+    if (visibility > 0.f && ndl > 0.f && pc.numCascades > 0 && sun.shadow_map_index >= 0)
+        visibility = GetShadowFactorCascadedFromPC(pc.comparisonSamplerId, IN.worldPos, n, sun);
+    const float3 sunLight = env.sunColor.rgb * max(env.sunColor.w, 0.0f) * (ndl * visibility);
+    const float3 sky = .96f * DdgiSurfaceDiffuse(frame, IN.worldPos, n, n, EvaluateIrradiance(n, env));
 
-    float3 color = clay * (sunLight / 3.14159265f + sky);
+    const float3 lamps = LocalDiffuseIrradiance(frame, pc.fpLights, pc.fpLightCount,
+        (uint2)clipPos.xy, IN.worldPos, n, 0.f, IN.lightLayerMask);
+    float3 color = clay * ((sunLight + lamps) / DDGI_PI + sky);
 
-    OUT.outColor = float4(SanitizeHdr(color), 1.0f);
+    // Surviving dithered samples are opaque. Preserve fractional coverage
+    // for the sorted BLEND pass, including glazing and feathered decals.
+    const bool blended = alphaModeF == 2.0f && !ditheredTransp;
+    OUT.outColor = float4(SanitizeHdr(color), blended ? baseAlpha : 1.0f);
     return OUT;
 }

@@ -16,6 +16,24 @@ SETTINGS = {"source": "defaults", "digest": "defaults", "quality": "", "gi": "",
 
 
 class HarnessTests(unittest.TestCase):
+    def test_scenario_host(self):
+        item = {"id": "flight", "frames": 30, "environment": {},
+                "source_args": ["--pak", "world.pak"]}
+        mod.check_scenario_host(item, Path("Benchmark.exe"))
+        with tempfile.TemporaryDirectory() as d:
+            catalog = Path(d) / "catalog.json"
+            for name in (None, "", "../Game", "Game.exe", "Game"):
+                item["required_host"] = name
+                catalog.write_text(json.dumps({"schema_version": 1, "scenarios": [item]}))
+                if name != "Game":
+                    with self.assertRaisesRegex(ValueError, "required_host"):
+                        mod.select_scenario(catalog, "flight")
+            scenario = mod.select_scenario(catalog, "flight")
+            with self.assertRaisesRegex(ValueError, "requires Game"):
+                mod.check_scenario_host(scenario, Path("Benchmark.exe"))
+            mod.check_scenario_host(scenario, Path("bin/game.exe"))
+            mod.check_scenario_host(scenario, Path("bin/Game"))
+
     def test_shared_content(self):
         with tempfile.TemporaryDirectory() as d:
             build = Path(d)

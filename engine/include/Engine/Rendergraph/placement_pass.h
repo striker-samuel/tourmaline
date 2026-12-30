@@ -2579,8 +2579,10 @@ struct PlacementWorldRuntime {
     uint32_t octahedralMaterial = UINT32_MAX;
     // The canopy already has complementary pixel coverage for LODs and
     // a separate projected-height cutoff. Keep both policies independent.
+    // Upper 16 bits of the shared culling flags carry a metre limit.
+    uint32_t viewLimit = 0;
     uint32_t DistanceFadeFlag() const {
-        return canopy ? 0u : kPlacementCullDistanceFade;
+        return (canopy ? 0u : kPlacementCullDistanceFade) | (std::min(viewLimit, 65535u) << 16);
     }
     uint32_t CanopyLodFlag() const {
         return canopy && octahedralMaterial != UINT32_MAX ? kPlacementCullCanopyLods : 0u;

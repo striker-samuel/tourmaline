@@ -76,6 +76,9 @@ struct SceneLight {
     // Opt-in screen-space contact shadows for point/spot lights, independent
     // of the shadow-map request and local atlas budget. Off by default.
     static constexpr uint32_t kSceneLightFlag_ContactShadow = 1 << 2;
+    // A fixed local lamp can contribute diffuse bounce to both live and
+    // baked DDGI while retaining its normal Forward+ direct light and shadows.
+    static constexpr uint32_t kSceneLightFlag_DdgiBounce = 1 << 3;
     Type type = Type::Point;
     glm::vec3 color{1.0f, 1.0f, 1.0f};
     // Units match the runtime shaders (see Renderer/light.h):

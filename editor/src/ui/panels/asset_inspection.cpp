@@ -227,10 +227,11 @@ void EditorApp::DrawAssetGenericPage() {
     }
     ImGui::Separator();
     if (path.extension() == ".tour" && preview.readOk) {
-        if (ImGui::Button("Edit as prefab world..."))
+        if (ImGui::Button("Open prefab"))
             RequestOpenPrefab(path.string());
         ImGui::SameLine();
-        ImGui::TextDisabled("Opens a separate live-edit world");
+        if (ImGui::Button("Open by the side"))
+            RequestPrefabBeside(path.string());
     }
     if (!preview.readOk && !animation)
         return;
@@ -555,6 +556,19 @@ void EditorApp::DrawAssetGenericPage() {
             }
         }
         ImGui::EndDisabled();
+        if (shape.kind == tour::ShapeKind::Spline && m_landscape.loaded() &&
+            path.parent_path() == m_landscape.directory) {
+            std::error_code ec;
+            if (fs::is_regular_file(m_landscape.directory / "roads.placement", ec)) {
+                ImGui::BeginDisabled(shapeDirty || m_ecotopes.dirty() ||
+                                     m_ecotopes.loadingSource() || m_cookRunning || m_bakeRunning);
+                if (ImGui::Button("Rebuild roads"))
+                    m_landscape.rebuildRoads = true;
+                ImGui::EndDisabled();
+                ImGui::TextWrapped("Save the spline and world channels first. Rebuild regenerates "
+                                   "the road material, ecotopes and density in this terrain.");
+            }
+        }
         if (shape.kind != tour::ShapeKind::Spline && shape.kind != tour::ShapeKind::PointCloud) {
             ImGui::SameLine();
             ImGui::BeginDisabled(!valid || shapeDirty);

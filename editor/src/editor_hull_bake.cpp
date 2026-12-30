@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
 #include "editor_ray_placement.h"
+#include <Engine/Asset/pak.h>
 #include <Engine/Placement/baked_placement_runtime.h>
 #include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/placement_eval.h>
@@ -266,7 +267,8 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
             return "invalid_ground_tiles";
         const auto size = data.size();
         const auto built = std::chrono::steady_clock::now();
-        if (!m_wysiwyg->InstallRayGround(GroundPage::Own(std::move(data))))
+        const auto crc = tour::PakCrc32(data.data(), data.size());
+        if (!m_wysiwyg->InstallRayGround(GroundPage::Own(std::move(data), crc)))
             return "ground_upload_failed";
         m_wysiwyg->InvalidateBakeAll();
         const auto end = std::chrono::steady_clock::now();

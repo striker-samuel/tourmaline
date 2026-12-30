@@ -530,7 +530,7 @@ PSOut mainPS(PSIn IN)
         OUT.outFog = passthrough;
         OUT.outDepth = float4(DofIsBackgroundOrGarbage(ndcDepth)
             ? max(vp.maxDistance, 1.0)
-            : min(DofViewDist(ndcDepth, IN.uv * 2.0 - 1.0, frame.invProj),
+            : min(length(DofUnprojectView(IN.uv * 2.0 - 1.0, ndcDepth, frame.invProj)),
                 max(vp.maxDistance, 1.0)), 0.0, 0.0, 1.0);
         return OUT;
     }
@@ -552,12 +552,12 @@ PSOut mainPS(PSIn IN)
         [unroll]
         for (int j = 0; j < 4; ++j)
         {
-            const float d = depthTex
-                .Load(int3(fullBase + kOff[j], 0)).r;
+            const int2 tap = min(fullBase + kOff[j], int2(round(depthSize)) - 1);
+            const float d = depthTex.Load(int3(tap, 0)).r;
             if (!DofIsBackgroundOrGarbage(d) && d > dBest)
             {
                 dBest = d;
-                repPx = fullBase + kOff[j];
+                repPx = tap;
             }
         }
     }
@@ -587,9 +587,10 @@ PSOut mainPS(PSIn IN)
     }
     else
     {
-        float4 hitH = mul(frame.invViewProj, float4(ndcXY, ndcDepth, 1.0));
-        float3 worldHit = hitH.xyz / max(hitH.w, 1e-9);
-        rayLen = clamp(length(worldHit - camPos), 0.0, max(vp.maxDistance, 1.0));
+        // Match the composite's radial distance without subtracting
+        // two large world positions at the edge of a map.
+        float3 hitV = DofUnprojectView(ndcXY, ndcDepth, frame.invProj);
+        rayLen = min(length(hitV), max(vp.maxDistance, 1.0));
         repDist = rayLen;
     }
     if (rayLen <= 1e-3)

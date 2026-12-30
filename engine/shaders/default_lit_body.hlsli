@@ -17,6 +17,7 @@
 #include "cloud_layers.hlsli"
 #include "canopy_lighting.hlsli"
 #include "local_lighting.hlsli"
+#include "window_interior.hlsli"
 
 // Material fetch override (mesh-shader path): the mesh FS twin feeds
 // per-draw material through a flat varying (one dispatch covers many
@@ -962,12 +963,21 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // Emissive (layered: per-layer RGB samples blend by weight)
     // ---------------------------------------------------------------
     float3 emissive = emissiveFactor * emissiveStrength;
+    const bool windowInterior = !layered && (surfaceFlags & MATERIAL_WINDOW_INTERIOR) != 0u;
+    if (windowInterior && emissiveIdx < 0)
+        emissive = 0.0f;
     if (!layered && emissiveIdx >= 0)
     {
         uint slot = (uint) emissiveIdx;
         Texture2D eTex = textures[NonUniformResourceIndex(slot)];
-        float3 eSample = eTex.Sample(samplers[0], IN.uv).rgb;
-        emissive *= eSample;
+        [branch] if (windowInterior)
+        {
+            float footprint = max(length(ddx(IN.uv)), length(ddy(IN.uv)));
+            emissive *= SampleWindowInterior(eTex, IN.uv, hot.cameraPos - IN.worldPos,
+                                             geomN, IN.tangent, frame.env.sunDirection.y, footprint);
+        }
+        else
+            emissive *= eTex.Sample(samplers[0], IN.uv).rgb;
     }
     if (layered)
     {
@@ -1784,7 +1794,7 @@ float envVis = 1.0f;
     // point is outside every volume / no valid probe (sky fallback).
     // ---------------------------------------------------------------
     const DdgiParams ddgiParams = frame.ddgiParams.Get();
-    if (ddgiParams.enabled != 0u || ddgiParams.bakedPageCount != 0u)
+    if (ddgiParams.enabled != 0u || ddgiParams.bakedPageCount != 0u || ddgiParams.farMask != 0u)
     {
         // With no live cascades the guarded samplers return zero coverage.
         // Apply strength once, after choosing the probe field at this pixel.
@@ -1802,7 +1812,7 @@ float envVis = 1.0f;
         const float dynamicWeight = outerWeight * ddgi.valid;
         // Visibility-aware pages own covered interiors beyond the fine grid.
         // Keep the baked visibility as the camera recedes from an enclosed surface.
-        const bool needPage = ddgiParams.bakedPageCount != 0u && dynamicWeight < 1.0f;
+        const bool needPage = (ddgiParams.bakedPageCount != 0u || ddgiParams.farMask != 0u) && dynamicWeight < 1.0f;
         if (ddgiParams.debug == 1u)
         {
             OUT.outAoTerm = float4(0.0f, 0.0f, 0.0f, 0.0f);

@@ -3,7 +3,7 @@
 
 project(App)
 
-set(APP_DIR         "${CMAKE_CURRENT_SOURCE_DIR}")   # F:/REPOS/tourmaline/app
+set(APP_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 
 message(STATUS "APP_DIR = ${APP_DIR}")
 
@@ -26,7 +26,7 @@ target_link_libraries(tourmaline_thumbnails PUBLIC engine)
 
 add_library(tourmaline_apphost STATIC
     src/PakApp.cpp
-    src/RuntimeProcedurals.cpp
+    src/Viewer.cpp
     src/RenderSettingsUi.cpp
     src/PakAppArgs.cpp
     src/PakPreload.cpp
@@ -46,6 +46,8 @@ add_library(tourmaline_apphost STATIC
     src/RuntimeC.cpp
 )
 
+target_compile_definitions(tourmaline_apphost PRIVATE
+    TOURMALINE_DEV_SHADERS="${TOURMALINE_SOURCE_DIR}/engine/shaders")
 target_include_directories(tourmaline_apphost
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -100,6 +102,7 @@ tourmaline_host_setup(App)
 # never accidentally launch an unbounded GUI workload.
 add_executable(Benchmark src/benchmark_main.cpp)
 target_link_libraries(Benchmark PRIVATE tourmaline_apphost)
+target_include_directories(Benchmark PRIVATE "${TOURMALINE_SOURCE_DIR}/tools/capture")
 tourmaline_host_setup(Benchmark)
 
 # Synthetic CPU scene benchmark. No apphost, window, Vulkan device or shader

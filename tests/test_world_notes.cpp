@@ -106,8 +106,8 @@ int main() {
             ++count;
         }
     }
-    assert(count == 1 && presence.opacity(0) == 1 && presence.opacity(4) < 1 &&
-           presence.opacity(5) == 0);
+    assert(count == 1 && presence.labelOpacity(0) == 1 && presence.labelOpacity(120) == 1 &&
+           presence.labelOpacity(200) == .5f && presence.labelOpacity(240) == 0);
     presence.mark(2, 40, {0, 0, .5f});
     assert(std::count_if(presence.pointers.begin(), presence.pointers.end(), [](auto& p) {
                return p.session != 0;
@@ -131,10 +131,14 @@ int main() {
     assert(reading.index == 0);
     assert(marker > 0 && dl.VtxBuffer.Size > 2 * marker);
     const int dialog = dl.VtxBuffer.Size;
-    presence.draw(dl, view, 1);
+    presence.draw(dl, view, 1, {});
     assert(dl.VtxBuffer.Size == dialog);
-    presence.draw(dl, view, 2);
-    assert(dl.VtxBuffer.Size > dialog);
+    presence.mark(2, 40, {0, 0, .5f}, time - 60s);
+    presence.draw(dl, view, 2, {0, 0, 500});
+    const int dot = dl.VtxBuffer.Size - dialog;
+    assert(dot > 0);
+    presence.draw(dl, view, 2, {});
+    assert(dl.VtxBuffer.Size > dialog + 2 * dot);
     ImGui::Render();
     ImGui::DestroyContext();
 }

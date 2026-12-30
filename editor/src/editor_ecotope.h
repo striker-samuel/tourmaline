@@ -25,7 +25,8 @@
 
 namespace terraincook {
 struct PlacementPlan;
-}
+class RoadLayers;
+} // namespace terraincook
 
 namespace tour {
 struct TerrainSource;
@@ -121,6 +122,7 @@ class Document {
     static constexpr int side = smvk::terrain::kMaskTileRes;
     using Pixel = glm::u8vec4;
     void load(const std::filesystem::path& directory);
+    void reloadRoads();
     void save();
     SourceGrid grid; // Proposed copy dimensions, separate from shared source settings.
     unsigned sourceWidth() const {
@@ -170,6 +172,14 @@ class Document {
     }
     void finish();
     void cancel();
+    // Palette and paint share the same ordered history. Undoing an append is
+    // safe only after undoing every stroke that could reference its ID.
+    bool setPalette(EcotopeTable rows,
+                    tour::worldchannels::WorldPalette colors,
+                    unsigned mergeKey = 0);
+    void endPaletteEdit() {
+        merging = 0;
+    }
     void undo();
     void redo();
     bool canUndo() const {
@@ -214,6 +224,17 @@ class Document {
   private:
     struct Tile {
         std::vector<Pixel> pixels;
+        // Flat ocean tiles share a read-only plane until their first stroke.
+        std::shared_ptr<const std::vector<Pixel>> shared;
+        const std::vector<Pixel>& plane() const {
+            return shared ? *shared : pixels;
+        }
+        void writable() {
+            if (shared) {
+                pixels = *shared;
+                shared.reset();
+            }
+        }
         EcotopeTable::Tile paint;
         uint32_t used = 0;
         EcotopeMix mix(int i) const {
@@ -279,6 +300,7 @@ class Document {
     static size_t editBytes(const Edit& change);
     int blocks = 0, heightWidth = 0;
     uint64_t serial = 0, metaFingerprint = 0;
+    std::shared_ptr<const terraincook::RoadLayers> roads;
     std::vector<uint8_t> savedEcotopeBytes;
     uint64_t savedPaintStamp{};
     EcotopeTable savedTable;
@@ -286,10 +308,18 @@ class Document {
     std::vector<uint64_t> heightStamps;
     std::vector<Source> tiles;
     // Block exchange changes values, never the occupied masks or patch size.
+    struct PaletteEdit {
+        EcotopeTable rows;
+        tour::worldchannels::WorldPalette colors;
+    };
     struct Gesture {
         Edit edit;
         size_t bytes;
+        std::unique_ptr<PaletteEdit> palette;
     };
+    unsigned merging = 0;
+    void push(Gesture gesture);
+    void exchange(Gesture& gesture);
     std::deque<Gesture> past, future;
     size_t pastBytes = 0;
     Edit pending;

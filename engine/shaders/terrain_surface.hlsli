@@ -23,6 +23,7 @@ struct TerrainSurface
 {
     float3 normal;
     float3 shadowNormal;
+    float2 bedSlope; // central heightfield gradient, excluding relief, tracks and normal maps
     float3 albedo;
     float roughness;
     float ambientVisibility;
@@ -106,6 +107,7 @@ TerrainSurface TerrainScatterSurface(VSOut IN)
     TerrainSurface blade;
     blade.normal = normalize(IN.normal);
     blade.shadowNormal = blade.normal;
+    blade.bedSlope = 0.f;
     blade.albedo = IN.color.rgb;
     blade.roughness = .86f;
     blade.ambientVisibility = 1.f;
@@ -174,8 +176,6 @@ TerrainSurface TerrainScatterSurface(VSOut IN)
 // ecotopes and damp shoreline. Compute derivatives before discarding holes.
 TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
 {
-    if (pcT.surfaceMode == 1u)
-        return TerrainScatterSurface(IN);
     float2 xz = IN.worldPos.xz;
     float3 dxWorld = ddx(IN.worldPos), dyWorld = ddy(IN.worldPos);
     float footprint = max(length(dxWorld.xz), length(dyWorld.xz));
@@ -207,6 +207,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     TerrainSurface surface;
     surface.normal = N;
     surface.shadowNormal = N;
+    surface.bedSlope = drainage;
     surface.albedo = albedo;
     surface.ambientVisibility = 1.0f;
     surface.cortaoExclusion = 0.f;

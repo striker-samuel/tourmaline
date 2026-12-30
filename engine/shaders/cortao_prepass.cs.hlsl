@@ -15,16 +15,13 @@ RWTexture2D<float> cortaoStorage[];
 struct CortaoPrepassPush {
     uint depthTextureIndex;   // full-res reversed-Z D32 (bindless sampled)
     uint normalTextureIndex;  // full-res G-buffer oct normal (bindless sampled)
-    uint packedMip0Index;     // storage bindless index of mip 0 (mips 1..7 follow)
-    uint pad0;
     uint packedResolution;    // width | height<<16
+    uint randomSeed;
     float depthScale;
     float depthOffset;
-    uint randomSeed;
     uint mipCount;
-    uint pad1;
-    uint pad2;
-    uint pad3;
+    uint pad;
+    uint4 packedMipIndices[2]; // one independent storage slot per mip
     GPU_PTR_READ(FrameUniforms) frame;
 };
 GPU_PUSH(CortaoPrepassPush, sp);
@@ -41,7 +38,9 @@ float3 CortaoLoadNormal(int2 px) {
 }
 
 void CortaoWritePackedData(int2 px, int mip, uint data) {
-    cortaoStorage[NonUniformResourceIndex(sp.packedMip0Index + uint(mip))][px] = asfloat(data);
+    // CORTAOPrepass unrolls the mip loop, so each store has a fixed push offset.
+    const uint slot = sp.packedMipIndices[uint(mip) >> 2u][uint(mip) & 3u];
+    cortaoStorage[NonUniformResourceIndex(slot)][px] = asfloat(data);
 }
 
 [numthreads(8, 8, 1)]

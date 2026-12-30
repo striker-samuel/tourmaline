@@ -4,6 +4,31 @@ ForestDescent, Bistro Valley and Cinder Sound use the transform references
 in their own `.tour` files. Ship the resulting pak. The sample host no
 longer opens a level map or camera graph from the working directory.
 
+## Which host to use
+
+The stock `App` opens cooked worlds in free flight. Authored effects, lights,
+terrain and audio load without installing a simulation. An existing animation
+clip takes precedence. For a missing clip, the host tries `TOURMALINE_ANIM`
+and then the asset’s recorded references through the project registry.
+
+For multi-pak projects the entry pak owns its embedded terrain. With a
+detached terrain, a single candidate is selected automatically. If several
+are mounted, pass `--terrain-pak NAME` with the mounted name or an unambiguous
+filename. A missing, conflicting or unreadable terrain fails the load.
+
+The external `IslandApp` project owns the rolling bodies, scripted camera,
+Bistro placement, live detail, navigation and runtime fixture lab.
+Build it separately and set
+`$islandHost` to its absolute executable path for the examples. The
+Tourmaline checkout builds without that project. Offline probe sweeps and
+mirror stress tests use `Benchmark` with an explicit positive `--bench` count.
+
+Project hosts link `tourmaline_apphost`. Install project-specific
+`PakAppConfig::passDefaults`, `createDriver` and `prepareWorld` hooks before
+calling `RunPakApp`. The driver runs during benchmarks. Normal extension
+elements such as audio are opt-in during measured runs. Viewers treat a turn
+or move without a frame count as a 300-frame benchmark.
+
 ## Why these properties belong to the scene
 
 A separate map path let a run pair one terrain bake with another map's fog,
@@ -15,7 +40,7 @@ values. No new pak section or binary map format is required.
 
 ## Migrate
 
-1. Rebuild Cook, Pak, App and Benchmark together. Keep the old source and
+1. Rebuild Cook, Pak, Benchmark and the external sample host. Keep the old source and
    pak until you have compared the replacement. Existing paks lack these
    associations and must be recooked.
 2. **ForestDescent** — follow the [island build](nvforest_scene.md) with
@@ -109,6 +134,7 @@ surviving transforms.
   against the native fixture, the five valley masks, boundary continuity,
   three Cinder sites and malformed references.
 - Build PakHostTests and run `ctest --test-dir out/build/x64-Release -R pak_host_tests --output-on-failure`.
+  Run the external host’s `island_tests` and `bistro_detail_tests` too.
   Verify the scene survives pak round-trip and reordered rows, both camera
   banks resolve, 3 actors expand to 500, and malformed payloads fail.
 - Run the valley flight and inspect Westmere, heath and the rotated bend.

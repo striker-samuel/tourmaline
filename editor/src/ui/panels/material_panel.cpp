@@ -119,100 +119,130 @@ void EditorApp::DropTextureThumbs() {
 ImTextureID EditorApp::AssetSidecarThumb(const std::string& imagePath) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    if (!m_context || !m_imgui || !fs::is_regular_file(imagePath, ec))
+    if (!m_context || !m_imgui)
         return 0;
-    const auto mt = fs::last_write_time(imagePath, ec);
-    if (ec)
-        return 0;
+    constexpr int side = 128;
+    const auto now = ImGui::GetTime();
+    // Decode at most one source at a time. Never pass an editor or GPU pointer to the worker.
+    if (m_thumbnailDecode.valid() &&
+        m_thumbnailDecode.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        auto result = m_thumbnailDecode.get();
+        if (m_thumbnailCheck.size() >= 512)
+            m_thumbnailCheck.clear();
+        m_thumbnailCheck[result.path] = now + (result.rgba.empty() ? 5. : 1.);
+        if (!result.rgba.empty()) {
+            auto& rgba = result.rgba;
+            auto publish = [&] {
+                smvk::ImageCreateInfo ci{};
+                ci.extent = smvk::Extent3D{side, side, 1};
+                ci.format = smvk::Format::RGBA8_SRGB;
+                ci.mipLevels = 1;
+                ci.arrayLayers = 1;
+                ci.name = "asset browser thumbnail";
+                AssetThumb t;
+                t.tex = m_context->CreateTexture(ci, rgba.data());
+                if (t.tex.empty())
+                    return;
+                const void* vkView = m_context->GetTextureVkImageView(t.tex);
+                if (vkView) {
+                    if (m_cubeFaceSampler == UINT32_MAX) {
+                        m_cubeFaceSampler = m_context->GetOrCreateSampler(
+                            smvk::SamplerCreateInfo{.magFilter = smvk::Filter::Linear,
+                                                    .minFilter = smvk::Filter::Linear,
+                                                    .mipmapMode = smvk::MipmapMode::Nearest,
+                                                    .addressU = smvk::AddressMode::ClampToEdge,
+                                                    .addressV = smvk::AddressMode::ClampToEdge,
+                                                    .addressW = smvk::AddressMode::ClampToEdge,
+                                                    .maxAnisotropy = 1.0f});
+                    }
+                    const void* vkSampler = m_context->GetVkSamplerOpaque(m_cubeFaceSampler);
+                    if (vkSampler) {
+                        VkDescriptorSet set =
+                            ImGui_ImplVulkan_AddTexture(VkSampler(const_cast<void*>(vkSampler)),
+                                                        VkImageView(const_cast<void*>(vkView)),
+                                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                        if (set != VK_NULL_HANDLE)
+                            t.imgui = ImTextureID(reinterpret_cast<ImU64>(set));
+                    }
+                }
+                if (t.imgui == 0)
+                    return;
+                // A fixed-size LRU-like FIFO bounds descriptor and GPU resource count.
+                constexpr size_t maxThumbs = 128;
+                if (m_assetThumbs.size() >= maxThumbs) {
+                    AssetThumb& oldest = m_assetThumbs.front();
+                    if (oldest.imgui)
+                        m_imgui->RetireUserTexture(oldest.imgui);
+                    oldest.tex = {};
+                    m_assetThumbs.erase(m_assetThumbs.begin());
+                }
+                t.path = result.path;
+                t.mtime = result.mtime;
+                t.hasMtime = true;
+                m_assetThumbs.push_back(std::move(t));
+            };
+            publish();
+        }
+    }
     auto it = std::find_if(m_assetThumbs.begin(), m_assetThumbs.end(), [&](const AssetThumb& t) {
         return t.path == imagePath;
     });
+    const auto cached = it == m_assetThumbs.end() ? ImTextureID{} : it->imgui;
+    const auto poll = m_thumbnailCheck.find(imagePath);
+    if (m_thumbnailDecode.valid() || (poll != m_thumbnailCheck.end() && now < poll->second))
+        return cached;
+    if (m_thumbnailCheck.size() >= 512)
+        m_thumbnailCheck.clear();
+    auto& check = m_thumbnailCheck[imagePath];
+    check = now + 1.;
+    const auto mt = fs::last_write_time(imagePath, ec);
     if (it != m_assetThumbs.end()) {
-        if (it->hasMtime && mt == it->mtime && it->imgui != 0)
-            return it->imgui;
-        if (it->imgui != 0)
-            m_imgui->RetireUserTexture(it->imgui);
-        it->tex = {};
+        if (!ec && it->hasMtime && mt == it->mtime && cached)
+            return cached;
+        if (cached)
+            m_imgui->RetireUserTexture(cached);
         m_assetThumbs.erase(it);
     }
-    // Do not decode arbitrarily large/untrusted image files into memory.
-    constexpr int maxSourceSide = 8192;
-    constexpr int side = 128;
-    const auto bytes = fs::file_size(imagePath, ec);
-    if (ec || bytes > 32ull * 1024ull * 1024ull)
+    if (ec)
         return 0;
-    int w = 0, h = 0, comp = 0;
-    if (!stbi_info(imagePath.c_str(), &w, &h, &comp) || w <= 0 || h <= 0 || w > maxSourceSide ||
-        h > maxSourceSide || uint64_t(w) * uint64_t(h) > 16000000ull)
-        return 0;
-    stbi_uc* data = stbi_load(imagePath.c_str(), &w, &h, &comp, 4);
-    if (!data)
-        return 0;
-    // Letterbox into a fixed-size RGBA tile, preserving aspect ratio.
-    const float scale = std::min(float(side) / float(w), float(side) / float(h));
-    const int dw = std::max(1, int(float(w) * scale));
-    const int dh = std::max(1, int(float(h) * scale));
-    const int ox = (side - dw) / 2, oy = (side - dh) / 2;
-    std::vector<unsigned char> rgba(size_t(side) * side * 4, 0);
-    for (int y = 0; y < dh; ++y) {
-        const int sy = std::min(h - 1, y * h / dh);
-        for (int x = 0; x < dw; ++x) {
-            const int sx = std::min(w - 1, x * w / dw);
-            const size_t from = (size_t(sy) * size_t(w) + size_t(sx)) * 4;
-            const size_t to = (size_t(y + oy) * side + size_t(x + ox)) * 4;
-            for (int c = 0; c < 4; ++c)
-                rgba[to + c] = data[from + c];
+    m_thumbnailDecode = std::async(std::launch::async, [imagePath, mt] {
+        ThumbnailPixels result{imagePath, mt};
+        std::error_code ec;
+        // Do not decode arbitrarily large/untrusted image files into memory.
+        constexpr int maxSourceSide = 8192;
+
+        const auto bytes = fs::file_size(imagePath, ec);
+        if (ec || bytes > 32ull * 1024ull * 1024ull)
+            return result;
+        int w = 0, h = 0, comp = 0;
+        if (!stbi_info(imagePath.c_str(), &w, &h, &comp) || w <= 0 || h <= 0 || w > maxSourceSide ||
+            h > maxSourceSide || uint64_t(w) * uint64_t(h) > 16000000ull)
+            return result;
+        stbi_uc* data = stbi_load(imagePath.c_str(), &w, &h, &comp, 4);
+        if (!data)
+            return result;
+        // Letterbox into a fixed-size RGBA tile, preserving aspect ratio.
+        const float scale = std::min(float(side) / float(w), float(side) / float(h));
+        const int dw = std::max(1, int(float(w) * scale));
+        const int dh = std::max(1, int(float(h) * scale));
+        const int ox = (side - dw) / 2, oy = (side - dh) / 2;
+        result.rgba.resize(size_t(side) * side * 4);
+        auto& rgba = result.rgba;
+        for (int y = 0; y < dh; ++y) {
+            const int sy = std::min(h - 1, y * h / dh);
+            for (int x = 0; x < dw; ++x) {
+                const int sx = std::min(w - 1, x * w / dw);
+                const size_t from = (size_t(sy) * size_t(w) + size_t(sx)) * 4;
+                const size_t to = (size_t(y + oy) * side + size_t(x + ox)) * 4;
+                for (int c = 0; c < 4; ++c)
+                    rgba[to + c] = data[from + c];
+            }
         }
-    }
-    stbi_image_free(data);
-    smvk::ImageCreateInfo ci{};
-    ci.extent = smvk::Extent3D{side, side, 1};
-    ci.format = smvk::Format::RGBA8_SRGB;
-    ci.mipLevels = 1;
-    ci.arrayLayers = 1;
-    ci.name = "asset browser thumbnail";
-    AssetThumb t;
-    t.tex = m_context->CreateTexture(ci, rgba.data());
-    if (t.tex.empty())
-        return 0;
-    const void* vkView = m_context->GetTextureVkImageView(t.tex);
-    if (vkView) {
-        if (m_cubeFaceSampler == UINT32_MAX) {
-            m_cubeFaceSampler = m_context->GetOrCreateSampler(
-                smvk::SamplerCreateInfo{.magFilter = smvk::Filter::Linear,
-                                        .minFilter = smvk::Filter::Linear,
-                                        .mipmapMode = smvk::MipmapMode::Nearest,
-                                        .addressU = smvk::AddressMode::ClampToEdge,
-                                        .addressV = smvk::AddressMode::ClampToEdge,
-                                        .addressW = smvk::AddressMode::ClampToEdge,
-                                        .maxAnisotropy = 1.0f});
-        }
-        const void* vkSampler = m_context->GetVkSamplerOpaque(m_cubeFaceSampler);
-        if (vkSampler) {
-            VkDescriptorSet set =
-                ImGui_ImplVulkan_AddTexture(VkSampler(const_cast<void*>(vkSampler)),
-                                            VkImageView(const_cast<void*>(vkView)),
-                                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            if (set != VK_NULL_HANDLE)
-                t.imgui = ImTextureID(reinterpret_cast<ImU64>(set));
-        }
-    }
-    if (t.imgui == 0)
-        return 0;
-    // A fixed-size LRU-like FIFO bounds descriptor and GPU resource count.
-    constexpr size_t maxThumbs = 128;
-    if (m_assetThumbs.size() >= maxThumbs) {
-        AssetThumb& oldest = m_assetThumbs.front();
-        if (oldest.imgui)
-            m_imgui->RetireUserTexture(oldest.imgui);
-        oldest.tex = {};
-        m_assetThumbs.erase(m_assetThumbs.begin());
-    }
-    t.path = imagePath;
-    t.mtime = mt;
-    t.hasMtime = true;
-    m_assetThumbs.push_back(std::move(t));
-    return m_assetThumbs.back().imgui;
+        stbi_image_free(data);
+
+        return result;
+    });
+    return 0;
 }
 
 // ---- THE SHARED MATERIAL BODY (one surface, three hosts) ---------
@@ -292,7 +322,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
         OpenMaterialPreview(mat);
     }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Preview this material on a sphere or cube.");
+        ImGui::SetTooltip("Preview this material on a sphere, cube or plane.");
     ImGui::PopID();
 
     // ---- The scalar look (shared edit, the drag command path) ----
@@ -523,6 +553,32 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             }
         }
         {
+            const bool interior = (tour::MaterialFlagsFromWord(m->values.emissiveFactor.w) &
+                                   tour::kMaterialFlagWindowInterior) != 0;
+            if (attr::Bool("Window interior",
+                           interior,
+                           "Use a baked day/night room atlas in Emissive. One UV tile per pane. "
+                           "Use a dark opaque lit material with white emissive tint.")) {
+                EditCmd c{};
+                c.verb = EditVerb::SetMatAttr;
+                c.matWorld = mat;
+                c.attr = "windowInterior";
+                c.number = interior ? 0.0 : 1.0;
+                ReadSharedMatAttr(mat, c.attr, c.beforeVec4, c.beforeNum);
+                Do(c);
+            }
+            if (interior) {
+                if (m->values.layerMaterials.w > 1)
+                    ImGui::TextDisabled("Window interiors require a single material layer.");
+                if (m->values.textures2.x < 0)
+                    ImGui::TextDisabled("Assign a window atlas to Emissive.");
+                if (m->values.params2.z <= 0.0f ||
+                    glm::length(glm::vec3(m->values.emissiveFactor)) == 0.0f)
+                    ImGui::TextDisabled("Set emissive color and strength above zero.");
+                ImGui::TextDisabled("Preview day/night with the environment sun elevation.");
+            }
+        }
+        {
             const bool cloth = (tour::MaterialFlagsFromWord(m->values.emissiveFactor.w) &
                                 tour::kMaterialFlagClothSheen) != 0;
             if (attr::Bool(
@@ -690,22 +746,25 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
     // Layered materials are a distinct editor presentation. Plain
     // materials never expose inactive layer slots.
     const bool layered = m->values.layerMaterials.w > 0;
-    bool editLayers = layered;
-    if (attr::Check("Layered material",
-                    &editLayers,
-                    "Enable vertex-color blending with up to three other materials")) {
-        glm::ivec4 lm = m->values.layerMaterials;
-        lm.w = editLayers ? std::max(lm.w, 1) : 0;
-        EditCmd c{};
-        c.verb = EditVerb::SetMatAttr;
-        c.matWorld = mat;
-        c.attr = "layers";
-        ReadSharedMatAttr(mat, "layers", c.beforeVec4, c.beforeNum);
-        c.vec4 = glm::vec4(float(lm.x), float(lm.y), float(lm.z), float(lm.w));
-        c.number = double(lm.w);
-        Do(c);
+    if (ImGui::Button(layered ? "Save layered asset as..." : "New layered material..."))
+        ImGui::OpenPopup("Layered asset");
+    if (ImGui::BeginPopup("Layered asset")) {
+        static char name[49] = "Blend";
+        static std::string error;
+        if (ImGui::IsWindowAppearing())
+            error.clear();
+        ImGui::InputText("Asset name", name, sizeof name);
+        ImGui::TextDisabled("Creates a copy in content/materials for the selected node.");
+        if (ImGui::Button("Create and assign") && CreateLayeredMaterial(mat, name, error)) {
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            return;
+        }
+        if (!error.empty())
+            ImGui::TextWrapped("%s", error.c_str());
+        ImGui::EndPopup();
     }
-    if (editLayers) {
+    if (layered) {
         ImGui::SeparatorText("Layered material");
         ImGui::TextDisabled("Vertex-color layer weights");
 
@@ -723,8 +782,9 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
                 if (ImGui::Selectable("(none)", cur < 0))
                     cur = -1;
                 for (uint32_t i = 0; i < count; ++i) {
-                    if (i == mat)
-                        continue; // this material is layer 0
+                    if (i == mat || !world->GetMaterial(i) ||
+                        world->GetMaterial(i)->values.layerMaterials.w > 0)
+                        continue;
                     const auto& loc = m_world->materialLocations[i];
                     std::string uri =
                         loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str())
@@ -741,6 +801,8 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             if (cur != lm[slot]) {
                 glm::ivec4 nl = lm;
                 nl[slot] = cur;
+                if (cur >= 0)
+                    nl.w = std::max(nl.w, slot + 2);
                 EditCmd c{};
                 c.verb = EditVerb::SetMatAttr;
                 c.matWorld = mat;
@@ -758,10 +820,10 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
         int layerCount = lm.w;
         if (attr::Int("Active layers",
                       &layerCount,
-                      0,
+                      1,
                       4,
                       "RGBA vertex weights blend layers 1..3 over this "
-                      "material (layer 0); count 0 = the legacy plain tint")) {
+                      "material (layer 0)")) {
             glm::ivec4 nl = lm;
             nl.w = layerCount;
             EditCmd c{};

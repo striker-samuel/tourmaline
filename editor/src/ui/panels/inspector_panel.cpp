@@ -46,8 +46,12 @@
 
 #include <ktx.h>
 
+#include <bit>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
+#include <set>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -65,9 +69,238 @@ EditorApp::InspectorPage EditorApp::ActiveInspectorPage() const {
         return InspectorPage::Asset;
     if (m_worldSelected)
         return InspectorPage::World;
+    if (m_nonDagSel.valid && m_nonDagSel.kind == NonDagKind::ExportSettings &&
+        ExportProfile(m_nonDagSel.index))
+        return InspectorPage::ExportSettings;
     if (m_world && m_selected < m_world->m_hierarchy.hierarchy.size())
         return InspectorPage::Node;
     return InspectorPage::Empty;
+}
+
+const char* EditorApp::InspectorNodeType(uint32_t node) const {
+    const auto& scene = m_world->m_hierarchy;
+    // Read the actual associations. A reference namespace or an artist's
+    // display name cannot tell us whether this is a probe, mesh or light.
+    if (FindCubemap(scene, node))
+        return "Pinned cubemap probe";
+    if (IsRefPlaceholder(node))
+        return IsPrefabReference(ReferenceForNode(node)) ? "Prefab reference" : "Scene reference";
+    if (const auto* light = FindNodeLight(node)) {
+        if (light->type == tour::SceneLight::Type::Spot)
+            return "Spot light";
+        if (light->type == tour::SceneLight::Type::Directional)
+            return node == FindSunNode() ? "Sun" : "Directional light";
+        return "Point light";
+    }
+    if (FindCamera(scene, node))
+        return "Camera";
+    if (FindGiVolume(scene, node))
+        return "GI volume";
+    if (FindDecal(scene, node))
+        return "Decal";
+    if (FindAudioSource(scene, node))
+        return "Audio source";
+    if (FindAudioRoom(scene, node))
+        return "Audio room";
+    if (FindEnvVolume(scene, node))
+        return "Environment volume";
+    if (IsEnvNode(node))
+        return "Environment";
+    if (const auto group = TerrainGroupOf(node); group != UINT32_MAX)
+        return node == group ? "Terrain" : "Terrain tile";
+    if (FindMesh(scene, node))
+        return "Mesh";
+    return "Transform";
+}
+
+bool EditorApp::SetInspectorFlag(uint32_t node, EditVerb verb, bool enabled) {
+    auto& scene = m_world->m_hierarchy;
+    if (node >= scene.hierarchy.size())
+        return false;
+    EditCmd c{};
+    c.node = node;
+    c.verb = verb;
+    if (verb == EditVerb::SetVisibility) {
+        c.beforeFlag = m_isolateVisibility.authoredHidden(node, scene.hidden);
+        c.afterFlag = !enabled;
+    } else if (verb == EditVerb::SetStatic) {
+        c.beforeFlag = node < scene.staticRoot.size() && scene.staticRoot[node] != 0;
+        c.afterFlag = enabled;
+    } else
+        return false;
+    if (c.beforeFlag != c.afterFlag)
+        Do(std::move(c));
+    return true;
+}
+
+bool EditorApp::SetInspectorChannels(uint32_t node, bool emit, uint32_t mask) {
+    EditCmd c{};
+    c.verb = EditVerb::SetLightAttr;
+    c.node = node;
+    c.lightAttr = emit ? "layerMask" : "receiverMask";
+    c.number = double(mask);
+    if (!ReadNodeLightAttr(
+            node, c.lightAttr, c.beforeVec4, c.beforeNum, c.beforeFlag, c.beforeText))
+        return false;
+    if (c.beforeNum != c.number)
+        Do(std::move(c));
+    return true;
+}
+
+void EditorApp::ReadLightChannels() {
+    m_lightChannels = {};
+    m_lightChannels[0] = "Default";
+    m_lightNameError.clear();
+    if (m_projectRoot.empty())
+        return;
+    std::ifstream input(std::filesystem::path(m_projectRoot) / "light_channels.ini");
+    std::string row;
+    while (std::getline(input, row)) {
+        const auto sep = row.find('=');
+        unsigned i = 0;
+        if (sep == std::string::npos || sep == 0 || row.size() - sep > m_lightNameDraft[0].size())
+            continue;
+        const auto end = row.data() + sep;
+        auto [p, ec] = std::from_chars(row.data(), end, i);
+        if (ec == std::errc{} && p == end && i < m_lightChannels.size())
+            m_lightChannels[i] = row.substr(sep + 1);
+    }
+}
+
+void EditorApp::DrawInspectorChannels(uint32_t node, bool emit, uint32_t mask) {
+    const attr::ScopedID id(emit ? "emit" : "receive");
+    const uint32_t original = mask;
+    uint32_t named = 0;
+    for (unsigned i = 0; i < 32; ++i)
+        if (!m_lightChannels[i].empty())
+            named |= 1u << i;
+    const char* heading = emit ? "Emit light channels" : "Receive light channels";
+    char title[96];
+    std::snprintf(title, sizeof(title), "%s   %d/32###channels", heading, int(std::popcount(mask)));
+    if (!ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen))
+        return;
+    ImGui::SetItemTooltip(
+        "Direct lighting applies if a light and receiver share at least one channel.");
+    if (ImGui::SmallButton("All"))
+        mask = UINT32_MAX;
+    ImGui::SameLine();
+    if (ImGui::SmallButton("None"))
+        mask = 0;
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Named only"))
+        mask = named;
+    ImGui::SetItemTooltip("Enable all named channels and disable every unnamed slot.");
+    if (!m_projectRoot.empty()) {
+        if (ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 14)
+            ImGui::SameLine();
+        if (ImGui::SmallButton("Names...")) {
+            for (size_t i = 0; i < 32; ++i)
+                std::snprintf(m_lightNameDraft[i].data(),
+                              m_lightNameDraft[i].size(),
+                              "%s",
+                              m_lightChannels[i].c_str());
+            m_lightNameError.clear();
+            ImGui::OpenPopup("Project light channels");
+        }
+        if (ImGui::BeginPopup("Project light channels")) {
+            ImGui::TextUnformatted("Project light channels");
+            ImGui::TextDisabled("Clear a name to unlist its bit. Masks stay unchanged.");
+            if (ImGui::BeginChild("names",
+                                  ImVec2(ImGui::GetFontSize() * 24,
+                                         ImGui::GetTextLineHeightWithSpacing() * 12))) {
+                for (int i = 0; i < 32; ++i) {
+                    ImGui::PushID(i);
+                    ImGui::Text("%02d", i);
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(-1);
+                    ImGui::InputText(
+                        "##name", m_lightNameDraft[i].data(), m_lightNameDraft[i].size());
+                    ImGui::PopID();
+                }
+            }
+            ImGui::EndChild();
+            if (ImGui::Button("Save names")) {
+                auto names = m_lightChannels;
+                std::set<std::string> unique;
+                m_lightNameError.clear();
+                for (size_t i = 0; i < names.size(); ++i) {
+                    auto& s = names[i];
+                    s = m_lightNameDraft[i].data();
+                    s.erase(0, s.find_first_not_of(" \t"));
+                    s.erase(s.find_last_not_of(" \t") + 1);
+                    if (!s.empty() && (!unique.insert(s).second || s.find("##") != s.npos))
+                        m_lightNameError = "Use unique names without double hashes.";
+                }
+                if (m_lightNameError.empty()) {
+                    auto file = std::filesystem::path(m_projectRoot) / "light_channels.ini";
+                    auto temp = file;
+                    temp += ".tmp";
+                    std::ofstream out(temp);
+                    for (size_t i = 0; i < 32; ++i)
+                        out << i << '=' << names[i] << '\n';
+                    out.close();
+                    std::error_code ec;
+                    if (out)
+                        std::filesystem::rename(temp, file, ec);
+                    if (!out || ec)
+                        m_lightNameError = "Cannot write project light_channels.ini";
+                    else {
+                        m_lightChannels = std::move(names);
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel"))
+                ImGui::CloseCurrentPopup();
+            if (!m_lightNameError.empty())
+                ImGui::TextUnformatted(m_lightNameError.c_str());
+            ImGui::EndPopup();
+        }
+    }
+    auto drawBits = [&](uint32_t bits, bool names) {
+        const float width = ImGui::GetContentRegionAvail().x;
+        float cell = ImGui::GetFontSize() * (names ? 7.f : 3.8f);
+        if (names)
+            for (const auto& s : m_lightChannels)
+                cell = std::max(cell,
+                                ImGui::CalcTextSize(s.c_str()).x + ImGui::GetFrameHeight() + 16.f);
+        const int cols = std::clamp(int(width / cell), 1, names ? 4 : 8);
+        if (bits && ImGui::BeginTable(
+                        names ? "named" : "numbered", cols, ImGuiTableFlags_SizingStretchSame)) {
+            for (unsigned i = 0; i < 32; ++i) {
+                const uint32_t bit = 1u << i;
+                if (!(bits & bit))
+                    continue;
+                ImGui::TableNextColumn();
+                ImGui::PushID(int(i));
+                bool on = (mask & bit) != 0;
+                const std::string label = names ? m_lightChannels[i] : std::to_string(i);
+                if (ImGui::Checkbox(label.c_str(), &on))
+                    mask ^= bit;
+                ImGui::SetItemTooltip("%s, bit %u (%s)",
+                                      names ? label.c_str() : "Unnamed",
+                                      i,
+                                      on ? "enabled" : "disabled");
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+    };
+    drawBits(named, true);
+    if (named != UINT32_MAX) {
+        char label[80];
+        std::snprintf(label,
+                      sizeof(label),
+                      "Unnamed (%d enabled)###unnamed",
+                      int(std::popcount(mask & ~named)));
+        if (ImGui::TreeNode(label)) {
+            drawBits(~named, false);
+            ImGui::TreePop();
+        }
+    }
+    if (mask != original)
+        SetInspectorChannels(node, emit, mask);
 }
 
 void EditorApp::DrawInspector() {
@@ -101,13 +334,12 @@ void EditorApp::DrawInspector() {
         DrawWorldPanel();
         return;
     }
+    if (page == InspectorPage::ExportSettings) {
+        DrawExportSettingsSection(m_nonDagSel.index);
+        return;
+    }
     if (page == InspectorPage::Empty) {
         ImGui::TextDisabled("Nothing selected.");
-        ImGui::TextWrapped(
-            "Click a mesh in the viewport or pick a node in the outliner. "
-            "Drag nodes onto each other to reparent. All edits are undoable (Ctrl+Z). "
-            "Global settings (sun, IBL, exposure) live on the World node at the "
-            "top of the outliner.");
         return;
     }
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
@@ -117,6 +349,7 @@ void EditorApp::DrawInspector() {
     // over regex-wide rules). Transform edits are per-axis in the UI;
     // current history represents each transform gesture as one verb.
     std::unordered_map<std::string, int> provenance;
+    std::array<plugs::FlagDelta, std::size(plugs::flags)> deltas{};
     auto mark = [&](const char* property, int kind) {
         if (kind == 1 || provenance.find(property) == provenance.end())
             provenance[property] = kind;
@@ -156,12 +389,15 @@ void EditorApp::DrawInspector() {
             mark("Material", 1);
             break;
         default:
-            for (const auto& flag : plugs::flags)
-                if (flag.edit == cmd.verb)
-                    mark(flag.plug.label.data(), 1);
+            for (size_t j = 0; j < deltas.size(); ++j)
+                if (plugs::flags[j].edit == cmd.verb)
+                    deltas[j].add(cmd);
             break;
         }
     }
+    for (size_t j = 0; j < deltas.size(); ++j)
+        if (deltas[j].changed())
+            mark(plugs::flags[j].plug.label.data(), 1);
     const std::string nodeName = ::tour::getNodeName(scene, int(node));
     for (const auto& flag : plugs::flags)
         if (LastWideRuleFor(flag.rule, nodeName))
@@ -169,6 +405,45 @@ void EditorApp::DrawInspector() {
     if (LastWideRuleFor(tour::OverrideAttr::Material, nodeName))
         mark("Material", 2);
     const attr::ScopedOverrideLabels highlightedProperties(&provenance);
+    // Keep these local marks reachable even for nodes with large components.
+    const bool enabled = !m_isolateVisibility.authoredHidden(node, scene.hidden);
+    const bool fixed = node < scene.staticRoot.size() && scene.staticRoot[node] != 0;
+    auto toggle =
+        [&](const char* label, const char* property, EditVerb verb, bool value, const char* hint) {
+            const auto marked = provenance.find(property);
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            if (ImGui::Checkbox(label, &value))
+                SetInspectorFlag(node, verb, value);
+            if (marked != provenance.end()) {
+                const bool local = marked->second == 1;
+                ImGui::GetWindowDrawList()->AddLine({pos.x, pos.y},
+                                                    {pos.x, pos.y + ImGui::GetFrameHeight()},
+                                                    local ? IM_COL32(255, 176, 59, 255)
+                                                          : IM_COL32(116, 200, 245, 255),
+                                                    3.f);
+                ImGui::SetItemTooltip("%s\n%s", hint, local ? "Local override" : "Project rule");
+            } else
+                ImGui::SetItemTooltip("%s", hint);
+        };
+    toggle("Enabled",
+           "Visibility",
+           EditVerb::SetVisibility,
+           enabled,
+           "Show the node and its children when its parents are visible.");
+    if (ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 12)
+        ImGui::SameLine(0, ImGui::GetFontSize());
+    toggle("Static",
+           "Static",
+           EditVerb::SetStatic,
+           fixed,
+           "Freeze subtree transforms after the initial build.");
+    if (enabled && !tour::IsVisibleNode(scene, int(node)))
+        ImGui::TextDisabled(m_isolateVisibility.active() ? "Hidden in isolation"
+                                                         : "Hidden by parent");
+    if (!fixed && tour::IsStaticNode(scene, int(node)))
+        ImGui::TextDisabled("Static through parent");
+    if (provenance["Visibility"] == 1 && ImGui::SmallButton("Clear local visibility override"))
+        ClearLocalOverrides(node, tour::OverrideAttr::Visibility);
     if (m_selection.size() > 1)
         ImGui::TextDisabled("multi-select: %zu nodes (primary #%u)", m_selection.size(), node);
     // NodeLinks breadcrumb from the root to the selected node.
@@ -214,6 +489,9 @@ void EditorApp::DrawInspector() {
                         m_selVertPos.y,
                         m_selVertPos.z);
     }
+
+    attr::LabelCell("Type", "Scene object type");
+    ImGui::TextWrapped("%s", InspectorNodeType(node));
 
     // Name.
     {
@@ -276,33 +554,10 @@ void EditorApp::DrawInspector() {
         }
     }
 
-    // Every scene node can receive only chosen direct-light channels. The
-    // mask belongs to the NODE, so separate instances of one mesh can link
-    // to different lights. Hexadecimal input exposes all 32 bits directly.
-    {
-        uint32_t receiveMask =
-            node < scene.metadata.size() ? scene.metadata[node].lightLayerMask : 0xffffffffu;
-        attr::LabelCell("Receive light channels", "32-bit hexadecimal channel mask");
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::InputScalar("##Receive light channels",
-                               ImGuiDataType_U32,
-                               &receiveMask,
-                               nullptr,
-                               nullptr,
-                               "%08X",
-                               ImGuiInputTextFlags_CharsHexadecimal)) {
-            EditCmd c{};
-            c.verb = EditVerb::SetLightAttr;
-            c.node = node;
-            c.lightAttr = "receiverMask";
-            c.number = double(receiveMask);
-            ReadNodeLightAttr(
-                node, "receiverMask", c.beforeVec4, c.beforeNum, c.beforeFlag, c.beforeText);
-            Do(c);
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Direct lighting channels received by this node (32-bit hex mask)");
-    }
+    DrawInspectorChannels(node,
+                          false,
+                          node < scene.metadata.size() ? scene.metadata[node].lightLayerMask
+                                                       : UINT32_MAX);
 
     // Cooked light on this node (KHR punctual, import or pak).
     if (glm::vec3 aimWs(0.0f); const ::tour::SceneLight* li = FindNodeLight(node, &aimWs)) {
@@ -312,37 +567,7 @@ void EditorApp::DrawInspector() {
                             : li->type == ::tour::SceneLight::Type::Spot      ? "Spot"
                                                                               : "Point";
         ImGui::Text("Light: %s '%s'", tname, li->name.c_str());
-        {
-            uint32_t emitMask = li->layerMask;
-            attr::LabelCell("Emit light channels", "32-bit hexadecimal channel mask");
-            ImGui::SetNextItemWidth(-1);
-            if (ImGui::InputScalar("##Emit light channels",
-                                   ImGuiDataType_U32,
-                                   &emitMask,
-                                   nullptr,
-                                   nullptr,
-                                   "%08X",
-                                   ImGuiInputTextFlags_CharsHexadecimal)) {
-                EditCmd edit{};
-                edit.verb = EditVerb::SetLightAttr;
-                edit.node = node;
-                edit.lightAttr = "layerMask";
-                edit.number = double(emitMask);
-                ReadNodeLightAttr(node,
-                                  "layerMask",
-                                  edit.beforeVec4,
-                                  edit.beforeNum,
-                                  edit.beforeFlag,
-                                  edit.beforeText);
-                Do(edit);
-            }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Affects receivers sharing any enabled light channel");
-        }
-        // (The readouts — the live color/intensity, the aim axis, the
-        // world position, the cone angles — ride the ATTRIBUTE rows'
-        // hover hints now; the info text rows below the attrs are the
-        // killed presentation.)
+        DrawInspectorChannels(node, true, li->layerMask);
         if ((li->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0 && ImGui::IsItemHovered())
             ImGui::SetTooltip("STATIC: bake-only (excluded from runtime)");
         if (li->type != tour::SceneLight::Type::Directional)
@@ -496,6 +721,20 @@ void EditorApp::DrawInspector() {
                         node, "shadow", c.beforeVec4, c.beforeNum, c.beforeFlag, c.beforeText);
                     Do(c);
                 }
+                const bool bounce = (li->flags & tour::SceneLight::kSceneLightFlag_DdgiBounce) != 0;
+                if (attr::Bool("DDGI bounce",
+                               bounce,
+                               "Fixed local lamps only. Adds indirect light to live probes and "
+                               "page bakes. Rebuild lighting after edits. Uses the steady, "
+                               "unfiltered light colour and cone.")) {
+                    EditCmd c{};
+                    c.verb = EditVerb::SetLightAttr;
+                    c.node = node;
+                    c.lightAttr = "ddgiBounce";
+                    c.beforeFlag = bounce;
+                    c.afterFlag = !bounce;
+                    Do(c);
+                }
             }
             if (isSpot) {
                 // Spot COOKIE (gobo): a .texture asset path (or image URI)
@@ -616,10 +855,11 @@ void EditorApp::DrawInspector() {
     sections.Register("audio-room", [this](uint32_t n) { DrawAudioRoomSection(n); });
     sections.DrawAll(node);
     // The scene's export config node (cook/export knobs).
-    DrawExportSettingsSection(node);
 
     ImGui::SeparatorText("Node flags");
     for (const auto& flag : plugs::flags) {
+        if (flag.edit == EditVerb::SetVisibility || flag.edit == EditVerb::SetStatic)
+            continue;
         tour::plugs::Value local;
         if (!tour::plugs::Read(scene, node, flag.plug.path, local))
             continue;
@@ -642,9 +882,6 @@ void EditorApp::DrawInspector() {
             if (effective != value)
                 ImGui::TextDisabled("Inherited bake setting: %s", effective ? "on" : "off");
         }
-        if (flag.edit == EditVerb::SetVisibility && HasLocalOverride(node, flag.rule) &&
-            ImGui::SmallButton("Clear local visibility override"))
-            ClearLocalOverrides(node, flag.rule);
     }
 
     // Environment participation is a regular editor property like Static.
@@ -702,7 +939,9 @@ void EditorApp::DrawInspector() {
     const ::tour::MaterialRow* matRow = FindMaterial(scene, node);
     if (matRow) {
         const uint32_t curMat = matRow->material;
-        if (attr::ComponentHeader("Material")) {
+        const auto* bound = m_world->GetMaterial(curMat);
+        if (attr::ComponentHeader(bound && bound->values.layerMaterials.w > 0 ? "Layered material"
+                                                                              : "Material")) {
             EditCmd c{};
             c.verb = EditVerb::AssignMaterial;
             c.node = node;
@@ -718,6 +957,9 @@ void EditorApp::DrawInspector() {
                     std::string uri =
                         loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str())
                                     : "";
+                    if (auto* candidate = m_world->GetMaterial(i);
+                        candidate && candidate->values.layerMaterials.w > 0)
+                        uri = "Layered  " + uri;
                     char item[320];
                     std::snprintf(
                         item, sizeof(item), "%u: %s", i, uri.empty() ? "(unnamed)" : uri.c_str());

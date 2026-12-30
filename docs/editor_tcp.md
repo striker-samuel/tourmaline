@@ -5,6 +5,42 @@ the read-only v1 protocol. Editor implements it and has a separately
 enabled, authenticated v2 for local editing. Both start disabled. Neither
 option is saved to a project or preferences.
 
+## Watch an editing session from a second local process
+
+For a review on one machine, use two independent project copies with
+matching scene hierarchies. Give each process a separate preferences
+directory. Start the author first and wait for `0.pose`. Both output
+directories must be new, with existing parents. Use a private, trusted
+local directory writable only by the author and spectator.
+
+```powershell
+$env:TOURMALINE_EDITOR_PREFS_DIR = "$author/prefs"
+Editor --project $author --scene "$author/content/scenes/Demo.tour" --editor-publish "$review/poses"
+```
+
+In a second terminal, start the observer.
+
+```powershell
+$env:TOURMALINE_EDITOR_PREFS_DIR = "$observer/prefs"
+Editor --project $observer --scene "$observer/content/scenes/Demo.tour" --editor-follow "$review/poses" --spectator-captures "$review/frames"
+```
+
+The optional capture directory receives a viewport PNG of the initial state
+and each change up to 64 images total. A live rendered viewport must be
+available to take captures. The spectator waits for each capture before
+advancing. Without captures it can simply follow.
+
+Only the author accepts editing gestures. Completed translations, rotations,
+scales, grouped transforms and their undo and redo travel through a temporary
+local journal. The author can use mouse controls or enable authenticated TCP
+actions. The spectator disables interactive input and scene saves and rejects
+action mode. It checks the hierarchy fingerprint, sequence, live targets and
+all matrices before applying the group. A different scene, an unsupported
+edit or malformed data stops sharing. Use a new directory to restart after
+a change to topology, materials or terrain. The journal includes no project
+assets, camera sync or network service. Close the observer separately when
+the review ends.
+
 ## Start a session
 
 From the editor build directory, run `Editor --project <dir> --editor-tcp 0`.
@@ -65,8 +101,9 @@ role in authentication. Use the session number to distinguish owners.
 
 In the 3D view, a colored, named pointer shows the most recent selection,
 hierarchy change, transform, snap, note edit or brush endpoint for up to eight
-connections. It fades after 3.5 seconds and disappears at five seconds.
-Pointers show successful actions, including recently disconnected clients.
+connections. Names stay at full opacity within 160 m and fade to a colored
+dot at 240 m. The dot remains at the last successful action until the scene
+changes or another connection reuses its slot.
 They do not grant editing rights. Use **Window > World notes > TCP pointers**
 to hide them. See [World notes](world_notes.md) for the candidate cook workflow.
 
@@ -364,7 +401,8 @@ anything. All other operations require active work.
 | `hour H` | Pause the preview clock at 0 ≤ H < 24 while idle. |
 | `export` | Save the complete page set to a new project folder. Requires `--editor-tcp-project`. |
 
-After the area, specify cascade (0 for 2 m, 1 for 4 m), radius (0–4 pages,
+After the area, specify cascade (0 for 2 m, 1 for 4 m, 2 for 16 m,
+3 for 192 m), radius (0–4 pages,
 always 0 for pins and volumes), solar or fixed, iterations per sun key (1–64), and the
 total published pool cap (1–1024 MiB). Each page gets one local weather
 profile. The clear, storm and heavy counts sum to the proposed area. The
@@ -973,16 +1011,20 @@ stays the same.
 
 | v2 command | Behavior |
 | --- | --- |
+| `select S export` | Select the active non-spatial export profile. The Inspector reports `export` with no transform selection. |
 | `selection S CURSOR` | Read up to 12 selected node IDs in selection order, the primary node, total count, next offset and an order checksum on page zero. |
 | `children S N CURSOR` | Read up to 12 immediate children in scene order. Use zero to start and pass back `next` until it is zero. |
 | `group S`, `parent S`, `unparent S` | Apply Ctrl+G, P or Shift+P to the current object selection. |
-| `node S N` | Read the Outliner name, parent, mesh presence, hierarchy visibility, selection and enclosing reference. |
+| `node S N` | Read the Outliner name, Inspector type, parent, mesh presence, hierarchy visibility, selection and enclosing reference. |
 | `textures S N` | Inspect the node's material and current texture streaming levels. |
 | `transform S N` | Read local translation, Euler angles in degrees and scale. |
 | `screen S [N]` | Project the selection or one node to a normalized viewport rectangle without changing selection. |
 | `matrix S N` | Inspect the live world affine transform. Columns `x`, `y`, `z` include scale and shear. `o` is the world origin in metres. |
 | `reference S` | Count top-level reference entries, including the root source when present. |
 | `reference S INDEX` | Inspect a zero-based occurrence. `anchor` is the current scene node or `none`. `visible` reports authored visibility independently of `loaded`. |
+| `reference S INDEX open_prefab` | Open the source as the active world with its own Outliner, Inspector, picking and history. Wait for the new scene generation. |
+| `reference S INDEX open_beside` | Open this source in a second pane with independent picking and its own node tree. The parent stays active. |
+| `reference S INDEX edit_prefab` | Same active-world action as `open_prefab`. The usual unsaved-change checks apply. |
 | `reference S INDEX load\|unload\|reload` | Queue the Outliner action. The reply contains the old binding and `pending=1`. Poll `state` for the next scene token and query the occurrence again before using node IDs. The root source rejects these actions. |
 | `gizmo S` | Inspect the selection, mode, requested space, effective axes, pivot and world centre. |
 | `gizmo S pivot node\|bounds` | Choose primary origin or combined subtree bounds in the Q menu. |
@@ -1547,6 +1589,10 @@ current camera, active tool, selection, terrain and scene render settings.
 | Command | Values |
 | --- | --- |
 | `preview S quality SCALE DETAIL` | Linear scale 0.5, 0.75 or 1. Set procedural detail to 0 or 1. Applies to Unlit, MatCap and LODs. |
+| `preview S lit FLAG` | Select Lit and reset the preview masks. Use 0 for Lit without RT GI, 1 for Full lit. |
+| `preview S pass KEY FLAG` | Allow (1) or suppress (0) one pass in the live viewport. Keys are `rt_gi`, `motion_blur`, `sun_shadows`, `fog`, `ao`, `ssr`, `bloom`, `dof`, `particles`, `placement`, `terrain_detail`, `sky` `sky_fallback` and `aa`. Anti-aliasing defaults to off for scene and prefab previews. Allowing a pass honors the scene and renderer settings. |
+| `preview S matcap_water FLAG` | Show or hide the water surface in MatCap. |
+| `preview S map_layer KEY` | Select a World Map channel, including `clouds`, `cloud_cover` and `cloud_convection`. |
 | `preview S matcap FINISH ANGLE RELIEF` | `clay`, `silver` or `terracotta`. Light angle from -180 to 180 degrees. Relief from 0.5 to 4. |
 | `preview S grid VISIBLE CELL EXTENT` | Active session only. Set the ground grid visibility (0 or 1), cell size in metres (0.05 to 50) and half-extent in cells (2 to 512). Cell size also sets move snapping. These workspace preferences persist across launches. |
 | `preview S overlay FLAG` | Set to 0 to see the surface while painting, or 1 to show the active channel. |
@@ -1579,7 +1625,7 @@ on both replies identifies the uploaded asset in this renderer instance.
 After a forced rebuild, wait for the next rendered frame before checking
 the device's `world_rev`. See [offline placement hulls](rt_placement_hulls.md).
 
-For thumbnails choose `sphere` or `cube` as `SHAPE`. Find the project material
+For thumbnails choose `sphere`, `cube` or `plane` as `SHAPE`. Find the project material
 GUID with `asset`. The material must be loaded in the current scene. In the
 Material panel, **Open preview** and **Save thumbnail** perform the same
 operations. The preview uses fixed lighting and a 256 × 256 sRGB target.
@@ -1918,7 +1964,36 @@ A replaced frame returns `stale_frame` and an out-of-range index returns
 `invalid_cursor`. The CLI fails if another client replaces the snapshot
 during a read. Retry the whole inspection to get a consistent frame.
 
+### Gallery, navigation and inspector actions
+
+Use an authenticated active session with actions enabled. Replace `S` with
+the scene generation from `state`. Editing the project requires
+`--editor-tcp-project` as well. A queued world change completes at the
+next safe frame boundary. Query again before selecting a bay.
+
+| Request | Effect |
+|---|---|
+| `gallery S` | Read the loaded page, asset count, selected GUID, exclusive state, camera distance and focus. |
+| `gallery S open` or `gallery S page INDEX` | Load a page into the live viewport. Page indices start at zero. Auxiliary files are written only with project writes enabled. |
+| `gallery S pick INDEX` | Select a loaded model by its zero-based reference index on the current page. Empty or failed bays cannot be selected. |
+| `gallery S frame` or `gallery S all` | Use the same camera fit as F and Shift+F. Query after the next visible gallery frame. |
+| `gallery S place INDEX` | Place and save a reference at the scene camera pivot using the original scale. Requires a clean scene and project writes. End the work unit to release the pending rebind, then read the new scene generation. |
+| `gallery S close` | Return to the live scene. |
+| `flags S NODE` | Read enabled, static and channel state. |
+| `flags S NODE enabled BIT` or `flags S NODE static BIT` | Set a node property with normal undo. |
+| `flags S NODE receive INDEX BIT` or `flags S NODE emit INDEX BIT` | Toggle a light channel at index 0 through 31. |
+| `layered S BASE_MATERIAL_INDEX NEW_NAME` | Create and bind a separate layered asset on the selected mesh. Requires project writes. |
+| `nav S open` or `nav S` | Open Navigation or query the current agent, collection and page set. |
+| `nav S agent HEIGHT RADIUS STEP SLOPE` | Set agent dimensions in metres and slope in degrees. |
+| `nav S center X Z` or `nav S terrain BIT` | Set the working area or toggle terrain inclusion. |
+| `nav S include` or `nav S block` | Add selected geometry as a surface or obstacle. |
+| `nav S portal AX AY AZ BX BY BZ` or `nav S bridge AX AY AZ BX BY BZ` | Add a connection or a walkable span. |
+| `nav S build` or `nav S publish` | Preview a cook or publish the recipe and pages. Publishing requires project writes. |
+
 ### Editor window pacing
+
+The editor requests Immediate with no CPU cap by default.
+
 
 Use `pacing S` to read the current session before changing it. For
 example, `python tools/editor_tcp.py 49321 pacing 3 mailbox 90` requests
@@ -2258,6 +2333,10 @@ Inspector's light creation, property and undo handlers.
 - `lighting S point` and `lighting S spot` create and select a light.
   `lighting S range R` sets metres in [0,500]. Spot `inner A` and `outer A`
   set half-angles in degrees in [0,89].
+- `lighting S bounce 1` includes the selected point or spot lamp in diffuse
+  DDGI transport. Use `0` to remove it. The status reply from `lighting S`
+  includes `bounce=0` or `bounce=1`. Changes use the Inspector undo history.
+  See [fixed lamps](world_probes.md#fixed-lamps) for bake requirements.
 - `layout S light` opens the dual view. `lighting S lens` reports validity,
   world eye, forward and full vertical field of view. For a point light,
   `lighting S face N` chooses +X, -X, +Y, -Y, +Z or -Z (0 through 5).

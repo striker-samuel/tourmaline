@@ -3,7 +3,7 @@
 
 // Pak-viewer host run: renderer setup + world source + main loop. This is
 // the APP's host layer (moved out of the engine — the engine renders
-// worlds, the app owns pak loading, check-scene extras and demo content).
+// worlds, the app owns pak loading and host extension wiring).
 // The pak -> World half lives in PakWorldLoader.cpp; this file is the
 // viewer HOST: renderer wiring (passes/bench/DLSS/control), the element
 // lifecycle, and the process exit-code contract. Identifiers: smvk:: =
@@ -11,19 +11,14 @@
 
 #include "AssetManager.h" // World-owned runtime asset service
 #include "BenchGpuFrames.h"
-#include "BistroLiveDetail.h"
-#include "BistroTerrain.h"
-#include "ForestDescent.h"
 #include "Host.h"
 #include "PackagedSettings.h"
 #include "PakLaunch.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
-#include "ProbeSweep.h"
 #include "ProjectRuntime.h"
-#include "RuntimeProcedurals.h"
 #include "ShapeSceneLoader.h"
-#include <SDL3/SDL_video.h> // SDL_SetWindowTitle (matching the grass demo)
+#include <SDL3/SDL_video.h> // SDL_SetWindowTitle
 #include <imgui.h>
 
 #include <Engine/Asset/appmanifest.h>
@@ -131,7 +126,7 @@ class BenchPassRecorder final : public tour::IAppElement {
     std::vector<Sample> m_frames;
 };
 
-// App-only window title stats, like the grass demo. Use wall-clock frame
+// App-only window title stats. Use wall-clock frame
 // deltas (not benchmark/replay simulation deltas) and refresh periodically
 // rather than doing an OS title update on every frame.
 class PakViewerApp final : public tour::App {
@@ -171,7 +166,7 @@ class PakViewerApp final : public tour::App {
     double m_titleAccumSeconds = 0.0;
 };
 
-// Pak stem -> scene id (GI bake stem + check-scene gating). The
+// Pak stem -> scene id (GI bake stem). The
 // loader has its own copy for the anim fallback; the renderer's id
 // resolves here.
 std::string StemOf(const std::string& p) {
@@ -271,10 +266,7 @@ void ApplyPassCsv(tour::WorldRendererConfig& passCfg,
 } // namespace
 
 int RunPakApp(PakAppConfig cfg) {
-    if (cfg.cli.descent500 && (!cfg.run.forestDescent || !cfg.run.probeSweep.empty())) {
-        std::cerr << "--descent-500 requires TOURMALINE_FOREST_DESCENT without a probe sweep.\n";
-        return EXIT_FAILURE;
-    }
+    cfg.cli.NormalizeBenchmark();
     if (!cfg.run.PrepareContentDir(cfg.cli.contentDir))
         return EXIT_FAILURE;
     if (!cfg.run.contentDir.empty()) {
@@ -396,7 +388,7 @@ int RunPakApp(PakAppConfig cfg) {
     } else {
         // THE PAK LANES. Legacy single-pak (no --scene, ONE --pak):
         // a pak file + a scene index (0 = default); the scene id
-        // (GI bake stem + check-scene gating) is the pak stem.
+        // (GI bake stem) is the pak stem.
         // The MULTI-PAK DISCOVERY LANE (several --pak, or --scene
         // naming the entry by its cooked identity): every pak
         // joins ONE content session (OpenDiscovered — a pak
@@ -493,10 +485,6 @@ int RunPakApp(PakAppConfig cfg) {
     // window/context/swapchain + the frame sync — the default DrawFrame
     // pump drives the element between its acquire and present; the
     // renderer never acquires/presents on its own).
-    // Must outlive renderer teardown. The placement runtime borrows the
-    // world's height and mask arrays until the renderer detaches.
-    auto terrainPlacement =
-        cfg.run.bistroTerrain ? std::make_unique<bistro::TerrainPlacement>() : nullptr;
     PakViewerApp app;
     app.SetTitleScene(sceneId);
     try {
@@ -563,6 +551,8 @@ int RunPakApp(PakAppConfig cfg) {
             benchmarkHostArgs.emplace_back("--lean");
         else if (cfg.cli.noDlss)
             benchmarkHostArgs.emplace_back("--no-dlss");
+        if (!cfg.cli.terrainPak.empty())
+            benchmarkHostArgs.emplace_back("--terrain-pak=" + cfg.cli.terrainPak);
         renderer.SetBenchmarkAppArgs(std::move(benchmarkHostArgs));
         // --no-vfs: mute the loose VFS discovery mounts (project root +
         // content/) so the pak backend mounted at load is the only
@@ -594,7 +584,7 @@ int RunPakApp(PakAppConfig cfg) {
         // runtime pick).
         const std::string discoveryScene = cfg.cli.sceneName;
         const bool entryByIdentity = !cfg.cli.project.empty();
-        // World handoff for the invaders element (app/src/InvadersGame):
+        // World handoff to host extensions:
         // the lambda stashes the raw world pointer as it returns the
         // LinearPtr to the renderer. The renderer owns the lifetime; the
         // raw pointer stays valid for the game element's whole run (the
@@ -602,17 +592,12 @@ int RunPakApp(PakAppConfig cfg) {
         // hook + stops touching the world before the renderer tears it
         // down).
         auto worldHandle = std::make_shared<tour::World*>();
-        std::shared_ptr<bistro::ForestDescent> descent;
-        if (cfg.run.forestDescent && cfg.run.probeSweep.empty())
-            descent = std::make_shared<bistro::ForestDescent>(
-                renderer,
-                worldHandle,
-                cfg.run.descentStart,
-                cfg.cli.benchFrames > 0 || cfg.cli.benchMoveSpeed > 0 || cfg.cli.benchTurnRate != 0,
-                cfg.cli.descent500);
+        auto driver = cfg.createDriver ? cfg.createDriver(renderer, worldHandle) : nullptr;
+        cfg.createDriver = {};
         renderer.SetWorldSource([preloadFuture,
                                  notes,
-                                 descent,
+                                 prepareWorld = std::move(cfg.prepareWorld),
+                                 terrainPak = cfg.cli.terrainPak,
                                  projectFutures,
                                  entryPakIndex,
                                  entrySceneName,
@@ -622,10 +607,6 @@ int RunPakApp(PakAppConfig cfg) {
                                  nodeBudget = cfg.cli.sceneNodeBudget,
                                  geometry,
                                  rendererRaw,
-                                 placement = terrainPlacement.get(),
-                                 placementShadows = cfg.run.bistroTerrainShadows,
-                                 zones = cfg.run.bistroTerrainZones,
-                                 waterLevel = cfg.run.terrainWaterLevel,
                                  worldHandle,
                                  session](smvk::ResourceManager& ctx, smvk::OverlayVfs& contentVfs)
                                     -> tour::LinearPtr<tour::World> {
@@ -734,7 +715,8 @@ int RunPakApp(PakAppConfig cfg) {
                                          rendererRaw->GetTextureStreamer(),
                                          session.get(),
                                          nodeBudget,
-                                         geometry);
+                                         geometry,
+                                         terrainPak);
             } else {
                 PakPreload entryPreload = preloadFuture->get();
 
@@ -846,13 +828,12 @@ int RunPakApp(PakAppConfig cfg) {
                     std::make_unique<app::AssetManager>(*session, *world, &ctx, rendererRaw);
                 world->OwnGameAssets(std::move(assets));
             }
-            if (world && descent)
-                descent->Prepare(*world);
-            if (world && placement) {
+            if (world && prepareWorld) {
                 try {
-                    placement->Attach(*world, *rendererRaw, placementShadows, waterLevel, zones);
+                    prepareWorld(*world, *rendererRaw);
                 } catch (const std::exception& e) {
-                    std::cerr << "[BistroTerrain] " << e.what() << "\n";
+                    std::cerr << "[App] world preparation failed: " << e.what() << "\n";
+                    ctx.WaitForUploads();
                     return nullptr;
                 }
             }
@@ -864,16 +845,12 @@ int RunPakApp(PakAppConfig cfg) {
             passCfg = tour::WorldRendererConfig::FilterOnly();
         else if (cfg.cli.minimal)
             passCfg = tour::WorldRendererConfig::Minimal();
-        if (cfg.run.forestDescent)
-            passCfg.motionBlur = false;
-        if (cfg.run.bistroTerrain)
-            passCfg.terrain = true;
+        if (cfg.passDefaults)
+            cfg.passDefaults(passCfg);
         std::optional<bool> memoryAliasing; // the parsed token, applied below
         ApplyPassCsv(passCfg, cfg.cli.withCsv.c_str(), true, &memoryAliasing);
         ApplyPassCsv(passCfg, cfg.cli.withoutCsv.c_str(), false, &memoryAliasing);
         renderer.Configure(passCfg, cfg.run);
-        if (cfg.run.bistroLiveDetail)
-            renderer.SetDetailProvider(bistro::LiveDetail{});
         // The global memory-aliasing gate the token reported: applied
         // HERE, at wiring time — before app.Run() attaches the element
         // and any target claims happen, so the CLI token wins over the
@@ -890,7 +867,7 @@ int RunPakApp(PakAppConfig cfg) {
         // (VulkanCore gates it on DlssAvailable()) and the PCL marker entry
         // points are silent no-ops without the interposer — no interposer,
         // no low-latency queue state, no markers.
-        const bool nativeStartup = !cfg.run.WantsStreamline(cfg.cli.benchFrames > 0);
+        const bool nativeStartup = !cfg.run.WantsStreamline(cfg.cli.IsBenchmark());
         if (cfg.cli.noDlss || cfg.cli.capture || leanStartup || nativeStartup) {
             smvk::DlssSetStartupEnabled(false);
             renderer.SetDlssMode(smvk::DlssMode::Off);
@@ -1010,10 +987,9 @@ int RunPakApp(PakAppConfig cfg) {
             app.SetRunFinalizer([&renderer]() { return renderer.FinishSnapshotSequence(); });
             // Snapshot count is exact, unlike benchmark's 10 warmup
             // + measured budget. Bench users may explicitly run longer.
-            if (cfg.cli.benchFrames <= 0)
+            if (!cfg.cli.IsBenchmark())
                 app.SetTotalFrameLimit(cfg.cli.snapshotCount);
         }
-        int benchFrames = cfg.cli.benchFrames;
         app.SetHitchLogMs(cfg.run.hitchLogMs);
         app.SetBenchmarkHidden(cfg.run.benchHidden);
         app.SetBenchmarkOutput(cfg.run.benchWidth, cfg.run.benchHeight);
@@ -1021,8 +997,8 @@ int RunPakApp(PakAppConfig cfg) {
             app.SetDiskPipelineCacheEnabled(false);
             std::cerr << "[PipelineCache] lean startup, memory only\n";
         }
-        if (benchFrames > 0) {
-            app.SetFrameBudget(benchFrames);
+        if (cfg.cli.IsBenchmark()) {
+            app.SetFrameBudget(cfg.cli.benchFrames);
             // Bench forces vsync off (uncapped immediate present): FIFO paces
             // every frame to the display interval, so the measured "avg frame"
             // reports the vsync period (16.7 ms @60) instead of the frame's
@@ -1045,47 +1021,16 @@ int RunPakApp(PakAppConfig cfg) {
             std::cout << "bench: auto-exposure off (fixed manual exposure)\n";
         }
         if (cfg.cli.benchMoveSpeed > 0.0f) {
-            // Constant-velocity flight needs --bench to be meaningful (the
-            // movement gates on the measured window); pair them up here so a
-            // bare --bench_move still does the right thing.
-            if (benchFrames <= 0) {
-                benchFrames = 300;
-                app.SetFrameBudget(benchFrames);
-                if (!cfg.cli.presentSet) {
-                    // Same vsync-off force as --bench above: uncapped timings.
-                    app.SetPresentMode(smvk::PresentMode::Immediate);
-                    std::cout << "bench: vsync off (uncapped immediate present; "
-                                 "--present <mode> overrides)\n";
-                }
-                renderer.SetAutoExposurePinned(false);
-                renderer.SetAutoExposureEnabled(false);
-                std::cout << "bench: auto-exposure off (fixed manual exposure)\n";
-            }
             element->SetBenchMoveSpeed(cfg.cli.benchMoveSpeed);
             std::cout << "bench: constant-velocity flight " << cfg.cli.benchMoveSpeed
                       << " m/s forward from the spawn pose (past warmup)\n";
         }
         if (cfg.cli.benchTurnRate != 0.0f) {
-            // Same pairing contract as --bench_move: the turn gates on
-            // the measured window, so a bare --bench_turn needs a bench
-            // budget to do anything.
-            if (benchFrames <= 0) {
-                benchFrames = 300;
-                app.SetFrameBudget(benchFrames);
-                if (!cfg.cli.presentSet) {
-                    app.SetPresentMode(smvk::PresentMode::Immediate);
-                    std::cout << "bench: vsync off (uncapped immediate present; "
-                                 "--present <mode> overrides)\n";
-                }
-                renderer.SetAutoExposurePinned(false);
-                renderer.SetAutoExposureEnabled(false);
-                std::cout << "bench: auto-exposure off (fixed manual exposure)\n";
-            }
             element->SetBenchTurnRate(cfg.cli.benchTurnRate);
             std::cout << "bench: constant-rate turn " << cfg.cli.benchTurnRate
                       << " deg/s (world-up yaw) from the spawn heading (past warmup)\n";
         }
-        if (benchFrames > 0) {
+        if (cfg.cli.IsBenchmark()) {
             // The one-shot target retains the requested frame until after the measured loop.
             renderer.DeferBenchmarkCapture();
             app.SetRunFinalizer([&renderer]() { return renderer.FinishSnapshotSequence(); });
@@ -1102,14 +1047,10 @@ int RunPakApp(PakAppConfig cfg) {
         // headless A/B lane for extension-driven effects (the
         // ProjectLit family demo's capture, e.g.
         // TOURMALINE_CAPTURE=12 --bench 24 with the pin).
-        const bool extraOn = !cfg.extraElements.empty() &&
-                             (cfg.cli.benchFrames <= 0 && cfg.cli.benchMoveSpeed <= 0.0f || [] {
-                                 static const bool pin = [] {
-                                     const char* e = std::getenv("TOURMALINE_EXTRA_ELEMENT_BENCH");
-                                     return e && std::strcmp(e, "1") == 0;
-                                 }();
-                                 return pin;
-                             }());
+        const char* optIn = std::getenv("TOURMALINE_EXTRA_ELEMENT_BENCH");
+        const bool extraOn = cfg.EnableExtensions(optIn && std::strcmp(optIn, "1") == 0);
+        if (!extraOn)
+            cfg.extraElements.clear();
         if (extraOn && cfg.extraOwnsCamera)
             element->SetDisableControl(true); // an extension owns the camera
         element->SetAutomaticWorldTiming(!(extraOn && cfg.manualWorldTiming));
@@ -1120,21 +1061,10 @@ int RunPakApp(PakAppConfig cfg) {
         // element destruction to after ~App and leak the GPU handles).
         app.AddElement(element);
         element.reset();
-        if (!cfg.run.probeSweep.empty())
-            app.AddElement(std::make_shared<app::ProbeSweep>(renderer, cfg.run.probeSweep));
-        else if (descent)
-            app.AddElement(descent);
-        if (benchFrames > 0)
+        if (driver)
+            app.AddElement(std::move(driver));
+        if (cfg.cli.IsBenchmark())
             app.AddElement(std::make_shared<BenchPassRecorder>(app, cfg.cli.benchPasses));
-        // App owns the lab; reverse detach order protects the World.
-        auto fixtureUi = std::make_shared<app::RuntimeProcedurals>(app, renderer, worldHandle);
-        renderer.SetExtraUi([weak = std::weak_ptr<app::RuntimeProcedurals>(fixtureUi)]() {
-            if (auto ui = weak.lock())
-                ui->DrawRuntimeProceduralsTab();
-        });
-        app.AddElement(fixtureUi);
-        fixtureUi.reset();
-
         for (const auto& factory : cfg.extraElements) {
             if (auto extra = factory(app, renderer, worldHandle, session)) {
                 // Reverse detach order: the extension drops off the stack
@@ -1179,7 +1109,6 @@ int RunPakApp(PakAppConfig cfg) {
         app.Shutdown();
         exitCode = EXIT_FAILURE;
     }
-    terrainPlacement.reset();
     tour::ShutdownMemory(); // footprint report (used/committed/reserved)
     return exitCode;
 }

@@ -57,6 +57,9 @@ DdgiRay DdgiEmptyRay(float3 direction, float maxDistance) {
 
 [[vk::binding(8, 0)]]
 RaytracingAccelerationStructure rayScene;
+#if defined(DDGI_FIXED_EMITTERS)
+#include "ddgi_emitters.hlsli"
+#endif
 
 // Stateless sampling at the same lattice point must agree across pages,
 // solar keys and probe scrolls. Mix the ray sequence, never the light key.
@@ -149,6 +152,12 @@ DdgiRay TraceProbePath(FrameUniforms frame, GPU_PTR_READ(RayMaterialBuffer) rayM
         result.radiance += throughput * baseColor * emissive;
         // Keep the offset local to the hit, independent of cascade spacing.
         const float3 start = OffsetRayOrigin(hitPoint, normal, 0.004f);
+#if defined(DDGI_FIXED_EMITTERS)
+        const uint64_t emitters = frame.ddgiParams.Get().emitters;
+        [branch] if (emitters != 0u && any(diffuse > 0.f))
+            result.radiance += throughput * diffuse *
+                DdgiLocalIrradiance(emitters, hitPoint, start, normal) / DDGI_PI;
+#endif
         const float ndl = saturate(dot(normal, sunDir));
         if (sunScale > 0.0f && frame.env.sunColor.w > 0.0f && ndl > 0.0f) {
             RayDesc sunRay;

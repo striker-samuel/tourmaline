@@ -125,16 +125,6 @@ void RebuildNodeRows(TransformHierarchy& scene) {
         scene.rowsForNode[row.node].cubemap = RowId(i);
         ++i;
     }
-    for (size_t i = 0; i < scene.tables.exports.size();) {
-        ExportRow& row = scene.tables.exports[i];
-        if (!NodeInRange(scene, row.node)) {
-            row = scene.tables.exports.back();
-            scene.tables.exports.pop_back();
-            continue;
-        }
-        scene.rowsForNode[row.node].exportSettings = RowId(i);
-        ++i;
-    }
     for (size_t i = 0; i < scene.tables.envs.size();) {
         EnvRow& row = scene.tables.envs[i];
         if (!NodeInRange(scene, row.node)) {
@@ -490,7 +480,9 @@ const GiVolumeRow* FindGiVolume(const TransformHierarchy& scene, ::tour::NodeId 
     return &scene.tables.giVolumes[rid];
 }
 
-bool SetGiVolume(TransformHierarchy& scene, ::tour::NodeId node, const ::tour::SceneGiVolume& volume) {
+bool SetGiVolume(TransformHierarchy& scene,
+                 ::tour::NodeId node,
+                 const ::tour::SceneGiVolume& volume) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -547,7 +539,9 @@ const CubemapRow* FindCubemap(const TransformHierarchy& scene, ::tour::NodeId no
     return &scene.tables.cubemaps[rid];
 }
 
-bool SetCubemap(TransformHierarchy& scene, ::tour::NodeId node, const ::tour::SceneCubemap& cubemap) {
+bool SetCubemap(TransformHierarchy& scene,
+                ::tour::NodeId node,
+                const ::tour::SceneCubemap& cubemap) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -576,60 +570,6 @@ bool RemoveCubemap(TransformHierarchy& scene, ::tour::NodeId node) {
         scene.rowsForNode[moved].cubemap = rid;
     }
     scene.rowsForNode[node].cubemap = InvalidRow;
-    return true;
-}
-
-// ---- export settings (inline payload) ----
-
-ExportRow* FindExport(TransformHierarchy& scene, ::tour::NodeId node) {
-    if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
-        return nullptr;
-    const RowId rid = scene.rowsForNode[node].exportSettings;
-    if (rid == InvalidRow)
-        return nullptr;
-    assert(size_t(rid) < scene.tables.exports.size());
-    return &scene.tables.exports[rid];
-}
-
-const ExportRow* FindExport(const TransformHierarchy& scene, ::tour::NodeId node) {
-    if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
-        return nullptr;
-    const RowId rid = scene.rowsForNode[node].exportSettings;
-    if (rid == InvalidRow)
-        return nullptr;
-    assert(size_t(rid) < scene.tables.exports.size());
-    return &scene.tables.exports[rid];
-}
-
-bool SetExport(TransformHierarchy& scene, ::tour::NodeId node, const ::tour::SceneExportSettings& settings) {
-    if (!NodeInRange(scene, node))
-        return false;
-    EnsureNodeRows(scene);
-    if (ExportRow* row = FindExport(scene, node)) {
-        row->settings = settings;
-        return true;
-    }
-    ExportRow row{};
-    row.node = node;
-    row.settings = settings;
-    scene.tables.exports.push_back(std::move(row));
-    scene.rowsForNode[node].exportSettings = RowId(scene.tables.exports.size() - 1);
-    return true;
-}
-
-bool RemoveExport(TransformHierarchy& scene, ::tour::NodeId node) {
-    if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
-        return false;
-    const RowId rid = scene.rowsForNode[node].exportSettings;
-    if (rid == InvalidRow)
-        return false;
-    scene.tables.exports[rid] = std::move(scene.tables.exports.back());
-    scene.tables.exports.pop_back();
-    if (size_t(rid) < scene.tables.exports.size()) {
-        const ::tour::NodeId moved = scene.tables.exports[rid].node;
-        scene.rowsForNode[moved].exportSettings = rid;
-    }
-    scene.rowsForNode[node].exportSettings = InvalidRow;
     return true;
 }
 
@@ -765,7 +705,9 @@ const AudioSourceRow* FindAudioSource(const TransformHierarchy& scene, ::tour::N
     return &scene.tables.audioSources[rid];
 }
 
-bool SetAudioSource(TransformHierarchy& scene, ::tour::NodeId node, const ::tour::SceneAudioSource& source) {
+bool SetAudioSource(TransformHierarchy& scene,
+                    ::tour::NodeId node,
+                    const ::tour::SceneAudioSource& source) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -904,7 +846,9 @@ const TriggerVolumeRow* FindTriggerVolume(const TransformHierarchy& scene, ::tou
     const RowId rid = scene.rowsForNode[node].triggerVolume;
     return rid == InvalidRow ? nullptr : &scene.tables.triggerVolumes[rid];
 }
-bool SetTriggerVolume(TransformHierarchy& scene, ::tour::NodeId node, const SceneTriggerVolume& trigger) {
+bool SetTriggerVolume(TransformHierarchy& scene,
+                      ::tour::NodeId node,
+                      const SceneTriggerVolume& trigger) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -1029,7 +973,6 @@ bool RemoveNodeRows(TransformHierarchy& scene, ::tour::NodeId node) {
     removed |= RemoveDecal(scene, node);
     removed |= RemoveGiVolume(scene, node);
     removed |= RemoveCubemap(scene, node);
-    removed |= RemoveExport(scene, node);
     removed |= RemoveEnv(scene, node);
     removed |= RemoveEnvVolume(scene, node);
     removed |= RemoveAudioSource(scene, node);

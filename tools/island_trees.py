@@ -195,26 +195,27 @@ def needle_fan(scan, narrow, dense=False):
         samples[:,[2,1]] = 127.5 + (xy @ rot.T)*[1.,-1.]
         under = detail[hit]
         detail[hit] = np.clip(under+w*(samples-under),0,255)
-    count = 8 if narrow else 7
+    # The long central bough and its side sprays share a scan. Keep the
+    # individual twig silhouettes visible through the gaps between forks.
+    count = 10 if narrow else 9
     for i in range(count):
         for flank in (1,-1):
             t = (.47+i+rng.uniform(-.22,.22))/count
             bend = flank*(rng.uniform(.52,1.08)-.38*t)
-            reach = rng.uniform(.44,.55)*(1.-.44*t)
+            reach = rng.uniform(.36,.47)*(1.-.42*t)
             place(t,bend,reach,flank)
     if dense:
-        for i in range(13):
-            place(.07+.061*i, rng.uniform(-.45,.45), rng.uniform(.26,.41), (-1)**i)
-    place(.77, .05, .40, 1)
+        for i in range(6):
+            place(.08+.132*i, rng.uniform(-.42,.42), rng.uniform(.18,.28), (-1)**i)
+    place(.77, .05, .30, 1)
     # Pad the uncovered filter footprint without increasing coverage.
     empty = (color[:,:,3] < 16).astype("u1")
     _, labels = cv2.distanceTransformWithLabels(empty, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
     for pic in (color[:,:,:3], detail):
         pic[empty==1] = pic[empty==0][labels[empty==1]-1]
     if dense:
-        # Grow the inner mat only after the needle texels have a colour gutter.
-        cover = cv2.GaussianBlur(color[:,:,3],(0,0),sigmaX=7.)
-        color[:,:,3] = np.maximum(color[:,:,3], np.minimum(255, cover.astype("f")*1.85).astype("u1"))
+        # Keep the inner normals soft. Expanding alpha here sealed the
+        # space between needles before the coverage mip chain was built.
         detail[:,:,:3] = .43*detail[:,:,:3] + .57*np.array([255,128,128])
 
     return color[:,:,:3], color[:,:,3], detail[:,:,:3], detail[:,:,3]
@@ -498,15 +499,24 @@ class Tree:
         self.emit(flat if self.reduced else folded, n, uv, faces, tile, .23+.74*b[:, 0])
 
     def needle_bed(self, spine, length, width, phase):
-        # The tight inner mat of shoots has a snow-catching upper face
-        # and a dark underside. Keep it inside the loose needles. At the
-        # same UVs both tiers meet along the drooping edge of the bough.
-        rows = max(3, 1 + round(.90*length/(width*(1.63 if self.reduced else 1.18))))
-        along = np.linspace(.21, 1.11, rows)
+        # A mature bough can be five metres long. Distribute short fans
+        # along it instead of stretching a single cutout from base to tip.
+        # Keep identical anchors and coverage on both sides of the LOD swap.
+        count = max(1, math.ceil(.90*length / 1.18))
+        step = .90/count
+        for index in range(count):
+            start = .21 + index*step
+            stop = min(1.11, start + step*1.23)
+            self.needle_segment(spine, width, phase, start, stop, index)
+
+    def needle_segment(self, spine, width, phase, start, stop, index):
+        rows = 3 if self.reduced else 4
+        along = np.linspace(start, stop, rows)
         u = np.linspace(-1., 1., 3)[None, :, None]
         v = np.linspace(0., 1., rows)[:, None, None]
-        roll = .25*math.sin(phase)
-        skirt = width*(.61+.28*np.sin(v*math.pi)+.10*np.sin(phase+v*5))
+        roll = .25*math.sin(phase+index*2.4)
+        progress = (along[:, None, None]-.21)/.90
+        skirt = min(.78, width)*(.58+.29*np.sin(progress*math.pi)+.10*np.sin(phase+progress*5))
         centres = spine(along[:, None])
         axes = unit(np.gradient(centres, axis=0))
         side = unit(np.cross(axes, UP))[:, None, :]
@@ -524,7 +534,7 @@ class Tree:
             normal = unit(((1.-.91*np.abs(u))*UP - side*roll)*(1. if upper else -1.) +
                           u*side*1.3 + np.zeros_like(core))
             self.emit(pos.reshape(-1,3), normal.reshape(-1,3), uv.reshape(-1,2), faces, 3,
-                      np.broadcast_to(.11+.42*v, uv[:,:,:1].shape).ravel(), flip=not upper)
+                      np.broadcast_to(.11+.42*progress, uv[:,:,:1].shape).ravel(), flip=not upper)
 
     def snow_solid(self, pos, face, pivot, flex, retention):
         a,b,c = pos[face].transpose(1,0,2)
@@ -810,13 +820,15 @@ class Tree:
                     scale = size*rand(.78,1.19)
                     if tile == 7:
                         scale = min(.81, scale)
-                    elif tile == 6:
-                        scale *= 1.12
+                    elif conifer:
+                        # Keep the physical needle scale bounded even on the
+                        # largest pine. Retain the full reach of its branches.
+                        scale = min(1.34, scale * (1.12 if tile == 6 else 1.))
                     self.spray(origin, aim, scale, tile, roll, b+.25*stem)
         # Leader sprigs and the broken, bare limbs below living foliage.
         for k in range(15):
             direction = radial(k*2.4) + UP*rand(1.13 if conifer else .42, 2.6)
-            self.spray(centre(rand(.92,.983)), direction, (.074 if conifer else .075)*h,
+            self.spray(centre(rand(.92,.983)), direction, min(1.22, .074*h) if conifer else .075*h,
                        6 if conifer else 1, k*.82, centre(.94))
         if not self.reduced:
             # Sparse broken stubs below the live crown. Avoid regularly

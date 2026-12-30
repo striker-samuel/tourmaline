@@ -6,7 +6,10 @@
 #include "editor_brush_presets.h"
 #include "editor_brush_tip_ui.h"
 #include "editor_brush_trace.h"
+#include "editor_map_layers.h"
 #include "editor_map_path.h"
+#include <Engine/App/world.h>
+#include <Engine/Graph/world_effects.h>
 #include <Engine/ImGui/world_map_canvas.h>
 #include <Engine/ImGui/world_palette_controls.h>
 #include <SDL3/SDL_filesystem.h>
@@ -25,6 +28,7 @@ namespace editor::ecotope {
 namespace wm = tour::worldmap;
 
 void Panel::deactivate() {
+    radiusDrag = {};
     if (focus && doc && !viewportStroke)
         doc->finish();
     focus = false;
@@ -76,6 +80,7 @@ bool Panel::attach(std::unique_ptr<Document> source) {
     if (!source || dirty() || loading.valid() || viewportStroke || (doc && doc->drawing()))
         return false;
     doc = std::move(source);
+    ++documentGeneration;
     canopy = {};
     active = true;
     map = {};
@@ -90,6 +95,10 @@ bool Panel::attach(std::unique_ptr<Document> source) {
     picking = false;
     suppress = false;
     overlayChannel = previewMode = 0;
+    if (requestedLayer >= 0) {
+        selectLayer(requestedLayer);
+        requestedLayer = -1;
+    }
     std::snprintf(presetMenu.name, sizeof(presetMenu.name), "Custom");
     brush.low = doc->meta.baseY;
     brush.high = brush.low + doc->meta.range;
@@ -960,18 +969,178 @@ void Panel::sourceControls() {
     tour::ui::DrawWorldPalette(d.palette, d.ecotopes, false);
     if (d.palette != d.meta.palette && ImGui::Button("Reset to saved palette"))
         d.palette = d.meta.palette;
-    if (active && ImGui::TreeNode("Map overlay")) {
-        ImGui::Combo("Layer",
-                     &overlayChannel,
-                     "Ecotope\0Placement density\0Coverage\0Deep "
-                     "water\0Shallows\0Soil\0Grass\0Moisture\0Fertility\0Traction\0Warmth\0");
-        if (overlayChannel >= 3 &&
-            !d.palette.Enabled(tour::worldchannels::PaletteBank(std::min(4, overlayChannel - 3))))
-            ImGui::TextDisabled("Enable this group under World palette to preview it.");
-        ImGui::SliderFloat("Opacity", &overlay, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::TreePop();
-    }
     ImGui::PopItemWidth();
+}
+
+namespace {
+using namespace tour::worldchannels;
+constexpr int layerCount = int(std::size(mapLayers));
+constexpr int rowStart = layerCount;
+constexpr int registryStart = rowStart + int(EcotopeTable::Capacity);
+
+// A short-lived view of the current world. Provider addresses never escape a draw.
+struct MapInputs {
+    const WorldChannels* registry;
+    const tour::WorldEffects* effects;
+    const CloudCoverChannel* cloud;
+    const WindChannel* wind;
+    const WeatherChannel* weather;
+    WorldPalette palette;
+    std::vector<const IWorldChannel*> extra;
+
+    MapInputs(const tour::World* world, const Document* doc)
+        : registry(world ? world->channels.get() : nullptr),
+          effects(world ? world->terrainSource.effects.get() : nullptr),
+          cloud(registry ? registry->Get<CloudCoverChannel>(CloudCoverChannel::Id) : nullptr),
+          wind(registry ? registry->Get<WindChannel>(WindChannel::Id) : nullptr),
+          weather(registry ? registry->Get<WeatherChannel>(WeatherChannel::Id) : nullptr),
+          palette(doc ? doc->palette : WorldPalette{}) {
+        if (effects)
+            effects->ecotopes.ApplyMaterials(palette);
+        if (registry)
+            registry->ForEachDescriptor([&](const ChannelDesc& d) {
+                if (d.id != CloudCoverChannel::Id && d.id != WeatherChannel::Id &&
+                    d.id != WindChannel::Id)
+                    extra.push_back(registry->Find(d.id));
+            });
+    }
+    const IWorldChannel* provider(int i) const {
+        return i >= registryStart && size_t(i - registryStart) < extra.size()
+                   ? extra[i - registryStart]
+                   : nullptr;
+    }
+    static int bank(int i) {
+        if (i >= 3 && i <= 10)
+            return std::min(4, i - 3);
+        if (i >= LayerIndex("extinction") && i <= LayerIndex("blade_height"))
+            return i - LayerIndex("extinction");
+        return -1;
+    }
+    const char* unavailable(int i) const {
+        if (i >= registryStart) {
+            const auto* p = provider(i);
+            return dynamic_cast<const SurfaceChannel<float>*>(p) ||
+                           dynamic_cast<const SurfaceChannel<uint8_t>*>(p)
+                       ? nullptr
+                       : "No scalar surface on this provider";
+        }
+        if (i >= rowStart)
+            return nullptr;
+        const std::string_view group = mapLayers[i].group;
+        if (group == "Clouds" && !cloud)
+            return "No cloud field in this world";
+        if (group == "Wind" && !wind)
+            return "No wind field in this world";
+        if (group == "Weather" && (!weather || !effects))
+            return "No weather profile in this world";
+        if (i == LayerIndex("alpine") && !effects)
+            return "No altitude overlay in this world";
+        if (bank(i) >= 0 && !palette.Enabled(PaletteBank(bank(i))))
+            return "Disabled in the world palette";
+        return nullptr;
+    }
+};
+
+glm::vec3 ramp(float t) {
+    return glm::mix(glm::vec3(19, 23, 36), glm::vec3(255, 205, 80), std::clamp(t, 0.f, 1.f));
+}
+} // namespace
+
+const char* Panel::layerName() const {
+    if (overlayChannel >= registryStart)
+        return "provider";
+    return overlayChannel >= rowStart ? "painted_row" : mapLayers[overlayChannel].key;
+}
+
+void Panel::selectLayer(int index) {
+    if (index < 0)
+        return;
+    if (!doc || loading.valid())
+        requestedLayer = index;
+    overlayChannel = index;
+    map.ecotopes = map.terrain = true;
+    map.water = false;
+    map.reliefKey.reset();
+}
+
+bool Panel::layerPicker(const tour::World* world, const std::filesystem::path& scene) {
+    if (scene.empty() && !doc)
+        return false;
+    const bool own = doc && !bound(scene);
+    const MapInputs data(own ? nullptr : world, doc.get());
+    const int row = overlayChannel - rowStart;
+    const auto* provider = data.provider(overlayChannel);
+    const char* name = !active    ? "Select channel"
+                       : provider ? provider->Descriptor().name.c_str()
+                       : row < 0  ? mapLayers[overlayChannel].name
+                       : doc && size_t(row) < doc->ecotopes.rows.size()
+                           ? doc->ecotopes.rows[row].Name()
+                           : "Unavailable";
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Channel");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(std::min(255.f, std::max(95.f, ImGui::GetContentRegionAvail().x)));
+    bool changed = false;
+    ImGui::BeginDisabled(viewportStroke || (doc && doc->drawing()));
+    if (ImGui::BeginCombo("##displayLayer", name, ImGuiComboFlags_HeightLargest)) {
+        auto item = [&](int i, const char* title) {
+            const auto* reason = data.unavailable(i);
+            ImGui::PushID(i);
+            ImGui::BeginDisabled(reason != nullptr);
+            if (ImGui::Selectable(title, active && i == overlayChannel)) {
+                selectLayer(i);
+                changed = true;
+            }
+            ImGui::EndDisabled();
+            if (reason && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s", reason);
+            ImGui::PopID();
+        };
+        for (std::string_view group :
+             {"Terrain", "Clouds", "Wind", "Weather", "Palette", "Simulation"}) {
+            ImGui::SeparatorText(group.data());
+            for (int i = 0; i < layerCount; ++i)
+                if (mapLayers[i].group == group)
+                    item(i, mapLayers[i].name);
+        }
+        if (doc && !doc->ecotopes.rows.empty()) {
+            ImGui::SeparatorText("Painted row weights");
+            for (size_t i = 0; i < doc->ecotopes.rows.size(); ++i)
+                item(rowStart + int(i), doc->ecotopes.rows[i].Name());
+        }
+        if (!data.extra.empty()) {
+            ImGui::SeparatorText("Registered channels");
+            for (size_t i = 0; i < data.extra.size(); ++i)
+                item(registryStart + int(i), data.extra[i]->Descriptor().name.c_str());
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    if (active && ImGui::GetContentRegionAvail().x > 430) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(105.f);
+        ImGui::SliderFloat("Opacity", &overlay, 0.f, 1.f, "%.2f");
+        if (const auto* reason = data.unavailable(overlayChannel)) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", reason);
+        } else if (data.cloud && overlayChannel >= LayerIndex("clouds") &&
+                   overlayChannel <= LayerIndex("cloud_convection")) {
+            const auto& c = data.cloud->Map();
+            ImGui::SameLine();
+            ImGui::TextDisabled("%u x %u   %.0f to %.0f m   Wind %.1f, %.1f m/s",
+                                c.side,
+                                c.side,
+                                c.lowerY,
+                                c.upperY,
+                                c.windX,
+                                c.windZ);
+        } else if (overlayChannel < layerCount &&
+                   std::string_view(mapLayers[overlayChannel].group) == "Weather") {
+            ImGui::SameLine();
+            ImGui::TextDisabled("Daylight at ground level");
+        }
+    }
+    return changed;
 }
 
 void Panel::selectMap(bool enabled) {
@@ -990,7 +1159,9 @@ bool Panel::draw(glm::vec3& target,
                  bool pressureFlow,
                  const std::filesystem::path& scene,
                  const smvk::terrain::TerrainHField* surface,
-                 uint64_t heightRevision) {
+                 uint64_t heightRevision,
+                 const tour::World* world,
+                 const tour::AtmosphereSettings* air) {
     if (!active) {
         deactivate();
         return false;
@@ -1096,6 +1267,18 @@ bool Panel::draw(glm::vec3& target,
     // the endpoint of a fast drag and finish one transaction on release.
     const bool released = d.drawing() && ImGui::IsMouseReleased(0) && ImGui::IsItemDeactivated() &&
                           map.tool == wm::Tool::Sculpt;
+    const bool resizing =
+        radiusDrag.update(!viewportStroke && !d.drawing() && inside && canvas.painting &&
+                              ImGui::IsMouseClicked(0) && ImGui::IsKeyDown(ImGuiKey_B),
+                          ImGui::IsMouseDown(0),
+                          canvas.mouse.x,
+                          brush.radius,
+                          d.pitch(),
+                          d.maxBrushRadius());
+    if (resizing) {
+        suppress = true;
+        ImGui::SetTooltip("Radius %.2f m", brush.radius);
+    }
     const bool sampling = picking || io.KeyAlt;
     const bool captured = d.drawing() && !sampling && MapDragCaptured(canvas, released);
     if (!viewportStroke && ((inside && (canvas.painting || released)) || captured) && !suppress) {
@@ -1148,6 +1331,145 @@ bool Panel::draw(glm::vec3& target,
     }
     if (!viewportStroke && (!ImGui::IsMouseDown(0) || suppress))
         d.finish();
+    const MapInputs inputs(sceneBound ? world : nullptr, &d);
+    const auto& palette = inputs.palette;
+    const auto* missing = inputs.unavailable(overlayChannel);
+    const auto atmosphere = air ? *air : tour::AtmosphereSettings{};
+    if (displayedChannels != inputs.registry || displayedDatum != atmosphere.referenceY ||
+        displayedHeightScale != atmosphere.heightScale) {
+        displayedChannels = inputs.registry;
+        displayedDatum = atmosphere.referenceY;
+        displayedHeightScale = atmosphere.heightScale;
+        map.reliefKey.reset();
+    }
+    const auto layer = overlayChannel;
+    // Use the same sampler for the legend, the cursor and the relief cache.
+    const auto sample = [&](glm::vec2 at, glm::vec3 base, char* label) {
+        const auto text = [label](const char* format, auto... args) {
+            if (label)
+                std::snprintf(label, 112, format, args...);
+        };
+        if (missing) {
+            text("%s", missing);
+            return base;
+        }
+        const auto blend = [&](glm::vec3 color) { return glm::mix(base, color, overlay); };
+        const auto scalar = [&](float value, float lo = 0.f, float hi = 1.f) {
+            if (layer < layerCount)
+                text("%s   %.3f", mapLayers[layer].name, value);
+            return blend(ramp((value - lo) / (hi - lo)));
+        };
+        if (layer >= registryStart) {
+            auto* channel = inputs.provider(layer);
+            const auto plot = [&](auto* field, float scale) {
+                const auto s = field->At(at.x, at.y);
+                if (s.status != SampleStatus::Ready) {
+                    text("No resident sample");
+                    return base;
+                }
+                text("%s   %.3f", channel->Descriptor().name.c_str(), double(s.value));
+                return scalar(float(s.value), 0.f, scale);
+            };
+            if (auto* values = dynamic_cast<const SurfaceChannel<float>*>(channel))
+                return plot(values, 1.f);
+            if (auto* bytes = dynamic_cast<const SurfaceChannel<uint8_t>*>(channel))
+                return plot(bytes, 255.f);
+            return base;
+        }
+        if (layer >= rowStart) {
+            const auto row = layer - rowStart;
+            if (size_t(row) >= d.ecotopes.rows.size())
+                return base;
+            const auto mix = d.painted(at);
+            float amount = 0;
+            for (size_t i = 0; i < mix.weight.size(); ++i)
+                if (mix.index[i] == row)
+                    amount += mix.weight[i] / 255.f;
+            text("%.1f%%   %s", amount * 100.f, d.ecotopes.rows[row].Name());
+            return scalar(amount);
+        }
+        const auto key = std::string_view(mapLayers[layer].key);
+        const auto group = std::string_view(mapLayers[layer].group);
+        if (group == "Clouds") {
+            const float cover = inputs.cloud->Coverage(at.x, at.y);
+            const float towers = inputs.cloud->Convection(at.x, at.y);
+            text("Cover %.1f%%   Convection %.1f%%%s",
+                 100.f * cover,
+                 100.f * towers,
+                 inputs.cloud->Map().convection.empty() ? " (default)" : "");
+            if (key == "clouds")
+                return blend(glm::mix(glm::vec3(19, 40, 67),
+                                      glm::mix(glm::vec3(114, 173, 195), glm::vec3(255), towers),
+                                      cover));
+            return blend(glm::mix(glm::vec3(12, 27, 49),
+                                  glm::vec3(236, 250, 255),
+                                  key == "cloud_cover" ? cover : towers));
+        }
+        if (group == "Wind") {
+            const auto v = inputs.wind->Velocity(at.x, at.y);
+            const float speed = glm::length(v);
+            text("Wind   X %+.2f   Z %+.2f   %.2f m/s", v.x, v.y, speed);
+            if (key == "wind_direction") {
+                if (speed < 1.e-5f)
+                    return blend(glm::vec3(50));
+                const auto c = ImColor::HSV(.5f + std::atan2(v.y, v.x) / 6.2831853f, .8f, .95f);
+                return blend(255.f * glm::vec3(c.Value.x, c.Value.y, c.Value.z));
+            }
+            const float m = WindMap::MaxSpeed;
+            return blend(ramp(key == "wind_speed" ? speed / m
+                                                  : .5f + .5f * (key == "wind_x" ? v.x : v.y) / m));
+        }
+        if (key == "height")
+            return scalar(elevation(at), d.meta.baseY, d.meta.baseY + d.meta.range);
+        const auto px = d.sample(at);
+        const glm::vec4 paint = glm::vec4(px) / 255.f;
+        if (group == "Weather" || key == "alpine") {
+            const float y = elevation(at);
+            const auto weights = inputs.effects->ecotopes.Weights(paint, y);
+            if (key == "alpine")
+                return scalar(weights[tour::MapEcotopes::Altitude]);
+            const auto s = inputs.weather->Sample(
+                weights, 1.f, y, atmosphere, -1.f, 0.f, {}, paint.g, glm::vec3(at.x, y, at.y));
+            if (key == "temperature")
+                return scalar(s.temperatureC, -20.f, 45.f);
+            if (key == "rain")
+                return scalar(s.Rain());
+            if (key == "storm")
+                return scalar(s.storm);
+            if (key == "heat")
+                return scalar(s.heat);
+            return scalar(key == "fog"           ? s.fogDensityScale
+                          : key == "sun_scatter" ? s.sunScatterScale
+                          : key == "ibl"         ? s.iblScale
+                          : key == "aerial"      ? s.aerialScale
+                                                 : s.windScale,
+                          0.f,
+                          3.f);
+        }
+        const auto weights = WorldPalette::Weights(paint.r, paint.b);
+        const int bank = MapInputs::bank(layer);
+        if (bank >= 0) {
+            const auto value = palette.Blend(PaletteBank(bank), weights);
+            if (bank == int(PaletteBank::Simulation))
+                return scalar(value[layer - LayerIndex("moisture")]);
+            if (layer >= LayerIndex("extinction"))
+                return scalar(value.w, 0, WorldPalette::range[bank]);
+            const auto rgb = 255.f * glm::convertLinearToSRGB(glm::vec3(value));
+            text("%s   RGB %.0f %.0f %.0f", mapLayers[layer].name, rgb.r, rgb.g, rgb.b);
+            return blend(rgb);
+        }
+        if (key == "density")
+            return scalar(paint.g);
+        if (key == "coverage")
+            return scalar(paint.a);
+        if (key == "base")
+            return scalar(weights.x);
+        if (key == "red")
+            return scalar(weights.y);
+        if (key == "blue")
+            return scalar(weights.z);
+        return px.a < 128 ? glm::vec3(23, 24, 28) : blend(wm::ecotopeColor(paint.r, paint.b));
+    };
     if (displayedTable != d.ecotopes || displayedChannel != overlayChannel ||
         displayedOpacity != overlay || displayedScene != (surface != nullptr)) {
         displayedTable = d.ecotopes;
@@ -1159,7 +1481,7 @@ bool Panel::draw(glm::vec3& target,
     wm::ReliefSource relief{};
     relief.heightPages = surface ? heightRevision : 0;
     relief.revision = d.previewRevision();
-    relief.palette = d.palette;
+    relief.palette = palette;
     relief.channels = d.resolution;
     wm::relief(
         canvas,
@@ -1168,30 +1490,7 @@ bool Panel::draw(glm::vec3& target,
         d.meta.baseY + d.meta.range,
         water,
         elevation,
-        [&](glm::vec2 point, glm::vec3 base) {
-            const auto t = d.sample(point);
-            if (overlayChannel >= 3) {
-                using namespace tour::worldchannels;
-                const auto bank = PaletteBank(std::min(4, overlayChannel - 3));
-                if (!d.palette.Enabled(bank))
-                    return base;
-                const auto weights = WorldPalette::Weights(t.r / 255.f, t.b / 255.f);
-                const auto value = d.palette.Blend(bank, weights);
-                if (bank == PaletteBank::Simulation)
-                    return glm::mix(base, glm::vec3(255.f * value[overlayChannel - 7]), overlay);
-                return glm::mix(base, 255.f * glm::convertLinearToSRGB(glm::vec3(value)), overlay);
-            }
-            if (overlayChannel != 0) {
-                const float v = (overlayChannel == 1 ? t.g : t.a) / 255.f;
-                return glm::mix(
-                    base, glm::mix(glm::vec3(19, 23, 36), glm::vec3(255, 205, 80), v), overlay);
-            }
-            if (t.a < 128)
-                return glm::vec3(23, 24, 28);
-            const float heath = t.r / 255.f, wet = t.b / 255.f;
-            const auto rgb = wm::ecotopeColor(heath, wet);
-            return glm::mix(base, rgb, overlay);
-        },
+        [&](glm::vec2 point, glm::vec3 base) { return sample(point, base, nullptr); },
         [&](glm::vec2 point, glm::vec3 base, float depth) {
             const auto t = d.sample(point);
             return tour::ui::MapWaterColor(d.palette, glm::vec2(t.r, t.b) / 255.f, depth, base);
@@ -1225,18 +1524,8 @@ bool Panel::draw(glm::vec3& target,
                       px.g / 2.55,
                       px.a / 2.55,
                       px.a < 128 ? "   Hole" : "");
-        if (overlayChannel >= 7 &&
-            d.palette.Enabled(tour::worldchannels::PaletteBank::Simulation)) {
-            const auto v = d.palette.Blend(tour::worldchannels::PaletteBank::Simulation,
-                                           d.palette.Weights(px.r / 255.f, px.b / 255.f));
-            std::snprintf(info,
-                          sizeof(info),
-                          "Moisture %.2f  Fertility %.2f  Traction %.2f  Warmth %.2f",
-                          v.x,
-                          v.y,
-                          v.z,
-                          v.w);
-        }
+        if (layer != 0)
+            sample(p, glm::vec3(0), info);
         if (map.tool == wm::Tool::Sculpt) {
             const auto applied = tip({pen, io.KeyShift, io.KeyCtrl});
             const float radius = applied.radius * map.view.scale;

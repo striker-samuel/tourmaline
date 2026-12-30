@@ -57,7 +57,7 @@ void PrintUsage(const char* prog) {
         << "  --bench_move flies forward at constant velocity (default 4 m/s) past warmup\n"
         << "  --bench_turn yaws at a constant rate (default 30 deg/s, negative = left) past "
            "warmup; stacks with --bench_move\n"
-        << "  --descent-500 stress the forest descent with 500 simulated rolling bodies\n"
+        << "  --terrain-pak NAME selects a mounted terrain for a multi-pak world\n"
         << "  --bench-passes emits retired GPU frame and pass timings as JSON lines after --bench\n"
         << "  --bench also pins fixed manual exposure (no auto-exposure)\n"
         << "  --bench also forces vsync off (uncapped immediate present; --present wins)\n"
@@ -195,8 +195,15 @@ bool ParsePakAppArgs(int argc, const char* argv[], ViewerOptions& opts, int& exi
             opts.withoutCsv = a + 10;
         } else if (std::strcmp(a, "--bench-passes") == 0) {
             opts.benchPasses = true;
-        } else if (std::strcmp(a, "--descent-500") == 0) {
-            opts.descent500 = true;
+        } else if (std::strcmp(a, "--terrain-pak") == 0 ||
+                   std::strncmp(a, "--terrain-pak=", 14) == 0) {
+            const char* name = a[13] == '=' ? a + 14 : (++i < argc ? argv[i] : nullptr);
+            if (!name || !*name || *name == '-' || !opts.terrainPak.empty()) {
+                std::cerr << "Provide exactly one mounted --terrain-pak NAME.\n";
+                exitCode = EXIT_FAILURE;
+                return false;
+            }
+            opts.terrainPak = name;
         } else if (std::strcmp(a, "--bench") == 0 && i + 1 < argc) {
             const char* v = argv[++i];
             long long n = 0;
@@ -210,8 +217,7 @@ bool ParsePakAppArgs(int argc, const char* argv[], ViewerOptions& opts, int& exi
                 return RejectNumeric("--bench", v, "a positive frame count, 1..1000000", exitCode);
             opts.benchFrames = int(n);
         } else if (std::strcmp(a, "--bench_move") == 0 || std::strcmp(a, "--bench-move") == 0) {
-            // Bare flag: default flight speed (4 m/s walks the bistro street
-            // at a good LOD/streaming churn rate). Optional value follows.
+            // Bare flag uses the default flight speed.
             opts.benchMoveSpeed = 4.0f;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 const char* v = argv[++i];
@@ -439,7 +445,13 @@ bool ParsePakAppArgs(int argc, const char* argv[], ViewerOptions& opts, int& exi
             return false;
         }
     }
-    if (opts.benchPasses && opts.benchFrames <= 0) {
+    opts.NormalizeBenchmark();
+    if (!opts.terrainPak.empty() && opts.project.empty() && opts.pakPaths.size() < 2) {
+        std::cerr << "--terrain-pak requires --project or multiple --pak inputs.\n";
+        exitCode = EXIT_FAILURE;
+        return false;
+    }
+    if (opts.benchPasses && !opts.IsBenchmark()) {
         std::cerr << "--bench-passes requires --bench <frames>.\n";
         exitCode = EXIT_FAILURE;
         return false;

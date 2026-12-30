@@ -146,16 +146,14 @@ explicitly and check their results against the editor or underlying data.
   default entry, RunConfig parse + log, the FATAL typed gate, the
   services under the game element; a thin adapter over RunPakApp —
   the bring-your-own-loop path stays open). **The viewer serves
-  authored scene audio** (App.exe installs the audio service on every
-  lane; a sound living in an unmounted pak refuses loudly by name).
+  authored scene audio** on all interactive launch lanes. Benchmark
+  runs opt in with `TOURMALINE_EXTRA_ELEMENT_BENCH=1`. A sound in
+  an unmounted pak fails by name.
   **THE OVERLAY IS NO LONGER A CONTENT SOURCE on any runtime
-  path**: the anim-clip fallback (the last overlay read —
-  AttachClips/PostLoadTail ride `ReadAssetPath` +
-  `ContentRegistry::ListPathsUnder`, the ONE enumeration surface:
-  the provider union under a prefix, one level, read-only), the
-  legacy single-`--pak` lane (its own session via lenient discovery
-  + adoption), and `LoadProjectWorld`'s cross-pak resolver all read
-  through the session. The world-source callback's vfs stays as the
+  path**. AttachClips uses `ReadAssetPath` for the explicit override
+  and recorded clip references. It no longer searches a demo folder.
+  Both the single-`--pak` lane (lenient discovery plus adoption)
+  and `LoadProjectWorld`'s cross-pak resolver read through the session. The world-source callback's vfs stays as the
   ENGINE's protocol surface only (the renderer hands the callback a
   vfs; hosts mount their paks into it — nothing READS it anymore).
 

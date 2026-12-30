@@ -228,6 +228,7 @@ struct GpuScenePrepassFrame {
     smvk::BufferHandle indirect{};
     smvk::BufferHandle countBuffer{};
     uint32_t commandCount = 0;
+    uint32_t packedOffset = 0;
     tour::gpu_scene::RasterVsPush vertexPush{};
     uint32_t offsets[4] = {};
     uint32_t capacities[4] = {};
@@ -261,18 +262,16 @@ void RecordGpuScenePrepass(smvk::CommandBuffer& cmd,
                       sizeof(f.vertexPush),
                       &f.vertexPush,
                       smvk::ShaderStage::All);
-    constexpr uint32_t kChunk = 65535u;
-    const uint32_t stride = f.commandCount / tour::gpu_scene::kRasterPipelineClassCount;
     const auto drawBin = [&](uint32_t bin) {
-        const uint32_t base = bin * stride;
-        for (uint32_t first = 0; first < stride; first += kChunk) {
-            const uint32_t n = std::min(kChunk, stride - first);
-            cmd.DrawIndexedIndirect(f.indirect,
-                                    uint64_t(base + first) *
-                                        sizeof(tour::gpu_scene::RasterIndirectCommand),
-                                    n,
-                                    sizeof(tour::gpu_scene::RasterIndirectCommand));
-        }
+        tour::gpu_scene::DrawIndexedRasterBin(cmd,
+                                              f.indirect,
+                                              f.commandCount,
+                                              bin,
+                                              false,
+                                              f.countBuffer,
+                                              f.offsets,
+                                              f.capacities,
+                                              f.packedOffset);
     };
     drawBin(0u);
     if (f.hasProjectLit)
@@ -719,7 +718,8 @@ bool ForwardPlusRenderer::AppendGpuScenePrepass(smvk::FrameContext& base,
                                                 const smvk::ShaderProgram& maskedGbuffer,
                                                 bool hasMasked,
                                                 bool hasMaskedDoubleSided,
-                                                bool hasProjectLit) {
+                                                bool hasProjectLit,
+                                                uint32_t packedOffset) {
     AppFrameContext& fc = static_cast<AppFrameContext&>(base);
     if (!fp || (rasterDepth.shaderCount != 1 && rasterDepth.shaderCount != 2))
         return false;
@@ -776,6 +776,7 @@ bool ForwardPlusRenderer::AppendGpuScenePrepass(smvk::FrameContext& base,
     frame.scenePush = scenePush;
     frame.indirect = indirect;
     frame.commandCount = commandCount;
+    frame.packedOffset = packedOffset;
     frame.vertexPush = vertexPush;
     frame.hasDoubleSided = hasDoubleSided;
     frame.hasMasked = hasMasked;

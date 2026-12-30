@@ -12,9 +12,11 @@
 // then its tour commands replay with id offsets).
 
 #include "editor_app.h"
+#include <Engine/Asset/prefab_reference.h>
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -43,6 +45,36 @@ int RefSubtreeSize(const ::tour::TransformHierarchy& scene, uint32_t root) {
             stack.push_back(uint32_t(c));
     }
     return n;
+}
+
+// The flat source page owns mesh allocations. Detach a plain mesh occurrence
+// from both hierarchies without touching sibling assets or the terrain. The
+// backing pools remain page-owned until the next rebind. A Load still rereads
+// the source. Never convert edits on absent nodes into ordinary Delete edits.
+static bool PlainMeshRange(const tour::TransformHierarchy& scene,
+                           uint32_t root,
+                           uint32_t first,
+                           uint32_t end) {
+    if (first >= end || root >= scene.hierarchy.size() || end > scene.hierarchy.size() ||
+        end > scene.rowsForNode.size() || !tour::IsLiveSlot(scene, root))
+        return false;
+    // The subtree must match the imported range exactly. A parented editor
+    // object or a nested reference must go through document replay.
+    for (uint32_t slot = first; slot < end; ++slot) {
+        if (!tour::IsLiveSlot(scene, slot))
+            return false;
+        const auto parent = uint32_t(scene.hierarchy[slot].parent);
+        if (parent != root && (parent < first || parent >= slot))
+            return false;
+        const auto& r = scene.rowsForNode[slot];
+        constexpr auto none = tour::InvalidRow;
+        if (r.light != none || r.camera != none || r.decal != none || r.giVolume != none ||
+            r.cubemap != none || r.env != none || r.envVolume != none || r.audioSource != none ||
+            r.audioRoom != none || r.triggerVolume != none || r.schemaAssoc != none ||
+            r.body != none)
+            return false;
+    }
+    return size_t(RefSubtreeSize(scene, root)) == end - first;
 }
 
 // Lowercased extension without the dot ("" when none).
@@ -271,18 +303,28 @@ static bool RefSourceExists(const std::string& gltfHostPath, const std::string& 
 }
 } // namespace
 
+void EditorApp::ResolvePrefabIds(std::vector<tour::ReferenceCmd>& refs) {
+    for (auto& ref : refs) {
+        if (!tour::PrefabById(ref))
+            continue;
+        const auto path = m_guidResolver.PathForGuid(ref.guid);
+        // Keep a display path only while the registry vouches for it.
+        ref.source = RefExt(path) == "tour" ? ProjectRelativePath(path) : std::string{};
+    }
+}
+
 bool EditorApp::RefSourceResolves(const std::string& source, const std::string& guid) {
-    // GUID-first (moves heal through the asset db), recorded path
-    // second (as-is, then beside the master scene) — mirrors
-    // ApplySceneReferences.
     if (!guid.empty() && m_assetDb.IsOpen()) {
         std::string byGuid;
         if (m_assetDb.PathForGuid(guid, byGuid) && !byGuid.empty()) {
-            std::error_code ec;
-            if (std::filesystem::exists(std::filesystem::path(byGuid), ec))
-                return true;
+            if (RefExt(byGuid) != "tour")
+                return !source.empty() && RefExt(source) != "tour";
+            std::string actual, error;
+            return smvk::cache::ReadAssetMeta(byGuid, actual, error) && actual == guid;
         }
     }
+    if (source.empty() || (!guid.empty() && RefExt(source) == "tour"))
+        return false;
     std::error_code ec;
     if (!m_projectRoot.empty() &&
         std::filesystem::is_regular_file(std::filesystem::path(m_projectRoot) / source, ec))
@@ -323,14 +365,7 @@ bool EditorApp::ResolveReferenceAssetEx(const std::string& input,
     std::error_code ec;
     std::string abs;
     if (smvk::cache::IsValidAssetGuid(input)) {
-        // UUID input: resolve through the asset directory (one rescan
-        // when unknown — Explorer-side moves heal).
-        if (!m_assetDb.PathForGuid(input, abs) || abs.empty()) {
-            std::string dberr;
-            smvk::cache::RescanStats stats;
-            if (m_assetDb.RescanProject(stats, dberr))
-                m_assetDb.PathForGuid(input, abs);
-        }
+        abs = m_guidResolver.PathForGuid(input);
         if (abs.empty() || !fs::is_regular_file(abs, ec)) {
             Log("References: unknown asset UUID '" + input + "'.");
             return false;
@@ -409,7 +444,12 @@ bool EditorApp::ResolveReferenceAssetEx(const std::string& input,
                 "import the source glTF first (it derives the asset).");
             return false;
         }
-        guid = DerivedAssetGuid(abs);
+        // Native assets can be registered directly without an importer sibling.
+        // Confirm both directions before accepting a project identity.
+        std::string registered;
+        if (!m_assetDb.GuidForPath(abs, guid) || !m_assetDb.PathForGuid(guid, registered) ||
+            !fs::equivalent(abs, registered, ec) || ec)
+            guid = DerivedAssetGuid(abs);
         if (guid.empty()) {
             Log("References: no manifest GUID for '" + abs + "' (reimport the source glTF).");
             return false;
@@ -618,7 +658,36 @@ std::string EditorApp::PrefabSource(size_t index) const {
         return binding->layers.front().path;
     if (index >= m_references.size())
         return {};
+    if (m_references[index].source.empty())
+        return {};
     return (std::filesystem::path(m_projectRoot) / m_references[index].source).string();
+}
+
+bool EditorApp::IsPrefabReference(size_t index) const {
+    return index < m_references.size() && !m_references[index].root &&
+           (m_referenceLayout.prefab(index) ||
+            std::filesystem::path(m_references[index].source).extension() == ".tour");
+}
+
+bool EditorApp::OpenReferencePrefab(size_t index, bool full) {
+    if (!IsPrefabReference(index) || m_pendingReference || m_cookRunning ||
+        !m_prefabRequestedPath.empty() || !m_fullPrefabRequestedPath.empty() ||
+        (full && !m_fullPrefabParentSnapshot.empty()))
+        return false;
+    if (m_prefab.dirty) {
+        Log("Save or revert the open prefab first.", console::Level::Warning);
+        return false;
+    }
+    const auto& ref = m_references[index];
+    const auto path =
+        tour::PrefabById(ref) ? m_guidResolver.PathForGuid(ref.guid) : PrefabSource(index);
+    if (path.empty() || RefExt(path) != "tour")
+        return false;
+    if (full)
+        RequestFullPrefabEdit(path);
+    else
+        RequestPrefabBeside(path);
+    return true;
 }
 
 bool EditorApp::QueueReference(size_t index, RefAction action) {
@@ -645,10 +714,96 @@ bool EditorApp::QueueReference(size_t index, RefAction action) {
 void EditorApp::ProcessReferenceRequest() {
     if (!m_pendingReference)
         return;
+    // The placement is already saved. Let an active client acknowledge
+    // and finish its work unit before the expensive scene rebind.
+    if (m_galleryWorld && m_tcpOwner && m_pendingReference->action == RefAction::Rebind)
+        return;
     auto request = std::move(*m_pendingReference);
     m_pendingReference.reset();
     if (request.scene != m_tcpScene || !m_world || m_cookRunning || !AllowHullReplacement())
         return;
+    if (request.action == RefAction::Unload && !request.working && !TourDirty() &&
+        !m_prefab.world && !m_playActive.document && !m_isolateVisibility.active() &&
+        !m_gizmoDragging && !m_transposeDrag && !m_brushPressed && m_world->pages.size() == 1 &&
+        m_world->pageMergedNodes.size() == 1 && m_historyCursor == m_history.size() &&
+        m_deletedNodes.empty() && m_referenceLayout.unloaded.empty() &&
+        request.index < m_references.size()) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto* binding = m_referenceLayout.prefab(request.index);
+        // Keep the narrow, unedited case fast. An edited occurrence can
+        // carry parent/override/undo addresses which need the full remap.
+        const bool simpleHistory =
+            std::all_of(m_history.begin(), m_history.end(), [](const auto& c) {
+                return c.verb == EditVerb::CreateCubemap ||
+                       c.verb == EditVerb::CreateExportSettings;
+            });
+        if (binding && simpleHistory) {
+            auto& w = *m_world;
+            auto& scene = w.m_hierarchy;
+            auto& page = w.pages.front()->m_hierarchy;
+            auto& merged = w.pageMergedNodes.front();
+            const auto first = binding->firstNode, end = binding->nodeEnd;
+            const auto anchor = RefPlaceholderNode(request.index);
+            const auto owns = [=](uint32_t slot) { return slot >= first && slot < end; };
+            // Only take the identity-mapped, flat editor page. Check every
+            // joint before mutation, including the authored placeholder.
+            const auto mappedInPlace = [&] {
+                if (!first || first >= end || anchor != first - 1 || end > merged.size() ||
+                    end > m_sourceSlots.size())
+                    return false;
+                for (uint32_t slot = anchor; slot < end; ++slot)
+                    if (merged[slot] != slot || m_sourceSlots[slot] != slot)
+                        return false;
+                return true;
+            };
+            if (mappedInPlace() && PlainMeshRange(scene, anchor, first, end) &&
+                PlainMeshRange(page, anchor, first, end)) {
+                if (owns(m_selected) || std::any_of(m_selection.begin(), m_selection.end(), owns))
+                    SetSelection(anchor);
+                // All descendants go away together. Sever the two parent
+                // links once, avoiding a sibling scan for every retired row.
+                scene.hierarchy[anchor].firstChild = -1;
+                page.hierarchy[anchor].firstChild = -1;
+                for (uint32_t slot = end; slot-- > first;) {
+                    tour::RetireNodeSlot(scene, slot);
+                    tour::RetireNodeSlot(page, slot);
+                    merged[slot] = UINT32_MAX;
+                    m_sourceSlots[slot] = UINT32_MAX;
+                    if (slot < w.flags.size())
+                        w.flags[slot] = tour::IteratorFlagBit_None;
+                }
+                const auto before = w.drawItems.size();
+                std::erase_if(w.drawItems, [&](const auto& item) { return owns(item.node); });
+                w.RebuildDrawOrder();
+                w.InvalidateLodCache();
+                w.InvalidateStaticBvh();
+                w.dirtyCull = true;
+                ++w.gpuSceneTopologyRevision;
+                ++m_sceneChangeRevision;
+                ++m_tcpScene;
+                m_referenceLayout.unloaded.insert(request.index);
+                m_referenceLayout.prefabs.erase(request.index);
+                if (request.index < m_refResolved.size())
+                    m_refResolved[request.index].clear();
+                if (m_prefabInspector.index == request.index)
+                    m_prefabInspector = {};
+                m_outliner.invalidate();
+                m_revealNode = anchor;
+                m_pickBounds = {};
+                m_textureDemand = {};
+                m_multiPivot = {};
+                if (m_wysiwyg)
+                    m_wysiwyg->NotifyCameraCut();
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - start);
+                Log("Unloaded " + m_references[request.index].name + " in place (" +
+                    std::to_string(end - first) + " nodes, " +
+                    std::to_string(before - w.drawItems.size()) + " draws, " +
+                    std::to_string(elapsed.count()) + " ms).");
+                return;
+            }
+        }
+    }
     // Serialize the same working definition as Save without a disk round trip.
     // Keep source-relative resolution, unsaved edits and the real save target.
     tour::Doc doc;
@@ -760,7 +915,7 @@ void EditorApp::DrawReferencesPanel() {
             // GUID-first existence (moves heal through the asset db),
             // recorded path second.
             const bool fileOk = RefSourceResolves(r.source, r.guid);
-            const bool isTour = RefExt(r.source) == "tour";
+            const bool isTour = tour::PrefabById(r) || RefExt(r.source) == "tour";
             // Canonical RESOLVED source (bind-time): what the raw
             // tour string actually bound to — path-solver/symlink
             // users verify here. Empty = it did not resolve.
@@ -899,7 +1054,7 @@ void EditorApp::DrawReferenceSection(uint32_t node) {
         ImGui::TextDisabled("source: %s", r.source.c_str());
         ImGui::TextDisabled("uuid: %s", r.guid.empty() ? "(none)" : r.guid.c_str());
         if (RefExt(r.source) == "tour" && !r.root) {
-            if (ImGui::Button("Open prefab world"))
+            if (ImGui::Button("Open prefab"))
                 RequestOpenPrefab(PrefabSource(idx));
         }
 

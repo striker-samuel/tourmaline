@@ -191,12 +191,17 @@ $env:TOURMALINE_FOG_SHADOW_MARK_ALL='1'                     # TEST RIG: every op
 
 ## Debug views (`TOURMALINE_DEBUGVIEW=`)
 
+- `ssr_contribution` with SSR enabled shows the signed luminance change
+  in the full-resolution composite after confidence weighting, probe
+  replacement and edge fading. Green brightens, red darkens and black
+  means no change. The display uses eight times the square root of the
+  absolute exposed change. `ssr_mask` shows receiver eligibility.
 - SSGI compose views: `ssgi_confidence|ssgi_raw|ssgi_layer|
   ssgi_baseline|ssgi_contribution` (the chain must be on —
   `TOURMALINE_SSGI=1`). The four HDR-scale views write real radiance
   through the frozen scene exposure, so they carry a DIAGNOSTIC +EV
   GAIN — the Debug panel's "SSGI debug exposure (+EV)" slider, default
-  +4 (x16), headless pin `TOURMALINE_SSGI_DEBUG_EV=<0..12>` (shared
+  +2 (x4), headless pin `TOURMALINE_SSGI_DEBUG_EV=<0..12>` (shared
   across the four so switching preserves relative brightness; the
   confidence view self-normalizes via 1/exposure and ignores it).
   Background pixels read BLACK under every SSGI view (no diagnostic

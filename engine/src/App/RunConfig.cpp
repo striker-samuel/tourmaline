@@ -243,8 +243,8 @@ RunConfig RunConfig::Parse() {
         c.terrainPinned = true;
         c.terrain = std::atoi(v) != 0;
     }
-    c.terrainRelief = std::clamp(ToInt(Get("TOURMALINE_TERRAIN_RELIEF"), 3), 0, 3);
-    c.terrainScatterMesh = EnvBoolAtoi(Get("TOURMALINE_TERRAIN_SCATTER_MESH"));
+    c.terrainRelief = std::clamp(ToInt(Get("TOURMALINE_TERRAIN_RELIEF"), 2), 0, 3);
+    c.terrainScatterMesh = ToInt(Get("TOURMALINE_TERRAIN_SCATTER_MESH"), 1) != 0;
     c.terrainGrass = ToInt(Get("TOURMALINE_TERRAIN_GRASS"), 1) != 0;
     if ((v = Get("TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE")) != nullptr) {
         const auto raw = Trimmed(v);
@@ -341,6 +341,14 @@ RunConfig RunConfig::Parse() {
         else
             std::fprintf(stderr, "[RunConfig] bad TOURMALINE_SSGI (want 1|on|0|off): %s\n", v);
     }
+    if ((v = Get("TOURMALINE_DDGI_SKY_FALLBACK")) != nullptr) {
+        bool on = true;
+        if (IsOnOff(Trimmed(v), on))
+            c.ddgiSkyFallback = on;
+        else
+            std::fprintf(
+                stderr, "[RunConfig] bad TOURMALINE_DDGI_SKY_FALLBACK (want 1|on|0|off): %s\n", v);
+    }
     if ((v = Get("TOURMALINE_DDGI_SHADOW_LIFT")) != nullptr) {
         const auto text = Trimmed(v);
         float lift = 0;
@@ -371,6 +379,8 @@ RunConfig RunConfig::Parse() {
         c.ddgiSolarBakeDir = Trimmed(v);
     if ((v = Get("TOURMALINE_DDGI_BAKE_PLAN")) != nullptr)
         c.ddgiBakePlan = Trimmed(v);
+    if ((v = Get("TOURMALINE_DDGI_FINE_ONLY")) != nullptr && !IsOnOff(Trimmed(v), c.ddgiFineOnly))
+        std::fprintf(stderr, "[RunConfig] bad TOURMALINE_DDGI_FINE_ONLY (want on or off)\n");
     if ((v = Get("TOURMALINE_DDGI_STREAM_RADIUS")) != nullptr) {
         const auto text = Trimmed(v);
         float radius = 0;
@@ -834,6 +844,34 @@ RunConfig RunConfig::Parse() {
     }
     if ((v = Get("TOURMALINE_HIZ")) != nullptr)
         c.hizKilled = std::atoi(v) == 0;
+    if ((v = Get("TOURMALINE_SCENE_VISIBILITY")) != nullptr) {
+        const auto mode = Trimmed(v);
+        if (mode == "frustum")
+            c.visibility.scene = SceneVisibility::Frustum;
+        else if (mode == "terrain")
+            c.visibility.scene = SceneVisibility::Terrain;
+        else if (mode != "temporal")
+            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_SCENE_VISIBILITY: %s\n", v);
+    }
+    const auto visibilityFlag = [](const char* key, bool fallback) {
+        const auto* value = Get(key);
+        bool enabled = false;
+        if (value && IsOnOff(Trimmed(value), enabled))
+            return enabled;
+        if (value)
+            std::fprintf(stderr, "[RunConfig] bad %s: %s\n", key, value);
+        return fallback;
+    };
+    c.visibility.taskTemporal = visibilityFlag("TOURMALINE_GPU_SCENE_TASK_TEMPORAL", true);
+    c.visibility.indexedTemporal = visibilityFlag("TOURMALINE_GPU_SCENE_TEMPORAL", true);
+    c.visibility.terrain = visibilityFlag("TOURMALINE_TERRAIN_HIZ", true);
+    c.visibility.placement = visibilityFlag("TOURMALINE_PLACEMENT_HIZ", true);
+    c.visibility.mirror = visibilityFlag("TOURMALINE_MIRROR_HIZ", true);
+    if (visibilityFlag("TOURMALINE_TASK_NO_HIZ", false)) {
+        c.visibility.taskTemporal = false;
+        if (c.visibility.scene == SceneVisibility::Terrain)
+            c.visibility.scene = SceneVisibility::Frustum;
+    }
     if ((v = Get("TOURMALINE_DETAIL_RADIUS")) != nullptr) {
         const auto raw = Trimmed(v);
         float metres = 0;
@@ -881,7 +919,6 @@ RunConfig RunConfig::Parse() {
         c.dayProbes.clear();
         c.nightProbes.clear();
     }
-    c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
     if (Get("TOURMALINE_CANOPY_MIN_PIXELS"))
         c.canopyMinPixels = nonnegative("TOURMALINE_CANOPY_MIN_PIXELS");
     if (const char* full = Get("TOURMALINE_CANOPY_FULL"))
@@ -907,23 +944,6 @@ RunConfig RunConfig::Parse() {
                          "(want baseline|schedule|direct|combined): %s\n",
                          v);
     }
-    c.bistroTerrain = EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
-    if ((v = Get("TOURMALINE_PROBE_SWEEP")) && *v)
-        c.probeSweep = v;
-    if (ToInt(Get("TOURMALINE_FOREST_DESCENT"), 0) == 1) {
-        c.forestDescent = true;
-        if (const char* start = Get("TOURMALINE_DESCENT_START")) {
-            const float seconds = float(std::atof(start));
-            if (seconds > 0 && seconds <= 200)
-                c.descentStart = seconds;
-        }
-    }
-    c.bistroTerrainShadows = ToInt(Get("TOURMALINE_BISTRO_TERRAIN_SHADOWS"), 1) != 0;
-    if (c.bistroTerrain && ToInt(Get("TOURMALINE_BISTRO_TERRAIN_ZONES"), 0) == 1) {
-        c.bistroTerrainZones = true;
-        if (!c.volumetric.has_value())
-            c.volumetric = OnOffPin::On;
-    }
     if ((v = Get("TOURMALINE_LOD")) != nullptr)
         c.lodKilled = std::atoi(v) == 0;
     if ((v = Get("TOURMALINE_LODFULL")) != nullptr)
@@ -932,6 +952,14 @@ RunConfig RunConfig::Parse() {
         c.shaderLodKilled = std::atoi(v) == 0;
     if ((v = Get("TOURMALINE_SPLIT")) != nullptr)
         c.splitKilled = std::atoi(v) == 0;
+    if ((v = Get("TOURMALINE_BLENDED_GEOMETRY")) != nullptr) {
+        bool on = true;
+        if (IsOnOff(Trimmed(v), on))
+            c.blendedGeometry = on;
+        else
+            std::fprintf(
+                stderr, "[RunConfig] bad TOURMALINE_BLENDED_GEOMETRY (want 1|on|0|off): %s\n", v);
+    }
     if ((v = Get("TOURMALINE_WIREFRAME")) != nullptr)
         c.wireframe = std::atoi(v) == 1;
     if ((v = Get("TOURMALINE_CULLFLAGS")) != nullptr) {
@@ -953,6 +981,7 @@ RunConfig RunConfig::Parse() {
     c.audit = ToInt(Get("TOURMALINE_AUDIT"), -1);
     if ((v = Get("TOURMALINE_DEBUGVIEW")) != nullptr)
         c.debugView = v;
+    c.giClayEv = boundedFloat("TOURMALINE_GI_CLAY_EV", -6.f, 12.f);
     if ((v = Get("TOURMALINE_HITCH_LOG")) != nullptr)
         c.hitchLogMs = ToFloat(v, 0.0f);
     c.leanStartup = ToInt(Get("TOURMALINE_LEAN"), 0) == 1;
@@ -1087,8 +1116,6 @@ void RunConfig::Log() const {
                      daySeconds.value_or(0));
     if (detailRadius)
         std::fprintf(stderr, " DETAIL_RADIUS=%g", *detailRadius);
-    if (bistroLiveDetail)
-        std::fprintf(stderr, " BISTRO_LIVE_DETAIL=1");
     if (!canopyCpuCull)
         std::fprintf(stderr, " CANOPY_CPU_CULL=0");
     if (canopyFull.has_value() || !canopyBatch)
@@ -1096,6 +1123,15 @@ void RunConfig::Log() const {
                      " CANOPY_FULL=%u CANOPY_BATCH=%u",
                      unsigned(canopyFull.value_or(true)),
                      unsigned(canopyBatch));
+    std::fprintf(
+        stderr,
+        " SCENE_VISIBILITY=%s temporal(task,indexed)=%d,%d HIZ(terrain,placement,mirror)=%d,%d,%d",
+        SceneVisibilityName(visibility.scene),
+        visibility.taskTemporal,
+        visibility.indexedTemporal,
+        visibility.terrain,
+        visibility.placement,
+        visibility.mirror);
     if (canopyDepthPrepass)
         std::fprintf(stderr, " CANOPY_DEPTH_PREPASS=%u", unsigned(*canopyDepthPrepass));
     if (placementOpaqueMesh)
@@ -1108,19 +1144,14 @@ void RunConfig::Log() const {
         for (const auto& entry : fieldModes)
             if (entry.mode == *placementFields)
                 std::fprintf(stderr, " PLACEMENT_FIELDS=%s", entry.name);
-    if (bistroTerrain)
-        std::fprintf(
-            stderr, " BISTRO_TERRAIN=1 BISTRO_TERRAIN_SHADOWS=%d", int(bistroTerrainShadows));
-    if (bistroTerrainZones)
-        std::fprintf(stderr, " BISTRO_TERRAIN_ZONES=1");
-    if (terrainScatterMesh)
-        std::fprintf(stderr, " TERRAIN_SCATTER_MESH=1");
-    if (bistroTerrainZones || !terrainGrass || terrainGrassAlphaSize)
+    if (!terrainScatterMesh)
+        std::fprintf(stderr, " TERRAIN_SCATTER_MESH=0");
+    if (terrainEcotopes || !terrainGrass || terrainGrassAlphaSize)
         std::fprintf(stderr,
                      " TERRAIN_GRASS=%d TERRAIN_GRASS_ALPHA_SIZE=%u",
                      int(terrainGrass),
                      terrainGrassAlphaSize);
-    if (bistroTerrain || terrainRelief != 3)
+    if (terrainRelief != 2)
         std::fprintf(stderr, " TERRAIN_RELIEF=%d", terrainRelief);
     if (water.plane != WaterPlane::Auto)
         std::fprintf(
@@ -1135,6 +1166,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " AA=%s", aaStr(*aa));
     if (ssr)
         std::fprintf(stderr, " SSR=%s", onOffStr(*ssr));
+    if (ddgiSkyFallback)
+        std::fprintf(stderr, " DDGI_SKY_FALLBACK=%s", *ddgiSkyFallback ? "on" : "off");
     if (ddgiShadowLift)
         std::fprintf(stderr, " DDGI_SHADOW_LIFT=%g", *ddgiShadowLift);
     if (ddgiBounces != 3)
@@ -1209,6 +1242,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " FOV=%.1f", *camFovDeg);
     if (meshSet && !mesh)
         std::fprintf(stderr, " MESH=0");
+    if (!blendedGeometry)
+        std::fprintf(stderr, " BLENDED_GEOMETRY=0");
     if (wireframe)
         std::fprintf(stderr, " WIREFRAME=1");
     if (leanStartup)
@@ -1219,6 +1254,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " BENCH_HIDDEN=1");
     if (statsHud)
         std::fprintf(stderr, " STATS_HUD=1");
+    if (giClayEv)
+        std::fprintf(stderr, " GI_CLAY_EV=%.2f", static_cast<double>(*giClayEv));
     if (hitchLogMs > 0)
         std::fprintf(stderr, " HITCH_LOG=%.1fms", static_cast<double>(hitchLogMs));
     if (renderScale > 0)
@@ -1231,7 +1268,7 @@ void RunConfig::Log() const {
     std::fflush(stderr);
 }
 
-void RunConfig::WarnUnknown() {
+void RunConfig::WarnUnknown(std::span<const char* const> hostPins) {
     // Known set: every name Parse() reads, plus build-time (CMake/env-only)
     // names that are legitimately unset at runtime, plus the dead #if 0
     // TMP-DIAG names (warn would be noise; they stay out of Parse).
@@ -1295,6 +1332,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_SSR",
         "TOURMALINE_SSGI",
         "TOURMALINE_DDGI",
+        "TOURMALINE_DDGI_SKY_FALLBACK",
         "TOURMALINE_DDGI_SHADOW_LIFT",
         "TOURMALINE_DDGI_BOUNCES",
         "TOURMALINE_DDGI_INDIRECT",
@@ -1308,6 +1346,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_DDGI_PAGE_CASCADES",
         "TOURMALINE_DDGI_BAKE_SOLAR",
         "TOURMALINE_DDGI_BAKE_PLAN",
+        "TOURMALINE_DDGI_FINE_ONLY",
         "TOURMALINE_DDGI_STREAM_RADIUS",
         "TOURMALINE_BLOOM_THRESHOLD",
         "TOURMALINE_BLOOM_INTENSITY",
@@ -1317,6 +1356,11 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_CUBEMAP",
         "TOURMALINE_SH9",
         "TOURMALINE_HIZ",
+        "TOURMALINE_SCENE_VISIBILITY",
+        "TOURMALINE_TERRAIN_HIZ",
+        "TOURMALINE_PLACEMENT_HIZ",
+        "TOURMALINE_MIRROR_HIZ",
+        "TOURMALINE_GPU_SCENE_TASK_TEMPORAL",
         "TOURMALINE_SHADOW_CPU_CASCADE_LEAVES",
         "TOURMALINE_MOTION_DEPTH_STATIC",
         "TOURMALINE_SHADOW_CASTERS_DIAG",
@@ -1331,26 +1375,21 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_DAY_PROBES",
         "TOURMALINE_NIGHT_PROBES",
         "TOURMALINE_DETAIL_RADIUS",
-        "TOURMALINE_BISTRO_LIVE_DETAIL",
         "TOURMALINE_PLACEMENT_DIAG",
         "TOURMALINE_PLACEMENT_OPAQUE_MESH",
         "TOURMALINE_PLACEMENT_CARD_MESH",
         "TOURMALINE_PLACEMENT_MESH",
         "TOURMALINE_PLACEMENT_FIELDS",
-        "TOURMALINE_BISTRO_TERRAIN",
-        "TOURMALINE_BISTRO_TERRAIN_SHADOWS",
-        "TOURMALINE_PROBE_SWEEP",
-        "TOURMALINE_FOREST_DESCENT",
-        "TOURMALINE_DESCENT_START",
-        "TOURMALINE_BISTRO_TERRAIN_ZONES",
         "TOURMALINE_LODFULL",
         "TOURMALINE_SHADERLOD",
         "TOURMALINE_SPLIT",
+        "TOURMALINE_BLENDED_GEOMETRY",
         "TOURMALINE_WIREFRAME",
         "TOURMALINE_CULLFLAGS",
         "TOURMALINE_FREEZE_CULL",
         "TOURMALINE_AUDIT",
         "TOURMALINE_DEBUGVIEW",
+        "TOURMALINE_GI_CLAY_EV",
         "TOURMALINE_DLSS",
         "TOURMALINE_MESH",
         "TOURMALINE_ANIM",
@@ -1445,7 +1484,6 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_HIDEGROUP",
         "TOURMALINE_SHOWGROUP",
         "TOURMALINE_STRICT",
-        "TOURMALINE_SSR_WAX",
         // Asteroids game host (asteroids/src/InvadersGame.cpp): 0 mutes
         // the sponza invaders layer; any other value (or unset) keeps it.
         "TOURMALINE_INVADERS",
@@ -1540,6 +1578,9 @@ void RunConfig::WarnUnknown() {
     auto known = [&](const char* n) {
         for (const auto& p : AtmosphereParameters)
             if (std::string_view(n) == p.pin)
+                return true;
+        for (const char* k : hostPins)
+            if (std::strcmp(n, k) == 0)
                 return true;
         for (const char* k : kKnown)
             if (std::strcmp(n, k) == 0)

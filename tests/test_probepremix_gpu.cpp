@@ -259,8 +259,8 @@ int main() {
     {
         rg.NewFrame();
         Check(premix.AppendPasses(rg, lightsBda, 0, 1, poi, samplerIndex), "premix.smoke.append");
-        rm.UpdateDescriptors();
         smvk::Framebuffer fb = swap.AcquireFramebuffer();
+        rm.UpdateDescriptors(fb.frameIndex);
         smvk::FrameContext fc{};
         fc.rg = &rg;
         rg.Execute(fb, &fc);
@@ -292,8 +292,8 @@ int main() {
         Check(premix.AppendPasses(
                   rg, lightsBda, 0, 2, poi + glm::vec3(offset, 0, 0), samplerIndex, smooth),
               "premix.move.append");
-        rm.UpdateDescriptors();
         auto fb = swap.AcquireFramebuffer();
+        rm.UpdateDescriptors(fb.frameIndex);
         smvk::FrameContext fc{};
         fc.rg = &rg;
         rg.Execute(fb, &fc);

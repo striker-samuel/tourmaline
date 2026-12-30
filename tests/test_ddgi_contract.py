@@ -409,6 +409,16 @@ class DdgiContractTests(unittest.TestCase):
             source = (SHADERS / name).read_text(encoding="utf-8")
             self.assertIn("DdgiSameOrigin(", source, name)
 
+    def test_window_confidence_uses_only_full_baked_moments(self):
+        sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
+        self.assertEqual(sample.count("DdgiSurfaceConfidence("), 1)
+        self.assertRegex(sample, r"if \(bakedPage\)\s+visibility = min\(visibility, DdgiSurfaceConfidence\(")
+        self.assertIn("keys * stride, params.bakedWeight, true)", sample)
+        self.assertEqual(sample.count("uint2(0, 0), 0.0f, false)"), 2)
+        for file in ("ddgi_far.hlsli", "ssprobes_cache.cs.hlsl"):
+            other = (SHADERS / file).read_text(encoding="utf-8")
+            self.assertNotIn("DdgiSurfaceConfidence(", other)
+
     def test_lit_directions_share_visibility_and_keep_separate_validity(self):
         lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
@@ -479,26 +489,27 @@ class DdgiContractTests(unittest.TestCase):
             "m_ambientMode != AmbientMode::Ddgi && m_ambientMode != AmbientMode::DdgiBaked",
             renderer,
         )
-        # The SSGI diffuse gbuffer leg stays off in both DDGI modes (live and
-        # baked). Extract the declaration so the check survives clang-format
+        # The SSGI diffuse gbuffer leg stays off in all DDGI modes (live, baked
+        # and hybrid). Extract the declaration so the check survives clang-format
         # line-wrapping.
         ssgi = renderer.split("const bool ssgiDiffuseWantsGbuffer", 1)[1].split(";", 1)[0]
         self.assertIn("AmbientMode::Ddgi", ssgi)
         self.assertIn("AmbientMode::DdgiBaked", ssgi)
+        self.assertIn("AmbientMode::DdgiHybrid", ssgi)
         self.assertIn("case AmbientMode::DdgiBaked:", header)
 
     def test_live_ddgi_cannot_publish_pages_on_a_transient_trace_miss(self):
         renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
         upload = renderer.split("void WorldRenderer::UploadDdgiParams(", 1)[1].split("\n}", 1)[0]
         gate = upload.split("const bool usePages =", 1)[1].split(";", 1)[0]
-        for condition in ("AmbientMode::All", "AmbientMode::DdgiBaked", "ddgiBakedOnly",
-                          "ViewMode::DdgiBakedIrradiance", "ViewMode::DdgiBakedOnly",
-                          "!m_context->SupportsRayQueries()"):
+        for condition in ("AmbientMode::All", "AmbientMode::DdgiBaked", "AmbientMode::DdgiHybrid",
+                          "ddgiBakedOnly", "ViewMode::DdgiBakedIrradiance",
+                          "ViewMode::DdgiBakedOnly", "!m_context->SupportsRayQueries()"):
             self.assertIn(condition, gate)
         self.assertNotIn("dynamicReady", gate)
-        # Live Ddgi must NOT gate pages; only DdgiBaked does. "AmbientMode::Ddgi"
-        # only ever appears here as the "DdgiBaked" prefix, so a newline-boundary
-        # check keeps the standalone live-DDGI term out.
+        # Live Ddgi must NOT gate pages; only DdgiBaked/DdgiHybrid do.
+        # "AmbientMode::Ddgi" only ever appears here as a prefix of those, so a
+        # newline-boundary check keeps the standalone live-DDGI term out.
         self.assertNotIn("AmbientMode::Ddgi\n", gate)
         self.assertIn("if (usePages && DdgiRequested() && BakedDdgiAvailable())", upload)
 
@@ -535,7 +546,7 @@ class DdgiContractTests(unittest.TestCase):
         self.assertIn("float bakedWeight;", common)
         self.assertIn("keys * stride, params.bakedWeight", sample)
         self.assertIn("lerp(value.rgb, other.rgb, keyWeight)", sample)
-        self.assertIn("ddgiParams.bakedPageCount != 0u && dynamicWeight < 1.0f", lit)
+        self.assertIn("ddgiParams.bakedPageCount != 0u || ddgiParams.farMask != 0u) && dynamicWeight < 1.0f", lit)
         self.assertIn("const float coverage = page.valid > 0.0f ? 1.0f : live;", lit)
         self.assertNotIn("bakedNearInvExtent", sample)
         upload = renderer.split("void WorldRenderer::UploadDdgiParams(", 1)[1].split("\n}", 1)[0]
@@ -604,6 +615,30 @@ class DdgiContractTests(unittest.TestCase):
             self.assertIn("!DdgiProbeTraced(probe, sp.tracePhaseMask)", shader)
         common = (SHADERS / "ddgi_common.hlsli").read_text(encoding="utf-8")
         self.assertIn("tracePhaseMask & (1u << (probe % DDGI_TRACE_SUBSET))", common)
+
+    def test_ddgi_local_visibility_near_a_ceiling(self):
+        # The very same probe must still see distant sky for irradiance.
+        # Only the distances accumulated by the blend pass are local.
+        blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")
+        sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
+        passes = (SHADERS.parent / "include/Engine/Rendergraph/ddgi.h").read_text(encoding="utf-8")
+        self.assertIn("clamp(ray.distance, 0.0f, sp.visibilityRange)", blend)
+        self.assertIn("pow(saturate(dot(distDir, ray.direction)), 48.0f)", blend)
+        self.assertEqual(passes.count("VisibilityRange(grid)"), 1)
+        self.assertIn("min(0.08f * fineSpacing, 0.12f)", sample)
+        self.assertEqual(sample.count("DdgiLiveReceiver(worldPos, cameraPos, dFine.spacing)"), 2)
+        self.assertNotIn("params.slot, worldPos, geomN", sample)
+        # Dispatch. The 39 m fine plane meets an interior wall 1 cm
+        # below the ceiling. At this edge a zero-weight row left only
+        # embedded probes, so the reader switched to the coarse grid.
+        eye = (-3394.694, 37.05, 9996.098)
+        for y in (38.999, 39.0, 39.01):
+            pos = (-3392.63, y, 9990.51)
+            distance = math.dist(pos, eye)
+            step = min(0.08 * 1.5, 0.12) / max(distance, 1)
+            biased_y = y + step * (eye[1] - y)
+            self.assertGreater((39 - biased_y) / 1.5, .01)
+            self.assertLessEqual(distance * step, .120001)
 
     def test_reset_and_scroll_contract(self):
         blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")

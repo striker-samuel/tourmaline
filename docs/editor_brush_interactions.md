@@ -67,13 +67,17 @@ F5 takes priority over channel overlays. **F2** restores Unlit editing and
 **Shift+F2** restores MatCap. A baked viewport keeps priority for the single
 live renderer, so close it or change its mode to inspect the primary terrain.
 
+Hold **B** and drag horizontally with the left button to change the radius.
+Dragging right by 140 pixels doubles it. Dragging back restores it. This
+works over the live terrain and the 2D map without placing a dab.
+
 ## Editor responsiveness
 
 Open **Viewport performance** or the toolbar preview menu. Under **Editor
 window**, try **Mailbox** and a **90** FPS limit if brush feedback stalls
 on a 60 Hz display. Mailbox lets a newer frame replace one waiting to be
 displayed. A limit keeps a light Unlit view from rendering continuously at
-maximum speed. The default remains FIFO. An **Active** line appears when
+maximum speed. The default is Immediate with no frame limit. An **Active** line appears when
 the actual presentation mode differs from the request.
 
 Start the same session with `Editor --present mailbox --max-fps 90`.

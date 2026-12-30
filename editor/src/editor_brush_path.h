@@ -5,6 +5,7 @@
 #include <Engine/App/input.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 
 namespace editor {
@@ -15,6 +16,33 @@ struct BrushPressure {
     static BrushPressure scales(float pressure, bool strengthEnabled, bool radiusEnabled) {
         const auto scale = .05f + .95f * std::clamp(pressure, 0.f, 1.f);
         return {strengthEnabled ? scale : 1.f, radiusEnabled ? scale : 1.f};
+    }
+};
+
+// Use total travel for sizing, incremental travel for camera dolly. The
+// exponential response makes an equal return drag undo the scale change.
+inline float DragScale(float pixels) {
+    return std::exp2(std::clamp(pixels / 140.f, -20.f, 20.f));
+}
+
+struct RadiusDrag {
+    bool active = false;
+    float startX{}, startRadius{};
+    float worldX{}, worldZ{};
+    void anchor(float x, float z) {
+        worldX = x;
+        worldZ = z;
+    }
+
+    bool update(bool start, bool down, float x, float& radius, float low, float high) {
+        if (start && !active)
+            *this = {true, x, radius, worldX, worldZ};
+        if (!active)
+            return false;
+        if (std::isfinite(x))
+            radius = std::clamp(startRadius * DragScale(x - startX), low, high);
+        active = down;
+        return true;
     }
 };
 
@@ -43,7 +71,7 @@ struct StampSegment {
 // each transition: an entire stroke can land between two rendered frames.
 struct BrushContact {
     float x{}, y{}, pressure{1.f};
-    bool pen{}, eraser{}, pressed{}, released{}, navigating{}, shift{}, ctrl{};
+    bool pen{}, eraser{}, pressed{}, released{}, navigating{}, shift{}, ctrl{}, resize{};
 };
 
 struct MouseDrag {
@@ -123,13 +151,15 @@ struct BrushPath {
         p.shift = input.isKeyHeld(tour::Key::LeftShift) || input.isKeyHeld(tour::Key::RightShift);
         p.ctrl =
             input.isKeyHeld(tour::Key::LeftControl) || input.isKeyHeld(tour::Key::RightControl);
+        p.resize = input.isKeyHeld(tour::Key::B);
         p.navigating = input.isKeyHeld(tour::Key::LeftAlt) || input.isKeyHeld(tour::Key::RightAlt);
         // A lift can repeat the last motion. Retain its release edge
         // without using another slot and thinning an otherwise full path.
         if (count && !p.pressed && (!p.released || p.pen)) {
             auto& prev = points[count - 1];
             if (prev.pen == p.pen && !prev.released && prev.navigating == p.navigating &&
-                prev.shift == p.shift && prev.ctrl == p.ctrl && prev.x == p.x && prev.y == p.y) {
+                prev.resize == p.resize && prev.shift == p.shift && prev.ctrl == p.ctrl &&
+                prev.x == p.x && prev.y == p.y) {
                 prev.pressure = p.pressure;
                 prev.released = p.released;
                 return;

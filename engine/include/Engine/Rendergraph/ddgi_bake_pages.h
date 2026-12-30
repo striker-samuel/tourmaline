@@ -15,6 +15,14 @@
 
 namespace smvk::ddgi {
 
+// Each key spans seven intervals. The two wider levels let an offline
+// survey cover districts and mountains without filling the air above them.
+inline constexpr std::array<float, 4> kBakeScale{1.f, 2.f, 8.f, 96.f};
+inline constexpr float BakeTraceDistance(float localDistance, float spacing) {
+    // Visibility moments must reach the far corner of an interpolation cell.
+    return std::max(localDistance, 2.f * spacing);
+}
+
 // A path can reach a blocker on the sun ray from its last diffuse hit.
 // One cell covers probe relocation and the small per-hit ray offsets.
 inline constexpr float BakeInfluenceRadius(float maxDistance, uint32_t bounces, float spacing) {
@@ -54,7 +62,7 @@ class BakePageQueue {
     // Loaded snapshots also occupy slots. Reserving them does not implicitly
     // enqueue a rebake, and registering a loaded key needs no extra slot.
     bool Reserve(BakePageKey key) {
-        if (key.cascade > 1)
+        if (key.cascade >= kBakeScale.size())
             return false;
         if (slots_.size() >= kDdgiMaxBakedPages)
             return slots_.contains(key);
@@ -93,7 +101,9 @@ class BakePageQueue {
                           const std::array<float, 3>& high,
                           float pageSize,
                           float influence,
-                          float baseSpacing = 0.f) {
+                          float baseSpacing = 0.f,
+                          float maxDistance = 0.f,
+                          uint32_t bounces = 0) {
         if (!std::isfinite(pageSize) || pageSize <= 0.0f || !std::isfinite(influence) ||
             influence < 0.0f) {
             InvalidateAll();
@@ -106,8 +116,13 @@ class BakePageQueue {
             }
         for (auto& [key, page] : pages_) {
             const int32_t c[3] = {key.x, key.y, key.z};
-            const double side = key.cascade ? 2.0 * pageSize : pageSize;
-            const double radius = key.cascade ? influence + baseSpacing : influence;
+            const auto scale = kBakeScale[key.cascade];
+            const double side = scale * pageSize;
+            const float spacing = scale * baseSpacing;
+            const double radius =
+                maxDistance > 0.f
+                    ? BakeInfluenceRadius(BakeTraceDistance(maxDistance, spacing), bounces, spacing)
+                    : influence + (scale - 1.f) * baseSpacing;
             bool intersects = true;
             for (unsigned a = 0; a < 3; ++a) {
                 const double start = double(c[a]) * side;
@@ -144,8 +159,9 @@ class BakePageQueue {
             const auto& p = it->second;
             if (p.inFlight || p.completed >= iterations)
                 continue;
-            const double scale = it->first.cascade ? 2.0 : 1.0;
-            const double focusScale = focus.cascade ? 2.0 : 1.0;
+            const double scale = kBakeScale[it->first.cascade];
+            const double focusScale =
+                focus.cascade < kBakeScale.size() ? kBakeScale[focus.cascade] : 1.0;
             const double dx = double(it->first.x) * scale - focus.x * focusScale;
             const double dy = double(it->first.y) * scale - focus.y * focusScale;
             const double dz = double(it->first.z) * scale - focus.z * focusScale;

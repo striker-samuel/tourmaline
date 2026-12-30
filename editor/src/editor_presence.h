@@ -17,7 +17,9 @@ struct Presence {
     uint64_t scene{};
     std::array<Pointer, 8> pointers{};
 
-    void mark(uint64_t generation, uint64_t session, glm::vec3 point,
+    void mark(uint64_t generation,
+              uint64_t session,
+              glm::vec3 point,
               Clock::time_point now = Clock::now()) {
         if (!session)
             return;
@@ -37,11 +39,16 @@ struct Presence {
         *slot = {session, point, now};
     }
 
-    static float opacity(float age) {
-        return std::clamp((5.f - age) / 1.5f, 0.f, 1.f);
+    // Idle collaborators keep their last location until the scene changes.
+    // In a landscape overview keep just a small dot at the exact location.
+    static float labelOpacity(float metres) {
+        return std::clamp((240.f - metres) / 80.f, 0.f, 1.f);
     }
 
-    void draw(ImDrawList& dl, const tour::notes::View& view, uint64_t generation) const {
+    void draw(ImDrawList& dl,
+              const tour::notes::View& view,
+              uint64_t generation,
+              glm::vec3 eyePosition) const {
         if (scene != generation)
             return;
         const auto now = Clock::now();
@@ -50,15 +57,17 @@ struct Presence {
             if (!p.session)
                 continue;
             const float age = std::chrono::duration<float>(now - p.updated).count();
-            const float alpha = opacity(age);
-            if (!alpha)
-                continue;
             const auto tip = view.project(p.point);
             if (!tip)
                 continue;
             float r, g, b;
-            ImGui::ColorConvertHSVtoRGB(std::fmod(float(p.session % 997) * .618034f, 1.f),
-                                       .68f, 1.f, r, g, b);
+            ImGui::ColorConvertHSVtoRGB(
+                std::fmod(float(p.session % 997) * .618034f, 1.f), .68f, 1.f, r, g, b);
+            const float alpha = labelOpacity(glm::distance(eyePosition, p.point));
+            dl.AddCircleFilled(*tip, u * .25f, IM_COL32(13, 12, 24, 230));
+            dl.AddCircleFilled(*tip, u * .17f, ImGui::ColorConvertFloat4ToU32({r, g, b, 1.f}));
+            if (!alpha)
+                continue;
             const auto tint = ImGui::ColorConvertFloat4ToU32({r, g, b, alpha});
             const int a = int(alpha * 255);
             const auto dark = IM_COL32(13, 12, 24, a);

@@ -456,8 +456,6 @@ bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
             channels.reset();
             Log(std::string("Terrain effects preview unavailable: ") + e.what());
         }
-        if (!tour::terrain_surfaces::Read(asset.directory, source.surfaceMaps))
-            throw std::runtime_error("invalid terrain surfaces.bin");
         std::vector<uint8_t> rivers;
         if (!tour::terrain_rivers::Read(asset.directory, source.water, rivers))
             throw std::runtime_error("invalid terrain rivers.bin");
@@ -525,6 +523,46 @@ bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
     }
 }
 
+// Explicit authoring operation. Rebuild only derived sources, keeping
+// cameras, live height edits, history, effects and reference state intact.
+void EditorApp::RebuildRoadLayers() {
+    m_landscape.rebuildRoads = false;
+    if (!m_world || !m_landscape.loaded() || m_cookRunning || m_bakeRunning || m_ecotopes.dirty() ||
+        m_ecotopes.loadingSource() || m_mapPainting || m_brushPressed)
+        return;
+    try {
+        auto& current = m_world->terrainSource;
+        tour::TerrainSource fresh;
+        std::vector<const tour::WorldPage*> pages;
+        for (const auto& page : m_world->pages)
+            pages.push_back(page.get());
+        std::string warning;
+        auto placement = ecotope::LoadTerrainPreview(
+            m_landscape.directory, fresh, pages, warning, m_cook.contentDir, m_landscape.width);
+        if (!warning.empty())
+            throw std::runtime_error(warning);
+        const auto& a = current.hfield.meta;
+        const auto& b = fresh.hfield.meta;
+        if (a.worldSize != b.worldSize || a.gBlock != b.gBlock || a.originX != b.originX ||
+            a.originZ != b.originZ || a.resolution != b.resolution ||
+            current.masks.size() != fresh.masks.size() || current.ecotopes != fresh.ecotopes)
+            throw std::runtime_error("Terrain layout or palette changed. Reopen the scene.");
+        if (auto* doc = m_ecotopes.bound(m_landscape.directory))
+            doc->reloadRoads();
+        StopWysiwyg();
+        current.masks = std::move(fresh.masks);
+        current.ecotopePaint = std::move(fresh.ecotopePaint);
+        current.surfaceMaps = std::move(fresh.surfaceMaps);
+        current.ecotopeCollections = std::move(fresh.ecotopeCollections);
+        m_landscape.placement = std::move(placement);
+        m_landscape.maskRevisions.clear();
+        m_terrainRefreshPending = true;
+        Log("Rebuilt spline roads and placement from the terrain source.");
+    } catch (const std::exception& e) {
+        Log(std::string("Road rebuild failed. ") + e.what());
+    }
+}
+
 void EditorApp::AttachTerrainAsset(const std::string& path) {
     if (!m_world || m_cookRunning || !m_assetDb.IsOpen())
         return;
@@ -573,12 +611,13 @@ void EditorApp::SculptTerrain(glm::vec3 hit,
                               float strengthScale,
                               float radius,
                               bool eraser,
-                              const tour::brush::Tip& tip) {
+                              const tour::brush::Tip& tip,
+                              int operation) {
     auto& field = m_world->terrainSource.hfield;
     if (m_paintLast.x < -1e8f)
         m_landscape.flatten = hit.y;
     const brush::SculptDab dab{
-        hit, radius, m_paintStrength * strengthScale, m_paintOp, eraser, m_landscape.flatten, tip};
+        hit, radius, m_paintStrength * strengthScale, operation, eraser, m_landscape.flatten, tip};
     std::vector<std::pair<uint32_t, uint16_t>> stamp;
     dab.visit(field, [&](const brush::SculptDab::Change& change) {
         stamp.emplace_back(change.index, change.after);

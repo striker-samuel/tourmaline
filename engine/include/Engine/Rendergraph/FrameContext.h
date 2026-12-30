@@ -63,6 +63,11 @@ struct AppFrameContext : public smvk::FrameContext {
         return seedDepthPrimed || gpuSceneDepthPrimed ? smvk::AttachmentLoadOp::Load
                                                       : smvk::AttachmentLoadOp::Clear;
     }
+    // A terrain or visibility seed can require Load without covering every
+    // opaque draw. Only a complete 1x prepass permits read-only scene depth.
+    [[nodiscard]] bool MainWritesOpaqueDepth(bool msaa, bool scenePrepass) const {
+        return msaa || !scenePrepass || DepthLoad() == smvk::AttachmentLoadOp::Clear;
+    }
     [[nodiscard]] bool GbufferPrimed() const {
         return terrainGbufferPrimed || gpuSceneDepthPrimed;
     }

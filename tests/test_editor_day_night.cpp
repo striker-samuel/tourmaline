@@ -7,6 +7,7 @@
 // whole body is assert-based (the #74 lesson: assert RESULTS is fine,
 // but the macro must actually live in Release builds too).
 #undef NDEBUG
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -113,4 +114,55 @@ int main() {
     auto dark = Resolve(base, midnight);
     assert(dark.sunIntensity == 0 && dark.skyColor[0] < .05f && base.sunIntensity == 100);
     assert(Resolve(base, noon).sunIntensity == 100);
+
+    editor::FixedSun fixed;
+    for (int year : {1900, 2000, 2026, 2028}) {
+        fixed.year = year;
+        for (int n = 1; n <= fixed.Days(); ++n) {
+            fixed.ordinal = n;
+            const auto date = fixed.Clock();
+            assert(date.enabled && date.physical && !date.playing && !date.blendProbes);
+            assert(DayOfYear(year, date.month, date.day) == n);
+        }
+    }
+    fixed.ordinal = 60;
+    assert(fixed.Clock().month == 2 && fixed.Clock().day == 29);
+    editor::FixedSun restored;
+    assert(restored.Decode(fixed.Encode()) && restored.Encode() == fixed.Encode());
+    for (auto bad : {"2026 366 0 0 0 12 100", "2028 60 91 0 0 12 100", "2028 60",
+                     "2028 60 0 0 0 24 100", "2028 60 0 0 0 12 100 trailing"}) {
+        assert(!restored.Decode(bad));
+        assert(restored.Encode() == fixed.Encode());
+    }
+
+    struct Environment {
+        std::array<float, 3> sunColor{1, 1, 1}, skyColor{.5f, .5f, .5f};
+        float sunAzimuth = 0, sunElevation = 65, sunIntensity = 100;
+        float skyIntensity = 723;
+    } env;
+    fixed.latitude = fixed.longitude = fixed.utcOffset = 0;
+    fixed.ordinal = 80;
+    fixed.hour = 6.25f;
+    fixed.daylightLux = 12000;
+    clock.enabled = clock.playing = true;
+    assert(fixed.Apply(env, clock));
+    assert(!clock.enabled && !clock.playing);
+    assert(env.sunAzimuth > 85 && env.sunAzimuth < 95);
+    assert(env.sunIntensity > 0 && env.sunIntensity < fixed.daylightLux);
+    assert(env.sunColor[2] < env.sunColor[0] && env.skyColor[0] != .5f);
+    const auto first = env;
+    Advance(clock, 900);
+    assert(fixed.Apply(env, clock));
+    assert(env.sunColor == first.sunColor && env.skyColor == first.skyColor);
+    assert(env.sunIntensity == first.sunIntensity && env.sunAzimuth == first.sunAzimuth);
+    fixed.hour = 12;
+    fixed.latitude = 85;
+    fixed.ordinal = 356;
+    assert(fixed.Apply(env, clock) && env.sunIntensity == 0 && env.sunElevation == 0);
+    fixed.ordinal = 173;
+    assert(fixed.Apply(env, clock) && env.sunIntensity == 12000);
+    assert(env.skyIntensity == 723 && env.sunColor == Environment{}.sunColor);
+    fixed.longitude = nan;
+    clock.enabled = true;
+    assert(!fixed.Apply(env, clock) && clock.enabled && env.sunIntensity == 12000);
 }

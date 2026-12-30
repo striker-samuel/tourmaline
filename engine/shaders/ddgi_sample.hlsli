@@ -16,6 +16,7 @@
 // receiver or re-weight neighbors, or a brick wall stipples.
 
 #include "ddgi_common.hlsli"
+#include "ddgi_visibility.hlsl.h"
 
 struct DdgiSampleResult
 {
@@ -46,7 +47,7 @@ DdgiSampleResult DdgiNormalizeSample(float3 weighted, float weight)
 DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 worldPos,
                                     float3 geomN, float3 N, float3 R, bool wantSpecular,
                                     uint2 keyOffsets, float keyWeight,
-                                    uint2 oppositeOffsets, float oppositeWeight)
+                                    uint2 oppositeOffsets, float oppositeWeight, bool bakedPage)
 {
     const float spacing = max(desc.spacing, 1e-4f);
     const float3 origin = float3(desc.originX, desc.originY, desc.originZ);
@@ -96,7 +97,7 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
             continue;
 
         const float3 probePos = origin + float3(coord) * spacing
-            + DdgiHistoryOffset(desc.irradiance[slot], probe);
+            + DdgiHistoryOffset(desc.irradiance[slot].address, probe);
 
         // Bilinear irradiance toward the surface normal; .w = validity.
         float4 irr = 0.0f;
@@ -104,9 +105,9 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
         [unroll]
         for (uint t = 0; t < 4; ++t) {
             const uint index = probe * irrStride + irrBin[t];
-            float4 value = desc.irradiance[slot].Get().values[keyOffsets.x + index];
+            float4 value = desc.irradiance[slot].address.Get().values[keyOffsets.x + index];
             if (keyWeight > 0.0f) {
-                const float4 other = desc.irradiance[slot].Get().values[keyOffsets.y + index];
+                const float4 other = desc.irradiance[slot].address.Get().values[keyOffsets.y + index];
                 value.rgb = lerp(value.rgb, other.rgb, keyWeight);
             }
             // All solar endpoints share validity, relocation and visibility.
@@ -121,7 +122,7 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
         if (wantSpecular) {
             [unroll]
             for (uint j = 0; j < 4; ++j)
-                spec += desc.irradiance[slot].Get().values[probe * irrStride + specBin[j]] * specW[j];
+                spec += desc.irradiance[slot].address.Get().values[probe * irrStride + specBin[j]] * specW[j];
         }
         if (irr.w <= 0.0f && spec.w <= 0.0f)
             continue;
@@ -137,8 +138,14 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
         DdgiOctBilinearTaps(recDir, DDGI_DIST_RES, distBin, distW);
         [unroll]
         for (uint t = 0; t < 4; ++t)
-            moments += desc.distance[slot].Get().values[probe * distStride + distBin[t]] * distW[t];
-        const float visibility = DdgiVisibility(moments, dist);
+            moments += desc.distance[slot].address.Get().values[probe * distStride + distBin[t]] * distW[t];
+        float visibility = DdgiVisibility(moments, dist);
+        // Only offline pages accumulate a stable distribution over the
+        // complete sweep. Short, changing live histories can produce
+        // spurious confidence contours along beams. This flag is a literal
+        // at each call site, including the manual live fallback.
+        if (bakedPage)
+            visibility = min(visibility, DdgiSurfaceConfidence(moments.x, moments.y, dist));
 
         // Facing uses the unbiased receiver; visibility alone uses the bias.
         const float facing = DdgiFacing(geomN, probePos - worldPos);
@@ -163,7 +170,7 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
 DdgiSampleResult DdgiSampleVolume(DdgiVolumeDesc desc, uint slot, float3 worldPos,
                                   float3 geomN, float3 N)
 {
-    return DdgiSampleVolumePair(desc, slot, worldPos, geomN, N, N, false, uint2(0, 0), 0.0f, uint2(0, 0), 0.0f).diffuse;
+    return DdgiSampleVolumePair(desc, slot, worldPos, geomN, N, N, false, uint2(0, 0), 0.0f, uint2(0, 0), 0.0f, false).diffuse;
 }
 
 // Keep the blend continuous when the world-locked lattice scrolls. Its
@@ -199,7 +206,9 @@ float DdgiOuterWeight(DdgiParams params, float3 cameraPos, float3 worldPos)
     // (EMA re-convergence on scroll) while the baked pages are a frozen
     // snapshot, so the two differ at the seam. A tight fade turns that
     // mismatch into a moving brightness pop; a wide one spreads it out.
-    return 1.0f - smoothstep(0.55f * min(saturate(params.crossFade), 0.8f), 1.0f, reach);
+    const float start = params.volumeCount == 1u ? saturate(params.crossFade)
+                                                : 0.55f * min(saturate(params.crossFade), 0.8f);
+    return 1.0f - smoothstep(start, 1.0f, reach);
 }
 
 DdgiSampleResult DdgiCombineSamples(DdgiSampleResult fine, DdgiSampleResult coarse, float t)
@@ -259,9 +268,9 @@ DdgiSamplePair DdgiGatherAtlas(DdgiVolumeDesc d, uint slot, float3 worldPos,
     const float2 specUV = irrStart + DdgiOctEncode(R) * DDGI_IRR_RES;
     Texture2D atlas = textures[NonUniformResourceIndex(d.atlasPlusOne - 1u)];
     float4 sum = 0.0f, reflected = 0.0f;
-    GPU_PTR_READ(DdgiIrrBuffer) history = d.irradiance[0];
+    GPU_PTR_READ(DdgiIrrBuffer) history = d.irradiance[0].address;
     if (slot != 0u)
-        history = d.irradiance[1];
+        history = d.irradiance[1].address;
     // Each cooperating lane takes a pair of corners along Z. At edges
     // each pixel walks all eight, issuing two independent reads at a time.
     [loop]
@@ -308,6 +317,18 @@ DdgiSamplePair DdgiGatherAtlas(DdgiVolumeDesc d, uint slot, float3 worldPos,
     return result;
 }
 
+// A receiver flush with a probe plane can lose every fine tap at a
+// wall/ceiling intersection. Sample slightly toward the eye, on the
+// visible segment, to retain support from the room side. Use the same
+// position in the atlas, buffer path and cascade inspector. Bounds and
+// handoff weights still use the real surface. Baked pages stay world fixed.
+float3 DdgiLiveReceiver(float3 worldPos, float3 eye, float fineSpacing)
+{
+    const float3 toEye = eye - worldPos;
+    const float reach = min(0.08f * fineSpacing, 0.12f);
+    return worldPos + toEye * (reach * rsqrt(max(dot(toEye, toEye), 1.0f)));
+}
+
 DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 worldPos,
                                     float3 geomN, float3 N, float3 R, bool wantSpecular)
 {
@@ -318,6 +339,7 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
     const uint count = min(params.volumeCount, DDGI_CASCADE_COUNT);
     // Fine cascade = volume 0; its half-extent sets the cross-fade band.
     const DdgiVolumeDesc dFine = params.volumes[0];
+    const float3 receiver = DdgiLiveReceiver(worldPos, cameraPos, dFine.spacing);
     const float dist = DdgiCascadeReach(dFine, cameraPos, worldPos);
     const float fadeStart = min(saturate(params.crossFade), 0.999f);
     // Wide cross-fade band: the fine->coarse resolution step (1.5 m -> 6 m)
@@ -343,9 +365,9 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
         DdgiSamplePair samplePair;
         [branch]
         if (d.atlasPlusOne != 0u)
-            samplePair = DdgiGatherAtlas(d, params.slot, worldPos, geomN, N, R, wantSpecular);
+            samplePair = DdgiGatherAtlas(d, params.slot, receiver, geomN, N, R, wantSpecular);
         else
-            samplePair = DdgiSampleVolumePair(d, params.slot, worldPos, geomN, N, R, wantSpecular, uint2(0, 0), 0.0f, uint2(0, 0), 0.0f);
+            samplePair = DdgiSampleVolumePair(d, params.slot, receiver, geomN, N, R, wantSpecular, uint2(0, 0), 0.0f, uint2(0, 0), 0.0f, false);
         if (v == 0u) {
             result = samplePair;
             if (dist < fadeStart && result.diffuse.valid > 0.0f &&
@@ -360,20 +382,35 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
     return result;
 }
 
+#include "ddgi_far.hlsli"
+
 // Sample the published world-space pages. Both slots address the same
 // snapshot. At shared boundaries the first valid page wins.
 DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
                                       float3 geomN, float3 N)
 {
-    DdgiSampleResult r;
-    r.irradiance = float3(0.0, 0.0, 0.0);
-    r.valid = 0.0;
-    if (params.bakedPageCount == 0u)
-        return r;
     const uint count = min(params.bakedPageCount, DDGI_MAX_BAKED_PAGES);
-    [loop]
-    for (uint v = 0; v < count; ++v)
+    // DdgiPageMasks. The first set bit always names the highest-priority
+    // remaining descriptor. Small resident/editor sets have no table.
+    uint candidates = 0u;
+    [branch] if (params.pageMasks != 0u)
     {
+        uint3 bin = uint3(int3(floor(worldPos * (1.f / 32.f)))) & 127u;
+        uint3 bytes = (bin + uint3(0u, 128u, 256u)) * 4u;
+        candidates = vk::RawBufferLoad<uint>(params.pageMasks + bytes.x)
+                   & vk::RawBufferLoad<uint>(params.pageMasks + bytes.y)
+                   & vk::RawBufferLoad<uint>(params.pageMasks + bytes.z);
+    }
+    [loop]
+    for (uint row = 0u; row < count; ++row)
+    {
+        uint v = row;
+        if (params.pageMasks != 0u) {
+            if (!candidates)
+                break;
+            v = firstbitlow(candidates);
+            candidates &= candidates - 1u;
+        }
         const DdgiVolumeDesc d = params.bakedPages.Get().values[v];
         const float3 vmin = float3(d.originX, d.originY, d.originZ);
         const float3 vmax = vmin + (float3(d.dimX, d.dimY, d.dimZ) - 1.0f) * d.spacing;
@@ -389,12 +426,12 @@ DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
             const float crossWeight = float(params.bakedKeys >> 16u) / 65536.0f;
             DdgiSampleResult s = DdgiSampleVolumePair(d, 0u, worldPos, geomN, N, N,
                 false, keys * stride, params.bakedWeight,
-                mirror * stride, crossWeight).diffuse;
+                mirror * stride, crossWeight, true).diffuse;
             if (s.valid > 0.0f)
                 return s;
         }
     }
-    return r;
+    return DdgiFarField(params, worldPos, geomN, N);
 }
 
 // Per-cascade contribution for the color-coded cascade debug view: the fine
@@ -425,6 +462,7 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
 
     // The fine->coarse cross-fade metric (identical to DdgiSampleIrradiance).
     const DdgiVolumeDesc dFine = params.volumes[0];
+    const float3 receiver = DdgiLiveReceiver(worldPos, cameraPos, dFine.spacing);
     const float dist = DdgiCascadeReach(dFine, cameraPos, worldPos);
     const float fadeStart = min(saturate(params.crossFade), 0.999f);
     const float fadeEnd = saturate(fadeStart + 0.6f);
@@ -436,9 +474,9 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
     if (all(worldPos >= fineMin) && all(worldPos <= fineMax))
     {
         if (dFine.atlasPlusOne != 0u)
-            fine = DdgiGatherAtlas(dFine, params.slot, worldPos, geomN, N, N, false).diffuse;
+            fine = DdgiGatherAtlas(dFine, params.slot, receiver, geomN, N, N, false).diffuse;
         else
-            fine = DdgiSampleVolume(dFine, params.slot, worldPos, geomN, N);
+            fine = DdgiSampleVolume(dFine, params.slot, receiver, geomN, N);
     }
     DdgiSampleResult coarse;
     coarse.irradiance = float3(0.0, 0.0, 0.0);
@@ -452,9 +490,9 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
         if (all(worldPos >= vmin) && all(worldPos <= vmax))
         {
             if (dCoarse.atlasPlusOne != 0u)
-                coarse = DdgiGatherAtlas(dCoarse, params.slot, worldPos, geomN, N, N, false).diffuse;
+                coarse = DdgiGatherAtlas(dCoarse, params.slot, receiver, geomN, N, N, false).diffuse;
             else
-                coarse = DdgiSampleVolume(dCoarse, params.slot, worldPos, geomN, N);
+                coarse = DdgiSampleVolume(dCoarse, params.slot, receiver, geomN, N);
         }
     }
     d.fine = fine.irradiance;

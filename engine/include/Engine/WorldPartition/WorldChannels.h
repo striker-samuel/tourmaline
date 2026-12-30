@@ -115,6 +115,11 @@ class WorldChannels {
         channels_.erase(it);
         return true;
     }
+    // Visit descriptors in name order without copying channel data.
+    template <class Fn> void ForEachDescriptor(Fn visit) const {
+        for (const auto& [name, id] : names_)
+            visit(channels_.at(id)->Descriptor());
+    }
     size_t Count() const noexcept {
         return channels_.size();
     }

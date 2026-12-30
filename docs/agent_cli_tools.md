@@ -533,8 +533,15 @@ For the `tsNp` PNG wire format and engine scene-state scope, see
 ### Checking indirect light
 
 In App, use **Debug → Debug view** or set `TOURMALINE_DEBUGVIEW` for a capture.
+The dropdown and Quality shortcuts gray out inactive sources. Hover a disabled
+row for the reason. Headless pins can force a readout for diagnostic runs.
+The menu checks whether a source can contribute. A valid source can still
+miss individual pixels or the entire camera frustum.
 Use single-sample depth, the same manual exposure, and the same camera for comparisons.
 
-- `ddgi_clay` shows probe irradiance times coverage and strength on a neutral diffuse receiver. Select DDGI as the ambient source. `ddgi_cascades` shows fine (green), coarse (blue) and baked (red) coverage. Magenta in the field readouts means no valid probe. A missing bake can produce a completely magenta baked readout.
-- `ssgi_clay` runs the screen-space trace even with DDGI selected, if the diffuse pass is available. It shows incident bounce weighted by hit confidence and intensity. The source radiance is the lit scene, including its current ambient lighting. This is a preview, not a second contribution added in Lit. Use the signed contribution view to inspect ambient replacement.
-- Both clay readouts isolate indirect light on opaque depth, including terrain and masked tree placements. Sky and missing contributions are black. **Clay exposure (EV)** is shared and defaults to +6 EV for readability. Set it to zero for the camera's held exposure. It has no effect on Lit.
+- `clay` shows matte gray surfaces under sunlight, shadowed local lights and ambient illumination. Local lights use the same tiled visibility lists as Lit, including receiver masks on meshes.
+- `light_tiles` shows the local-light counts from the Forward+ surface lists, excluding reflection probes. Magenta indicates a full tile. `light_cost` tests candidates against the depth receiver and scores each light in range and cone as one unit, plus two for a shadow tile, one for a spot cookie and one for a light function. The scale runs from green at one to yellow at four and red at eight. These estimates omit material response, channel linking and occlusion. Use timestamps to measure GPU cost.
+- `rtworld` shows proxy hulls with textured terrain. Use `rt_proxy` for actual ground triangles. `rt_probe` and `rt_probe_raw` compare filtered and raw camera-path lighting.
+- `ddgi_clay` shows probe irradiance times coverage and strength on a neutral diffuse receiver. Select DDGI as the ambient source. `ddgi_cascades` shows fine (green), coarse (blue) and baked (red) coverage. By default only live fine and fine baked pages contribute. Set `TOURMALINE_DDGI_FINE_ONLY=0` for the multi-level comparison. Magenta in the field readouts means no valid probe. A missing bake can produce a completely magenta baked readout.
+- The headless `ssgi_clay` override runs the screen-space trace even with DDGI selected, if the diffuse pass is available. It shows incident bounce weighted by hit confidence and intensity. The source radiance is the lit scene, including its current ambient lighting. This is a preview, not a second contribution added in Lit. Use the signed contribution view to inspect ambient replacement.
+- Both clay readouts isolate indirect light on opaque depth, including terrain and masked tree placements. Sky and missing contributions are black. **Clay exposure (EV)** is shared and defaults to 0 EV, matching the camera's held exposure. Use `TOURMALINE_GI_CLAY_EV=2` for a brighter diagnostic in dark interiors. The range is −6 to 12 EV. The gain has no effect on Lit.

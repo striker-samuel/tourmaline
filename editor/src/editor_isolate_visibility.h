@@ -16,6 +16,11 @@ class IsolateVisibility {
         return active_;
     }
 
+    bool authoredHidden(uint32_t node, const std::vector<uint8_t>& hidden) const {
+        const auto& values = active_ && node < authored_.size() ? authored_ : hidden;
+        return node < values.size() && values[node] != 0;
+    }
+
     void restore(std::vector<uint8_t>& hidden) {
         if (!active_)
             return;

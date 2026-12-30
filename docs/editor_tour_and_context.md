@@ -119,14 +119,15 @@ source -p "content/models/Bistro/bistro.gltf" -fingerprint "9f3a...";
 ```
 reference -root -n 0 -source "content/models/base.gltf";
 reference -n 0 -source "props/chair.gltf" -name "chair";
-reference -n 0 -source "shot.tour" -name "shotA" -t 1 0 3 -enabled off;
+reference -n 0 -guid 21bbd909e2ba4477814b69d6e4b84442 -name "shotA" -t 1 0 3 -enabled off;
 ```
 
 | Flag | Meaning |
 |---|---|
 | `-root` | The scene's OWN source (ref #0). Inlined under scene root, **no placeholder, no namespace**, so cluster ids match a direct import exactly. Never disabled/removed/replaced. |
 | `-n` | Parent cluster id of the placeholder |
-| `-source` | `.gltf` (raw geometry) or `.tour` (import its source, replay its commands with id offsets) |
+| `-source` | Source model or standalone path. |
+| `-guid` | Repository ID of a prefab or variant base. Project saves omit the prefab path. A missing ID remains unresolved. Move the `.meta` alongside the prefab. |
 | `-name` | Placeholder node name (`REF <name>`) |
 | `-t x y z` | Optional placement offset |
 | `-enabled off` | Hide the subtree. Its nodes stay bound and addressable. |
@@ -135,7 +136,23 @@ Right-click the placeholder or a child in the Outliner and choose **Reference > 
 The editor retains a dimmed placeholder and its transform while releasing the
 occurrence and skipping nested imports. **Reference > Load** brings it back.
 Use **Reload** to read an updated source. The root source always stays bound.
-These actions rebuild the scene at a frame boundary from the working document
+Right-click a prefab root or descendant and choose **Open prefab** to make its
+source the active world. The main viewport, selection, Outliner, Inspector,
+gizmos and undo history now target the prefab. The parent document is held
+in a temporary snapshot. Use **Return to scene** above the Outliner, or save
+or discard pending prefab edits there before returning.
+
+**Open by the side** keeps the scene active. Both cameras fit their half of
+the viewport. A single viewport fills its available space. Viewport anti-aliasing
+defaults to off. Enable **View > Viewport settings > Anti-aliasing** to use
+the authored AA mode for lit and prefab previews. Click geometry or choose a row
+in the prefab pane to inspect the source independently. **Prefab overrides**
+edits the occurrence in the parent.
+
+For a clean, flat, mesh-only occurrence the first unload can detach its nodes
+and draws at a frame boundary. Shared asset memory remains owned by the page
+until the next rebind. Other cases, including load, reload and edited
+references, rebuild the scene at a frame boundary from the working document
 and preserve the camera and authored changes. As with reopening a scene, the
 replay rebuilds history and clears redo. Unload state lasts for this session
 until the reference list changes or the scene reopens. Saves and cooks still
@@ -184,13 +201,21 @@ and the `camera.default` node reference. Viewport preferences stay in the
 editor. See [environment serialization](../editor/src/editor_env.cpp)
 and [cook replay](../engine/src/Asset/tour.cpp).
 
-### 3.6 `exportSettings` — cook-settings node (replaced the old `cook` block)
+### 3.6 Non-spatial export settings
 
-Use `createNode -at exportSettings` and `setExportAttr` to author
-`SceneExportSettings`. [`FindExport`](../engine/include/Engine/Scene/scene_tables.h)
-looks up the node's `ExportRow`. The settings guide the cook and are
-excluded from runtime content. See `ExportSettingsFromDoc` and
-`ApplyExportAttr` in [tour.h](../engine/include/Engine/Asset/tour.h).
+Select **:ExportSettings** beside **:World** in the Outliner,
+or use **Inspect export settings** in Build. A profile has no parent,
+transform, visibility flags or gizmo. Its ordinal belongs to the export
+table and stays independent of spatial node allocation.
+
+```text
+createNode -at exportSettings -name "ExportSettings";
+setExportAttr -ref 0 -at lodError -v 0.125;
+```
+
+The first profile in document order drives the cook. The editor seeds one
+when absent. The settings stay out of runtime content. See
+`ExportSettingsFromDoc` and `ApplyExportAttr` in [tour.h](../engine/include/Engine/Asset/tour.h).
 
 ---
 
@@ -384,9 +409,9 @@ createNode -at cubemap -p 0 -name "Cube_1" -t 0 1.5 0 -v 1.5;
 
 * `CreateNodeTypes` lists the DAG types `transform`, `pointLight`,
   `spotLight`, `terrain`, `givolume`, `cubemap`, `camera`, `audioSource`,
-  `audioRoom` and `exportSettings`. The parser translates most to their
-  corresponding creation verbs. `exportSettings` keeps `Verb::CreateNode`
-  and stores its properties in subsequent `setExportAttr` commands.
+  and `audioRoom`. The parser translates them to corresponding creation verbs.
+* The `exportSettings` system type keeps `Verb::CreateNode` and stores its
+  properties in subsequent `setExportAttr` commands.
 * The system types `material`, `file` and `image` keep `Verb::CreateNode`.
   Cook replay skips these editor-managed nodes.
 * Legacy aliases `point/spot` accepted for `pointLight/spotLight`.
@@ -572,9 +597,9 @@ The [docking guide](editor_docking.md) describes the default workspace.
 The Outliner opens with search and the settings gear on one row. Use
 **Show Non-DAG** in the gear menu for images, materials and editor cameras.
 
-The Outliner displays bare node names in the `globals:` namespace, such as
-`globals:node0`. It keeps existing names such as `Island:Forest` intact.
-`globals:World` opens global render settings. These labels only affect display
+The Outliner displays bare node names in the `:` namespace, such as
+`:node0`. It keeps existing names such as `Island:Forest` intact.
+`:World` opens global render settings. These labels only affect display
 and search. They do not rename nodes in the project or change replay targets.
 An icon appears when the node type has one. Hidden nodes appear dimmed.
 
@@ -634,3 +659,82 @@ when there is no usable texture binding.
 * [ ] Overrides: locals win, later rules win, evaluated last.
 * [ ] Check that cook applies authored scene settings and leaves viewport preferences in the editor.
 * [ ] Cook flows through temp coalesced tour; canonical `.tour` untouched until explicit save.
+
+## Live viewport settings
+
+Use **View > Viewport settings** or the viewport toolbar to select **Full lit**
+or **Lit without RT GI**. Both reset the pass checkboxes. The latter disables
+live DDGI while leaving baked lighting available and ray-traced sun shadows
+independently configurable. Clear **Motion blur** to keep temporal motion
+vectors without the blur pass. The checkboxes are session controls. They
+allow the authored effect where available and never change the scene file.
+The same controls appear in **Options > Rendering**.
+
+## Spline roads on terrain
+
+Place a `roads.placement` file beside `terrain.meta` and the road spline
+assets. Each line references a spline in that directory. For example, a
+5 m road using ecotope row 10 with 1.65 m shoulders and 2% placement density
+uses this rule.
+
+```text
+roads 1
+road "RidgeAccess.shape" 10 5 1.65 1 0.02
+```
+
+| Field in order | Meaning |
+| --- | --- |
+| Spline | Local `.shape` filename. Author control points in world metres. The road follows the terrain under the XZ curve and leaves elevations alone. |
+| Row | Zero-based row in the terrain ecotope palette. |
+| Width | Full width of the core in metres, up to 128 m. |
+| Feather | Additional blend distance on each side in metres, up to 128 m. |
+| Tracks | Wheel-track intensity from 0 to 1. |
+| Density | Target placement density in the core from 0 to 1. |
+
+Use positive widths and feather distances. At intersections the strongest
+ecotope weight wins, with file order breaking ties. Up to 256 rules are
+allowed. The road material requires a soil surface set. Ecotope and density
+changes also work without that set.
+
+In **Assets**, select the spline, edit the points and save. Save pending
+world channel edits, then use **Rebuild roads** in the spline Inspector.
+Rebuilding reads the base masks again, so moving a spline reveals the paint
+underneath its old route. The editor and cooker apply the same rules.
+Recook the package to update a running game's content on its next load.
+
+## Project asset gallery
+
+Open **Window > Asset gallery** to replace the live view inside the current
+workspace. The scene and its camera stay in memory. Toggle **Catalog** for
+folder, name and type search. Use **Register prefabs** to assign repository
+IDs to scene files created outside the editor. **Load page** loads up to nine
+models or prefabs. Other asset types appear when the spatial filter is off.
+
+Click a model to select it. Press **F** to frame the selection or **Shift+F**
+to fit every populated bay. Double-click frames one model. Orbit with RMB or
+Alt+LMB, track with Alt+MMB, and zoom with the wheel or Ctrl/Alt+RMB. The
+camera compass also changes projection. The overlapping squares beside
+close detach the view. Press **Esc** over the gallery to return to the scene.
+
+The neutral floor and display scaling are local to the preview. **Place at
+pivot** uses the original scale, writes the scene reference, and reloads the
+scene. Save pending scene edits first. Project-local auxiliary pages and
+layouts under `.tourmaline/galleries/` can be regenerated from the registry.
+A deterministic GUID hash and retained assignments stabilize bay positions.
+A filter has its own layout.
+
+## Navigation
+
+**Window > Navigation** stores agent profiles and collections in the scene's
+`.tour.navigation` sidecar. Terrain participates by default. Opt out for a
+mesh-only collection, add selected surfaces and blockers, then set the
+working center and page radius. Use bridges for walkable decks and portals
+for explicit transitions. The grid retains the highest floor per sample.
+It does not represent stacked walkable floors in the same column.
+
+Build a preview, place two route endpoints, and inspect the path before
+publishing. Each agent and collection has independent 64 m pages under
+`.tour.navigation.pages/`. A generation pointer changes only after the
+recipe, manifest and page files are ready. A streaming window loads nearby
+pages and stitches boundaries. A failed page read leaves the last window
+available.

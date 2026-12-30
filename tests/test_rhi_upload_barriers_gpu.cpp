@@ -313,8 +313,8 @@ int main() {
             frame.idx = indexBuf;
             draw.SetRecordFn(&RecordIndirectDraw);
         }
-        rm.UpdateDescriptors();
         smvk::Framebuffer fb = swap.AcquireFramebuffer();
+        rm.UpdateDescriptors(fb.frameIndex);
         smvk::FrameContext fc{};
         fc.rg = &rg;
         rg.Execute(fb, &fc);

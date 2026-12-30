@@ -1688,6 +1688,12 @@ void TestLightVerbs() {
     c.text = "color";
     c.vec4 = glm::vec4(1.0f, 0.5f, 0.25f, 1.0f);
     doc.commands.push_back(c);
+    c = tour::Command{};
+    c.verb = tour::Verb::SetLightAttr;
+    c.node = tour::kCreateLightRefBase | 0u;
+    c.text = "ddgiBounce";
+    c.flag = true;
+    doc.commands.push_back(c);
     // High-bit and bit-0 mask must round-trip without double text truncation.
     c = tour::Command{};
     c.verb = tour::Verb::SetLightAttr;
@@ -1708,7 +1714,7 @@ void TestLightVerbs() {
     Check(tour::SaveTour(TempTour(), doc, err), "light tour save");
     tour::Doc back;
     Check(tour::LoadTour(TempTour(), back, err, &warns), "light tour load");
-    Check(back.commands.size() == 5, "light tour command count");
+    Check(back.commands.size() == 6, "light tour command count");
     const tour::Command& rc = back.commands[0];
     Check(rc.verb == tour::Verb::CreateLight && rc.node == 0 && rc.text == "Key Spot" &&
               rc.vec4.x == 2.0f && rc.vec4.y == 1500.0f && rc.number == 35.0 && !rc.flag &&
@@ -1739,6 +1745,7 @@ void TestLightVerbs() {
                   std::abs(L->outerConeAngle - glm::radians(35.0f)) < 1e-4f &&
                   (L->flags & ::tour::SceneLight::kSceneLightFlag_CastShadow) != 0 &&
                   (L->flags & ::tour::SceneLight::kSceneLightFlag_Static) == 0 &&
+                  (L->flags & ::tour::SceneLight::kSceneLightFlag_DdgiBounce) != 0 &&
                   L->color == glm::vec3(1.0f, 0.5f, 0.25f) && L->layerMask == 2147483649u;
     Check(params, "light replay params (-ref intensity + color + layer mask)");
     Check(cluster->m_hierarchy.metadata.size() > 0 &&
@@ -3918,6 +3925,85 @@ void TestReferenceGuid() {
                                                     &resolver);
         Check(applied == 1, "refguid identity-first bind");
     }
+    // A project prefab serializes its repository ID, even when the editor
+    // has a resolved display path. Reusing the previous path must never bind.
+    {
+        const auto moved = dir / "moved.tour";
+        const auto stale = dir / "old.tour";
+        tour::Doc child;
+        auto& root = child.references.emplace_back();
+        root.root = true;
+        root.source = "moved.geometry";
+        root.name = "Solo";
+        Check(tour::SaveTour(moved.string(), child, err), "write moved prefab");
+        Check(tour::SaveTour(stale.string(), child, err), "reuse old prefab path");
+        tour::Doc parent;
+        auto& ref = parent.references.emplace_back();
+        ref.name = "Station";
+        ref.source = "old.tour";
+        ref.guid = kGuid;
+        ref.nameSpace = "Bay";
+        ref.translate = {-3405.48f, 32.13f, 10019.26f};
+        ref.hasTranslate = true;
+        Check(tour::SaveTour(tourPath, parent, err), "write ID-only occurrence");
+        {
+            std::ifstream in(tourPath);
+            std::ostringstream bytes;
+            bytes << in.rdbuf();
+            Check(bytes.str().find("old.tour") == std::string::npos &&
+                      bytes.str().find("-guid " + kGuid) != std::string::npos,
+                  "no serialized prefab path");
+        }
+        tour::Doc scene;
+        Check(tour::LoadTour(tourPath, scene, err) && scene.references.size() == 1 &&
+                  scene.references[0].guid == kGuid && scene.references[0].source.empty() &&
+                  scene.references[0].nameSpace == "Bay" &&
+                  scene.references[0].translate == ref.translate,
+              "ID-only prefab roundtrip");
+        auto binds = [&](const tour::Doc& definition, const std::string& path) {
+            resolver.movedTo = path;
+            auto page = std::make_unique<tour::WorldPage>(nullptr);
+            page->SetOfflineMode(true);
+            addNode(page->m_hierarchy, -1, 0);
+            std::vector<std::string> issues;
+            auto count = ApplySceneReferences(*page,
+                                              definition,
+                                              dir.generic_string(),
+                                              nullptr,
+                                              nullptr,
+                                              nullptr,
+                                              smvk::MeshOptConfig{},
+                                              smvk::MeshletConfig{},
+                                              0,
+                                              nullptr,
+                                              &issues,
+                                              nullptr,
+                                              true,
+                                              nullptr,
+                                              nullptr,
+                                              &resolver);
+            return count == 1 && issues.empty();
+        };
+        Check(binds(scene, moved.generic_string()), "ID-only prefab follows move");
+        Check(!binds(parent, {}), "unresolved prefab must not use a stale display path");
+        Check(!binds(parent, root.source), "wrong repository kind rejected");
+        auto& base = parent.references.front();
+        base.root = true;
+        base.nameSpace.clear();
+        Check(tour::SaveTour(tourPath, parent, err) && tour::LoadTour(tourPath, scene, err) &&
+                  scene.references.size() == 1 && scene.references[0].root &&
+                  scene.references[0].source.empty() && scene.references[0].guid == kGuid,
+              "variant base saves by GUID");
+        tour::Doc occurrence;
+        auto& layer = occurrence.references.emplace_back();
+        layer.name = "Variant";
+        layer.source = "def.tour";
+        Check(binds(occurrence, moved.generic_string()), "nested variant base resolves by GUID");
+        Check(!binds(occurrence, {}), "missing variant base rejected");
+        Check(!tour::LoadTourFromString("reference -n 0 -guid abc -name bad;", scene, err),
+              "invalid prefab ID rejected");
+        resolver.movedTo = fs::path(gltf).replace_extension(".geometry").generic_string();
+    }
     // Resolver miss ("" = unknown GUID): falls back to the recorded
     // path — which is stale here, so the reference skips with an issue
     // (never a crash, never wrong geometry).
@@ -5256,6 +5342,42 @@ void TestRequiredNodeNames() {
           "replay refuses programmatic unnamed nodes");
 }
 
+void TestNonSpatialExportProfiles() {
+    using namespace tour;
+    Doc doc;
+    std::string err;
+    Check(FindCreateNodeType("exportSettings")->kind == CreateNodeKind::System,
+          "export profiles are system records");
+    Check(LoadTourFromString("createNode -at exportSettings -name \"Shipping\";\n"
+                             "setExportAttr -ref 0 -at lodError -v 0.125;\n"
+                             "createNode -at exportSettings -name \"Draft\";\n"
+                             "setExportAttr -ref 1 -at lodError -v 0.25;\n",
+                             doc,
+                             err),
+          "two parentless export profiles");
+    Check(SaveTour(TempTour(), doc, err), "write export profiles");
+    Doc back;
+    Check(LoadTour(TempTour(), back, err), "reload export profiles");
+    auto page = std::make_unique<tour::WorldPage>(nullptr);
+    page->SetOfflineMode(true);
+    auto& scene = page->m_hierarchy;
+    addNode(scene, -1, 0);
+    Check(ApplyTourToCluster(*page, back, nullptr, &err), "replay export profiles");
+    RebuildNodeRows(scene);
+    Check(scene.hierarchy.size() == 1 && scene.hierarchy[0].firstChild == -1,
+          "profiles have no transform hierarchy slots");
+    const auto& profiles = scene.tables.exports;
+    Check(profiles.size() == 2 && profiles[0].name == "Shipping" &&
+              profiles[0].settings.lodError == .125f && profiles[1].name == "Draft" &&
+              profiles[1].settings.lodError == .25f,
+          "profile order and values survive replay and node reindexing");
+    SceneExportSettings active{};
+    Check(ExportSettingsFromDoc(back, active, nullptr) && active.lodError == .125f,
+          "first profile remains active for cook");
+    Check(!LoadTourFromString("setExportAttr -n 0 -at lodError -v 0.1;\n", doc, err),
+          "a transform id cannot target an export profile");
+}
+
 void TestReferenceNamespaceFuzz() {
     using namespace tour;
     std::string err;
@@ -5653,6 +5775,7 @@ int main() {
     TestTerrainAsset();
     TestPhysicsAuthoring();
     TestRequiredNodeNames();
+    TestNonSpatialExportProfiles();
     TestMayaNodeNamePropagation();
     TestRoundTrip();
     TestFileNodes();

@@ -37,10 +37,15 @@ independently of Vulkan and the lighting estimator.
 The terrain cooker bakes a full-extent ray mesh as it reads the height
 and mask tiles. The editor uses the same sampling code. This works in
 terrain-only scenes and with placement hulls disabled. It needs no
-placement asset. The coarsest block grid uses 16 quads per 256 m block
-by default. A 4,096 m square therefore uses 66,049 shared vertices and
-131,072 triangles before masking. The grid caps at 512 quads per axis
-and keeps the world edges fixed on larger maps.
+placement asset. The ground grid is uniform and uses 64 quads per
+block, capped by the cooked height channel resolution and 2,560 quads per
+axis. The world edges stay fixed. On a 40 km island with 1 km blocks and
+a 4096-square height channel this gives 15.625 m spacing, 13,107,200
+triangles before masking and a 225.06 MiB ground page. The shared geometry
+allocation also reserves about 100 MiB of shading data. The acceleration
+structure requires additional device memory. Moving a reflection probe
+does not change ground sampling. Recook old terrain packages and rebake
+lighting when the ground grid changes.
 
 The ground uses the raster grid diagonal, upward winding and no skirts.
 A centre sample of mask alpha below 0.5 removes the quad. The largest
@@ -211,12 +216,14 @@ still request the ray scene independently.
 
 Open **Tab → Debug → Debug view → RT world** or launch with
 `TOURMALINE_DEBUGVIEW=rtworld`. **RT inspection** starts in **Raster
-proxies + textures**. This draws the uploaded ground and placement
-triangles in place of the live terrain and procedural plants. Ordinary
-scene meshes provide textured context with their raster alpha tests.
-The preview itself needs no ray tracing acceleration structure.
+proxies + textures**. It shows the placement hulls with the current
+textured terrain and ordinary alpha-tested scene meshes for context.
+Turn off **Textured terrain context** or use `TOURMALINE_DEBUGVIEW=rt_proxy`
+to inspect the actual gray ground triangles used for rays. The two
+ground representations are mutually exclusive. The preview itself
+needs no ray tracing acceleration structure.
 
-Toggle **Ground** (grey), **Lower** (amber) and **Upper** (green)
+Toggle **Ground**, **Lower** (amber) and **Upper** (green)
 independently. **Hull opacity** uses a screen-door pattern to reveal
 objects behind the placement shells. The bake stores positions without
 UVs. Projected material colour helps identify the surface, and the facets
@@ -231,6 +238,13 @@ change the result, rebuild and save it in Editor and repack the world.
 The device still builds acceleration structures for submitted geometry.
 
 ### What the ray actually samples
+
+**Denoise probe lighting** applies a spatial filter to the camera probe
+readout. It compares logarithmic first-hit distances from the ray scene
+and keeps sky misses separate. Compare `rt_probe` with `rt_probe_raw`
+at the same camera. The filter has no history and leaves probe updates,
+bakes and the other inspection modes unchanged.
+
 
 | RT inspection ray mode | Displayed result |
 | --- | --- |

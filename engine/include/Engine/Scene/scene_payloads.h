@@ -61,19 +61,8 @@ struct SceneGiVolume {
     std::string bakeInputHash;
 };
 
-// EXPORT SETTINGS (the cook/export configuration node — the scene's
-// WorldSettings): the bake knobs the cook runs with, authored on ONE
-// singleton DAG node (createNode -at exportSettings, auto-seeded by the
-// editor; edited in the inspector; persisted as setExportAttr tour
-// verbs). This REPLACED the tour `cook` block + the export-window
-// session state: the settings travel with the SCENE, and Cook.exe
-// consumes them off the replayed scene (CLI flags still win — the same
-// explicit-override contract the cook block had). NOT serialized into
-// paks (bake-time only — the runtime never reads them; like SceneGiVolume,
-// the payload is tour/editor/cook state). Node-local like SceneGiVolume;
-// the FIRST exportSettings node in scene id order is THE one (the
-// editor seeds exactly one; hand-authored duplicates warn + first
-// wins). Field set mirrors the cook CLI flags one-for-one.
+// Authoring-only export profiles are ordered system records, independent
+// of spatial nodes. Cook uses the first profile unless overridden by CLI.
 struct SceneExportSettings {
     bool meshopt = true;
     bool lods = false;

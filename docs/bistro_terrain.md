@@ -1,5 +1,9 @@
 # Bistro terrain stress scene
 
+The placement and navigation examples require the [external sample host](map_nodes.md#which-host-to-use).
+Set `$islandHost` to its absolute path. Pass `--workdir` with the original
+Tourmaline build directory when replaying relative catalog paths.
+
 `bistro-terrain-40km-flight` flies 3 km through a synthetic valley at
 300 m/s. The square runs from −20,000 to +20,000 metres on both X and Z.
 The camera starts at (0, 125, 300) and reaches (0, 125, −2700) after 600
@@ -15,7 +19,7 @@ selects indexed GPU Scene rendering at startup. Enabling Bistro scattering
 in a populated world preserves the usual task/mesh preference on supported
 hardware. The choice is fixed for the session. Procedural placements and
 terrain have their own draw passes and backend controls.
-The interactive `App` viewer requests mailbox presentation for this demo
+The interactive sample host requests mailbox presentation for this demo
 to avoid waiting two refresh intervals on a missed deadline. The usual
 device fallback applies if mailbox is unavailable. Use `--present fifo`
 for strict VSync or `--max-fps 60` to limit rendering work. Explicit
@@ -219,8 +223,8 @@ includes the preceding one.
 | --- | --- |
 | 0 | Existing heightfield, palette and soil grain only. Skips texture generation. |
 | 1 | World-anchored normal, pigment and roughness detail in Main and the G-buffer. |
-| 2 | Parallax occlusion mapping (POM) with up to eight height steps and an interpolated crossing. |
-| 3 (default) | Local geometric displacement on the finest resident patches. |
+| 2 (default) | Parallax occlusion mapping (POM) with up to eight height steps and an interpolated crossing. |
+| 3 (opt-in) | Local geometric displacement on the finest resident patches. |
 
 Four periodic 512 × 512 materials share the ground paint weights. Each
 uses one linear RGBA8 texture with a complete mip chain. The four textures
@@ -243,8 +247,10 @@ material. Shadow bias follows the underlying surface.
 
 A resident 1 km root can supply a 125 m leaf. Near the eye, each cell of
 that leaf can reuse the 16 × 16 grid, giving 1000 / (8 × 16 × 16) =
-0.488 m vertex spacing. A 42 m radius, capped at 40% of a leaf width,
-bounds the additional subdivision to four leaves. The renderer frustum
+0.488 m vertex spacing. The subdivision radius defaults to 42 m and
+is capped at 40% of a leaf width, bounding subdivision to four leaves.
+The same radius controls the geometric fade for terrain depth, shading
+and grounded scatter. The renderer frustum
 culls subcells before the existing GPU visibility pass. The shutdown log
 reports the peak number of selected refined patches before GPU culling.
 
@@ -284,7 +290,6 @@ $root = "out/perf/BistroTerrain40"
 $geometry = "models/BistroShell/BistroShell.geometry"
 $shell = "$root/content/models/BistroShell"
 cmake --build $build --target Benchmark Cook Pak HlodBake Import
-cmake --build $build --target App
 New-Item -ItemType Directory -Force $shell | Out-Null
 python tools/bistro_terrain.py --out "$root/terrain"
 & "$build/HlodBake.exe" $source "$shell/BistroShell.gltf" 8000 512
@@ -336,7 +341,7 @@ well as from above before using it for a new view.
 ## Run
 
 ```powershell
-python tools/perf_harness.py bench --scenario bistro-terrain-40km-flight --exe out/build/x64-Release/Benchmark.exe --repeat 5 --output out/perf/terrain-flight
+python tools/perf_harness.py bench --scenario bistro-terrain-40km-flight --exe $islandHost --workdir out/build/x64-Release --repeat 5 --output out/perf/terrain-flight
 ```
 
 To trace a slow crossing, repeat the flight with
@@ -374,7 +379,7 @@ $env:TOURMALINE_CAM_POS = "-230,156,380"
 $env:TOURMALINE_CAM_FWD = "0.1,-0.36,-0.927"
 Push-Location out/build/x64-Release
 try {
-    .\App.exe --pak ../../perf/BistroTerrain40/BistroTerrain40.pak
+    & $islandHost --pak ../../perf/BistroTerrain40/BistroTerrain40.pak
 } finally {
     Pop-Location
 }
@@ -399,7 +404,7 @@ separately so the original dry workload remains reproducible.
 ```powershell
 python tools/bistro_terrain.py --river --out "$root/terrain-river"
 & "$build/Pak.exe" "$root/content" $geometry --terrain "$root/terrain-river" --out-pak "$root/BistroTerrain40River.pak"
-python tools/perf_harness.py bench --scenario bistro-terrain-40km-river --exe "$build/Benchmark.exe" --repeat 5 --output out/perf/river-flight
+python tools/perf_harness.py bench --scenario bistro-terrain-40km-river --exe $islandHost --workdir $build --repeat 5 --output out/perf/river-flight
 ```
 
 For the interactive river view, use the same environment as above with
@@ -511,7 +516,7 @@ paint masks and the cooked environment volumes. See the [migration guide](map_no
 $scene = "benchmarks/bistro_valley.tour"
 python tools/bistro_terrain.py --river --zones $scene --out "$root/terrain-zones"
 & "$build/Pak.exe" "$root/content" --tour $scene --schema benchmarks/maps.nodeschema --terrain "$root/terrain-zones" --verify on --out-pak "$root/BistroTerrain40Zones.pak"
-python tools/perf_harness.py bench --scenario bistro-terrain-40km-zones --exe "$build/Benchmark.exe" --repeat 5 --output out/perf/valley-flight
+python tools/perf_harness.py bench --scenario bistro-terrain-40km-zones --exe $islandHost --workdir $build --repeat 5 --output out/perf/valley-flight
 ```
 
 In the interactive river setup, add the following settings and open

@@ -284,6 +284,57 @@ and [scatter](../engine/shaders/gpu_scene_task_group_scatter.cs.hlsl) check
 the shared [`GS_MAX_GEO`](../engine/shaders/gpu_scene_geometry_limits.hlsli)
 limit of 524,288 rows and the supplied mesh count.
 
+## Visibility and counted draws
+
+**Quality → Geometry → Visibility and occlusion** and the **Debug** culling
+controls share the same live policy. Resume frozen culling before changing
+it. Exporting a benchmark saves these choices. Select a geometry backend
+independently of the occlusion strategy.
+
+- **Temporal** uses previous visibility to seed depth with current geometry.
+  Task meshlets and indexed draws can opt in separately. Either consumer
+  may require the scene pyramid, including an indexed suffix in a mixed scene.
+- **Terrain only** builds a reversed-Z minimum pyramid after terrain depth,
+  before placement depth. Task meshlets test against that pyramid once and
+  write per-group masks for motion and main. Each raster class owns its
+  writes even when append mode shares a dispatch window. There is no
+  temporal seed, history clear or second scene pyramid. Indexed geometry
+  and views without usable terrain depth retain frustum culling.
+- **Frustum only** skips scene Hi-Z. Existing cone and sample tests remain
+  independent. The terrain patch, placement and mirror controls apply in
+  every scene mode. The shared terrain pyramid is built when a consumer
+  requests it. Mirror culling requires its own projection. AO, SSR and SSGI
+  can still require a pyramid of final camera depth.
+
+The whole-submesh path keeps its sparse work table for compute. A GPU
+count, scan and scatter preserve command order within each raster class
+and keep the original firstInstance. Depth consumes packed seed and
+remainder commands, then motion and main share the final packed list.
+Without a temporal split the prepass can use that same final list.
+Devices without counted indirect draws and bins above the device limit
+use fixed-stride draws.
+
+### Full-canopy island measurements
+
+On an RTX 5070 Ti, the two ForestDescent-gi scenarios used 3840 × 2160
+output, 2880 × 1620 internal, SMAA T2X with bilinear scaling, immediate
+presentation and a shared pipeline cache. Both used SSAO and SSR with GI
+and volumetrics off. The table shows the median frame p95 of three runs
+per mode, in milliseconds.
+
+| Scenario | Temporal | Terrain only | Terrain only range |
+|---|---:|---:|---:|
+| `island-canopy-stress` (600 frames) | 13.71 | 13.39 | 13.31–13.59 |
+| `island-meadow` (360 frames) | 17.18 | 16.65 | 16.63–16.82 |
+
+In a separate aerial run, disabling task Hi-Z increased the last main
+draw from 1.06 million to 18.32 million task/mesh triangles. The scene
+pyramid cost 0.074 ms on average, while main shading grew from 3.07 to
+6.70 ms without task occlusion. Indexed temporal was allowed but inactive
+in that comparison. Check the last-frame readout when testing a mixed
+scene. Terrain only saves the seed and scene pyramid but can draw more
+geometry behind buildings.
+
 ## 8. Environment toggles
 
 | Variable | Path | Default | Effect |
@@ -296,6 +347,13 @@ limit of 524,288 rows and the supplied mesh count.
 | `TOURMALINE_GPU_SCENE_SCOPED_BARRIERS` | candidate A | off | `=1` scoped compute barriers |
 | `TOURMALINE_GPU_SCENE_FUSED_COUNT` | candidate B | off | `=1` skip compact-count |
 | `TOURMALINE_GPU_SCENE_FUSED_WORK_ADD` | candidate C | off | `=1` skip prefix-add |
+| `TOURMALINE_HIZ` | visibility | on | Master gate for visibility pyramids. An explicit `TOURMALINE_CULLFLAGS` mask takes precedence. |
+| `TOURMALINE_SCENE_VISIBILITY` | scene | temporal | `frustum`, `terrain` or `temporal` |
+| `TOURMALINE_GPU_SCENE_TASK_TEMPORAL` | temporal | on | Task meshlet seed and replay. `TOURMALINE_TASK_NO_HIZ=1` disables task occlusion in either Hi-Z mode. |
+| `TOURMALINE_GPU_SCENE_TEMPORAL` | temporal | on | Indexed occlusion, including indexed meshlets |
+| `TOURMALINE_TERRAIN_HIZ` | terrain | on | Cull terrain patches |
+| `TOURMALINE_PLACEMENT_HIZ` | placement | on | Cull placements against terrain depth |
+| `TOURMALINE_MIRROR_HIZ` | mirror | on | Cull reflected canopy against reflected depth |
 | `TOURMALINE_HIZ_SPD` | candidate D | off | `=1` single-dispatch SPD MIN pyramid (after verify) |
 | `TOURMALINE_HIZ_SPD_VERIFY` | candidate D | off | `=1` compare SPD vs per-mip |
 

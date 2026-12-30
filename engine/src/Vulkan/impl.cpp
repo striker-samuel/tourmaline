@@ -3730,6 +3730,7 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
         .descriptorSetCount = smvk::limits::MaxFramesInFlight,
         .pSetLayouts = layouts,
     };
+    std::fill_n(publishedBindless_, smvk::limits::MaxFramesInFlight, uint64_t{0});
     VkResult allocResult = vkAllocateDescriptorSets(device_, &info, defaultDescriptorSets_);
     if (allocResult != VK_SUCCESS) {
         fprintf(stderr,
@@ -7739,8 +7740,8 @@ Error FromVkResult(int32_t vkResult) {
     assert(resource);
 
     // The bindless pool is intentionally also our descriptor-slot allocator.
-    // NOTE (sharded pools): handle.index() is the global sharded index
-    // (shard * ::tour::config::kShardCapacity + local). It doubles as the descriptor-array
+    // handle.index() includes the larger render-thread prefix and the
+    // disjoint worker ranges. It doubles as the descriptor-array
     // slot, so it must stay below MaxTextures – guaranteed by the
     // static_assert at the pool/descriptor integration (vulkan_impl.h:
     // smvk::limits::MaxTextures >= ::tour::config::kShardedMaxSize); this runtime check
@@ -7750,7 +7751,7 @@ Error FromVkResult(int32_t vkResult) {
            "bindless descriptor budget exhausted (sharded indices are sparse – raise MaxTextures "
            "or pack slots)");
 
-    m_needToUpdateTextures = true;
+    InvalidateBindless();
 
     return Holder<BindlessImageHandle>{this, handle};
 }
@@ -8870,9 +8871,8 @@ bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
     // Rebuild the sampled view in place (same handle, same bindless slot):
     // keep the original view type (cube/array/3D), span the new range. The
     // previous VkImageView retires through the deferred queue – in-flight
-    // frames may still reference it through their descriptors (which pick
-    // up the new view on the next UpdateDescriptors, one frame later; that
-    // stale frame keeps sampling the OLD, still-valid image).
+    // frames keep the old descriptor. Only the next acquired flight waits
+    // for the replacement upload and may publish its new descriptor.
     {
         VkImageView oldView = view->vkView;
 
@@ -8946,7 +8946,7 @@ bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
 
     // Bindless slot content changed (new VkImageView): refresh the
     // descriptor arrays on the next UpdateDescriptors() before use.
-    m_needToUpdateTextures = true;
+    InvalidateBindless();
     return true;
 }
 [[nodiscard]] smvk::Holder<smvk::ImageViewHandle> smvk::VulkanResourceManager::CreateImageView(
@@ -9765,7 +9765,12 @@ void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task
     }
 }
 void smvk::VulkanResourceManager::UpdateDescriptors(uint32_t frameIndex) {
-    if (!(m_needToUpdateTextures || m_needToUpdateSamplers))
+    // The acquired flight is fence-safe. The previous flight can still be
+    // sampling the old backing and has no wait on this frame's transfer.
+    // UPDATE_AFTER_BIND does not make that transfer visible to it.
+    const uint32_t frame = frameIndex % smvk::limits::MaxFramesInFlight;
+    const uint64_t revision = bindlessRevision_.load(std::memory_order_acquire);
+    if (publishedBindless_[frame] == revision || defaultDescriptorSets_[frame] == VK_NULL_HANDLE)
         return;
 
     // check for these missing.
@@ -9846,18 +9851,7 @@ void smvk::VulkanResourceManager::UpdateDescriptors(uint32_t frameIndex) {
         samplerInfos[1].sampler = m_defaultShadowSampler;
     }
 
-    //
-    // Update every descriptor set that contains the global bindless table.
-    //
-    for (uint32_t frame = 0;
-         frame <
-         smvk::limits::MaxFramesInFlight /*static_cast<uint32_t>(defaultDescriptorSets_.size())*/;
-         ++frame) {
-
-        if (defaultDescriptorSets_[frame] == VK_NULL_HANDLE) {
-            continue;
-        }
-
+    {
         std::vector<VkWriteDescriptorSet> writes;
 
         writes.reserve(imageWrites.size() + 1);
@@ -9980,8 +9974,9 @@ void smvk::VulkanResourceManager::UpdateDescriptors(uint32_t frameIndex) {
         }
     }
 
-    m_needToUpdateTextures = false;
-    m_needToUpdateSamplers = false;
+    // If a producer dirties the table during collection, its newer revision
+    // remains pending even on this flight.
+    publishedBindless_[frame] = revision;
 }
 
 // Freed-slot retirement (see the header + destroy(BindlessImageHandle)
@@ -10413,8 +10408,7 @@ void smvk::destroy(smvk::VulkanResourceManager* ctx, smvk::BindlessImageHandle h
     std::packaged_task<void()> task([ctx, handle, slot] {
         ctx->bindlessImages_.destroy(handle);
         ctx->NullBindlessSlotWrites(slot);
-        // If descriptors are replicated per-frame.
-        ctx->m_needToUpdateTextures = true;
+        ctx->InvalidateBindless();
     });
     ctx->DeferDestroy(std::move(task));
 }
@@ -12103,6 +12097,11 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
         for (uint32_t s = 0; s < kGpuStageCount; ++s) {
             if (!stageTimersSupported_)
                 break;
+            // Only a writer in this retired flight can have a result.
+            // In particular, keep optional terrain diagnostics out of
+            // the normal frame's query readback.
+            if (!(stageClaimed_[currentFrame_] & (1u << s)))
+                continue;
             uint64_t st[2] = {0, 0};
             VkResult sr = vkGetQueryPoolResults(device_,
                                                 timestampPools_[currentFrame_],
@@ -13250,7 +13249,7 @@ uint32_t smvk::detail::vulkan::VulkanSamplerCache::GetOrCreate(const SamplerCrea
     infos_.push_back(ci);
     map_.emplace(ci, index);
     if (rm_)
-        rm_->m_needToUpdateSamplers = true;
+        rm_->InvalidateBindless();
     return index;
 }
 VkSampler smvk::detail::vulkan::VulkanSamplerCache::at(uint32_t index) const {
@@ -13281,7 +13280,7 @@ bool smvk::detail::vulkan::VulkanSamplerCache::Recreate(uint32_t index,
     infos_[index] = ci;
     map_[ci] = index;
     if (rm_)
-        rm_->m_needToUpdateSamplers = true;
+        rm_->InvalidateBindless();
     return true;
 }
 void smvk::detail::vulkan::VulkanSamplerCache::Clear() {

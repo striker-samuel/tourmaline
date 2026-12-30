@@ -10,9 +10,12 @@
 #include "editor_app.h"
 #include "editor_brush_trace.h"
 #include "editor_hierarchy.h"
+#include "editor_layered_asset.h"
+#include "editor_node_flags.h"
 #include "editor_prefab_files.h"
 #include "editor_recovery.h"
 #include "editor_transform_trs.h"
+#include <Engine/Asset/prefab_reference.h>
 #include <Engine/Asset/vertex_colors.h>
 #include <Engine/Utils/parallel.h>
 #include <charconv>
@@ -161,6 +164,9 @@ void EditorApp::ReadSharedMatAttr(uint32_t matWorld,
         num = mat->doubleSided ? 1.0 : 0.0;
     else if (attr == "castsShadows")
         num = mat->castsShadows ? 1.0 : 0.0;
+    else if (attr == "windowInterior")
+        num = (tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w) &
+               tour::kMaterialFlagWindowInterior) != 0;
     else if (attr == "clothSheen")
         num = (tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w) &
                tour::kMaterialFlagClothSheen) != 0
@@ -246,8 +252,10 @@ void EditorApp::WriteSharedMatAttr(uint32_t matWorld,
         mat->doubleSided = (num != 0.0);
     else if (attr == "castsShadows")
         mat->castsShadows = (num != 0.0);
-    else if (attr == "contactShadows" || attr == "clothSheen" || attr == "skinDualLobe") {
-        const uint32_t bit = attr == "contactShadows" ? tour::kMaterialFlagReceiveContactShadows
+    else if (attr == "windowInterior" || attr == "contactShadows" ||
+             attr == "clothSheen" || attr == "skinDualLobe") {
+        const uint32_t bit = attr == "windowInterior" ? tour::kMaterialFlagWindowInterior
+                             : attr == "contactShadows" ? tour::kMaterialFlagReceiveContactShadows
                              : attr == "clothSheen"   ? tour::kMaterialFlagClothSheen
                                                       : tour::kMaterialFlagSkinDualLobe;
         uint32_t flags = tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w);
@@ -1261,11 +1269,6 @@ bool EditorApp::CreateCmdEmitsInTour(const EditorApp& app, const EditCmd& h) {
             return false;
         break;
     }
-    case EditVerb::CreateExportSettings: {
-        if (FindExport(scene, created) == nullptr)
-            return false; // detached (tombstoned)
-        break;
-    }
     case EditVerb::CreateTransform:
         // No links to detach: alive == not deleted (checked above).
         break;
@@ -1460,8 +1463,6 @@ bool EditorApp::IsLocatorNode(const ::tour::TransformHierarchy& scene, uint32_t 
     if (FindGiVolume(scene, node) != nullptr)
         return false;
     if (FindCubemap(scene, node) != nullptr)
-        return false;
-    if (FindExport(scene, node) != nullptr)
         return false;
     if (FindEnv(scene, node) != nullptr)
         return false;
@@ -2093,56 +2094,30 @@ void EditorApp::ExecUncreateGiVolume(EditCmd& c) {
 }
 
 // ---------------------------------------------------------------------------
-// The exportSettings node (the scene's WorldSettings-style export config).
-//
-// A created node is a WORLD transform node (identity; a config node, no
-// shape) plus a node-local ::tour::SceneExportSettings payload in
-// scene.exportForNode — the inspector, the outliner, the tour (createNode
-// -at exportSettings + setExportAttr) and the cooks all pick it up with
-// no special cases. The AUTO-SEED singleton: EnsureExportSettingsNode
-// plants one on every scene open (undoable like any create; the next
-// open re-seeds). Undo removes the node when it is still the childless
-// tail (ids stay stable); otherwise the node is tombstoned (hidden +
-// payload detached).
-// ---------------------------------------------------------------------------
+// Export profiles have their own dense table. A tagged command key keeps
+// them out of the node namespace even when the profile ordinal is zero.
+::tour::ExportRow* EditorApp::ExportProfile(uint32_t key) const {
+    if (!m_world || (key & tour::kCreateRefFamilyMask) != tour::kCreateExportRefBase)
+        return nullptr;
+    auto& profiles = m_world->m_hierarchy.tables.exports;
+    const auto index = key & ~tour::kCreateExportRefBase;
+    return index < profiles.size() ? &profiles[index] : nullptr;
+}
+
 uint32_t EditorApp::FindExportSettingsNode() const {
-    if (!m_world)
-        return UINT32_MAX;
-    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    // The FIRST in node id order = THE one (the singleton rule; the
-    // auto-seed keeps it at exactly one — duplicates only via hand
-    // edits or referenced scenes, first wins like every consumer).
-    uint32_t best = UINT32_MAX;
-    for (const ::tour::ExportRow& _row : scene.tables.exports) {
-        const ::tour::NodeId n = _row.node;
-        const auto& def = _row.settings;
-        (void)def;
-        if (n < scene.hierarchy.size() && n < best)
-            best = n;
-    }
-    return best;
+    return ExportProfile(tour::kCreateExportRefBase) ? tour::kCreateExportRefBase : UINT32_MAX;
 }
 
 const ::tour::SceneExportSettings& EditorApp::ExportCfg() const {
-    // The live export settings: the node's payload, or the defaults when
-    // the scene carries none (transient — the auto-seed fires on every
-    // scene open; "none" means a mid-session undo removed the node).
-    static const ::tour::SceneExportSettings kDefaults{};
-    if (!m_world)
-        return kDefaults;
-    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    const uint32_t n = FindExportSettingsNode();
-    if (n == UINT32_MAX)
-        return kDefaults;
-    auto it = FindExport(scene, n);
-    return it ? it->settings : kDefaults;
+    static const ::tour::SceneExportSettings defaults{};
+    const auto* profile = ExportProfile(FindExportSettingsNode());
+    return profile ? profile->settings : defaults;
 }
 
-static EditCmd ExportSettingsCommand(uint32_t parent) {
+static EditCmd ExportSettingsCommand() {
     EditCmd c{};
     c.verb = EditVerb::CreateExportSettings;
     c.node = UINT32_MAX;
-    c.node2 = parent;
     c.afterText = "ExportSettings";
     return c;
 }
@@ -2153,7 +2128,7 @@ void EditorApp::EnsureExportSettingsNode() {
     // A missing default belongs in history so it remains undoable and will
     // be serialized on save. Loading is not a user edit. Do() would overwrite
     // a newer recovery file before the user even sees the offer.
-    auto c = ExportSettingsCommand(DefaultCreateParent());
+    auto c = ExportSettingsCommand();
     ExecCmd(c, true);
     if (c.node != UINT32_MAX) {
         const bool dirty = TourDirty();
@@ -2165,63 +2140,30 @@ void EditorApp::EnsureExportSettingsNode() {
 void EditorApp::DraftCreateExportSettings() {
     if (!m_world || FindExportSettingsNode() != UINT32_MAX)
         return;
-    Do(ExportSettingsCommand(DefaultCreateParent()));
+    Do(ExportSettingsCommand());
 }
 
 void EditorApp::ExecCreateExportSettings(EditCmd& c) {
     if (!m_world)
         return;
-    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    uint32_t parent = c.node2;
-    if (parent == UINT32_MAX || parent >= scene.hierarchy.size())
-        parent = DefaultCreateParent();
-    if (parent != UINT32_MAX && parent >= scene.hierarchy.size())
-        return;
-    const int level = (parent == UINT32_MAX) ? 0 : scene.hierarchy[parent].level + 1;
-    const int created = addNode(scene, parent == UINT32_MAX ? -1 : int(parent), level);
-    if (created < 0)
-        return;
-    c.node = uint32_t(created);
-    scene.localTransform[size_t(created)] = glm::mat4(1.0f);
-    const uint32_t nameId = uint32_t(scene.nodeNames.size());
-    scene.nodeNames.push_back(c.afterText.empty() ? "ExportSettings" : c.afterText);
-    SetNodeNameIndex(scene, uint32_t(created), nameId);
-    SetExport(scene, uint32_t(created), ::tour::SceneExportSettings{});
+    auto& profiles = m_world->m_hierarchy.tables.exports;
+    c.node = tour::kCreateExportRefBase | uint32_t(profiles.size());
+    profiles.push_back({c.afterText.empty() ? "ExportSettings" : c.afterText, {}});
     if (m_replayingTour)
-        m_tourCreatedExportNodes.push_back(uint32_t(created));
-    ::tour::markAsChanged(scene, created);
-    ::tour::recalculateGlobalTransforms(scene);
-    char buf[160];
-    std::snprintf(buf,
-                  sizeof(buf),
-                  "Created exportSettings '%s' (#%u)",
-                  c.afterText.c_str(),
-                  uint32_t(created));
-    Log(buf);
+        m_tourCreatedExportNodes.push_back(c.node);
 }
 
 void EditorApp::ExecUncreateExportSettings(EditCmd& c) {
-    if (!m_world)
+    // Undo unwinds creates in reverse order. A profile never owns children.
+    if (!ExportProfile(c.node))
         return;
-    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    const uint32_t n = c.node;
-    if (n == UINT32_MAX || n >= scene.hierarchy.size())
+    auto& profiles = m_world->m_hierarchy.tables.exports;
+    if (&profiles.back() != ExportProfile(c.node))
         return;
-    const bool childless = scene.hierarchy[n].firstChild < 0;
-    if (childless) {
-        // Epoch 6b retirement (the ExecUncreateGiVolume pattern): the
-        // slot frees anywhere in the graph, every other id stays put.
-        RemoveExport(scene, n);
-        RetireCreatedNode(n);
-        Log("Undid exportSettings creation (#" + std::to_string(n) +
-            "; slot retired, ids stable).");
-    } else {
-        // Children live under the node: tombstone (hide + detach).
-        ::tour::MarkHidden(scene, int(n));
-        RemoveExport(scene, n);
-        Log("Undid exportSettings creation (#" + std::to_string(n) +
-            "): hidden, ids kept stable (payload retained in the command).");
-    }
+    if (m_nonDagSel.valid && m_nonDagSel.kind == NonDagKind::ExportSettings &&
+        m_nonDagSel.index == c.node)
+        ClearNonDagSelection();
+    profiles.pop_back();
 }
 
 bool EditorApp::ReadNodeExportAttr(uint32_t node,
@@ -2232,10 +2174,7 @@ bool EditorApp::ReadNodeExportAttr(uint32_t node,
     num = 0.0;
     flag = false;
     text.clear();
-    if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
-        return false;
-    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    auto it = FindExport(scene, node);
+    auto* it = ExportProfile(node);
     if (!it)
         return false;
     const ::tour::SceneExportSettings& es = it->settings;
@@ -2310,10 +2249,7 @@ bool EditorApp::WriteNodeExportAttr(uint32_t node,
                                     double num,
                                     bool flag,
                                     const std::string& text) {
-    if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
-        return false;
-    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    auto it = FindExport(scene, node);
+    auto* it = ExportProfile(node);
     if (!it)
         return false;
     // The ONE mapping runs through the shared ApplyExportAttr (the same
@@ -2352,10 +2288,8 @@ int EditorApp::CreatedExportIndex(uint32_t worldNode) const {
         const EditCmd& h = m_history[i];
         if (h.verb != EditVerb::CreateExportSettings)
             continue;
-        if (!m_world || !(FindExport(m_world->m_hierarchy, h.node) != nullptr))
-            continue; // deleted (tombstoned): not in the file's ref space
-        if (!CreateCmdEmitsInTour(*this, h))
-            continue; // emission dropped (parent unresolvable)
+        if (!ExportProfile(h.node))
+            continue;
         if (h.node == worldNode)
             return count;
         ++count;
@@ -3063,6 +2997,8 @@ bool EditorApp::ReadNodeLightAttr(uint32_t node,
         num = double(glm::degrees(L->outerConeAngle));
     } else if (attr == "static") {
         flag = (L->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0;
+    } else if (attr == "ddgiBounce") {
+        flag = (L->flags & ::tour::SceneLight::kSceneLightFlag_DdgiBounce) != 0;
     } else if (attr == "shadow") {
         flag = (L->flags & ::tour::SceneLight::kSceneLightFlag_CastShadow) != 0;
     } else if (attr == "name") {
@@ -3131,6 +3067,11 @@ bool EditorApp::WriteNodeLightAttr(uint32_t node,
             L->flags |= ::tour::SceneLight::kSceneLightFlag_Static;
         else
             L->flags &= ~::tour::SceneLight::kSceneLightFlag_Static;
+    } else if (attr == "ddgiBounce") {
+        if (flag)
+            L->flags |= ::tour::SceneLight::kSceneLightFlag_DdgiBounce;
+        else
+            L->flags &= ~::tour::SceneLight::kSceneLightFlag_DdgiBounce;
     } else if (attr == "shadow") {
         if (flag)
             L->flags |= ::tour::SceneLight::kSceneLightFlag_CastShadow;
@@ -3886,6 +3827,7 @@ void EditorApp::PushDone(EditCmd c) {
     AppendHistory(std::move(c));
     InvalidateBakeForEdit(m_history.back());
     RecordSceneChange(m_history.back());
+    PublishPose(&m_history.back());
     AutosaveHistory();
 }
 
@@ -3897,6 +3839,7 @@ bool EditorApp::Undo() {
     ReassertWideOverrides(m_history[m_historyCursor].node);
     InvalidateBakeForEdit(m_history[m_historyCursor]);
     RecordSceneChange(m_history[m_historyCursor], true);
+    PublishPose(&m_history[m_historyCursor]);
     AutosaveHistory();
     return true;
 }
@@ -3921,6 +3864,7 @@ bool EditorApp::Redo() {
     ++m_historyCursor;
     InvalidateBakeForEdit(c);
     RecordSceneChange(c);
+    PublishPose(&c);
     AutosaveHistory();
     return true;
 }
@@ -3940,6 +3884,7 @@ void EditorApp::ClearHistory() {
 // stack, undo and the autosave are untouched (temporal memory keeps
 // everything).
 std::vector<size_t> EditorApp::CoalescedSaveIndices() const {
+    std::map<std::pair<int, uint32_t>, plugs::FlagDelta> deltas;
     std::map<std::pair<int, uint32_t>, size_t> lastByNode;
     std::map<std::tuple<int, uint32_t, std::string>, size_t> lastByAttr;
     for (size_t i = 0; i < m_historyCursor; ++i) {
@@ -3957,6 +3902,8 @@ std::vector<size_t> EditorApp::CoalescedSaveIndices() const {
         case EditVerb::SetIgnoreSdfBake:
         case EditVerb::SetStatic:
         case EditVerb::AssignMaterial:
+            if (plugs::IsNodeFlag(c.verb))
+                deltas[{int(c.verb), c.node}].add(c);
             lastByNode[{int(c.verb), c.node}] = i;
             break;
         case EditVerb::SetMatAttr:
@@ -3999,7 +3946,8 @@ std::vector<size_t> EditorApp::CoalescedSaveIndices() const {
         case EditVerb::SetIgnoreSdfBake:
         case EditVerb::SetStatic:
         case EditVerb::AssignMaterial:
-            superseded = lastByNode[{int(c.verb), c.node}] != i;
+            superseded = lastByNode[{int(c.verb), c.node}] != i ||
+                         (plugs::IsNodeFlag(c.verb) && !deltas.at({int(c.verb), c.node}).changed());
             break;
         case EditVerb::SetMatAttr:
             superseded = lastByAttr[{int(c.verb), c.matWorld, c.attr}] != i;
@@ -4031,118 +3979,21 @@ std::vector<size_t> EditorApp::CoalescedSaveIndices() const {
 size_t EditorApp::CoalesceHistory() {
     if (m_historyCursor < 2)
         return 0;
-    // Last-occurrence collapse. Every kept command stays at its ORIGINAL
-    // position; only superseded same-key predecessors (and the redo tail)
-    // drop. Correctness rests on two replay properties: (1) every
-    // collapsible class is last-wins — the tour's transform pass collects
-    // per-channel triples and attr/material assignments overwrite — so an
-    // earlier same-key command contributes nothing once a later one
-    // exists; (2) keeping the LAST occurrence at its own position
-    // preserves the replay-time context (recorded verify names, refs)
-    // exactly as the mid-history state looked when that command ran.
-    //
-    // Parent edits, creates and terrain paint stamps always stay: creates are structure
-    // (later -ref addressing counts them) and paint stamps are an ordered
-    // cumulative bake.
-    //
-    // Key classes:
-    //   (verb, node)              Rename/Translate/Rotate/Scale/
-    //                              SetVisibility/SetNoLightmap/
-    //                              SetLightmap/SetDitherCloseup/
-    //                              AssignMaterial
-    //   (SetMatAttr, mat, attr)    shared material value edits
-    //   (SetLightAttr, node, attr) light property edits
-    //   (SetGiVolumeAttr, node, attr)  convex-volume property edits
-    //   (SetCamAttr, node, attr)   camera property edits
-    //   (SetAudioAttr, node, attr)  audio-source property edits
-    std::map<std::pair<int, uint32_t>, size_t> lastByNode;
-    std::map<std::tuple<int, uint32_t, std::string>, size_t> lastByAttr;
-    for (size_t i = 0; i < m_historyCursor; ++i) {
-        const EditCmd& c = m_history[i];
-        switch (c.verb) {
-        case EditVerb::Rename:
-        case EditVerb::Translate:
-        case EditVerb::Rotate:
-        case EditVerb::Scale:
-        case EditVerb::SetVisibility:
-        case EditVerb::SetNoLightmap:
-        case EditVerb::SetLightmap:
-        case EditVerb::SetDitherCloseup:
-        case EditVerb::SetCastsVolumetricShadow:
-        case EditVerb::SetIgnoreSdfBake:
-        case EditVerb::SetStatic:
-        case EditVerb::AssignMaterial:
-            lastByNode[{int(c.verb), c.node}] = i;
-            break;
-        case EditVerb::SetMatAttr:
-            lastByAttr[{int(c.verb), c.matWorld, c.attr}] = i;
-            break;
-        case EditVerb::SetLightAttr:
-            lastByAttr[{int(c.verb), c.node, c.lightAttr}] = i;
-            break;
-        case EditVerb::SetGiVolumeAttr:
-            lastByAttr[{int(c.verb), c.node, c.giVolumeAttr}] = i;
-            break;
-        case EditVerb::SetCubemapAttr:
-            lastByAttr[{int(c.verb), c.node, c.cubemapAttr}] = i;
-            break;
-        case EditVerb::SetCamAttr:
-            lastByAttr[{int(c.verb), c.node, c.camAttr}] = i;
-            break;
-        case EditVerb::SetAudioAttr:
-            lastByAttr[{int(c.verb), c.node, c.audioAttr}] = i;
-            break;
-        default:
-            break; // Create*/TerrainPaint: always keep
-        }
-    }
+    const auto indices = CoalescedSaveIndices();
     std::vector<EditCmd> kept;
-    kept.reserve(m_historyCursor);
-    size_t dropped = m_history.size() - m_historyCursor; // redo tail
+    kept.reserve(indices.size());
+    std::map<std::pair<int, uint32_t>, bool> initial;
     for (size_t i = 0; i < m_historyCursor; ++i) {
-        const EditCmd& c = m_history[i];
-        bool superseded = false;
-        switch (c.verb) {
-        case EditVerb::Rename:
-        case EditVerb::Translate:
-        case EditVerb::Rotate:
-        case EditVerb::Scale:
-        case EditVerb::SetVisibility:
-        case EditVerb::SetNoLightmap:
-        case EditVerb::SetLightmap:
-        case EditVerb::SetDitherCloseup:
-        case EditVerb::SetCastsVolumetricShadow:
-        case EditVerb::SetIgnoreSdfBake:
-        case EditVerb::SetStatic:
-        case EditVerb::AssignMaterial:
-            superseded = lastByNode[{int(c.verb), c.node}] != i;
-            break;
-        case EditVerb::SetMatAttr:
-            superseded = lastByAttr[{int(c.verb), c.matWorld, c.attr}] != i;
-            break;
-        case EditVerb::SetLightAttr:
-            superseded = lastByAttr[{int(c.verb), c.node, c.lightAttr}] != i;
-            break;
-        case EditVerb::SetGiVolumeAttr:
-            superseded = lastByAttr[{int(c.verb), c.node, c.giVolumeAttr}] != i;
-            break;
-        case EditVerb::SetCubemapAttr:
-            superseded = lastByAttr[{int(c.verb), c.node, c.cubemapAttr}] != i;
-            break;
-        case EditVerb::SetCamAttr:
-            superseded = lastByAttr[{int(c.verb), c.node, c.camAttr}] != i;
-            break;
-        case EditVerb::SetAudioAttr:
-            superseded = lastByAttr[{int(c.verb), c.node, c.audioAttr}] != i;
-            break;
-        default:
-            break;
-        }
-        if (superseded)
-            ++dropped;
-        else
-            kept.push_back(c);
+        const auto& c = m_history[i];
+        if (plugs::IsNodeFlag(c.verb))
+            initial.try_emplace(std::pair{int(c.verb), c.node}, c.beforeFlag);
     }
+    for (size_t index : indices) {
+        auto& c = kept.emplace_back(m_history[index]);
+        if (plugs::IsNodeFlag(c.verb))
+            c.beforeFlag = initial.at({int(c.verb), c.node});
+    }
+    const size_t dropped = m_history.size() - kept.size();
     SetTourDirty(true); // the old command positions no longer apply if saving fails
     m_history = std::move(kept);
     m_historyCursor = m_history.size();
@@ -4636,7 +4487,8 @@ bool EditorApp::CmdToTour(const EditorApp& app,
         } else if (c.lightAttr == "name" || c.lightAttr == "cookie") {
             // String attrs ride the name slot (cookie = the gobo uri).
             out.name = c.afterText;
-        } else if (c.lightAttr == "static" || c.lightAttr == "shadow") {
+        } else if (c.lightAttr == "static" || c.lightAttr == "shadow" ||
+                   c.lightAttr == "ddgiBounce") {
             out.flag = c.afterFlag;
         } else {
             // Scalars (intensity/range/inner/outer/function/
@@ -5029,48 +4881,19 @@ bool EditorApp::CmdToTour(const EditorApp& app,
         return true;
     }
     case EditVerb::CreateExportSettings: {
-        // The scene's export config node: a plain createNode -at
-        // exportSettings line (parent + name; identity transform). The
-        // attr payload rides the following SetExportAttr commands
-        // (live-state emission there, like the GI-volume family).
-        const uint32_t created = c.node;
-        if (created == UINT32_MAX || created >= app.m_world->m_hierarchy.hierarchy.size())
+        const auto* profile = app.ExportProfile(c.node);
+        if (!profile)
             return false;
-        if (!FindExport(app.m_world->m_hierarchy, created))
-            return false; // detached (tombstoned): nothing to persist
-        if (app.m_deletedNodes.contains(created))
-            return false;
-        // Parent = the LIVE parent (see CreateEmitParent).
-        const uint32_t liveParent = EditorApp::CreateEmitParent(app, c);
-        int pp = createParentClusterId(liveParent);
-        if (pp < 0 && liveParent != 0) {
-            // Editor-created parent: symbolic -p emission (see the
-            // CreateLight case) — never drop the node silently.
-            if (!parentRefFor(liveParent).empty() &&
-                EditorApp::ParentResolvesInTour(app, liveParent))
-                pp = 0; // numeric fallback unused (writer prefers -pStr)
-            else
-                return false;
-        }
-        glm::vec3 t, r, s;
-        app.ReadLocalTRS(created, t, r, s);
         out.verb = tour::Verb::CreateNode;
         out.nodeType = "exportSettings";
-        out.node = uint32_t(pp);
-        // The main scene root is addressed by numeric parent 0; a
-        // symbolic root path is not replayable in a standalone .tour.
-        out.parentRef = liveParent == 0 ? std::string{} : parentRefFor(liveParent);
-        out.text = ::tour::getNodeName(app.m_world->m_hierarchy, int(created));
-        out.vec = t;
+        out.text = profile->name;
         return true;
     }
     case EditVerb::SetExportAttr: {
         const int k = app.CreatedExportIndex(c.node);
-        if (k >= 0) {
-            out.node = tour::kCreateExportRefBase | uint32_t(k);
-        } else if (!needNode()) {
+        if (k < 0)
             return false;
-        }
+        out.node = tour::kCreateExportRefBase | uint32_t(k);
         out.verb = tour::Verb::SetExportAttr;
         out.text = c.exportAttr;
         if (c.exportAttr == "meshopt" || c.exportAttr == "lods" || c.exportAttr == "lightmap" ||
@@ -5598,7 +5421,8 @@ bool EditorApp::BuildTourDoc(tour::Doc& doc, const SceneTerrain* terrainCopy) {
     // A variant owns only its edits. Saving it must never flatten the
     // authored base .tour into the mesh artifact discovered on load.
     const bool inherits = std::any_of(m_references.begin(), m_references.end(), [](const auto& r) {
-        return r.root && std::filesystem::path(r.source).extension() == ".tour";
+        return r.root &&
+               (tour::PrefabById(r) || std::filesystem::path(r.source).extension() == ".tour");
     });
     if (!inherits && !m_gltfHostPath.empty()) {
         std::string posix = m_gltfHostPath;
@@ -6222,17 +6046,23 @@ bool EditorApp::BuildTourDoc(tour::Doc& doc, const SceneTerrain* terrainCopy) {
     SaveImagesToDoc(doc);    // image definitions — editor-only, never cooked
     // (Texture relinks no longer ride the tour: they are INPUT PLUGS on
     // the source assets' .meta sidecars — the importer applies them.)
-    // Save-time healing (project workflow): reference -source slots
-    // carry project-relative posix paths, never absolute ones. A
-    // recorded absolute/out-of-project source whose GUID resolves to
-    // an in-project asset is rewritten (old tours heal on save); the
-    // live list updates too so the panel shows the stored form, and
-    // the rewrite is stable (no log spam on later saves).
-    // Unresolvable sources persist verbatim (the bind reports them).
-    // The ROOT entry skips: its source+GUID pair is freshly (and
-    // consistently) derived above, so it can never be stale — healing
-    // it would only fight the derivation.
+    // Adopt a path-only prefab once when saving a project. Once assigned,
+    // the ID survives moves and missing files. Keep paths for model cooks.
     for (auto& r : m_references) {
+        if (tour::PrefabById(r))
+            continue;
+        if (!r.asset && !m_projectRoot.empty() &&
+            std::filesystem::path(r.source).extension() == ".tour") {
+            const auto path = (std::filesystem::path(m_projectRoot) / r.source).generic_string();
+            std::string abs, rel, guid;
+            if (!ResolveReferenceAsset(path, abs, rel, guid)) {
+                Log("Register the prefab before saving: " + r.source, console::Level::Error);
+                return false;
+            }
+            r.source = rel;
+            r.guid = guid;
+            continue;
+        }
         if (r.root)
             continue; // freshly derived above: never stale
         if (r.guid.empty() || m_projectRoot.empty() || !m_assetDb.IsOpen())
@@ -6498,6 +6328,12 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         // createNode lines to the legacy verbs, so file input never
         // lands here with a DAG type). System types are editor-managed:
         // kept as orphans by the caller (preserved verbatim).
+        if (tc.nodeType == "exportSettings") {
+            out.verb = EditVerb::CreateExportSettings;
+            out.node = UINT32_MAX;
+            out.afterText = tc.text;
+            return true;
+        }
         const tour::CreateNodeType* t = tour::FindCreateNodeType(tc.nodeType);
         if (!t || t->kind != tour::CreateNodeKind::Dag)
             return false;
@@ -6555,13 +6391,6 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
             out.camNear = tc.vec4.z;
             out.camFar = tc.vec4.w;
             out.camOrthoHalfH = float(tc.number);
-            return true;
-        }
-        if (tn == "exportSettings") {
-            out.verb = EditVerb::CreateExportSettings;
-            out.node = UINT32_MAX; // assigned at forward execution
-            out.node2 = wp;        // parent (world)
-            out.afterText = tc.text;
             return true;
         }
         if (tn == "terrain") {
@@ -6743,7 +6572,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
             out.vec4 = tc.vec4;
         } else if (tc.text == "name" || tc.text == "cookie") {
             out.afterText = tc.name;
-        } else if (tc.text == "static" || tc.text == "shadow") {
+        } else if (tc.text == "static" || tc.text == "shadow" || tc.text == "ddgiBounce") {
             out.afterFlag = tc.flag;
         } else {
             out.number = tc.number;
@@ -7109,19 +6938,13 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         return true;
     }
     case tour::Verb::SetExportAttr: {
-        uint32_t target = UINT32_MAX;
-        if ((tc.node & tour::kCreateRefFamilyMask) == tour::kCreateExportRefBase) {
-            const uint32_t k = tc.node & ~tour::kCreateExportRefBase;
-            if (k >= app.m_tourCreatedExportNodes.size())
-                return false;
-            target = app.m_tourCreatedExportNodes[k];
-        } else {
-            target = node;
-        }
-        if (target == UINT32_MAX || target >= app.m_world->m_hierarchy.hierarchy.size())
+        const auto k = tc.node & ~tour::kCreateExportRefBase;
+        if ((tc.node & tour::kCreateRefFamilyMask) != tour::kCreateExportRefBase ||
+            k >= app.m_tourCreatedExportNodes.size())
             return false;
-        if (!(FindExport(app.m_world->m_hierarchy, target) != nullptr))
-            return false; // not the exportSettings node: orphan
+        const auto target = app.m_tourCreatedExportNodes[k];
+        if (!app.ExportProfile(target))
+            return false;
         out.verb = EditVerb::SetExportAttr;
         out.node = target;
         out.exportAttr = tc.text;
@@ -7379,8 +7202,10 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
     // References were already bound at import (LoadGltfIntoWorld runs
     // ApplySceneReferences on this same file); mirror the list so the
     // editor state matches the parsed doc exactly.
-    if (!doc.references.empty())
+    if (!doc.references.empty()) {
         m_references = doc.references;
+        ResolvePrefabIds(m_references);
+    }
     // Auto-seed the exportSettings singleton: every open scene carries
     // exactly one (WorldSettings scaffold). Idempotent — a doc that
     // already created it (createNode -at exportSettings) is untouched.
@@ -7577,7 +7402,11 @@ bool EditorApp::OpenTourFile(const std::string& path, TourOpen intent) {
     }
     // Always rebuild with the exact document we just parsed. Recovery reads
     // from a separate slot but resolves and saves relative to the original.
-    if (!LoadGltfIntoWorld(src, path, &doc)) {
+    const bool restoreLayout =
+        intent == TourOpen::Snapshot && !m_fullPrefabParentReferences.unloaded.empty();
+    if (restoreLayout)
+        m_referenceLayout = m_fullPrefabParentReferences;
+    if (!LoadGltfIntoWorld(src, path, &doc, restoreLayout)) {
         Log("tour open: failed to build the scene from the definition.", console::Level::Error);
         return false;
     }
@@ -8007,6 +7836,10 @@ void EditorApp::AssignMaterialAsset(const std::string& assetPath) {
             "first).");
         return;
     }
+    if (WorldToCluster(m_selected) < 0) {
+        Log("Select a scene mesh or imported group before assigning a material.");
+        return;
+    }
     smvk::assets::MaterialAsset m;
     std::string err;
     if (!smvk::assets::LoadMaterialAsset(assetPath, m, err)) {
@@ -8017,37 +7850,61 @@ void EditorApp::AssignMaterialAsset(const std::string& assetPath) {
     // SHARED import (the cook replays the same path from the tour's
     // materialAsset records — pool determinism across the session and
     // the cook replay; see ImportMaterialAssetToCluster).
-    tour::WorldPageMaterialHandle imported{};
-    {
-        std::string imErr;
-        imported =
-            smvk::assets::ImportMaterialAssetToCluster(*cl, assetPath, m_context.get(), imErr);
-        if (imported.empty()) {
-            Log("Assets: material creation failed for '" + assetPath + "': " + imErr,
-                console::Level::Error);
-            return;
-        }
-        // Pool->RHI-handle refresh (editor-side maps; the shared import
-        // touched the cluster pools).
-        RebuildTexHandleMap();
-        // Record the pool import (the tour's materialAsset list — in
-        // creation order so replay reproduces the pool order). NOT during
-        // tour replay: the records arrive from the doc there.
-        if (!m_replayingTour) {
-            tour::MaterialAssetCmd rec{};
-            const std::string rel = ProjectRelativePath(assetPath);
-            std::string posix = rel.empty() ? assetPath : rel;
-            for (char& c : posix)
-                if (c == '\\')
-                    c = '/';
-            rec.path = posix; // project-relative when in-project (the
-                              // reference-source convention), else absolute
-            rec.name = m.name;
-            m_materialAssets.push_back(std::move(rec));
-        }
+    layers::Recipe recipe;
+    if (!recipe.read(assetPath)) {
+        Log("Invalid layered material");
+        return;
     }
-    const uint32_t worldIdx = uint32_t(m_world->materialLocations.size());
-    m_world->materialLocations.push_back({cl, imported});
+    std::array<std::string, 3> paths;
+    for (int k = 0; k < 3; ++k)
+        if (recipe.guids[k] != "-") {
+            smvk::assets::MaterialAsset sub;
+            layers::Recipe subRecipe;
+            if (!m_assetDb.PathForGuid(recipe.guids[k], paths[k]) ||
+                !smvk::assets::LoadMaterialAsset(paths[k], sub, err) ||
+                sub.guid != recipe.guids[k] || !subRecipe.read(paths[k]) || subRecipe.count) {
+                Log("A layer must reference a registered plain material");
+                return;
+            }
+        }
+    auto import = [&](const std::string& path, const std::string& label) -> uint32_t {
+        auto imported = smvk::assets::ImportMaterialAssetToCluster(*cl, path, m_context.get(), err);
+        if (imported.empty()) {
+            Log("Material import failed: " + err, console::Level::Error);
+            return UINT32_MAX;
+        }
+        if (!m_replayingTour) {
+            auto rel = ProjectRelativePath(path);
+            if (rel.empty())
+                rel = path;
+            std::replace(rel.begin(), rel.end(), '\\', '/');
+            m_materialAssets.push_back({false, rel, label});
+        }
+        m_world->materialLocations.push_back({cl, imported});
+        return uint32_t(m_world->materialLocations.size() - 1);
+    };
+    glm::vec4 slots(-1, -1, -1, float(recipe.count));
+    for (int i = 0; i < 3; ++i)
+        if (!paths[i].empty()) {
+            auto idx = import(paths[i], std::filesystem::path(paths[i]).stem().string());
+            if (idx == UINT32_MAX)
+                return;
+            slots[i] = float(idx);
+        }
+    const auto worldIdx = import(assetPath, m.name);
+    if (worldIdx == UINT32_MAX)
+        return;
+    RebuildTexHandleMap();
+    if (recipe.count) {
+        EditCmd init{};
+        init.verb = EditVerb::SetMatAttr;
+        init.matWorld = worldIdx;
+        init.attr = "layers";
+        ReadSharedMatAttr(worldIdx, "layers", init.beforeVec4, init.beforeNum);
+        init.vec4 = slots;
+        init.number = recipe.count;
+        Do(init);
+    }
     // Undoable assign on the selection.
     EditCmd c{};
     c.verb = EditVerb::AssignMaterial;
@@ -8111,7 +7968,8 @@ void EditorApp::StampTerrainHit(uint32_t group,
                                 float strengthScale,
                                 float radiusScale,
                                 bool penEraser,
-                                float sceneHeight) {
+                                float sceneHeight,
+                                bool smooth) {
     const bool landscape = group == UINT32_MAX && m_landscape.loaded();
     auto it = m_terrainGroups.find(group);
     if (!landscape && (it == m_terrainGroups.end() || it->second.deleted))
@@ -8126,7 +7984,7 @@ void EditorApp::StampTerrainHit(uint32_t group,
     if (!first && distance < spacing)
         return;
 
-    int op = std::clamp(m_paintOp, 0, 4);
+    int op = smooth ? 3 : std::clamp(m_paintOp, 0, 4);
     if (penEraser && op <= 1)
         op = 1 - op;
     m_brushDirection = delta;
@@ -8139,7 +7997,12 @@ void EditorApp::StampTerrainHit(uint32_t group,
         const auto p = first ? hit : from + delta * (i * segment.step / distance);
         if (landscape) {
             // Scene assets keep a single height patch for the entire stroke.
-            SculptTerrain({p.x, sceneHeight, p.y}, strengthScale, radius, penEraser, tip);
+            SculptTerrain({p.x, sceneHeight, p.y},
+                          strengthScale,
+                          radius,
+                          penEraser,
+                          tip,
+                          smooth ? 3 : m_paintOp);
             last = p;
             continue;
         }

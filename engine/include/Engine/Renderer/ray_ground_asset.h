@@ -13,7 +13,10 @@ namespace tour::ray_hulls {
 inline constexpr char GroundPath[] = "terrain/rt/ground";
 struct GroundHeader {
     static constexpr uint32_t Magic = 0x31475254; // TRG1
-    static constexpr uint32_t Limit = 512;
+    // A complete uniform page at the cap takes 225 MiB plus its last
+    // vertex row and column. The common geometry upload (including its
+    // unused 16-byte shading stream) fits the 512 MiB staging tier.
+    static constexpr uint32_t Limit = 2560;
     uint32_t magic = Magic;
     uint32_t quads = 0;
     std::array<uint32_t, 3> counts{}; // index counts in ground palette order
@@ -72,22 +75,30 @@ inline bool ReadGround(std::span<const uint8_t> bytes, GroundView& view) {
 class GroundPage {
     std::shared_ptr<const void> storage;
     GroundView view;
+    // The verified SMPA entry CRC, or its exact equivalent at editor bake
+    // time. Reuse it for DDGI instead of hashing the whole page per cell.
+    uint32_t crc = 0;
     GroundPage() = default;
 
   public:
     static std::shared_ptr<const GroundPage> Open(std::span<const uint8_t> data,
-                                                  std::shared_ptr<const void> pin) {
+                                                  std::shared_ptr<const void> pin,
+                                                  uint32_t contentCrc) {
         if (!pin)
             return {};
         auto page = std::shared_ptr<GroundPage>(new GroundPage);
         if (!ReadGround(data, page->view))
             return {};
         page->storage = std::move(pin);
+        page->crc = contentCrc;
         return page;
     }
-    static std::shared_ptr<const GroundPage> Own(std::vector<uint8_t> bytes) {
+    static std::shared_ptr<const GroundPage> Own(std::vector<uint8_t> bytes, uint32_t contentCrc) {
         auto pin = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
-        return Open(*pin, pin);
+        return Open(*pin, pin, contentCrc);
+    }
+    uint32_t contentCrc() const {
+        return crc;
     }
     const GroundView& mesh() const {
         return view;

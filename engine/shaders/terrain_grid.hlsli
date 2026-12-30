@@ -4,6 +4,7 @@
 #pragma once
 #define TERRAIN_NOPC
 #include "common.hlsli"
+#include "surface_debug.hlsli"
 #include "environment.hlsli"
 #include "terrain_push.hlsli"
 #include "terrain_road.hlsli"
@@ -72,7 +73,9 @@ static const uint TERRAIN_REFINED = 1u << 28u;
 // edges pinned and let the scanned shore break up the low-water contour.
 float3 TerrainDisplacement(TerrainPatch leaf, float3 world, float4 paint)
 {
-    float radius = min(42.0f, leaf.region.z * 0.4f);
+    // Only refined leaves reach this function. Fade before the CPU
+    // subdivision cutoff, including when the artist reduces its radius.
+    float radius = max(leaf.sphere.x, 1.e-5f);
     float dist = length(world - pcT.frameUniforms.Get().cameraPos.xyz);
     float fade = 1.0f - smoothstep(radius * 0.55f, radius, dist);
     float shore = world.y - pcT.waterLevel;
@@ -333,7 +336,8 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     // F5 exits before canopy shading, so its patch-constant index can
     // share this varying. Refined leaves draw 16x16 children. Otherwise
     // the span is 1, 2, 4 or 8 cells. A zero span draws a whole root.
-    [branch] if (((pcT.reliefSettings.x >> 8u) & 255u) == 6u)
+    [branch] if (((pcT.reliefSettings.x >> 8u) & 255u) == 6u ||
+                 pcT.frameUniforms.Get().surfaceDebugView == VIEW_LODS)
     {
         uint span = (leaf.grid >> 8u) & 255u;
         OUT.crownArea.x = (leaf.grid & TERRAIN_REFINED) ? 0.f

@@ -22,7 +22,8 @@ millimeter either side of a cell boundary with the same seed and warmup.
 Use `ddgi_cascades` to check coverage before shadow lift. Green, blue
 and red show the fine, coarse and baked DDGI weights. Magenta shows the
 remaining ambient contribution (sky in live DDGI mode). At full strength,
-walk beyond the coarse grid without pages and check for a continuous
+set `TOURMALINE_DDGI_FINE_ONLY=0` for the two-grid test, then walk
+beyond the coarse grid without pages and check for a continuous
 blue-to-magenta fade. At zero strength the view should be magenta.
 
 ## Live probe filtering
@@ -72,6 +73,7 @@ depth or a matching surface sample are missing.
 | `TOURMALINE_SSPROBES_TILE` | Explicit tile size from the same list, overrides the preset |
 | `TOURMALINE_SSPROBES_UPDATES` | Update one of N subsets per frame, N a power of two from 1 to 64, default 4 |
 | `TOURMALINE_DDGI_BOUNCES` | Diffuse continuations after the first hit, 0 to 6, default 3 |
+| `TOURMALINE_DDGI_SKY_FALLBACK` | Allow diffuse sky fill outside DDGI coverage. Default on. Set off to inspect missing coverage without changing probe transport. |
 | `TOURMALINE_DDGI_SHADOW_LIFT` | Shared by live DDGI, baked DDGI pages and screen probes after filtering. Default 0 (linear). Set 0.65 to restore the previous lift. |
 
 At 3840 × 2160 output and 0.75 render scale the default 90 × 51 grid

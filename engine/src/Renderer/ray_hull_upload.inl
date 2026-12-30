@@ -4,7 +4,7 @@
 // height fields here. These are final positions, indices and ranges.
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Renderer/geometry_upload.h>
-#include <Engine/Renderer/ray_ground_asset.h>
+#include <Engine/Renderer/ray_ground_grid.h>
 #include <Engine/Renderer/vertex_pack.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <cfloat>
@@ -128,9 +128,7 @@ bool tour::WorldRenderer::InstallRayGround(std::shared_ptr<const ray_hulls::Grou
         return false;
     const auto& mesh = page->mesh();
     const auto& meta = m_world->terrainSource.hfield.meta;
-    if (mesh.header.quads !=
-        std::min(smvk::terrain::BlocksPerAxis(meta) * smvk::terrain::kBlockLods[2],
-                 ray_hulls::GroundHeader::Limit))
+    if (mesh.header.quads != ray_hulls::GroundQuads(meta))
         return false;
     std::array<unsigned, 3> slots{};
     std::array<ray_hulls::Range, 3> ranges{};

@@ -38,11 +38,9 @@
 #include "AssetStore.h"
 #include "AudioRuntime.h"
 #include "BenchGpuFrames.h"
-#include "BistroValley.h"
 #include "DeployCheck.h"
-#include "DescentNodes.h"
+#include "Engine/WorldPartition/WorldEnvTiles.h"
 #include "Host.h"
-#include "MountainDescent.h"
 #include "PakLaunch.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
@@ -56,6 +54,7 @@
 #include <Engine/Scene/scene.h>
 
 #include <Engine/Asset/asset_plan.h>
+#include <Engine/Graph/world_effects.h>
 
 #include <artifact_cache/artifact_cache.h> // HashBytes (the name digests)
 
@@ -139,8 +138,7 @@ void TestBistroValley() {
         Check(false, "valley.replay");
         return;
     }
-    Check(scene.tables.schemaAssocs.size() == 5 && !app::bistro::ReadValley(scene).basalt,
-          "valley.cooked-ecotopes");
+    Check(scene.tables.schemaAssocs.size() == 5, "valley.cooked-ecotopes");
     scene.environment = scene.defaultEnvironment;
     tour::recalculateGlobalTransforms(scene);
     const auto extent = ComputeEnvGridExtent(scene, {});
@@ -207,10 +205,6 @@ editorSet -k "render.bloomIntensity" -v "0.1";
         Check(false, "ecotope.replay");
         return;
     }
-    const auto map = app::bistro::ReadValley(scene);
-    Check(map.basalt && map.navigation && map.navigation->world == UINT64_MAX &&
-              !map.navigation->debug,
-          "ecotope.map-and-navigation");
     auto config = nlohmann::json::parse(R"({"atmosphereScale":{"distanceScale":5,
         "heightScale":2,"mie":1.5,"referenceY":29,"aerialPerspective":1}})");
     const auto air = tour::ReadAtmosphereScale(config);
@@ -280,8 +274,7 @@ editorSet -k "render.bloomIntensity" -v "0.1";
     }
 }
 
-void TestDescentStress() {
-    using app::bistro::MountainDescent;
+void TestSchemaRoundTrip() {
     const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
     std::string error;
     auto page = std::make_unique<tour::WorldPage>(nullptr);
@@ -317,50 +310,53 @@ void TestDescentStress() {
         Check(false, "descent.unpack");
         return;
     }
-    // Association order can change during page assembly.
-    std::reverse(scene.tables.schemaAssocs.begin(), scene.tables.schemaAssocs.end());
-    const auto data = app::bistro::ReadDescent(scene);
-    Check(data.balls.size() == 3 && data.reflectionSubject == 1 &&
-              data.camera.shots.at(0).offset.y == 4 &&
-              data.camera.alternateShots.at(0).offset.y == 12,
-          "descent.cooked-camera-and-bodies");
-    scene.tables.schemaAssocs.front().values.push_back(0);
-    bool rejected = false;
-    try {
-        (void)app::bistro::ReadDescent(scene);
-    } catch (const std::runtime_error&) {
-        rejected = true;
-    }
-    Check(rejected, "descent.reject-trailing-byte");
-    MountainDescent normal(data);
-    MountainDescent pack(data, true);
-    Check(normal.group.size() == 3 && normal.stressSources.empty() && pack.group.size() == 500 &&
-              pack.stressSources.size() == 497,
-          "descent.stress-count");
-    bool valid = true;
-    for (size_t i = normal.group.size(); i < pack.group.size(); ++i) {
-        const auto& b = pack.group[i];
-        const auto source = pack.stressSources[i - normal.group.size()];
-        valid &= source < normal.group.size() && normal.group[source].radius == b.radius &&
-                 std::abs(b.lane) < pack.side * .5f && std::abs(b.advance) < 22.f;
-        for (size_t j = 0; j < i; ++j) {
-            const auto& a = pack.group[j];
-            valid &= std::hypot(a.lane - b.lane, a.advance - b.advance) >= a.Bound() + b.Bound();
+    Check(scene.tables.schemaAssocs.size() == page->m_hierarchy.tables.schemaAssocs.size() &&
+              scene.tables.schemaAssocs.size() == 8,
+          "schema.cooked-map-associations");
+}
+
+void TestTerrainProviders() {
+    using app::SelectTerrainPak;
+    using app::TerrainProvider;
+    std::array p{TerrainProvider{"scene", false},
+                 TerrainProvider{"desert.pak", false},
+                 TerrainProvider{"world/island.pak", false}};
+    auto rejected = [&](std::string_view name) {
+        try {
+            (void)SelectTerrainPak(p, 0, name);
+            return false;
+        } catch (const std::invalid_argument&) {
+            return true;
         }
-    }
-    Check(valid, "descent.stress-distinct-launches");
-    const auto ground = [](float, float z) { return 600.f + .2f * z; };
-    const auto paint = [](float, float) { return glm::vec4(0); };
-    pack.Step(ground, paint);
-    const auto initial = pack.subjects.back().center;
-    for (int i = 0; i < 180; ++i)
-        pack.Step(ground, paint);
-    Check(glm::length(pack.subjects.back().center - initial) > 0.f,
-          "descent.stress-last-ball-simulated");
-    pack.Reset();
-    pack.Step(ground, paint);
-    Check(pack.bodies.size() == 500 && pack.subjects.back().center == initial,
-          "descent.stress-restart");
+    };
+    Check(!SelectTerrainPak(p, 0, {}), "terrain.mesh-only");
+    p[2].hasTerrain = true;
+    Check(SelectTerrainPak(p, 0, {}) == 2, "terrain.unique");
+    Check(rejected("desert.pak") && rejected("missing.pak"), "terrain.invalid-dependency");
+    p[1].hasTerrain = true;
+    Check(rejected({}) && SelectTerrainPak(p, 0, "island.pak") == 2, "terrain.explicit");
+    std::swap(p[1], p[2]);
+    Check(rejected({}) && SelectTerrainPak(p, 0, "island.pak") == 1, "terrain.mount-order");
+    p[2].name = "other/island.pak";
+    Check(rejected("island.pak") && SelectTerrainPak(p, 0, "world/island.pak") == 1,
+          "terrain.duplicate-filename");
+    p[0].hasTerrain = true;
+    Check(SelectTerrainPak(p, 0, {}) == 0 && rejected("other/island.pak"), "terrain.entry-wins");
+
+    auto world = std::make_unique<tour::World>();
+    tour::PakWriter writer;
+    writer.AddBlob(tour::PakAssetKind::Terrain, "terrain/meta", std::vector<uint8_t>{1, 2});
+    const auto image = writer.Finalize();
+    std::string err;
+    auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), err);
+    Check(reader && !world->LoadTerrainFromPak(*reader, err) && !err.empty(),
+          "terrain.corrupt-metadata");
+    auto& terrain = world->terrainSource;
+    Check(!terrain.WaterLevel(), "water.unset");
+    terrain.effects = std::make_shared<tour::WorldEffects>();
+    terrain.effects->water = 50.f;
+    Check(terrain.WaterLevel() == 50.f && terrain.WaterLevel(0.f) == 0.f,
+          "water.authored-or-explicit-zero");
 }
 
 void TestPageAdmission() {
@@ -445,11 +441,30 @@ void TestCliParse() {
     Check(ParseOk({"App", "--project=demo.tapp", "--content-dir=store"}, opts) &&
               opts.contentDir == "store",
           "cli.content-dir.manifest");
-    Check(ParseOk({"App", "--pak=x.pak", "--descent-500"}, opts) && opts.descent500,
-          "cli.descent-500");
-    Check(ParseOk({"App", "--pak=x.pak"}, opts) && !opts.descent500,
-          "cli.descent-authored-default");
     int benchExit = 0;
+    Check(ParseFails({"App", "--pak=x.pak", "--descent-500"}, benchExit),
+          "cli.reject-project-only-flag");
+    Check(ParseOk({"App", "--pak=a", "--pak=b", "--terrain-pak", "b"}, opts) &&
+              opts.terrainPak == "b",
+          "cli.terrain-source");
+    Check(ParseOk({"App", "--project=demo.tapp", "--terrain-pak=island.pak"}, opts) &&
+              opts.terrainPak == "island.pak",
+          "cli.terrain-project");
+    Check(ParseFails({"App", "--pak=a", "--terrain-pak=b"}, benchExit) &&
+              ParseFails({"App", "--project=a", "--terrain-pak="}, benchExit),
+          "cli.reject-unmounted-or-empty-terrain");
+    app::PakAppConfig cfg;
+    cfg.extraElements.emplace_back();
+    Check(cfg.EnableExtensions(false), "cli.interactive-extensions");
+    for (const char* flag : {"--bench_turn", "--bench_move", "--bench_turn=-30"}) {
+        Check(ParseOk({"App", "--pak=x.pak", flag}, cfg.cli) && cfg.cli.IsBenchmark() &&
+                  cfg.cli.implicitBench && cfg.cli.benchFrames == 300 &&
+                  !cfg.EnableExtensions(false) && cfg.EnableExtensions(true),
+              "cli.movement-normalized-before-extensions");
+    }
+    Check(ParseOk({"App", "--pak=x.pak", "--bench_turn", "--bench=12"}, cfg.cli) &&
+              !cfg.cli.implicitBench && cfg.cli.benchFrames == 12 && !cfg.EnableExtensions(false),
+          "cli.explicit-budget-wins");
     Check(ParseOk({"App", "--pak=x.pak", "--bench-passes", "--bench=12"}, opts) &&
               opts.benchPasses && opts.benchFrames == 12,
           "cli.bench-pass-profile");
@@ -2748,7 +2763,8 @@ int main() {
     setenv("TOURMALINE_LEGACY_STATIC_FALLBACK", "1", 1);
 #endif
     TestParallelCrcFirstUse();
-    TestDescentStress();
+    TestSchemaRoundTrip();
+    TestTerrainProviders();
     TestCliParse();
     TestPageAdmission();
     TestBistroValley();

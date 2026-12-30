@@ -565,6 +565,25 @@ class IslandPopulationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "flatter"):
             scale.placements([record], lambda xz: xz[:, 1])
 
+    def test_reference_card_on_a_finished_floor(self):
+        record = {"footXZ": [5., 8.], "cameraXZ": [10., 8.], "footY": 35.32}
+        p, q = scale.placements(
+            [dict(record, footY=np.float64(35.32)), {"footXZ": [4., 7.], "cameraXZ": [4., 12.]}],
+            lambda xz: np.full(len(xz), 31.))
+        np.testing.assert_allclose(p[0], [5., 35.32, 8.])
+        self.assertAlmostEqual(p[1], np.pi/2.)
+        np.testing.assert_allclose(q[0], [4., 31., 7.])
+        for bad in (None, True, "15", np.nan, np.inf):
+            with self.assertRaisesRegex(ValueError, "footY"):
+                scale.placements([dict(record, footY=bad)], None)
+        with tempfile.TemporaryDirectory() as folder, patch.object(sys, "path", [str(TOOLS)]+sys.path):
+            out = Path(folder)
+            with patch.object(scale.subprocess, "run"):
+                scale.stage(out, out, [record], [])
+            model = out/"content/models/ScaleReference/ScaleReference.gltf"
+            doc = json.loads(model.read_text(encoding="utf-8"))
+            self.assertAlmostEqual(doc["nodes"][0]["translation"][1], 35.32)
+
     def test_reference_card_exports_as_unlit_and_shadow_free(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(sys, "path", [str(TOOLS)]+sys.path):
             out = Path(folder)
@@ -1397,24 +1416,33 @@ class IslandPopulationTests(unittest.TestCase):
         for reduced in (False, True):
             tree = island_trees.Tree(3, reduced, None)
             tree.needle_bed(spine, 3.8, .91, .21)
-            top, bottom = tree.parts
-            pts, normals, uv, weights, faces = top
-            base, low, st, wind, other = bottom
-            np.testing.assert_array_equal(uv, st)
-            np.testing.assert_array_equal(weights[:,1:], wind[:,1:])
-            # Joined edges, matching wind and opposing face order. Looking
-            # uphill the snow layer must never show through the lower face.
-            edge = np.abs(uv[:, 0]*4 - 3.5) > .4
-            np.testing.assert_allclose(weights[edge], wind[edge])
-            np.testing.assert_allclose(pts[edge], base[edge], atol=1e-8)
-            self.assertTrue(np.all(pts[~edge,1] > base[~edge,1]))
-            self.assertLess((pts[~edge,1] - base[~edge,1]).max(), .46 * .91)
-            np.testing.assert_array_equal(np.rint(weights[:,2:] * 255), np.tile([17,128],(len(pts),1)))
-            self.assertTrue(np.all(normals[~edge,1] > .94))
-            self.assertTrue(np.all(low[~edge,1] < -.94))
-            for pos, index, sign in ((pts, faces, 1), (base, other, -1)):
-                a, b, c = pos[index].reshape(-1,3,3).transpose(1,0,2)
-                self.assertGreater((np.cross(b-a,c-a)[:,1]*sign).min(), .05)
+            # The 3.8 m limb needs multiple overlapping cards. Verify
+            # both skins on every fan, including the short terminal one.
+            self.assertEqual(len(tree.parts), 6)
+            last = None
+            for top, bottom in zip(tree.parts[::2], tree.parts[1::2]):
+                mid = top[0][1::3]
+                self.assertLessEqual(np.linalg.norm(mid[-1] - mid[0]), 1.55)
+                if last is not None:
+                    self.assertLess(mid[0, 0], last)
+                last = mid[-1, 0]
+                pts, normals, uv, weights, faces = top
+                base, low, st, wind, other = bottom
+                np.testing.assert_array_equal(uv, st)
+                np.testing.assert_array_equal(weights[:,1:], wind[:,1:])
+                # Joined edges, matching wind and opposing face order. Looking
+                # uphill the snow layer must never show through the lower face.
+                edge = np.abs(uv[:, 0]*4 - 3.5) > .4
+                np.testing.assert_allclose(weights[edge], wind[edge])
+                np.testing.assert_allclose(pts[edge], base[edge], atol=1e-8)
+                self.assertTrue(np.all(pts[~edge,1] > base[~edge,1]))
+                self.assertLess((pts[~edge,1] - base[~edge,1]).max(), .46 * .91)
+                np.testing.assert_array_equal(np.rint(weights[:,2:] * 255), np.tile([17,128],(len(pts),1)))
+                self.assertTrue(np.all(normals[~edge,1] > .94))
+                self.assertTrue(np.all(low[~edge,1] < -.94))
+                for pos, index, sign in ((pts, faces, 1), (base, other, -1)):
+                    a, b, c = pos[index].reshape(-1,3,3).transpose(1,0,2)
+                    self.assertGreater((np.cross(b-a,c-a)[:,1]*sign).min(), .05)
 
     def test_canopy_footing_is_closed_and_rooted_across_tiers(self):
         for i in [3,4,5,6]:

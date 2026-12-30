@@ -109,6 +109,7 @@ struct TerrainGeometry {
     uint64_t surfaceLookup = 0; // camera-selected patch table for canopy pivots and emitters
     uint32_t driftRiverAtlas = UINT32_MAX;
     bool mainLoadsTerrainDepth = false;
+    bool profileDraws = false;
     uint64_t riverAddress = 0;
     uint64_t rapidAddress = 0; // optional emitter index list in this flight's input
     uint32_t riverCount = 0;
@@ -158,6 +159,7 @@ struct TerrainMatCap {
     Finish finish = Finish::Clay;
     float angle = -45.f;
     float relief = 1.5f;
+    bool water = true; // CPU geometry selection only, independent of surface scatter
 
     uint32_t Pack() const {
         const float radians = glm::radians(angle);
@@ -216,6 +218,11 @@ inline constexpr uint32_t kDefaultBlocksPerAxis = 16;
 // Per-draw tail @192 for all LODs, mirrored by terrain_push.hlsli.
 // firstInstance selects the block record at every LOD.
 struct TerrainBlockPush {
+    // All geometry passes use the authored datum, even inland. The same
+    // soil blend moves both displaced vertices and scatter roots.
+    explicit TerrainBlockPush(std::optional<float> seaLevel) noexcept
+        : waterLevel(seaLevel.value_or(-3.4e38f)) {}
+
     uint32_t atlasSlot = 0xFFFFFFFFu; // R16 height-atlas bindless slot
     float originX = 0.0f;             // world origin (atlas uv00)
     float originZ = 0.0f;
@@ -233,7 +240,7 @@ struct TerrainBlockPush {
     // * hRes): the far VS's central-difference normal taps.
     float invAtlasRes = 1.0f / 4096.0f;
     uint32_t shadowHeightSlot = 0xFFFFFFFFu; // atlasSlot or ground + baked meshes
-    float waterLevel = -3.4e38f;
+    float waterLevel;
     uint32_t waterReflection = UINT32_MAX;
     uint32_t ecotopes = 0; // Low byte selects palette, bits 8..17 carry TSF6 tile sizes.
 };
@@ -300,7 +307,7 @@ struct TerrainField {
     std::optional<float> waterLevel;
     float perimeterHigh = 0;
     bool basalt = false;
-    uint32_t reliefMode = 3; // RunConfig::terrainRelief, selected before BuildFromSource
+    uint32_t reliefMode = 2; // RunConfig::terrainRelief, selected before BuildFromSource
     // Packed Q8 projected areas per square metre at full planting
     // density, for the terrain lighting proxy beyond the shadow cascades.
     uint32_t canopyArea = 0;
@@ -322,6 +329,10 @@ struct TerrainField {
     bool spatialWater = false; // interpolate existing root mask samples across water
     tour::TerrainChannelView channelView = tour::TerrainChannelView::Material;
     tour::TerrainMatCap matCap;
+    bool ShowWater(bool detailEnabled) const {
+        return waterProgram.shaderCount == 2 &&
+               (channelView == tour::TerrainChannelView::MatCap ? matCap.water : detailEnabled);
+    }
     bool ecotopes = false; // R = heath, B = wetland, remainder = meadow
     Holder<ShaderModuleHandle> waterVsModule, waterPsModule;
     ShaderProgram waterProgram{};
@@ -374,6 +385,7 @@ struct TerrainField {
                       uint32_t maxBlocks = UINT32_MAX) const;
 
     void ReleasePatchBindings(RenderGraph& graph);
+    [[nodiscard]] bool CanCullPatches(const tour::TerrainGeometry& geometry, uint32_t flight) const;
     void CullPatches(ResourceManager& ctx,
                      RenderGraph& graph,
                      tour::TerrainGeometry& geometry,
@@ -415,7 +427,8 @@ struct TerrainField {
                           int hfSteps = 32,
                           ShaderProgram* reflectionNear = nullptr,
                           ShaderProgram* reflectionFar = nullptr,
-                          uint32_t waterReflection = UINT32_MAX);
+                          uint32_t waterReflection = UINT32_MAX,
+                          const smvk::Shader* wireFragment = nullptr);
 };
 
 } // namespace smvk::terrain

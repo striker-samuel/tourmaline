@@ -9,8 +9,10 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
+#include <type_traits>
 #include <vector>
 
 #include <Engine/Renderer/ray_ground_bake.h>
@@ -116,6 +118,7 @@ bool RayGroundAgreement(bool packed) {
     }
     m.hRes = m.resolution.Cells(Surface::Height, 1024);
     GroundBake samples(m);
+    GroundBake repeat(m);
     std::vector<uint8_t> result;
     if (samples.Finish(result) || samples.Height(0, 0, {}))
         return false;
@@ -127,7 +130,7 @@ bool RayGroundAgreement(bool packed) {
             tile.resize(m.HeightBytes());
             for (size_t i = 0; i < tile.size(); ++i)
                 tile[i] = uint8_t(i * 123u + (i >> 11) + 71 * x + 47 * z);
-            if (!samples.Height(x, z, tile))
+            if (!samples.Height(x, z, tile) || !repeat.Height(x, z, tile))
                 return false;
         }
     std::vector<std::vector<uint8_t>> masks(ns * ns);
@@ -139,7 +142,7 @@ bool RayGroundAgreement(bool packed) {
                 tile[i] = uint8_t((i * 97u) ^ (i >> 8) ^ (53 * x + 91 * z));
             // Guarantee all three palette rows and a hole at cell centres.
             // A periodic byte pattern alone can alias the quarter-res plane.
-            constexpr unsigned step = t::kMaskTileRes / t::kBlockLods[2];
+            constexpr unsigned step = t::kMaskTileRes / t::kBlockLods[0];
             for (unsigned k = 0; k < 4; ++k) {
                 const auto o =
                     m.resolution.MaskOffsets(step / 2 + k * step, step / 2, t::kMaskTileRes);
@@ -147,7 +150,7 @@ bool RayGroundAgreement(bool packed) {
                 tile[o[2]] = k == 2 ? 255 : 0;
                 tile[o[3]] = k == 3 ? 0 : 255;
             }
-            if (!samples.Mask(x, z, tile))
+            if (!samples.Mask(x, z, tile) || !repeat.Mask(x, z, tile))
                 return false;
         }
     const t::MaskSet grid{&masks, ns, t::kMaskTileRes, {}};
@@ -158,7 +161,9 @@ bool RayGroundAgreement(bool packed) {
     };
     Asset ref;
     std::vector<unsigned> slots;
-    const unsigned n = ns * t::kBlockLods[2];
+    const unsigned n = ns * t::kBlockLods[0];
+    if (GroundQuads(m) != n)
+        return false;
     std::vector<uint8_t> expected;
     if (!samples.Finish(result) ||
         !Ground(
@@ -173,11 +178,65 @@ bool RayGroundAgreement(bool packed) {
         slots.size() != 3 || ref.indices.size() >= 6 * n * n ||
         !WriteGround(ref, slots, n, expected))
         return false;
-    return result == expected && !samples.Finish(result, true) && !samples.Mask(0, 0, masks[0]);
+    if (result != expected || samples.Finish(result, true) || samples.Mask(0, 0, masks[0]))
+        return false;
+    std::vector<uint8_t> b;
+    GroundView view;
+    if (!repeat.Finish(b) || result != b || !ReadGround(result, view) || view.header.quads != n ||
+        view.positions.size() != ref.vertices.size() * sizeof(Point))
+        return false;
+    std::vector<Point> vertices(ref.vertices.size());
+    std::memcpy(vertices.data(), view.positions.data(), view.positions.size());
+    const float pitch = m.worldSize / n;
+    if (vertices.front().x != m.originX || vertices.front().z != m.originZ ||
+        vertices.back().x != m.originX + m.worldSize ||
+        vertices.back().z != m.originZ + m.worldSize)
+        return false;
+    std::array<std::vector<uint32_t>, 3> groups;
+    for (unsigned j = 0; j <= n; ++j)
+        for (unsigned i = 0; i <= n; ++i) {
+            const unsigned v = j * (n + 1) + i;
+            const auto& p = vertices[v];
+            if (!Near(p.y, t::SampleHeight(field, p.x, p.z)))
+                return false;
+            if (i == n || j == n)
+                continue;
+            const auto& q = vertices[v + n + 2];
+            if (!Near(q.x - p.x, pitch) || !Near(q.z - p.z, pitch))
+                return false;
+            const int slot = cell(.5f * (p.x + q.x), .5f * (p.z + q.z));
+            if (slot >= 0)
+                groups[slot].push_back(v);
+        }
+    size_t cursor = 0;
+    for (unsigned k = 0; k < groups.size(); ++k) {
+        if (view.header.counts[k] != groups[k].size() * 6)
+            return false;
+        for (auto v : groups[k]) {
+            uint32_t first;
+            std::memcpy(&first, view.indices.data() + cursor, sizeof(first));
+            if (v != first)
+                return false;
+            cursor += 6 * sizeof(first);
+        }
+    }
+    return true;
 }
 } // namespace
 
 int main() {
+    {
+        smvk::terrain::TerrainMeta m;
+        m.worldSize = 40000;
+        m.hTileSize = 10000;
+        m.hRes = 1024;
+        m.gBlock = 1000;
+        Check(tour::ray_hulls::GroundQuads(m) == 2560, "terrain.ray-ground-uniform-island");
+        m.gBlock = 500;
+        Check(tour::ray_hulls::GroundQuads(m) == 2560, "terrain.ray-ground-memory-limit");
+        m.hRes = 256;
+        Check(tour::ray_hulls::GroundQuads(m) == 1024, "terrain.ray-ground-cooked-height-limit");
+    }
     Check(RayGroundAgreement(false), "terrain.ray-ground-rgba-seams");
     Check(RayGroundAgreement(true), "terrain.ray-ground-r16-mixed-resolution");
     {
@@ -383,11 +442,11 @@ int main() {
         using tour::terrain_lod::MarkMaskEdit;
         std::array<uint64_t, 9> changed{};
         MarkMaskEdit(changed, 3, 4, 1);
-        Check(changed == std::array<uint64_t, 9>{1, 1, 0, 1, 1, 0, 0, 0, 0}, "paint.shared-edges");
+        Check(changed == std::array<uint64_t, 9>{1, 1, 1, 1, 1, 1, 1, 1, 1}, "paint.shared-edges");
         MarkMaskEdit(changed, 3, 6, 2);
         MarkMaskEdit(changed, 3, 0, 3);
         MarkMaskEdit(changed, 3, 9, 4);
-        Check(changed == std::array<uint64_t, 9>{3, 1, 0, 2, 1, 0, 2, 0, 0}, "paint.no-row-wrap");
+        Check(changed == std::array<uint64_t, 9>{3, 3, 1, 3, 3, 1, 2, 2, 1}, "paint.no-row-wrap");
     }
     {
         namespace tr = tour::terrain_relief;
@@ -842,6 +901,17 @@ int main() {
             Check(mainView.lodBlocks[lod] == std::vector<uint32_t>{lod}, "blocks.camera-lod");
         Check(mainView.wetBlocks == std::vector<uint32_t>{5}, "blocks.water-separate");
         field.SelectBlocks(mirror, vp, {}, false, 3, 5.0f, 2);
+        // Inland views can still have an ocean plane in Main. G-buffer
+        // and reflection passes skip that draw but must use the same
+        // sea-relative altitude for soil displacement and grass roots.
+        static_assert(!std::is_default_constructible_v<TerrainBlockPush>);
+        static_assert(std::is_trivially_copyable_v<TerrainBlockPush>);
+        const TerrainBlockPush inland(field.waterLevel);
+        Check(mirror.wetBlocks.empty() && inland.waterLevel == 0.f,
+              "ground.inland-ocean-keeps-zero-datum");
+        Check(TerrainBlockPush(-32.5f).waterLevel == -32.5f &&
+                  TerrainBlockPush(std::nullopt).waterLevel < -1.e30f,
+              "ground.negative-datum-distinct-from-absent");
         Check(mirror.wetBlocks.empty() && mirror.lodBlocks[3] == std::vector<uint32_t>{0, 1} &&
                   mainView.lodBlocks[3] == std::vector<uint32_t>{3},
               "blocks.mirror-independent-budget");

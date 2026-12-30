@@ -36,7 +36,8 @@ inline bool AddBakePageIteration(Volume& page,
                           job.iteration == 0,
                           rayMaterials,
                           positions,
-                          indices);
+                          indices,
+                          true);
 }
 
 } // namespace smvk::ddgi

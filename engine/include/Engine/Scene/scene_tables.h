@@ -113,11 +113,10 @@ struct CubemapRow {
     ::tour::SceneCubemap cubemap{};
 };
 
-// Node -> export/cook settings (was exportForNode; deliberately
-// editor/cook-only — never packed into runtime content, preserved
-// behavior from the map era).
+// Authoring-only system records. File order defines setExportAttr -ref,
+// independently of node allocation, hierarchy edits and world-page remaps.
 struct ExportRow {
-    ::tour::NodeId node = 0;
+    std::string name;
     ::tour::SceneExportSettings settings{};
 };
 
@@ -227,7 +226,6 @@ struct NodeRows {
     RowId decal = InvalidRow;
     RowId giVolume = InvalidRow;
     RowId cubemap = InvalidRow;
-    RowId exportSettings = InvalidRow;
     RowId env = InvalidRow;
     RowId envVolume = InvalidRow;
     RowId audioSource = InvalidRow;
@@ -275,8 +273,6 @@ GiVolumeRow* FindGiVolume(TransformHierarchy& scene, ::tour::NodeId node);
 const GiVolumeRow* FindGiVolume(const TransformHierarchy& scene, ::tour::NodeId node);
 CubemapRow* FindCubemap(TransformHierarchy& scene, ::tour::NodeId node);
 const CubemapRow* FindCubemap(const TransformHierarchy& scene, ::tour::NodeId node);
-ExportRow* FindExport(TransformHierarchy& scene, ::tour::NodeId node);
-const ExportRow* FindExport(const TransformHierarchy& scene, ::tour::NodeId node);
 EnvRow* FindEnv(TransformHierarchy& scene, ::tour::NodeId node);
 const EnvRow* FindEnv(const TransformHierarchy& scene, ::tour::NodeId node);
 EnvVolumeRow* FindEnvVolume(TransformHierarchy& scene, ::tour::NodeId node);
@@ -301,15 +297,22 @@ bool SetMaterial(TransformHierarchy& scene, ::tour::NodeId node, uint32_t materi
 bool SetLight(TransformHierarchy& scene, ::tour::NodeId node, uint32_t light);
 bool SetCamera(TransformHierarchy& scene, ::tour::NodeId node, uint32_t camera);
 bool SetDecal(TransformHierarchy& scene, ::tour::NodeId node, uint32_t decal);
-bool SetGiVolume(TransformHierarchy& scene, ::tour::NodeId node, const ::tour::SceneGiVolume& volume);
-bool SetCubemap(TransformHierarchy& scene, ::tour::NodeId node, const ::tour::SceneCubemap& cubemap);
-bool SetExport(TransformHierarchy& scene, ::tour::NodeId node, const ::tour::SceneExportSettings& settings);
+bool SetGiVolume(TransformHierarchy& scene,
+                 ::tour::NodeId node,
+                 const ::tour::SceneGiVolume& volume);
+bool SetCubemap(TransformHierarchy& scene,
+                ::tour::NodeId node,
+                const ::tour::SceneCubemap& cubemap);
 bool SetEnv(TransformHierarchy& scene, ::tour::NodeId node, const SceneEnv& environment);
 bool SetEnvVolume(TransformHierarchy& scene, ::tour::NodeId node, const ::tour::EnvVolume& volume);
-bool SetAudioSource(TransformHierarchy& scene, ::tour::NodeId node, const ::tour::SceneAudioSource& source);
+bool SetAudioSource(TransformHierarchy& scene,
+                    ::tour::NodeId node,
+                    const ::tour::SceneAudioSource& source);
 bool SetAudioRoom(TransformHierarchy& scene, ::tour::NodeId node, const SceneAudioRoom& room);
 bool SetPhysicsBody(TransformHierarchy& scene, ::tour::NodeId node, const ScenePhysicsBody& body);
-bool SetTriggerVolume(TransformHierarchy& scene, ::tour::NodeId node, const SceneTriggerVolume& trigger);
+bool SetTriggerVolume(TransformHierarchy& scene,
+                      ::tour::NodeId node,
+                      const SceneTriggerVolume& trigger);
 // The schema association (node_schema.h): the cooked value block is
 // stored verbatim — the schema id names the layout (the pak's
 // registry); `values` may be empty (defaults decode at read time).
@@ -327,7 +330,6 @@ bool RemoveCamera(TransformHierarchy& scene, ::tour::NodeId node);
 bool RemoveDecal(TransformHierarchy& scene, ::tour::NodeId node);
 bool RemoveGiVolume(TransformHierarchy& scene, ::tour::NodeId node);
 bool RemoveCubemap(TransformHierarchy& scene, ::tour::NodeId node);
-bool RemoveExport(TransformHierarchy& scene, ::tour::NodeId node);
 bool RemoveEnv(TransformHierarchy& scene, ::tour::NodeId node);
 bool RemoveEnvVolume(TransformHierarchy& scene, ::tour::NodeId node);
 bool RemoveAudioSource(TransformHierarchy& scene, ::tour::NodeId node);
@@ -366,7 +368,6 @@ using tour::FindCubemap;
 using tour::FindDecal;
 using tour::FindEnv;
 using tour::FindEnvVolume;
-using tour::FindExport;
 using tour::FindGiVolume;
 using tour::FindLight;
 using tour::FindMaterial;
@@ -383,7 +384,6 @@ using tour::RemoveCubemap;
 using tour::RemoveDecal;
 using tour::RemoveEnv;
 using tour::RemoveEnvVolume;
-using tour::RemoveExport;
 using tour::RemoveGiVolume;
 using tour::RemoveLight;
 using tour::RemoveMaterial;
@@ -396,7 +396,6 @@ using tour::SetCubemap;
 using tour::SetDecal;
 using tour::SetEnv;
 using tour::SetEnvVolume;
-using tour::SetExport;
 using tour::SetGiVolume;
 using tour::SetLight;
 using tour::SetMaterial;

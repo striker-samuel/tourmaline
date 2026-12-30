@@ -713,21 +713,19 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
     // COOKED STATIC-CULL BVH pre-pass (::tour::WorldPage::cookedStaticBvh): every
     // mesh's LOCAL-space AABB by URI (from the retained uploads the blob
     // writes — the runtime ::tour::StaticMesh.geometry aabb is a bit-exact copy,
-    // which the adoption-guard hash depends on), the LOD-family map
-    // (uri before '#', the mesh plan's family split) so the tree bakes
-    // FAMILY-UNION bounds like the runtime rebuild, and per-cluster
+    // which the adoption-guard hash depends on), the per-primitive LOD
+    // union used by the runtime rebuild, and per-cluster
     // pool-index -> URI lookup for the scene mesh rows.
     struct BvhMeshAabb {
         glm::vec3 mn{0.0f}, mx{0.0f};
+        const ::tour::Aabb* family = nullptr;
     };
+    // References to unordered_map elements survive rehash. Keep the union
+    // separate from the base bounds used by the scene hash and manifest.
+    std::unordered_map<std::string, ::tour::Aabb> bvhFamilyBounds;
     std::unordered_map<std::string, BvhMeshAabb> bvhAabbByUri;
-    std::unordered_map<std::string, std::vector<std::string>> bvhFamilyMembers;
     std::vector<std::unordered_map<uint32_t, std::string>> bvhUriByPoolIndex(clusters.size());
     {
-        const auto familyOf = [](const std::string& uri) {
-            const size_t hash = uri.find('#');
-            return hash == std::string::npos ? uri : uri.substr(0, hash);
-        };
         for (size_t bci = 0; bci < clusters.size(); ++bci) {
             const ::tour::WorldPage& bcluster = *clusters[bci];
             std::vector<::tour::WorldPageStaticMeshHandle> bhandles;
@@ -752,8 +750,18 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                     a.mn = mesh->geometry.aabbMin;
                     a.mx = mesh->geometry.aabbMax;
                 }
-                bvhAabbByUri.emplace(uri, a); // first wins: shared URIs are one asset
-                bvhFamilyMembers[familyOf(uri)].push_back(uri);
+                auto [it, inserted] = bvhAabbByUri.emplace(uri, a);
+                if (!inserted)
+                    continue; // Shared URIs use the first asset.
+                // The mesh plan groups an entire file for asset loading. A
+                // draw can only switch to its own /lodN siblings. Keep the
+                // mesh and primitive fragment exactly as RebuildLodChains does.
+                auto& bounds =
+                    bvhFamilyBounds.try_emplace(BaseMeshUriForLod(uri).Str(), ::tour::Aabb::empty())
+                        .first->second;
+                bounds.expand(a.mn);
+                bounds.expand(a.mx);
+                it->second.family = &bounds;
             }
         }
     }
@@ -1911,27 +1919,6 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                     denseParents.push_back(denseLink(exportView.hierarchy[s].parent));
                     denseLocals.push_back(exportView.transforms[s]);
                 }
-                const auto familyOf = [](const std::string& uri) {
-                    const size_t hash = uri.find('#');
-                    return hash == std::string::npos ? uri : uri.substr(0, hash);
-                };
-                // LOD-family local bounds are invariant across instances.
-                // Cache them once rather than iterating the same members
-                // for each static mesh row in an instanced scene.
-                std::unordered_map<std::string, std::pair<glm::vec3, glm::vec3>> familyBounds;
-                familyBounds.reserve(bvhFamilyMembers.size());
-                for (const auto& [family, members] : bvhFamilyMembers) {
-                    glm::vec3 mn(std::numeric_limits<float>::max());
-                    glm::vec3 mx(-std::numeric_limits<float>::max());
-                    for (const std::string& member : members) {
-                        const auto aIt = bvhAabbByUri.find(member);
-                        if (aIt == bvhAabbByUri.end())
-                            continue;
-                        mn = glm::min(mn, aIt->second.mn);
-                        mx = glm::max(mx, aIt->second.mx);
-                    }
-                    familyBounds.emplace(family, std::make_pair(mn, mx));
-                }
                 for (const ::tour::MeshRow& row : scene.tables.meshes) {
                     if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
                         continue; // the pair table above already failed loudly on these
@@ -1950,14 +1937,8 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                         return fail("static bvh aabb missing for " + uri);
                     bvhHashRows.push_back(::tour::StaticCullRow{
                         slotToDense[row.node], baseIt->second.mn, baseIt->second.mx});
-                    // FAMILY-UNION local bounds (the runtime rebuild's
-                    // lod-chain union; simplified siblings stay inside the
-                    // base hull, the union is belt-and-braces parity).
-                    const auto famIt = familyBounds.find(familyOf(uri));
-                    if (famIt == familyBounds.end())
-                        return fail("static bvh family bounds missing for " + uri);
-                    const glm::vec3& lmn = famIt->second.first;
-                    const glm::vec3& lmx = famIt->second.second;
+                    const glm::vec3& lmn = baseIt->second.family->mn;
+                    const glm::vec3& lmx = baseIt->second.family->mx;
                     // ::tour::World AABB: 8 corners under the node's global
                     // transform (conservative under rotation/scale).
                     const glm::mat4& model = scene.globalTransform[row.node];

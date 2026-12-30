@@ -344,12 +344,19 @@ int main() {
         tour::AppFrameContext fc{};
         Check(fc.DepthLoad() == smvk::AttachmentLoadOp::Clear,
               "contract.unprimed-main-clears-depth");
+        const auto unlit = tour::WorldRendererConfig::All().UnlitEditing(false);
+        Check(fc.MainWritesOpaqueDepth(false, unlit.forwardPlusPrepass) &&
+                  fc.MainWritesOpaqueDepth(false, true),
+              "contract.unprimed-main-writes-opaque-depth");
         fc.gpuSceneDepthPrimed = true;
         Check(fc.DepthLoad() == smvk::AttachmentLoadOp::Load, "contract.gpu-scene-primes-depth");
         fc.gpuSceneDepthPrimed = false;
         fc.seedDepthPrimed = true;
         Check(fc.DepthLoad() == smvk::AttachmentLoadOp::Load,
               "contract.primary-prepass-loads-depth");
+        Check(!fc.MainWritesOpaqueDepth(false, true) && fc.MainWritesOpaqueDepth(true, true) &&
+                  fc.MainWritesOpaqueDepth(false, unlit.forwardPlusPrepass),
+              "contract.read-only-main-requires-single-sample-prepass");
         Check(!fc.GbufferPrimed(), "contract.depth-only-seed-clears-receivers");
         fc.terrainGbufferPrimed = true;
         Check(fc.GbufferPrimed() && !fc.gpuSceneDepthPrimed,
@@ -373,6 +380,21 @@ int main() {
     Check(sizeof(ambient) == 24 && offsetof(smvk::cortao::CortaoComposePush, intensity) == 12 &&
               ambient.envSpecIndex == UINT32_MAX && !ambient.reserved,
           "contract.cortao-hdr-only-default");
+    {
+        namespace ao = smvk::cortao;
+        // Slot recycling after a render-scale change can make mip order
+        // sparse, descending, or both. Slot zero is also a valid binding.
+        ao::CortaoPrepassPush push{};
+        std::array<uint32_t, ao::kMaxMips> views{91, 404, 0, 3, 10, 8, UINT32_MAX, UINT32_MAX};
+        Check(push.SetMipViews(views, 6) && push.mipCount == 6 && push.packedMipIndices == views,
+              "contract.cortao-sparse-mip-slots");
+        Check(!push.SetMipViews(views, 7) && !push.SetMipViews(views, 0) &&
+                  !push.SetMipViews(views, ao::kMaxMips + 1),
+              "contract.cortao-reject-incomplete-chain");
+        for (uint32_t n : {1u, 16u, 17u, 1058u, 1411u, 1839u, 1921u, 2452u})
+            Check(ao::FilterGroups(n) * 16 >= n && (ao::FilterGroups(n) - 1) * 16 < n,
+                  "contract.cortao-filter-covers-odd-tail");
+    }
     const std::string ao = "test.frag.hlsl.spv";
     Check(tour::AoComposeShaders::Path(ao, 0) == "test.frag.hlsl.hdr.spv" &&
               tour::AoComposeShaders::Path(ao, 1) == "test.frag.hlsl.spec.spv" &&

@@ -79,10 +79,10 @@ bool SamplePunctualLight(ForwardPlusLight pl, float3 worldPos, float3 N,
     return true;
 }
 
-// Opaque terrain and textured placements have no per-node receiver mask.
-// Use the all-channel default and the same 8x8 visibility lists as lit meshes.
+// All receivers share the lit mesh 8x8 visibility lists. Terrain and
+// placements pass all channels. Mesh clay uses the authored receiver mask.
 float3 LocalDiffuseIrradiance(FrameUniforms frame, GPU_PTR(ForwardPlusLightBuffer) lights,
-    uint lightCount, uint2 pix, float3 worldPos, float3 normal, float transmission)
+    uint lightCount, uint2 pix, float3 worldPos, float3 normal, float transmission, uint receiverMask)
 {
     float3 irradiance = 0.f;
     if (lightCount == 0u || frame.dsEnabled == 0u || frame.dsTileCountX == 0u ||
@@ -104,7 +104,7 @@ float3 LocalDiffuseIrradiance(FrameUniforms frame, GPU_PTR(ForwardPlusLightBuffe
         if (li >= min(lightCount, (uint)MAX_FP_LIGHTS))
             continue;
         ForwardPlusLight pl = lights.Get().lights[li];
-        if (pl.layerMask == 0u)
+        if ((pl.layerMask & receiverMask) == 0u)
             continue;
         uint slot = entry >> DS_LIGHT_IDX_BITS;
         float visibility = 1.f;

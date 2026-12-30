@@ -2,6 +2,7 @@
 #pragma once
 #include <Engine/GI/solar_probe.h>
 #include <Engine/Rendergraph/ddgi_bake_page.h>
+#include <Engine/Rendergraph/ddgi_bake_pages.h>
 #include <Engine/Rendergraph/ddgi_types.h>
 #include <algorithm>
 #include <cstddef>
@@ -17,10 +18,25 @@ namespace tour::gi {
 inline constexpr uint32_t kDdgiPageDim = 8;
 inline constexpr float kDdgiPageSpacing = 2.f;
 
+// Surface climate is a function of XZ. Evaluate each lattice column once.
+// Address it from integer world cells so adjacent pages (including those
+// on the negative side of zero) agree exactly at their shared endpoints.
+template <class Visit>
+inline void DdgiPageColumns(smvk::ddgi::BakePageKey key, float spacing, Visit visit) {
+    constexpr int64_t side = kDdgiPageDim - 1;
+    for (uint32_t z = 0; z < kDdgiPageDim; ++z)
+        for (uint32_t x = 0; x < kDdgiPageDim; ++x)
+            visit(x + z * kDdgiPageDim,
+                  float(side * key.x + x) * spacing,
+                  float(side * key.z + z) * spacing);
+}
+
 // The existing header already stores exact spacing. Preserve base filenames
 // and wire versions, including solar pages, while disambiguating equal XYZ.
 inline constexpr float DdgiPageSpacing(uint32_t cascade) {
-    return kDdgiPageSpacing * (cascade == 1 ? 2.f : 1.f);
+    return cascade < smvk::ddgi::kBakeScale.size()
+               ? kDdgiPageSpacing * smvk::ddgi::kBakeScale[cascade]
+               : 0.f;
 }
 inline constexpr uint64_t DdgiPageBytes(bool solar) {
     constexpr uint64_t probes = kDdgiPageDim * kDdgiPageDim * kDdgiPageDim;
@@ -42,11 +58,15 @@ inline constexpr size_t DdgiPoolChunk(size_t first, size_t pages, bool solar) {
 }
 
 inline uint32_t DdgiPageCascade(const smvk::ddgi::BakePageHeader& h) {
-    return h.spacing == DdgiPageSpacing(1) ? 1u : 0u;
+    for (uint32_t i = 1; i < smvk::ddgi::kBakeScale.size(); ++i)
+        if (h.spacing == DdgiPageSpacing(i))
+            return i;
+    return 0u;
 }
 
 inline std::string DdgiPageName(const smvk::ddgi::BakePageHeader& h) {
-    return (DdgiPageCascade(h) ? "c1_" : "") + std::to_string(h.keyX) + "_" +
+    const auto level = DdgiPageCascade(h);
+    return (level ? "c" + std::to_string(level) + "_" : "") + std::to_string(h.keyX) + "_" +
            std::to_string(h.keyY) + "_" + std::to_string(h.keyZ) + ".ddgipage";
 }
 

@@ -243,6 +243,7 @@ bool EditorApp::OpenProject(const std::string& dir) {
         }
     };
     m_projectRoot = root;
+    ReadLightChannels();
     m_projectName = ReadProjectName(root);
     if (m_projectName.empty())
         m_projectName = std::filesystem::path(root).filename().string();
@@ -1055,6 +1056,7 @@ void EditorApp::ConsumeWatchedProjectChanges() {
         std::string rerr;
         if (m_assetDb.RescanProject(stats, rerr)) {
             m_assetsMetaScanDir.clear();
+            m_assetGrid.filter = -1;
             Log("Watcher reconciled " + std::to_string(stats.adopted) + " new and " +
                 std::to_string(stats.moved) + " moved assets.");
         } else

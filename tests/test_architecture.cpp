@@ -906,13 +906,13 @@ int main() {
             // with NodeGraph::addNode and local lambdas, NodeLinks with the
             // Semantic::NodeLinks enum value - a regex cannot disambiguate.
             {"Scene/scene.h", 2, 0},
-            // scene_tables.h: 13 of 60 global transformhierarchy re-exports
+            // scene_tables.h: 16 of 60 global transformhierarchy re-exports
             // retired (Row types + SceneTables). Find*/Set*/Remove*/Get* bridges
             // and CubemapRow/NodeMetadata stay: functions collide with member fns
             // (NodeProxy::SetMesh, WorldSynchronizer::FindMesh), CubemapRow with a
             // distinct WorldRenderer::CubemapRow struct, NodeMetadata with the
             // Semantic::NodeMetadata enum value.
-            {"Scene/scene_tables.h", 47, 0},
+            {"Scene/scene_tables.h", 44, 0},
             // scene_payloads.h: the global transformhierarchy bridge (13 type/
             // constant re-exports) is retired; call sites write ::tour::*.
             // scene_node_id.h: the global NodeId/NodeHandle/PackNodeHandle

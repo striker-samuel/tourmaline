@@ -127,21 +127,26 @@ glm::vec3 EditorApp::MouseRay(float mouseX,
 // A point pick, the brush depth cross and a selection rectangle all use
 // the same candidate geometry. Visibility is checked live after rejection.
 const EditorApp::PickBounds& EditorApp::PickCandidates() const {
-    auto& cache = m_pickBounds;
-    const auto& scene = m_world->m_hierarchy;
-    if (cache.topology == m_world->gpuSceneTopologyRevision &&
+    return PickCandidatesFor(*m_world, m_pickBounds);
+}
+
+const EditorApp::PickBounds& EditorApp::PickCandidatesFor(tour::World& world,
+                                                          PickBounds& cache) const {
+    const auto& scene = world.m_hierarchy;
+    if (cache.topology == world.gpuSceneTopologyRevision &&
         cache.transforms == scene.globalTransformRevision &&
-        cache.geometry == m_world->meshBoundsRevision)
+        cache.geometry == world.meshBoundsRevision)
         return cache;
     const tour::IteratorFlags req = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
                                                         tour::IteratorFlagBit_StaticVertexFmt);
-    const auto& indices = m_world->ItemIndicesFor(req);
-    for (auto& helper : m_helperDraws)
-        helper.valid = false;
+    const auto& indices = world.ItemIndicesFor(req);
+    if (&cache == &m_pickBounds)
+        for (auto& helper : m_helperDraws)
+            helper.valid = false;
     cache.Rebuild(indices.size(), [&](auto& rows) {
         for (auto index : indices) {
-            const auto& item = m_world->drawItems[index];
-            const auto* mesh = m_world->GetMesh(item.mesh);
+            const auto& item = world.drawItems[index];
+            const auto* mesh = world.GetMesh(item.mesh);
             if (!mesh || item.node >= scene.globalTransform.size())
                 continue;
             const auto& g = mesh->geometry;
@@ -150,9 +155,9 @@ const EditorApp::PickBounds& EditorApp::PickCandidates() const {
                 {item.node, item.mesh, box.transformed(scene.globalTransform[item.node]), index});
         }
     });
-    cache.topology = m_world->gpuSceneTopologyRevision;
+    cache.topology = world.gpuSceneTopologyRevision;
     cache.transforms = scene.globalTransformRevision;
-    cache.geometry = m_world->meshBoundsRevision;
+    cache.geometry = world.meshBoundsRevision;
     return cache;
 }
 
@@ -172,6 +177,15 @@ std::optional<EditorApp::PickHit> EditorApp::PickRay(glm::vec3 origin,
                                                      glm::vec3 dir,
                                                      const std::optional<glm::mat4>& main,
                                                      bool trianglesOnly) const {
+    return PickWorldRay(*m_world, PickCandidates(), origin, dir, main, trianglesOnly);
+}
+
+std::optional<EditorApp::PickHit> EditorApp::PickWorldRay(tour::World& world,
+                                                          const PickBounds& bounds,
+                                                          glm::vec3 origin,
+                                                          glm::vec3 dir,
+                                                          const std::optional<glm::mat4>& main,
+                                                          bool trianglesOnly) const {
     std::optional<PickBounds::Frustum> inMain;
     if (main)
         inMain.emplace(*main);
@@ -180,19 +194,24 @@ std::optional<EditorApp::PickHit> EditorApp::PickRay(glm::vec3 origin,
     PickHit best{};
     best.t = FLT_MAX;
     bool found = false;
-    const auto& scene = m_world->m_hierarchy;
+    const auto& scene = world.m_hierarchy;
     auto overlaps = [&](const tour::Aabb& box) {
         float t;
         return RayAabb(origin, inv, box.mn, box.mx, t) && t < best.t;
     };
-    PickCandidates().ForEachCandidate(overlaps, [&](const PickBounds::Entry& item) {
+    bounds.ForEachCandidate(overlaps, [&](const PickBounds::Entry& item) {
         float entry;
         if (!RayAabb(origin, inv, item.bounds.mn, item.bounds.mx, entry) || entry >= best.t ||
             (inMain && !(*inMain)(item.bounds)) || !tour::IsVisibleNode(scene, int(item.node)))
             return;
         const auto& model = scene.globalTransform[item.node];
         float tHit = FLT_MAX;
-        const tour::MeshData* up = MeshUploadOf(item.mesh);
+        const tour::MeshData* up = nullptr;
+        if (item.mesh < world.meshLocations.size()) {
+            const auto& loc = world.meshLocations[item.mesh];
+            if (loc.cluster && loc.handle.valid())
+                up = loc.cluster->GetRetainedUpload(loc.handle);
+        }
         if (up && !up->vertices.empty()) {
             // Preserve the exact retained CPU triangles, including their
             // original world-space transform and double-sided hit test.
@@ -212,7 +231,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickRay(glm::vec3 origin,
                 return RayAabb(origin, inv, box.mn, box.mx, t) && t < std::min(best.t, tHit);
             };
             const auto& indices = up->indices;
-            const auto* mesh = m_world->GetMesh(item.mesh);
+            const auto* mesh = world.GetMesh(item.mesh);
             if (indices.empty()) {
                 for (size_t i = 0; i + 2 < up->vertices.size(); i += 3)
                     triangle(uint32_t(i), uint32_t(i + 1), uint32_t(i + 2));

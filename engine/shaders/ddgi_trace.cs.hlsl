@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #define CONTACT_SHADOW_PASS
+#define DDGI_FIXED_EMITTERS
 #include "ddgi_trace_shared.hlsli"
 
 // Hardware-RT DDGI trace: sky misses + material hit lighting (compact
@@ -16,7 +17,7 @@ struct DdgiTracePush {
     GPU_PTR_READ(RayMaterialBuffer) rayMaterials; // per-TLAS-instance material
     GPU_PTR_READ(DdgiRelocationBuffer) relocation; // per-probe relocation offset
     int deltaX, deltaY, deltaZ; // scroll delta (probe units) for the carry test
-    uint reset; // 1 = trace everything (first frame / spacing change)
+    uint flags; // bit 0 resets history, bit 1 selects a fixed page bake
     GPU_PTR_READ(GpuPositions) positions; // static vertex positions (hit normal)
     GPU_PTR_READ(GpuIndices) indices;     // static triangle indices (hit normal)
     float indirectScale; // secondary path scale (0 = off)
@@ -39,7 +40,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     // probes and the reset frame trace everything. Skipped probes leave the
     // scratch stale — the blend copies the carried history instead.
     const float3 offset = sp.relocation.Get().values[probe].xyz;
-    if (sp.reset == 0u && !DdgiProbeTraced(probe, sp.tracePhaseMask)) {
+    if ((sp.flags & 1u) == 0u && !DdgiProbeTraced(probe, sp.tracePhaseMask)) {
         uint oldProbe;
         const bool carry = DdgiProbeCarried(int3(DdgiGridCoord(probe, dims)),
                                             int3(sp.deltaX, sp.deltaY, sp.deltaZ), dims, oldProbe);
@@ -56,8 +57,20 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     const uint3 cell = asuint(origin);
     uint seed = DdgiMix(cell.x ^ DdgiMix(cell.y ^ DdgiMix(cell.z))) ^
                 DdgiMix(rayIndex + sp.rays * sp.updateIndex);
+    FrameUniforms frame = sp.frameUniforms.Get();
+    // Live and offline traces can share a frame. Only the stationary
+    // page uses lattice weather, including on the history reset iteration.
+    [branch] if ((sp.flags & 2u) != 0u) {
+        const uint64_t columns = frame.ddgiParams.Get().bakeClimate;
+        if (columns != 0u) {
+            uint3 coord = DdgiGridCoord(probe, dims);
+            float4 env = vk::RawBufferLoad<float4>(columns + 16u * (coord.x + coord.z * sp.dimX));
+            frame.env.sunColor = float4(env.rgb, frame.ddgiParams.Get().bakeSunIntensity);
+            frame.env.ground.w = env.w;
+        }
+    }
     sp.scratch.Get().values[probe * sp.rays + rayIndex] =
-        TraceProbePath(sp.frameUniforms.Get(), sp.rayMaterials, sp.positions, sp.indices,
+        TraceProbePath(frame, sp.rayMaterials, sp.positions, sp.indices,
                        origin, direction, sp.maxDistance, seed, sp.bounces,
                        sp.indirectScale, sp.sunScale);
 }

@@ -184,20 +184,10 @@ enum class EditVerb : uint8_t {
                           // below); scalars ride number, bools ride
                           // afterFlag, the shape triples ride vec4, name
                           // rides afterText.
-    CreateExportSettings, // append the scene's WorldSettings-style
-                          // EXPORT CONFIG node (world): a DAG transform node
-                          // (identity; no shape) + a node-local
-                          // ::tour::SceneExportSettings payload in
-                          // scene.exportForNode. The AUTO-SEED singleton (one
-                          // per scene; not on the Create menu). c.node =
-                          // CREATED world id once forward-executed
-                          // (UINT32_MAX before); c.node2 = parent world id;
-                          // afterText = name.
-    SetExportAttr,        // exportSettings payload edit; c.node = the
-                          // exportSettings node (world), exportAttr selects
-                          // the ::tour::SceneExportSettings field (see below); value
-                          // rides number (scalars) / afterFlag (bools) /
-                          // afterText (strings).
+    CreateExportSettings, // Append a non-spatial profile. afterText holds the
+                          // name, node receives a tagged export table ordinal.
+    SetExportAttr,        // Same profile key. exportAttr picks the field,
+                          // number, afterFlag or afterText supplies the value.
     SetVertexColors,      // beforeText and afterText hold topology-keyed RGBA8 streams.
     Count
 };
@@ -257,7 +247,7 @@ inline constexpr EditDescription editDescriptions[] = {
     {EditVerb::AttachAudioRoom, "enable audio room", EditPersistence::Required},
     {EditVerb::RemoveAudioRoomVerb, "disable audio room", EditPersistence::Required},
     {EditVerb::SetAudioRoomAttr, "audio room edit", EditPersistence::Required},
-    {EditVerb::CreateExportSettings, "create exportSettings", EditPersistence::Required, true},
+    {EditVerb::CreateExportSettings, "create export settings", EditPersistence::Required},
     {EditVerb::SetExportAttr, "export setting", EditPersistence::Required},
     {EditVerb::SetVertexColors, "paint vertex colours", EditPersistence::Required},
 };

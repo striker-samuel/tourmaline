@@ -145,7 +145,18 @@ struct Runtime {
                            const smvk::terrain::TerrainMeta& meta,
                            float x,
                            float z) {
-        const auto c = smvk::terrain::SampleMaskBytes(masksIn, meta, meta.worldSize, x, z);
+        // Every root and detail vertex is on a source texel boundary.
+        // Centre the RGB footprint there instead of snapping to one side.
+        // Coverage remains categorical so filtering cannot reopen holes.
+        const float h = meta.gBlock * (.5f / float(masksIn.res));
+        const auto read = [&](float dx, float dz) {
+            return smvk::terrain::SampleMaskBytes(masksIn, meta, meta.worldSize, x + dx, z + dz);
+        };
+        const auto anchor = read(h, h);
+        const glm::uvec3 sum = glm::uvec3(anchor) + glm::uvec3(read(h, -h)) +
+                               glm::uvec3(read(-h, h)) + glm::uvec3(read(-h, -h));
+        glm::uvec4 c((sum + 2u) / 4u, anchor.a);
+        c.b = std::min(c.b, 255u - c.r);
         return uint32_t(c[0]) | (uint32_t(c[1]) << 8) | (uint32_t(c[2]) << 16) |
                (uint32_t(c[3]) << 24);
     }
@@ -239,8 +250,7 @@ struct Runtime {
             const auto n = maskSet.tilesPerAxis;
             const auto bx = block % n, bz = block / n;
             const float stride = meta.gBlock / (Side - 1);
-            // Same coordinates as Fill. Only a neighbour's last edge or
-            // corner can depend on the newly painted mask tile.
+            // Use the same positions and shared filter footprint as Fill.
             const auto refresh = [&](ChangedSamples region, bool masksOnly) {
                 for (unsigned j = region.z0; j < region.z1; ++j) {
                     const float z = meta.originZ + float(bz * (Side - 1) + j) * stride;
@@ -261,12 +271,18 @@ struct Runtime {
                 if (changed(block))
                     refresh({0, 0, Side, Side}, true);
                 else {
-                    if (bx + 1 < n && changed(block + 1))
-                        refresh({Side - 1, 0, Side, Side}, true);
-                    if (bz + 1 < n && changed(block + n))
-                        refresh({0, Side - 1, Side, Side}, true);
-                    if (bx + 1 < n && bz + 1 < n && changed(block + n + 1))
-                        refresh({Side - 1, Side - 1, Side, Side}, true);
+                    for (int dz = -1; dz <= 1; ++dz)
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            const int x = int(bx) + dx, z = int(bz) + dz;
+                            if ((!dx && !dz) || x < 0 || z < 0 || x >= int(n) || z >= int(n) ||
+                                !changed(unsigned(z) * n + unsigned(x)))
+                                continue;
+                            refresh({dx > 0 ? Side - 1 : 0,
+                                     dz > 0 ? Side - 1 : 0,
+                                     dx < 0 ? 1u : Side,
+                                     dz < 0 ? 1u : Side},
+                                    true);
+                        }
                 }
             }
             const auto& rect = slot.dirtyHeights;
@@ -620,8 +636,11 @@ bool TerrainField::EnsureShaders(ResourceManager& ctx,
             if (scatterLitPs.empty())
                 scatterLitPs = ctx.CreateShaderModule(tour::Read(kScatterLitPs), "scatterLit");
         } catch (const std::exception& e) {
-            std::fprintf(stderr, "[terrain] shared scatter shader fallback: %s\n", e.what());
+            std::fprintf(stderr, "[terrain] scatter shader unavailable: %s\n", e.what());
+            return false;
         }
+        if (scatterGbufferPs.empty() || scatterLitPs.empty())
+            return false;
     }
     ensurePair(kTerrainSolidPs, "terrainSolid", solidPsModule, solidProgram, farSolidProgram);
     return ok;
@@ -1682,6 +1701,11 @@ void TerrainField::ReleasePatchBindings(RenderGraph& graph) {
     }
 }
 
+bool TerrainField::CanCullPatches(const tour::TerrainGeometry& geometry, uint32_t flight) const {
+    return detail && geometry.count && geometry.address && !geometry.input.empty() &&
+           cullProgram.shaderCount == 1 && flight < smvk::limits::MaxFramesInFlight;
+}
+
 void TerrainField::CullPatches(ResourceManager& ctx,
                                RenderGraph& graph,
                                tour::TerrainGeometry& geometry,
@@ -1692,9 +1716,7 @@ void TerrainField::CullPatches(ResourceManager& ctx,
                                const glm::mat4& vp,
                                const glm::vec3& eye) {
     namespace lod = tour::terrain_lod;
-    if (!detail || !info || !address || hiz.empty() || !geometry.count || !geometry.address ||
-        geometry.input.empty() || cullProgram.shaderCount != 1 ||
-        flight >= smvk::limits::MaxFramesInFlight)
+    if (!info || !address || hiz.empty() || !CanCullPatches(geometry, flight))
         return;
     auto& dst = detail->flights[flight];
     if (dst.commands.empty()) {
@@ -1818,7 +1840,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                                   const tour::WaterSettings& water,
                                   uint64_t frameUniforms,
                                   bool showDetail) {
-    geometry.ocean = showDetail && waterLevel &&
+    const bool showWater = ShowWater(showDetail);
+    geometry.ocean = showWater && waterLevel &&
                      (water.plane == tour::WaterPlane::Ocean ||
                       (water.plane == tour::WaterPlane::Auto && perimeterHigh < *waterLevel));
     namespace lod = tour::terrain_lod;
@@ -1831,7 +1854,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     float scatterCeiling = 0.f;
     for (size_t i = 0; i < layers.meshCount; ++i)
         scatterCeiling = std::max(scatterCeiling, layers.meshes[i].layer.shape.w);
-    if ((layers.foamCount || waveSpray) && geometry.ocean &&
+    if (showDetail && (layers.foamCount || waveSpray) && geometry.ocean &&
         std::abs(eye.y - *waterLevel) < (.5f * lod::ShoreCells - 2.f) * 8.f &&
         shorelineProgram.shaderCount == 1 && waterProgram.shaderCount == 2) {
         auto& dst = rt.flights[flight];
@@ -1935,7 +1958,10 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     // Mark demand in the existing block lookup before replacing it with tree indices.
     // Only the requested pages (at most PageCount) need a resident slot search.
     constexpr int requested = -3;
-    const int unseen = radius > 0.f ? lod::Forest::Culled : -1;
+    // A culled neighbour has no edge to stitch, in every relief mode.
+    // Treating it as a coarse root collapses a visible quadrant when
+    // switching off displacement and moves grounded trees with it.
+    constexpr int unseen = lod::Forest::Culled;
     std::fill(rt.lookup.begin(), rt.lookup.end(), unseen);
     for (uint32_t bi : wanted)
         rt.lookup[bi] = requested;
@@ -2052,9 +2078,11 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                 refinements.Add(first,
                                 (t.block % blocksPerAxis) * lod::Cells + x,
                                 (t.block / blocksPerAxis) * lod::Cells + z)) {
-                // Refined records carry the vertical half extent in w. Compute
-                // reconstructs the stitched child bounds from the parent region.
+                // A refined record reconstructs child XZ bounds from region.
+                // Reuse the unused X component for the actual displacement
+                // radius, shared by depth, Main and grounded scatter.
                 patches.back().grid |= lod::Refined;
+                patches.back().sphere.x = radius;
                 patches.back().sphere.w = (hi.y - lo.y) * 0.5f;
             }
             if (needGround)
@@ -2104,9 +2132,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     const auto groundBatches = uint32_t(grassBatches.size());
     const auto tail = std::min(farBatches.size(), GrassCapacity - grassBatches.size());
     grassBatches.insert(grassBatches.end(), farBatches.begin(), farBatches.begin() + tail);
-    const auto rivers = showDetail && water.riversEnabled && waterProgram.shaderCount == 2
-                            ? water.Rivers()
-                            : std::span<const tour::RiverSegment>{};
+    const auto rivers =
+        showWater && water.riversEnabled ? water.Rivers() : std::span<const tour::RiverSegment>{};
     if (patches.empty()) {
         for (auto& group : geometry.lodBlocks)
             group.clear();
@@ -2396,7 +2423,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                     int hfSteps,
                                     ShaderProgram* reflectionNear,
                                     ShaderProgram* reflectionFar,
-                                    uint32_t waterReflection) {
+                                    uint32_t waterReflection,
+                                    const smvk::Shader* wireFragment) {
     if (!valid || blocks.empty() || !detail || indexBuffer.empty())
         return 0;
     const bool reflection = pass == tour::TerrainPass::Reflection;
@@ -2435,11 +2463,9 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
 
     const auto& lodBlocks = geometry.lodBlocks;
     const auto& wetBlocks = geometry.wetBlocks;
-    // The damp band uses the same waterline in Main and the G-buffer.
-    // Depth-only passes also need the opaque surface, especially with
-    // MSAA where Main's transient depth cannot feed fog and motion.
-    // The G-buffer path keeps the terrain's normal and material.
-    const bool shoreline = waterLevel && waterProgram.shaderCount == 2 && !wetBlocks.empty();
+    // Visibility only controls drawing water. With an ocean but no wet
+    // tiles in view, Main draws a plane while the G-buffer does not.
+    // Using that decision for displacement breaks the equal-depth replay.
     const bool plane = waterLevel && (geometry.ocean || !wetBlocks.empty());
     const bool waterDepth = pass == tour::TerrainPass::Depth;
     const bool water = (pass == tour::TerrainPass::Main || waterDepth) &&
@@ -2448,7 +2474,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         return 0;
 
     // Shared tail words (atlas + world mapping + shadow mode).
-    TerrainBlockPush tail{};
+    TerrainBlockPush tail(waterLevel);
     tail.atlasSlot = atlasSlot;
     tail.shadowHeightSlot = shadowHeightSlot;
     tail.occlusionSlot = occlusionSlot;
@@ -2464,10 +2490,6 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     tail.blockSize = hfield.meta.gBlock;
     tail.blocksPerAxis = blocksPerAxis;
     tail.invAtlasRes = 1.0f / static_cast<float>(atlasRes);
-    if (shoreline || (water && plane) ||
-        (waterLevel && channelView == tour::TerrainChannelView::Albedo)) {
-        tail.waterLevel = *waterLevel;
-    }
     // The pixel shader routes this slot to either the level ribbon or the
     // main plane. A ribbon can have a mirror even without a water plane.
     if (water)
@@ -2487,6 +2509,21 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                            tracks ? tracks->snowLine : 0.f,
                            surfaceWind};
         cmd.PushConstants(32, sizeof(params), &params, ShaderStage::All);
+    };
+    // All surface programs share the frame address, including task/mesh grass.
+    // Replace only the color stage so patch selection and vertex positions match Z.
+    const bool wire = pass == tour::TerrainPass::Main && wireFragment;
+    ShaderProgram lineProgram;
+    const auto surface = [&](ShaderProgram& program) -> ShaderProgram& {
+        if (!wire)
+            return program;
+        lineProgram = program;
+        lineProgram.shaders[lineProgram.shaderCount - 1] = *wireFragment;
+        return lineProgram;
+    };
+    const auto rasterFor = [&](CullMode cull) {
+        return RasterSettings{.polygonMode = wire ? PolygonMode::Line : PolygonMode::Fill,
+                              .cullMode = wire ? CullMode::None : cull};
     };
     uint32_t drawn = 0;
     // The scene pc rides every bind: pushed AFTER each pipeline bind so
@@ -2518,13 +2555,13 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     };
     const auto drawWater = [&]() {
         ShaderProgram depthOnly{.shaders = {waterProgram.shaders[0]}, .shaderCount = 1};
-        cmd.BindRenderPipeline(waterDepth ? depthOnly : waterProgram,
+        cmd.BindRenderPipeline(waterDepth ? depthOnly : surface(waterProgram),
                                ::tour::Empty,
                                depth,
                                stencil,
                                blend,
                                msaa,
-                               RasterSettings{.cullMode = CullMode::None});
+                               rasterFor(CullMode::None));
         pushPcTail(true);
         struct WaterHeader {
             uint64_t roots;
@@ -2600,7 +2637,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     if (geometry.HasGround()) {
         cmd.BindIndexBuffer(indexBuffer, 0);
         auto& shader = geometry.address ? *nearShader : *farShader;
-        const auto groundDepth = geometry.GroundDepth(pass, solid, depth);
+        const auto groundDepth = wire ? depth : geometry.GroundDepth(pass, solid, depth);
         const uint64_t address = geometry.address ? geometry.address : detail->rootAddress;
         const bool indirect = pass == tour::TerrainPass::Main && geometry.drawAddress != 0;
         const uint32_t groups = (geometry.refinements.Instances(geometry.count) + 63u) / 64u;
@@ -2634,8 +2671,14 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             pass != tour::TerrainPass::Main                   ? UINT32_MAX
             : channelView == tour::TerrainChannelView::MatCap ? matCap.Pack()
                                                               : geometry.screenVisibility};
+        const bool profile = geometry.profileDraws && !reflection;
+        const bool main = pass == tour::TerrainPass::Main;
+        const auto scatterTimer = main ? kGpuStageScatterMain : kGpuStageScatterDepth;
+        const auto groundTimer = main ? kGpuStageGroundMain : kGpuStageGroundDepth;
         const auto drawScatter = [&] {
             if (!reflection && geometry.grassCount && geometry.meshCount && !grassVs.empty()) {
+                if (profile)
+                    cmd.WriteStageTimestamp(scatterTimer, true);
                 const auto layers = std::span(geometry.meshDraws).first(geometry.meshCount);
                 const bool tasks = UsesScatterMesh(geometry);
                 ShaderProgram blades{};
@@ -2651,18 +2694,18 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                     blades.shaderCount = 1;
                 }
                 auto fragment = shader.shaders[1];
-                if (pass == tour::TerrainPass::Gbuffer && !scatterGbufferPs.empty())
+                if (pass == tour::TerrainPass::Gbuffer)
                     fragment.module = scatterGbufferPs;
-                if (pass == tour::TerrainPass::Main && !solid && !scatterLitPs.empty())
+                if (pass == tour::TerrainPass::Main && !solid)
                     fragment.module = scatterLitPs;
                 blades.shaders[blades.shaderCount++] = fragment;
-                cmd.BindRenderPipeline(blades,
+                cmd.BindRenderPipeline(surface(blades),
                                        ::tour::Empty,
                                        groundDepth,
                                        stencil,
                                        blend,
                                        msaa,
-                                       RasterSettings{.cullMode = CullMode::None});
+                                       rasterFor(CullMode::None));
                 pushPcTail(false);
                 const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
                 cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
@@ -2692,6 +2735,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                         cmd.Draw(mesh.vertices, mesh.Sites(), 0, 0);
                     ++drawn;
                 }
+                if (profile)
+                    cmd.WriteStageTimestamp(scatterTimer, false);
             }
         };
         // Resolve front-to-back cutouts before evaluating expensive ground
@@ -2699,14 +2744,15 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         const bool scatterFirst = pass == tour::TerrainPass::Gbuffer;
         if (scatterFirst)
             drawScatter();
-        cmd.BindRenderPipeline(
-            shader,
-            ::tour::Empty,
-            groundDepth,
-            stencil,
-            blend,
-            msaa,
-            RasterSettings{.cullMode = reflection ? CullMode::Front : CullMode::Back});
+        if (profile)
+            cmd.WriteStageTimestamp(groundTimer, true);
+        cmd.BindRenderPipeline(surface(shader),
+                               ::tour::Empty,
+                               groundDepth,
+                               stencil,
+                               blend,
+                               msaa,
+                               rasterFor(reflection ? CullMode::Front : CullMode::Back));
         pushPcTail(false);
         cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
@@ -2726,6 +2772,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                     ++drawn;
                 });
         }
+        if (profile)
+            cmd.WriteStageTimestamp(groundTimer, false);
         if (!scatterFirst)
             drawScatter();
     }
@@ -2736,13 +2784,13 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     if (water && !waterDepth && geometry.foamCount) {
         auto overlay = depth;
         overlay.writeEnable = false;
-        cmd.BindRenderPipeline(waterProgram,
+        cmd.BindRenderPipeline(surface(waterProgram),
                                ::tour::Empty,
                                overlay,
                                stencil,
                                BlendSettings::AlphaBlend(),
                                msaa,
-                               RasterSettings{.cullMode = CullMode::None});
+                               rasterFor(CullMode::None));
         pushPcTail(true);
         constexpr uint32_t grid = tour::terrain_lod::ShoreCells |
                                   (tour::terrain_rivers::ShoreAlong << 16u) |

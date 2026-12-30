@@ -67,6 +67,7 @@ struct TerrainSource {
     std::vector<uint8_t> surfaceMaps{}; // Optional terrain_surfaces mip chains.
     WaterSettings water{};
     std::shared_ptr<WorldEffects> effects;
+    [[nodiscard]] std::optional<float> WaterLevel(std::optional<float> overrideLevel = {}) const;
     std::shared_ptr<const SplinePlacementAsset> splinePlacement;
     std::shared_ptr<const worldchannels::EcotopeCollections> ecotopeCollections;
     worldchannels::EcotopeTable ecotopes{};
@@ -770,10 +771,8 @@ struct World {
     // when streaming is disabled). Returns true when the page set changed
     // (the merged scene was rebuilt + uploads flushed by the streamer).
     bool StreamPages(glm::vec3 cameraPos, glm::vec3 viewDir = {});
-    // Harvests the pak's Terrain blobs (terrain/meta + 16x H + 256x S)
-    // into terrainSource (byte copies; the reader may die after). Also
-    // called by LoadPageFromPak (non-fatal: scene loads even when
-    // terrain is broken). False with err set on malformed terrain.
+    // Missing terrain is valid. Malformed terrain fails the page load.
+    // The source retains the image pin for mapped tiles.
     bool LoadTerrainFromPak(const tour::PakReader& reader,
                             std::string& err,
                             std::shared_ptr<const tour::PakImage> imagePin = {});

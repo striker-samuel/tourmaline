@@ -219,10 +219,10 @@ class BlurApp : public tour::App {
             return false;
 
         // Fullscreen blur pipeline (one VS + one separable-blur/copy PS).
-        auto vertCode = tour::CompileHLSLToSPIRV(
-            kBlurVertShader, tour::DxcShaderStage::Vertex, L"mainVS");
-        auto fragCode = tour::CompileHLSLToSPIRV(
-            kBlurFragShader, tour::DxcShaderStage::Fragment, L"mainPS");
+        auto vertCode =
+            tour::CompileHLSLToSPIRV(kBlurVertShader, tour::DxcShaderStage::Vertex, L"mainVS");
+        auto fragCode =
+            tour::CompileHLSLToSPIRV(kBlurFragShader, tour::DxcShaderStage::Fragment, L"mainPS");
         m_vert = m_context->CreateShaderModule(vertCode, "blurVert");
         m_frag = m_context->CreateShaderModule(fragCode, "blurFrag");
         smvk::Shader vs{
@@ -450,7 +450,7 @@ class BlurApp : public tour::App {
     void RenderFrame(smvk::Framebuffer fb) {
         m_rendergraph->NewFrame();
         EnsureBlurTargets();
-        m_context->UpdateDescriptors();
+        m_context->UpdateDescriptors(fb.frameIndex);
 
         const auto swapExtent = fb.swapchain->GetExtent();
         const smvk::Extent2D swapEx{swapExtent.width, swapExtent.height};
@@ -490,12 +490,12 @@ class BlurApp : public tour::App {
                 push.radius = 0.0f;
                 push.direction = 0;
                 auto& blurPass = m_rendergraph->AddPass("BlurDownsample")
-                    .SetOffset(0, 0)
-                    .SetExtent(be)
-                    .SetInputImages({m_source.logical})
-                    .SetColor({m_blurA.logical},
-                              smvk::AttachmentLoadOp::DontCare,
-                              smvk::AttachmentStoreOp::Store);
+                                     .SetOffset(0, 0)
+                                     .SetExtent(be)
+                                     .SetInputImages({m_source.logical})
+                                     .SetColor({m_blurA.logical},
+                                               smvk::AttachmentLoadOp::DontCare,
+                                               smvk::AttachmentStoreOp::Store);
                 BlurFrame& frame = m_rendergraph->PassFrameData<BlurFrame>(blurPass);
                 frame.program = &m_program;
                 frame.push = push;
@@ -517,12 +517,12 @@ class BlurApp : public tour::App {
                 push.radius = m_blurRadius;
                 push.direction = uint32_t(i % 2); // alternate H, V, H, V...
                 auto& blurPass = m_rendergraph->AddPass(i % 2 == 0 ? "BlurH" : "BlurV")
-                    .SetOffset(0, 0)
-                    .SetExtent(be)
-                    .SetInputImages({curView})
-                    .SetColor({dst.logical},
-                              smvk::AttachmentLoadOp::DontCare,
-                              smvk::AttachmentStoreOp::Store);
+                                     .SetOffset(0, 0)
+                                     .SetExtent(be)
+                                     .SetInputImages({curView})
+                                     .SetColor({dst.logical},
+                                               smvk::AttachmentLoadOp::DontCare,
+                                               smvk::AttachmentStoreOp::Store);
                 BlurFrame& frame = m_rendergraph->PassFrameData<BlurFrame>(blurPass);
                 frame.program = &m_program;
                 frame.push = push;
@@ -546,11 +546,12 @@ class BlurApp : public tour::App {
             push.radius = 0.0f;
             push.direction = 0;
             auto& blurPass = m_rendergraph->AddPass("BlurComposite")
-                .SetOffset(0, 0)
-                .SetExtent(swapEx)
-                .SetInputImages({finalView})
-                .SetColor(
-                    {swapView}, smvk::AttachmentLoadOp::DontCare, smvk::AttachmentStoreOp::Store);
+                                 .SetOffset(0, 0)
+                                 .SetExtent(swapEx)
+                                 .SetInputImages({finalView})
+                                 .SetColor({swapView},
+                                           smvk::AttachmentLoadOp::DontCare,
+                                           smvk::AttachmentStoreOp::Store);
             BlurFrame& frame = m_rendergraph->PassFrameData<BlurFrame>(blurPass);
             frame.program = &m_program;
             frame.push = push;

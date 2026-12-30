@@ -76,7 +76,7 @@ std::string SidecarKind(const tour::sidecar::Manifest& m) {
     const auto& importer = m.importer;
     // Only importers that double as registered asset kinds belong here.
     if (importer == "gicook" || importer == "lmcook" || importer == "terrain" ||
-        importer == "anim" || importer == "statemachine")
+        importer == "anim" || importer == "statemachine" || importer == "scene")
         return importer;
     return "model";
 }

@@ -38,6 +38,26 @@ inline constexpr Flag flags[] = {
      EditVerb::SetCastsVolumetricShadow,
      tour::OverrideAttr::VolumetricShadow,
      "Cast shadows into fog. Use for large occluders such as buildings or cliffs."}};
+// Keep the full undo chain. A field owns a local override only while
+// its final value differs from the value inherited before the first edit.
+struct FlagDelta {
+    bool seen{}, initial{}, current{};
+    void add(const EditCmd& edit) {
+        if (!seen)
+            initial = edit.beforeFlag;
+        seen = true;
+        current = edit.afterFlag;
+    }
+    bool changed() const {
+        return seen && initial != current;
+    }
+};
+inline bool IsNodeFlag(EditVerb verb) {
+    for (const auto& flag : flags)
+        if (flag.edit == verb)
+            return true;
+    return verb == EditVerb::SetNoLightmap || verb == EditVerb::SetIgnoreSdfBake;
+}
 inline bool Authorable(std::string_view path) {
     // Older files can still replay retired plugs.
     return path != "node.noLightmap" && path != "node.ignoreSdfBake";

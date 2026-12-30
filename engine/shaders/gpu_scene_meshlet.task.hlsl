@@ -157,6 +157,10 @@ void mainAS(uint3 groupId : SV_GroupID,
             group.firstCluster<=p.clusterCount &&
             group.clusterCount<=p.clusterCount-group.firstCluster;
     }
+    // Terrain-only depth skips the mask clear. The matching raster class
+    // must write zero even when its work row subsequently fails validation.
+    // Append mode shares a window across classes, so test ownership first.
+    const bool writeMask=valid && temporal && pc.temporalPhase==2u;
     if (valid && !replay) {
         work=pc.work.Get().rows[group.workSlot];
         valid=work.identity.y!=0u && work.identity.x<p.instanceCount &&
@@ -197,7 +201,7 @@ void mainAS(uint3 groupId : SV_GroupID,
     // mask before subtracting last frame's seed, even on a split wave.
     uint survivors = gpu::GroupBallot32<GS_TASK_THREADS>(lane, keep);
     if (temporal && pc.temporalPhase==2u) {
-        if (valid && lane==0u)
+        if (writeMask && lane==0u)
             p.historyCurrent.Get().masks[maskIndex]=survivors;
         survivors &= ~mask;
         keep=keep && !marked;
