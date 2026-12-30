@@ -97,6 +97,49 @@ start -node "bed" -t 0
     routes[1].value = "Ice";
     Check(!a.bind(profile, doc, 1, err), "ambiguous route");
     Check(a.resolve("Step", d) && d.cue == 2 && d.fadeSeconds == 0.25f, "rollback and ownership");
+    uint32_t weights[] = {8, 1, 1};
+    Route weighted{"Hit", "", "", all, 3, Selection::Weighted, 0.1f, weights, 3};
+    Profile hits{"player", 1, &weighted, 1};
+    Check(a.bind(hits, doc, 42, err) && b.bind(hits, doc, 42, err), "weighted bind");
+    weights[0] = 1; // bound programs own the original ratios
+    int heavy = 0;
+    bool same = true;
+    for (int i = 0; i < 4096; ++i) {
+        same &= a.resolve("Hit", d) && b.resolve("Hit", other) && d.cue == other.cue &&
+                d.cue < 3 && d.fadeSeconds == 0.1f;
+        heavy += d.cue == 0;
+    }
+    Check(same && heavy > 3000 && heavy < 3500, "seeded 8:1:1 draws with replacement");
+
+    weighted.selection = Selection::WeightedNoRepeat;
+    weights[0] = UINT32_MAX - 2;
+    Check(a.bind(hits, doc, 12, err), "maximum total weight");
+    last = UINT32_MAX;
+    bool distinct = true;
+    for (int i = 0; i < 128; ++i) {
+        distinct &= a.resolve("Hit", d) && d.cue != last && d.cue < 3;
+        last = d.cue;
+    }
+    Check(distinct, "dominant weight excluded without redraw");
+    weights[0] = UINT32_MAX;
+    Check(!a.bind(hits, doc, 12, err), "weight sum overflow");
+    weights[0] = 0;
+    Check(!a.bind(hits, doc, 12, err), "zero weight");
+    weights[0] = 1;
+    weighted.weightCount = 2;
+    Check(!a.bind(hits, doc, 12, err), "wrong weight count");
+    weighted.weightCount = 3;
+    weighted.weights = nullptr;
+    Check(!a.bind(hits, doc, 12, err), "missing weights");
+    weighted.weights = weights;
+    weighted.selection = Selection::Sequence;
+    Check(!a.bind(hits, doc, 12, err), "weights on sequence");
+    Check(a.resolve("Hit", d) && d.cue != last, "failed rebind preserves weighted history");
+    weighted.selection = Selection::WeightedNoRepeat;
+    weighted.weightCount = weighted.count = 1;
+    Check(a.bind(hits, doc, 12, err) && a.resolve("Hit", d) && a.resolve("Hit", d) &&
+          d.cue == 0, "one weighted cue can repeat");
+
     std::printf("checks=%d failures=%d\n", checks, failures);
     return failures ? 1 : 0;
 }

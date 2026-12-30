@@ -15,7 +15,7 @@ namespace app::audio {
 
 // Content-as-code. These are borrowed at bind time only. One row per
 // event/case. An empty value is the fallback for an unset switch.
-enum class Selection { Sequence, RandomNoRepeat };
+enum class Selection { Sequence, RandomNoRepeat, Weighted, WeightedNoRepeat };
 struct Route {
     const char* event;
     const char* group;
@@ -24,6 +24,9 @@ struct Route {
     size_t count;
     Selection selection = Selection::Sequence;
     float fadeSeconds = 0;
+    // Weighted modes only. One positive relative weight per cue.
+    const uint32_t* weights = nullptr;
+    size_t weightCount = 0;
 };
 struct Point {
     float input, output;
@@ -60,6 +63,37 @@ class Program {
         uint32_t random;
         size_t last = SIZE_MAX;
         bool active = false;
+        std::vector<uint32_t> weights{};
+        uint32_t total = 0;
+
+        uint32_t draw() {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            return random;
+        }
+
+        size_t weightedIndex() {
+            // Exclude the previous cue before drawing. Even a very heavy
+            // previous choice costs only one scan, never repeated redraws.
+            const size_t skip = selection == Selection::WeightedNoRepeat ? last : SIZE_MAX;
+            const uint32_t range = total - (skip == SIZE_MAX ? 0u : weights[skip]);
+            // xorshift32 covers [1, UINT32_MAX]. Discard the incomplete
+            // upper bucket so every ticket has exactly the same probability.
+            const uint32_t limit = UINT32_MAX - UINT32_MAX % range;
+            uint32_t ticket = draw();
+            while (ticket > limit)
+                ticket = draw();
+            ticket = (ticket - 1) % range;
+            for (size_t i = 0; i < weights.size(); ++i) {
+                if (i == skip)
+                    continue;
+                if (ticket < weights[i])
+                    return i;
+                ticket -= weights[i];
+            }
+            return 0; // unreachable for a validated nonempty range
+        }
     };
     struct Binding {
         std::string control;
@@ -94,10 +128,16 @@ class Program {
             return fail("missing routes or curves");
         for (size_t i = 0; i < profile.routeCount; ++i) {
             const Route& r = profile.routes[i];
+            const bool weighted = r.selection == Selection::Weighted ||
+                                  r.selection == Selection::WeightedNoRepeat;
             if (!r.event || !*r.event || !r.group || !r.value || (!*r.group && *r.value) ||
                 !r.cues || !r.count || !std::isfinite(r.fadeSeconds) || r.fadeSeconds < 0 ||
-                (r.selection != Selection::Sequence && r.selection != Selection::RandomNoRepeat))
+                (!weighted && r.selection != Selection::Sequence &&
+                 r.selection != Selection::RandomNoRepeat))
                 return fail("invalid event route " + std::to_string(i));
+            if (weighted ? (!r.weights || r.weightCount != r.count)
+                         : (r.weights != nullptr || r.weightCount != 0))
+                return fail(std::string("invalid weight table: ") + r.event);
             for (const auto& b : next.branches)
                 if (b.event == r.event && (b.group != r.group || b.value == r.value))
                     return fail(std::string("ambiguous event: ") + r.event);
@@ -108,9 +148,16 @@ class Program {
                 const int id = name ? tour::AudioGraphFindCue(doc, name) : -1;
                 if (id < 0)
                     return fail(b.event + ": unknown cue " + (name ? name : "<null>"));
-                if (r.selection == Selection::RandomNoRepeat &&
+                if (r.selection != Selection::Sequence &&
                     std::find(b.cues.begin(), b.cues.end(), uint32_t(id)) != b.cues.end())
                     return fail(b.event + ": repeated random cue " + name);
+                if (weighted) {
+                    const uint32_t weight = r.weights[j];
+                    if (!weight || weight > UINT32_MAX - b.total)
+                        return fail(b.event + ": zero or overflowing weight for " + name);
+                    b.weights.push_back(weight);
+                    b.total += weight;
+                }
                 b.cues.push_back(uint32_t(id));
             }
             next.branches.push_back(std::move(b));
@@ -174,13 +221,11 @@ class Program {
         size_t index = b.last == SIZE_MAX ? 0 : (b.last + 1) % n;
         if (b.selection == Selection::RandomNoRepeat && n > 1) {
             // Map into n-1 choices and skip the last index without retries.
-            auto& x = b.random;
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            index = x % (b.last == SIZE_MAX ? n : n - 1);
+            index = b.draw() % (b.last == SIZE_MAX ? n : n - 1);
             if (index >= b.last)
                 ++index;
+        } else if (n > 1 && !b.weights.empty()) {
+            index = b.weightedIndex();
         }
         b.last = index;
         result = {b.cues[index], b.fade};
