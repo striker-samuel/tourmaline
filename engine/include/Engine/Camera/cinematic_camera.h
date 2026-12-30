@@ -170,6 +170,45 @@ class CinematicCamera {
             }
         }
         const auto& shot = shots[machine_.Current()];
+        auto frame =
+            Compose(shot, age_, dt, cut, forward_, lift_, subjects, motion, aspect, height);
+        first_ = false;
+        return frame;
+    }
+
+    // An authored shot is an absolute sample. It cannot change the graph,
+    // the heading filter or terrain clearance history of a live chase.
+    template <class Height>
+    CinematicFrame SampleShot(uint32_t state,
+                              float seconds,
+                              std::span<const CinematicSubject> subjects,
+                              const CinematicMotion& motion,
+                              float aspect,
+                              Height&& height) const {
+        if (state >= asset_.shots.size() || !(seconds >= 0) || !std::isfinite(seconds) ||
+            subjects.empty() || !(aspect > 0) || !std::isfinite(aspect))
+            throw std::invalid_argument("invalid cinematic shot sample");
+        const auto& shot = (alternate_ ? asset_.alternateShots : asset_.shots)[state];
+        glm::vec3 forward(0, 0, -1);
+        float lift = 0;
+        auto frame =
+            Compose(shot, seconds, 0, true, forward, lift, subjects, motion, aspect, height);
+        frame.cut = false;
+        return frame;
+    }
+
+  private:
+    template <class Height>
+    CinematicFrame Compose(const CinematicShot& shot,
+                           float age,
+                           float dt,
+                           bool cut,
+                           glm::vec3& forward,
+                           float& lastLift,
+                           std::span<const CinematicSubject> subjects,
+                           const CinematicMotion& motion,
+                           float aspect,
+                           Height& height) const {
         glm::vec3 center(0);
         for (const auto& s : subjects)
             center += s.center;
@@ -183,17 +222,16 @@ class CinematicCamera {
         const float k = cut ? 1.f : 1.f - std::exp(-shot.response * dt);
         if (glm::length(motion.direction) > .001f) {
             const auto desired = glm::normalize(motion.direction);
-            const auto mixed = glm::mix(forward_, desired, k);
-            forward_ = glm::length(mixed) > .001f ? glm::normalize(mixed) : desired;
+            const auto mixed = glm::mix(forward, desired, k);
+            forward = glm::length(mixed) > .001f ? glm::normalize(mixed) : desired;
         }
-        const auto right = glm::normalize(glm::cross(forward_, ResolveLookAtUp({}, forward_)));
-        const auto up = glm::cross(right, forward_);
-        const auto local = shot.moveSeconds > 0
-                               ? glm::mix(shot.offset,
-                                          shot.endOffset,
-                                          glm::smoothstep(0.f, shot.moveSeconds, age_))
-                               : shot.offset;
-        glm::vec3 offset = right * local.x + up * local.y - forward_ * local.z;
+        const auto right = glm::normalize(glm::cross(forward, ResolveLookAtUp({}, forward)));
+        const auto up = glm::cross(right, forward);
+        const auto local =
+            shot.moveSeconds > 0
+                ? glm::mix(shot.offset, shot.endOffset, glm::smoothstep(0.f, shot.moveSeconds, age))
+                : shot.offset;
+        glm::vec3 offset = right * local.x + up * local.y - forward * local.z;
         if (glm::length(offset) < .1f)
             offset = up;
         const float halfAngle =
@@ -227,27 +265,25 @@ class CinematicCamera {
             const auto p = glm::mix(center, eye, t);
             lift = std::max(lift, (height(p.x, p.z) + t * asset_.clearance - p.y) / t);
         }
-        lift_ = std::max(lift, glm::mix(lift_, lift, k));
+        lastLift = std::max(lift, glm::mix(lastLift, lift, k));
         // A downhill reverse shot can start below the subjects. Raising
         // that eye toward them must not push the camera inside the framing sphere.
-        if (lift_ > 0 && glm::distance(center, eye + glm::vec3(0, lift_, 0)) < minDistance) {
+        if (lastLift > 0 && glm::distance(center, eye + glm::vec3(0, lastLift, 0)) < minDistance) {
             const auto delta = eye - center;
             const float horizontal2 = delta.x * delta.x + delta.z * delta.z;
-            lift_ = std::sqrt(std::max(0.f, minDistance * minDistance - horizontal2)) - delta.y;
+            lastLift = std::sqrt(std::max(0.f, minDistance * minDistance - horizontal2)) - delta.y;
         }
-        eye.y += lift_;
-        first_ = false;
+        eye.y += lastLift;
         if (shot.screenFollow)
             return {eye, AimAtAnchor(eye, center, ray), shot.fovY, cut};
         // Use only spare frame space for lead. Keep the whole bounding
         // sphere visible, including in narrow viewports or on an ascent.
         const float margin = std::max(0.f, glm::distance(center, eye) * fit - radius);
         const auto target =
-            center + forward_ * std::clamp(shot.lead * asset_.distanceScale, -margin, margin);
+            center + forward * std::clamp(shot.lead * asset_.distanceScale, -margin, margin);
         return {eye, target, shot.fovY, cut};
     }
 
-  private:
     const CinematicCameraAsset& asset_;
     StateMachineInstance machine_;
     glm::vec3 forward_{0, 0, -1};

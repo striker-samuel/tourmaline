@@ -1,6 +1,7 @@
 # Cinematic actors and clips
 
-**Design proposal.** A sequence casts named roles and schedules operations on
+**Implemented for one camera and one subject group.** The remaining channels
+are design work. A sequence casts named roles and schedules operations on
 them. The application supplies the clock and the objects. The same sequence
 can frame a different group of moving objects on each run.
 
@@ -24,6 +25,57 @@ At two seconds, Chase starts with a fresh rig and emits a cut. The rig can
 change shots several times inside Chase. At six seconds the application
 regains the view. Handing off to a discontinuous gameplay view also emits a
 cut. A marker at two seconds could cue an effect independently of the edit.
+
+## Using the camera player
+
+[CameraSequencePlayer](../../engine/include/Engine/Camera/camera_sequence.h)
+is a CPU-only host component. It owns a validated copy of the sequence and
+one reactive camera. The shot bank must outlive the player. A clip selects
+a named shot in that bank or starts a new chase. Only authored shots have
+a source offset and rate. They use the same framing, obstruction and
+screen-anchor calculations as the chase without ticking its state machine.
+
+```cpp
+using Edit = tour::CameraSequence;
+Edit opening{6.0, {1, "Pack"}, {2, "View"},
+             {{10, 2, 1, 0., 2., Edit::Shot{"wide"}},
+              {11, 2, 1, 2., 4., Edit::Chase{}}},
+             {{2., 42, false}}};
+tour::CameraSequencePlayer player(opening, bank);
+auto pack = std::make_shared<tour::SequenceSubjects>();
+auto view = std::make_shared<tour::SequenceView>();
+pack->members.push_back({{0, 2, 0}, 1});
+pack->aspect = 16.f / 9;
+view->frame = gameplay;
+if (!player.Play({1, 2, pack, view}, terrainHeight))
+    throw std::runtime_error("camera role unavailable");
+```
+
+Update the group's motion, bounds and aspect before advancing by the
+elapsed simulation seconds. Consume `view->frame` and `TakeCut()` once per
+presentation. Drain `TakeMarkers()` and `TakeCompletion()` separately.
+The output is exclusive until release. Destroying a binding cancels the
+sequence on the next evaluation. Stopping or destroying an active player
+restores the original frame. Natural exit can restore or release it.
+
+For a chase, `Seek` expects the original sequence of timestamped subject
+samples from zero through the target, plus the same terrain function.
+It validates timestamps and samples before resetting. The host is
+responsible for retaining the correct history. A seek with no history
+can directly sample an authored shot with the current group. Seeking to
+the end leaves the player in preview until a positive tick or skip.
+During a large step, the supplied subject snapshot applies to the whole
+interval. Pass the original ticks to reproduce moving subjects. Each
+reactive clip is limited to 24 hours to bound synchronous catch-up.
+
+Run `ctest -R '^camera_sequence_tests$'` after building
+`CameraSequenceTests`. The external IslandApp example opts in with
+`TOURMALINE_FOREST_DESCENT=1` and `TOURMALINE_DESCENT_SEQUENCE=1`.
+The engine does not read those switches. The host selects the widest
+authored composition, preserves canopy clearance, and advances the camera
+every two physics ticks during both playback and simulated seek.
+
+## Design for additional channels
 
 ## Data and ownership
 
@@ -101,16 +153,16 @@ Follow [application-owned world timing](../application_owned_world_timing.md).
 The host advances simulation, supplies subject data and consumes the evaluated
 frame. Rendering twice at the same simulation time must not advance a clip.
 
-1. [DescentNodes](../../app/src/DescentNodes.h) already parses the camera
+1. IslandApp's `DescentNodes` already parses the camera
    graph and builds shot banks by state name. Keep that mapping in the app.
-   An authored shot needs a way to evaluate a selected composition at local
-   time without ticking the graph. Extract shared framing math from
+   An authored shot uses `SampleShot` to evaluate a selected composition at
+   local time without ticking the graph. It shares framing math with
    [CinematicCamera](../../engine/include/Engine/Camera/cinematic_camera.h).
 2. For Chase, keep one stateful camera per view and playback. Reuse
-   [MountainDescent](../../app/src/MountainDescent.h) subject preparation,
+   `MountainDescent` subject preparation,
    including its handling of outliers. Advance the rig only for elapsed time
    inside Chase. Combine rig cuts and editorial cuts into a single pending
-   cut consumed by [ForestDescent](../../app/src/ForestDescent.h) through
+   cut consumed by `ForestDescent` through
    `NotifyCameraCut()`. Preserve the app's canopy correction.
 3. An authored shot can sample directly given the subjects at the target.
    A reactive shot depends on earlier headings, state transitions and holds.
@@ -126,12 +178,9 @@ frame. Rendering twice at the same simulation time must not advance a clip.
    writes. Reject independent poses on the same page until the runtime can
    render them separately.
 
-## Delivery and acceptance tests
+## Camera acceptance tests
 
-Start with a CPU-only player, bindings, markers and exclusive camera clips.
-Then integrate the two-shot example as an opt-in Forest Descent mode.
-Keep the existing reactive path available without a sequence. Defer source
-format, cooking, editor, spawning, pose and audio adapters to follow-ups.
+Source format, cooking, editor, spawning, pose and audio adapters remain follow-ups.
 
 - Bind two players to different groups. Advancing one leaves the other's
   clock and rig unchanged. A missing role fails before capture.
