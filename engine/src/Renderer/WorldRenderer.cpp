@@ -97,6 +97,7 @@
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Profile/profile.h>
 #include <Engine/Renderer/WorldRenderer.h>
+#include <Engine/Renderer/local_shadow_cull.h>
 #include <Engine/Rendergraph/placement_pass.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Scene/exposure_profile.h>
@@ -15619,6 +15620,11 @@ void WorldRenderer::RecordShadowCastersDirect(smvk::CommandBuffer& cmd,
         cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &pc, smvk::ShaderStage::All);
         boundShadowMaskedCull = cull;
     };
+    const auto* view = casterViewIndex != smvk::RenderViewSet::kInvalidIndex
+                           ? &m_renderViews.Get(casterViewIndex)
+                           : nullptr;
+    const bool testSunSweep = m_shadowContributionCulling && view &&
+                              !tour::IsLocalShadowView(view) && m_casterContributionViewValid;
     auto drawCaster = [&](const tour::World::RenderItem& item, bool maskedPhase) {
         if (item.material == tour::World::kInvalidIndex)
             return;
@@ -15648,56 +15654,32 @@ void WorldRenderer::RecordShadowCastersDirect(smvk::CommandBuffer& cmd,
         // phase split used to pay.
         if (((item.flags & tour::IteratorFlagBit_Masked) != 0 || ditherFade) != maskedPhase)
             return;
+        auto& model = m_world->m_hierarchy.globalTransform[item.node];
+        tour::StaticMesh* meshDesc = LodMeshForNode(item.node, item.mesh);
+        if (!meshDesc)
+            return;
+        // Leaf tests keep the current mesh/LOD. A point face or spot cone
+        // is independent of the main camera's sun-swept contribution volume.
+        if (view) {
+            glm::vec3 sphereCenter;
+            float sphereRadius = 0.0f;
+            smvk::MeshBoundsToWorld(model,
+                                    meshDesc->geometry.aabbMin,
+                                    meshDesc->geometry.aabbMax,
+                                    sphereCenter,
+                                    sphereRadius);
+            if (!smvk::RenderViewIntersectsSphere(*view, sphereCenter, sphereRadius))
+                return;
+            if (testSunSweep && !smvk::RenderViewIntersectsSphere(
+                                    m_casterContributionView, sphereCenter, sphereRadius))
+                return;
+        }
         if (maskedPhase) {
             smvk::CullMode cull = smvk::CullMode::None;
             if (const tour::Material* mat =
                     static_cast<const tour::World&>(*m_world).GetMaterial(item.material))
                 cull = mat->pipeline.raster.cullMode;
             ensureShadowMaskedPipeline(cull);
-        }
-        auto& model = m_world->m_hierarchy.globalTransform[item.node];
-        tour::StaticMesh* meshDesc = LodMeshForNode(item.node, item.mesh);
-        if (!meshDesc)
-            return;
-        // RenderView plane cull: skip casters outside this view's frustum.
-        if (casterViewIndex != smvk::RenderViewSet::kInvalidIndex) {
-            glm::vec3 sphereCenter;
-            float sphereRadius = 0.0f;
-            smvk::MeshBoundsToWorld(model,
-                                    meshDesc->geometry.aabbMin,
-                                    meshDesc->geometry.aabbMax,
-                                    sphereCenter,
-                                    sphereRadius);
-            if (!smvk::RenderViewIntersectsSphere(
-                    m_renderViews.Get(casterViewIndex), sphereCenter, sphereRadius))
-                return;
-        }
-        // Shadow contribution cull: skip casters that can never shadow the
-        // MAIN camera's view. CASCADE views test against the per-frame
-        // SUN-SWEPT shade volume (m_casterContributionView - the main view
-        // swept toward the sun): the RAW main frustum dropped casters
-        // outside the camera that still cast INTO it (an oblique sun throws
-        // off-screen geometry's shadows across the view - they popped in and
-        // out at the screen edges as the camera moved casters across the
-        // frustum boundary). SPOT views skip the contribution test entirely:
-        // the spot cone (the plane cull above) is already their exact
-        // extent, and the sun-swept volume is the wrong shape for a spot
-        // origin.
-        const bool spotCasterView = casterViewIndex != smvk::RenderViewSet::kInvalidIndex &&
-                                    (m_renderViews.Get(casterViewIndex).m_renderViewFlags &
-                                     smvk::RenderViewFlagBit_SpotShadow) != 0;
-        if (m_shadowContributionCulling && casterViewIndex != smvk::RenderViewSet::kInvalidIndex &&
-            !spotCasterView && m_casterContributionViewValid) {
-            glm::vec3 sphereCenter;
-            float sphereRadius = 0.0f;
-            smvk::MeshBoundsToWorld(model,
-                                    meshDesc->geometry.aabbMin,
-                                    meshDesc->geometry.aabbMax,
-                                    sphereCenter,
-                                    sphereRadius);
-            if (!smvk::RenderViewIntersectsSphere(
-                    m_casterContributionView, sphereCenter, sphereRadius))
-                return;
         }
         IRenderer::PushConstants objectPC{};
         std::copy_n(glm::value_ptr(model), 16, objectPC.model);
@@ -15761,16 +15743,7 @@ void WorldRenderer::RecordShadowCastersDirect(smvk::CommandBuffer& cmd,
                            msaa,
                            smvk::RasterSettings{.cullMode = smvk::CullMode::Front});
     cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &pc, smvk::ShaderStage::All);
-    // Opaque + masked casters over the RAW caster range (classes 8-15, a
-    // contiguous run of drawItems - no per-item CastShadow flag test). Both
-    // phases walk the whole range because ditherFade (a per-frame, per-draw
-    // runtime decision) can force an otherwise-opaque caster into the masked
-    // phase; drawCaster's internal phase test (Masked flag OR ditherFade)
-    // splits them. Transparent (class 16) is outside the range and never casts.
-    const auto [cBegin, cEnd] = m_world->ShadowCasterRange();
-    for (bool maskedPhase : {false, true})
-        for (uint32_t i = cBegin; i < cEnd; ++i)
-            drawCaster(m_world->drawItems[i], maskedPhase);
+    tour::VisitDirectShadowCasters(*m_world, view, drawCaster);
 }
 
 void WorldRenderer::RecordVolumetricShadowCasters(smvk::CommandBuffer& cmd,
@@ -24481,14 +24454,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // ops) ---- Pass-config gate: no shadow sampling without tiles (the main shader reads
     // cascadeBuffer regardless; tiles just stay cleared).
     //
-    // Indirect path (gfx filter on): caster candidates are prebuilt once
-    // per frame on the render thread (LOD decisions mutate the ::tour::World's
-    // halfrate cache - not thread-safe), each tile's command list is
-    // built cooperatively on a worker while the main thread records the
-    // rest of the frame, and the tile pass records two indirect phases
-    // (opaque multi-draw + per-material masked ranges; see GfxRenderer::
-    // RecordShadowList). Unregistered casters keep the direct per-item
-    // recording inside the same pass as a fallback.
+    // GPU scene owns the cascade batches. Spot tiles and point faces
+    // use direct draws after culling against the local light's frustum.
     const bool spotPassesOn =
         m_passes.spotShadows && m_spotShadowCount > 0 && m_viewportResources.spotShadows.Valid();
     const uint32_t spotSlotCount =
@@ -24502,13 +24469,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const uint32_t pointSlotCount =
         pointPassesOn ? std::min(m_pointShadowTileCount, m_viewportResources.spotShadows.slotCount)
                       : 0;
-    // EVSM gates: moment passes replace the depth passes tile-for-tile, and
-    // the indirect GPU path stays on the depth-only VS (its FS moments
-    // variant is a follow-up), so EVSM forces the direct recording path.
+    // EVSM substitutes a moment pass for each depth tile.
     const bool evsmDirOn = EvsmActive() && m_passes.directionalShadows &&
                            m_viewportResources.directionalShadows.Valid();
     const bool evsmSpotOn = EvsmActive() && (spotPassesOn || pointPassesOn);
-    const bool shadowIndirect = false; // gfx-filter shadow draw-list path retired
     const bool cascadeViewsValid =
         m_passes.directionalShadows && cascadeViewBase != smvk::RenderViewSet::kInvalidIndex;
     // Main-camera visibility is insufficient: buildings behind the camera
@@ -24645,18 +24609,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (binding.casts)
                 binding.runtime->HintDraws(pass, m_gpuPlacementViewLogical, fb.frameIndex, true);
     };
-    const bool spotViewsValid =
-        spotSlotCount > 0 && spotViewBase != smvk::RenderViewSet::kInvalidIndex;
-    const bool pointViewsValid =
-        pointSlotCount > 0 && pointViewBase != smvk::RenderViewSet::kInvalidIndex;
-    uint32_t cascadeShadowSlot[NUM_CASCADES];
-    uint32_t spotShadowSlot[smvk::kMaxSpotShadows];
-    uint32_t pointShadowSlot[smvk::kMaxPointShadowLights * smvk::kPointShadowFaceCount];
-    std::fill_n(cascadeShadowSlot, NUM_CASCADES, UINT32_MAX);
-    std::fill_n(spotShadowSlot, smvk::kMaxSpotShadows, UINT32_MAX);
-    std::fill_n(
-        pointShadowSlot, smvk::kMaxPointShadowLights * smvk::kPointShadowFaceCount, UINT32_MAX);
-    // (retired) gfx-filter shadow draw-list build path removed.
     const bool rasterDirectional = m_passes.directionalShadows && reuseTiles != allTiles;
     if (rasterDirectional) {
         SMVK_PROFILE_CATEGORY("ShadowCascades", Optick::Category::Rendering);

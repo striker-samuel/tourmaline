@@ -30,6 +30,7 @@
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/touranim.h>
 #include <Engine/Renderer/WorldRenderTiming.h>
+#include <Engine/Renderer/local_shadow_cull.h>
 #include <Engine/Renderer/skin_output_span.h>
 #include <Engine/Scene/scene.h>
 
@@ -46,6 +47,51 @@ void Check(bool cond, const char* name) {
         ++g_failures;
         std::cout << "FAIL " << name << std::endl;
     }
+}
+
+void TestLocalShadowCandidates() {
+    // Leaf order differs from draw order. Only the near and grazing leaves
+    // touch this local light. Dynamic and faded rows still need leaf tests.
+    tour::World w;
+    auto& scene = w.m_hierarchy;
+    scene.hierarchy.resize(6);
+    scene.staticNode = {1, 1, 0, 1, 1, 1};
+    for (uint32_t node : {5u, 3u, 2u, 1u, 0u, 4u}) {
+        tour::World::RenderItem item{};
+        item.node = node;
+        item.psoClass = node == 5 ? 0 : node == 4 ? 16 : node <= 1 ? 10 : 8;
+        w.drawItems.push_back(item);
+    }
+    w.RebuildPsoBinOffsets();
+    w.staticBvhValid_ = true;
+    w.staticBvhPageRoots_ = {0, 1, 2};
+    w.staticBvh_.primIndices = {0, 1, 2};
+    w.staticBvh_.primToNode = {0, 1, 3};
+    for (uint32_t i = 0; i < 3; ++i) {
+        const float x = i == 0 ? 1.f : i == 1 ? 100.f : -1.f;
+        w.staticBvh_.nodes.push_back({{{x, 0.f, 0.f}, {x + 1.f, 1.f, 1.f}}, i, 1u});
+    }
+    smvk::RenderView view{};
+    view.m_viewPlanes[0] = {1, 0, 0, 0};
+    view.m_viewPlanes[1] = {-1, 0, 0, 4};
+    auto collect = [&](const smvk::RenderView* v) {
+        std::vector<uint32_t> result;
+        tour::VisitDirectShadowCasters(w, v, [&](const auto& item, bool masked) {
+            result.push_back(item.node + (masked ? 10u : 0u));
+        });
+        return result;
+    };
+    const std::vector<uint32_t> all{3, 2, 1, 0, 13, 12, 11, 10};
+    const std::vector<uint32_t> local{3, 2, 0, 13, 12, 10};
+    view.m_renderViewFlags = smvk::RenderViewFlagBit_SpotShadow;
+    Check(collect(&view) == local, "local-shadow.spot-order-dynamic-and-grazing");
+    view.m_renderViewFlags = smvk::RenderViewFlagBit_PointShadow;
+    Check(collect(&view) == local, "local-shadow.point-face");
+    view.m_renderViewFlags = smvk::RenderViewFlagBit_ShadowCascade;
+    Check(collect(&view) == all && collect(nullptr) == all, "local-shadow.other-views");
+    view.m_renderViewFlags = smvk::RenderViewFlagBit_SpotShadow;
+    w.InvalidateStaticBvh();
+    Check(collect(&view) == all && !w.HasStaticBvh(), "local-shadow.missing-tree-falls-back");
 }
 
 // A point light + a root node carrying it, both in the CLUSTER's own scene
@@ -2091,6 +2137,7 @@ int main() {
     TestLightmapChartRevisionAcrossWorlds();
     TestGameOwnedNodes();
     TestFlatWorldResolve();
+    TestLocalShadowCandidates();
     TestStaticBvhAdoptionGuard();
     TestIncrementalMergeUnmerge();
     std::cout << (g_failures == 0 ? "ALL PASS" : "FAILURES") << " (" << g_checks << " checks)\n";
