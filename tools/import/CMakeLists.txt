@@ -22,6 +22,17 @@ target_link_libraries(CanopyCandidates PRIVATE engine)
 set_target_properties(CanopyCandidates PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_dependencies(Import CutoutMips CanopyCandidates)
 
+# Offline seam extraction uses the same optional mesh/mesh backend as the editor.
+add_executable(SeamBaker seam_baker.cpp)
+target_link_libraries(SeamBaker PRIVATE engine source_import)
+set_target_properties(SeamBaker PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+tourmaline_stage_sdl3(SeamBaker)
+if(TOURMALINE_EDITOR_CGAL_INTERSECTIONS)
+    find_package(CGAL 6.2 REQUIRED)
+    target_link_libraries(SeamBaker PRIVATE CGAL::CGAL)
+    target_compile_definitions(SeamBaker PRIVATE TOURMALINE_EDITOR_WITH_CGAL=1)
+endif()
+
 # Explicit offline target for static block proxies. Outputs feed the normal importer.
 add_executable(HlodBake EXCLUDE_FROM_ALL hlod_bake.cpp)
 target_link_libraries(HlodBake PRIVATE source_import meshoptimizer nlohmann_json::nlohmann_json)
