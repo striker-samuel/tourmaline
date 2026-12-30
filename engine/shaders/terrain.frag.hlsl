@@ -508,8 +508,11 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         skyE *= 1.f + fade * (.34f * ridge - .22f * abs(ridge));
     }
     skyE = DdgiSurfaceDiffuse(frame, IN.worldPos, ground.shadowNormal, N, skyE);
+    float transmission = (view != VIEW_CLAY && TerrainSurfaceMode() == 1u && IN.color.a < 1.5f) ? .35f : 0.f;
+    float3 localE = LocalDiffuseIrradiance(frame, pcT.fpLights, pcT.fpLightCount,
+        (uint2)IN.pos.xy, IN.worldPos, N, transmission, 0xffffffffu);
     if (view == VIEW_CLAY) {
-        float3 direct = beam * shadow * NdotL;
+        float3 direct = beam * shadow * NdotL + localE;
         return float4(.72f * (direct / PI + .96f * skyE), 1.f);
     }
     float3 diffuse = sunE;
@@ -525,9 +528,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // The solar disc, shadowed sunlight and snow glints remain direct.
     float3 ambient = albedo * skyE * ground.ambientVisibility;
     // Add after solar extinction and snow redistribution, before wet film and fog.
-    float transmission = (TerrainSurfaceMode() == 1u && IN.color.a < 1.5f) ? .35f : 0.f;
-    diffuse += LocalDiffuseIrradiance(frame, pcT.fpLights, pcT.fpLightCount,
-        (uint2)IN.pos.xy, IN.worldPos, N, transmission);
+    diffuse += localE;
     float3 color = albedo * diffuse / PI + ambient;
     [branch] if (ground.wet > 0.f)
     {

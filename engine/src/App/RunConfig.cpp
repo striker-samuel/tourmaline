@@ -961,6 +961,7 @@ RunConfig RunConfig::Parse() {
     c.audit = ToInt(Get("TOURMALINE_AUDIT"), -1);
     if ((v = Get("TOURMALINE_DEBUGVIEW")) != nullptr)
         c.debugView = v;
+    c.giClayEv = boundedFloat("TOURMALINE_GI_CLAY_EV", -6.f, 12.f);
     if ((v = Get("TOURMALINE_HITCH_LOG")) != nullptr)
         c.hitchLogMs = ToFloat(v, 0.0f);
     c.leanStartup = ToInt(Get("TOURMALINE_LEAN"), 0) == 1;
@@ -1229,6 +1230,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " BENCH_HIDDEN=1");
     if (statsHud)
         std::fprintf(stderr, " STATS_HUD=1");
+    if (giClayEv)
+        std::fprintf(stderr, " GI_CLAY_EV=%.2f", static_cast<double>(*giClayEv));
     if (hitchLogMs > 0)
         std::fprintf(stderr, " HITCH_LOG=%.1fms", static_cast<double>(hitchLogMs));
     if (renderScale > 0)
@@ -1362,6 +1365,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_FREEZE_CULL",
         "TOURMALINE_AUDIT",
         "TOURMALINE_DEBUGVIEW",
+        "TOURMALINE_GI_CLAY_EV",
         "TOURMALINE_DLSS",
         "TOURMALINE_MESH",
         "TOURMALINE_ANIM",

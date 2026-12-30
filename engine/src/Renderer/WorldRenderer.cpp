@@ -739,6 +739,8 @@ void WorldRenderer::Configure(WorldRendererConfig passes, const RunConfig& run) 
     ApplyRunConfig(run);
 }
 void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
+    if (run.giClayEv)
+        m_giClayEv = *run.giClayEv;
     m_showHud = run.statsHud;
     if (run.detailRadius)
         m_settings.SetDetailRadius(*run.detailRadius);
@@ -7377,14 +7379,23 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight,
             ddgiParams.bakedWeight = pair.weight;
             if (m_headlessPins.hitchLogMs > 0 && m_ddgiLoggedKeys != ddgiParams.bakedKeys) {
                 m_ddgiLoggedKeys = ddgiParams.bakedKeys;
-                std::fprintf(stderr,
-                             "[DdgiSolar] f%llu hour %.5f elevation %.5f keys %u %u weight %.6f\n",
-                             (unsigned long long)m_frameCounter,
-                             m_settings.TimeOfDay().hour,
-                             m_clockLighting.sun.elevation,
-                             unsigned(pair.a),
-                             unsigned(pair.b),
-                             pair.weight);
+                if (!m_clockLighting.active || !m_settings.TimeOfDay().blendProbes) {
+                    // Slot zero uses the authored light. A disabled clock holds
+                    // placeholder angles that do not describe the selected bake.
+                    std::fprintf(stderr,
+                                 "[DdgiSolar] f%llu authored lighting, slot 0\n",
+                                 (unsigned long long)m_frameCounter);
+                } else {
+                    std::fprintf(
+                        stderr,
+                        "[DdgiSolar] f%llu hour %.5f elevation %.5f keys %u %u weight %.6f\n",
+                        (unsigned long long)m_frameCounter,
+                        m_settings.TimeOfDay().hour,
+                        m_clockLighting.sun.elevation,
+                        unsigned(pair.a),
+                        unsigned(pair.b),
+                        pair.weight);
+                }
             }
         }
         if (m_ddgiWindow) {

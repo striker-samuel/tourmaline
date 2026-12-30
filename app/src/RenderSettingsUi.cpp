@@ -3263,7 +3263,7 @@ void WorldRenderer::DrawDebugViewHint() {
             break;
         case ViewMode::Clay:
             title = "Clay";
-            lines[0] = "Gray diffuse shading isolates shape under the sun and sky.";
+            lines[0] = "Gray diffuse surfaces show sunlight, local lamps and indirect light.";
             break;
         case ViewMode::Ecotopes:
             title = "Placement species";

@@ -3222,7 +3222,8 @@ class WorldRenderer : public IRenderer {
     smvk::Holder<smvk::ShaderModuleHandle> m_ddgiInspectVs{}, m_ddgiInspectPs{};
     smvk::ShaderProgram m_ddgiInspectProgram{};
     bool m_giInspectionEmitted = false;
-    float m_giClayEv = 2.f;
+    // Match the camera by default so clay and its indirect component can be compared.
+    float m_giClayEv = 0.f;
     uint64_t m_prevGpuSceneTopologyRevision = ~uint64_t(0);
     // True when the GPU-scene sync reconciled any instance this frame (a
     // transform/material/userdata change). Gates the depth-reconstructed

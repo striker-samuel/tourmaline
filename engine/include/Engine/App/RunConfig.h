@@ -318,8 +318,9 @@ struct RunConfig {
     // ---- capture / audit ----
     int audit = -1;
     std::optional<std::string> debugView;
-    float hitchLogMs = 0.0f;  // 0 = off
-    bool leanStartup = false; // Pak host skips Streamline and disk pipeline cache I/O
+    std::optional<float> giClayEv; // Diagnostic gain only, shared by DDGI and SSGI clay.
+    float hitchLogMs = 0.0f;       // 0 = off
+    bool leanStartup = false;      // Pak host skips Streamline and disk pipeline cache I/O
     // Windowed benchmark output in pixels. Zero leaves the host size alone.
     uint32_t benchWidth = 0;
     uint32_t benchHeight = 0;

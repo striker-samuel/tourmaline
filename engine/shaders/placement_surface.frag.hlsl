@@ -196,18 +196,16 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         float3 indirect = beam * (incident * .318309886f) * float3(.085f, .098f, .073f);
         sky += min(indirect, dot(sky, float3(.3f, .6f, .1f)) * 8.f) * env.fogEndAndFlags.w;
     }
-#ifndef PLACEMENT_PLANAR
-    sky = DdgiSurfaceDiffuse(frame, input.worldPos, crown, n, sky);
-    if (view == VIEW_CLAY)
-        return float4(.72f * (beam * saturate(nl) * visibility / DDGI_PI + .96f * sky), 1.f);
-#endif
-    float wet = frame.clouds.rain * saturate(.32f + .68f * n.y);
 #ifdef PLACEMENT_PLANAR
     float3 localE = 0.f;
 #else
+    sky = DdgiSurfaceDiffuse(frame, input.worldPos, crown, n, sky);
     float3 localE = LocalDiffuseIrradiance(frame, pc.fpLights, pc.fpLightCount,
-        (uint2)input.pos.xy, input.worldPos, n, transmission);
+        (uint2)input.pos.xy, input.worldPos, n, view == VIEW_CLAY ? 0.f : transmission, 0xffffffffu);
+    if (view == VIEW_CLAY)
+        return float4(.72f * ((beam * saturate(nl) * visibility + localE) / DDGI_PI + .96f * sky), 1.f);
 #endif
+    float wet = frame.clouds.rain * saturate(.32f + .68f * n.y);
     float3 color = albedo * (1.f - .26f * wet) * ((sun + localE) * 0.318309886f + sky * occlusion);
     if (wet > 0.f) {
         float3 V = normalize(frame.cameraPos.xyz - input.worldPos);

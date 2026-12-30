@@ -7,9 +7,10 @@
 #include "material_coverage.hlsli"
 #include "environment.hlsli"
 #include "ddgi_surface.hlsli"
+#include "local_lighting.hlsli"
 
 // Gray clay debug view (combo/env only — no free F-key; see ViewMode::Clay):
-// a uniform neutral-gray Lambert material (sun + diffuse GI, no textures,
+// a uniform neutral-gray Lambert material (sun + local lamps + diffuse GI, no textures,
 // no specular, no emissive) so the geometry FORM and lighting read without
 // albedo noise — the lookdev "clay render" discipline. Pairs with the flat
 // FS family contract: same PSIn as default_unlit over default.vert (direct
@@ -36,6 +37,7 @@ struct PSIn
     // FS does not consume (lightmapUv 5 / lmChunk 6) stay undeclared -
     // decorations of the declared set must match the VS exactly.
     [[vk::location(8)]] nointerpolation uint ditherCloseup : TEXCOORD7;
+    [[vk::location(10)]] nointerpolation uint lightLayerMask : TEXCOORD9;
     bool isFrontFace : SV_IsFrontFace;
 };
 
@@ -101,16 +103,16 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // and terminator match F1 without textures or specular.
     const float3 sunDir = normalize(env.sunDirection.xyz + 1e-9f);
     const float ndl = max(dot(n, sunDir), 0.0f);
-    float visibility = 1.f;
-    if (ndl > 0.f && pc.numCascades > 0) {
-        Light sun = pc.bLights.Get().lights[0];
-        if (sun.shadow_map_index >= 0)
-            visibility = GetShadowFactorCascadedFromPC(pc.comparisonSamplerId, IN.worldPos, n, sun);
-    }
+    Light sun = pc.bLights.Get().lights[0];
+    float visibility = (asuint(sun.flags) & IN.lightLayerMask) != 0u ? 1.f : 0.f;
+    if (visibility > 0.f && ndl > 0.f && pc.numCascades > 0 && sun.shadow_map_index >= 0)
+        visibility = GetShadowFactorCascadedFromPC(pc.comparisonSamplerId, IN.worldPos, n, sun);
     const float3 sunLight = env.sunColor.rgb * max(env.sunColor.w, 0.0f) * (ndl * visibility);
     const float3 sky = .96f * DdgiSurfaceDiffuse(frame, IN.worldPos, n, n, EvaluateIrradiance(n, env));
 
-    float3 color = clay * (sunLight / 3.14159265f + sky);
+    const float3 lamps = LocalDiffuseIrradiance(frame, pc.fpLights, pc.fpLightCount,
+        (uint2)clipPos.xy, IN.worldPos, n, 0.f, IN.lightLayerMask);
+    float3 color = clay * ((sunLight + lamps) / DDGI_PI + sky);
 
     OUT.outColor = float4(SanitizeHdr(color), 1.0f);
     return OUT;

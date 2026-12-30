@@ -549,6 +549,20 @@ int main() {
     }
     UnsetVar("TOURMALINE_RNG_SEED");
 
+    UnsetVar("TOURMALINE_GI_CLAY_EV");
+    Check(!tour::RunConfig::Parse().giClayEv, "runconfig.clay-default-no-override");
+    SetVar("TOURMALINE_GI_CLAY_EV", "-6");
+    Check(tour::RunConfig::Parse().giClayEv == -6.f, "runconfig.clay-lower-bound");
+    SetVar("TOURMALINE_GI_CLAY_EV", "0");
+    Check(tour::RunConfig::Parse().giClayEv == 0.f, "runconfig.clay-same-exposure");
+    SetVar("TOURMALINE_GI_CLAY_EV", "12");
+    Check(tour::RunConfig::Parse().giClayEv == 12.f, "runconfig.clay-upper-bound");
+    for (const char* invalid : {"-6.1", "12.1", "1ev", "nan", "inf"}) {
+        SetVar("TOURMALINE_GI_CLAY_EV", invalid);
+        Check(!tour::RunConfig::Parse().giClayEv, "runconfig.clay-invalid-rejected");
+    }
+    UnsetVar("TOURMALINE_GI_CLAY_EV");
+
     // Validated pin parsing (authored scene wins invalid values).
     SetVar("TOURMALINE_AA", "msaa2xcustom");
     {

@@ -144,13 +144,15 @@ class DebugViewTests(unittest.TestCase):
         inspect = (SHADERS / "ddgi_inspect.frag.hlsl").read_text(encoding="utf-8")
         compose = (SHADERS / "ssgi_diffuse_compose.frag.hlsl").read_text(encoding="utf-8")
         for mode in ("DdgiClay", "DdgiCascades", "DdgiBakedIrradiance"):
-            self.assertIn("inspect.view " + ("!=" if mode == "DdgiBakedIrradiance" else "==")
-                          + " " + VIEWS[mode] + "u", inspect)
+            self.assertIn("inspect.view == " + VIEWS[mode] + "u", inspect)
         self.assertIn("fc.depthView, fc.gbufferView", renderer)
         self.assertIn("vol.AddMainReadHints(pass, m_ddgiWriteSlot ^ 1u)", renderer)
         self.assertIn("frame.cameraOriginHigh.xyz + (relative + frame.cameraOriginLow.xyz)", inspect)
-        self.assertIn("DdgiSampleBakedPages", inspect)
-        self.assertIn("DdgiSampleIrradiance", inspect)
+        surface = (SHADERS / "ddgi_surface.hlsli").read_text(encoding="utf-8")
+        self.assertIn("DdgiSurfaceField(p, frame.cameraPos, world, n, n, inspect.view == 37u)", inspect)
+        self.assertIn("bakedOnly ? 0.f : DdgiOuterWeight", surface)
+        self.assertIn("DdgiSampleBakedPages", surface)
+        self.assertIn("DdgiSampleIrradiance", surface)
         self.assertIn("inspectSsgi && m_passes.ssgiDiffuse", renderer)
         self.assertIn("case ViewMode::SsgiClay:\n        return 6;", HEADER)
         self.assertIn("cp.debugView == 6u", compose)
@@ -206,6 +208,20 @@ class DebugViewTests(unittest.TestCase):
         self.assertIn("row.influenceRadius + row.fadeRadius", quality)
         self.assertNotIn("TLAS / BLAS inspector", quality)
         self.assertIn("TLAS / BLAS inspector", debug)
+
+    def test_clay_uses_shadowed_local_light_only_for_full_shading(self):
+        for name in ("default_clay", "terrain", "placement_surface"):
+            shader = (SHADERS / f"{name}.frag.hlsl").read_text(encoding="utf-8")
+            self.assertEqual(shader.count("LocalDiffuseIrradiance("), 1)
+            self.assertIn("DdgiSurfaceDiffuse(", shader)
+        clay = (SHADERS / "default_clay.frag.hlsl").read_text(encoding="utf-8")
+        self.assertIn("n, 0.f, IN.lightLayerMask)", clay)
+        self.assertIn("sunLight + lamps", clay)
+        local = (SHADERS / "local_lighting.hlsli").read_text(encoding="utf-8")
+        self.assertIn("pl.layerMask & receiverMask", local)
+        self.assertIn("DsLoadVisibility(", local)
+        probe = (SHADERS / "ddgi_inspect.frag.hlsl").read_text(encoding="utf-8")
+        self.assertNotIn("LocalDiffuseIrradiance(", probe)
 
     def test_cubemap_debug_reports_local_coverage(self):
         env = (SHADERS / "environment.hlsli").read_text(encoding="utf-8")
