@@ -584,17 +584,49 @@ struct UploadStreamer {
                       VkPipelineStageFlags2 dstStages,
                       VkAccessFlags2 dstAccess,
                       TimelinePoint* immediatePoint = nullptr);
-    // Table-driven bulk staged copy (the load-time counterpart of
-    // uploadBuffer): `content` is one packed blob, `copies` indexes into
-    // it. Drives the per-shard bulk_ context (512 MB ring per shard,
-    // lazily created on first use) through the same
-    // allocFromRing/ensureCmd/submitState machinery: one memcpy pass, one
-    // command buffer, one vmaFlush, ONE barrier set and one submit per
-    // 512 MB blob. Shard-local like uploadBuffer — concurrent page
-    // deserializers (async streaming bins) each stage into their own bulk
-    // ring, and flushLocal() drains the producer's bulk on its own
-    // thread. Entries larger than the ring fall back to the per-entry
-    // temp staging (mirrors uploadBuffer).
+    // A copy table stays in one staging tier. Each producer lazily creates
+    // its own compact and large rings. Entries larger than the configured
+    // maximum still use temporary staging.
+    static constexpr VkDeviceSize kSmallBulkBytes = ::tour::config::kCompactBulkRing;
+    // A copy region starts on a 16-byte boundary. Adjacent destinations
+    // share one region even when their source data lives in separate blobs.
+    // Count the longest prefix that fits. A full table may span chunks.
+    struct BulkPlan {
+        VkDeviceSize bytes;
+        VkDeviceSize capacity;
+        size_t count;
+    };
+    static constexpr BulkPlan PlanBulk(std::span<const BufferBulkCopy> copies,
+                                       VkDeviceSize limit) noexcept {
+        VkDeviceSize end = 0;
+        VkDeviceSize nextDst = 0;
+        size_t count = 0;
+        for (const auto& c : copies) {
+            if (c.size) {
+                const auto pad = c.dstOffset == nextDst ? 0 : (16 - (end & 15)) & VkDeviceSize(15);
+                if (pad > limit - end || c.size > limit - end - pad)
+                    return {end, limit, count};
+                end += pad + c.size;
+                nextDst = c.dstOffset + c.size;
+            }
+            ++count;
+        }
+        if (!end)
+            return {};
+        VkDeviceSize capacity = kSmallBulkBytes;
+        while (capacity < end) {
+            if (capacity > limit / 2)
+                return {end, limit, count};
+            capacity *= 2;
+        }
+        return {end, capacity < limit ? capacity : limit, count};
+    }
+    UploadRingMemory ringMemory() const noexcept;
+    // Diagnostic for this shard only. Zero denotes an unallocated tier.
+    std::array<VkDeviceSize, 2> bulkRingBytes() const noexcept {
+        const auto shard = CurrentPoolShard();
+        return {bulk_[kSmallBulkBase + shard].ring.capacity, bulk_[shard].ring.capacity};
+    }
     void uploadBufferBulk(BufferHandle dst,
                           const void* content,
                           std::span<const BufferBulkCopy> copies,
@@ -660,7 +692,9 @@ struct UploadStreamer {
     // in-flight transfer, not just its own) — the rare error path only.
     void waitLocal();
     bool hasPending() const {
-        return states_[CurrentPoolShard()].hasPending;
+        const auto shard = CurrentPoolShard();
+        return states_[shard].hasPending || bulk_[shard].hasPending ||
+               bulk_[kSmallBulkBase + shard].hasPending;
     }
     // A null filter includes all uploads. Query only with producers quiescent, like flush().
     bool hasAnyPending(VkBuffer destination = VK_NULL_HANDLE) const noexcept;
@@ -672,12 +706,11 @@ struct UploadStreamer {
     // Submitter timeline are monotonic, so waiting the newest covers
     // every earlier batch on that timeline.
     TimelinePoint lastTransferPoint() const noexcept {
-        return TimelinePoint{m_lastTransferSemaphore,
-                             m_lastTransferValue.load(std::memory_order_acquire)};
+        const uint64_t value = m_lastTransferValue.load(std::memory_order_acquire);
+        return value ? TimelinePoint{m_transferTimeline, value} : TimelinePoint{};
     }
-    // Merge an externally-submitted point on the SAME timeline (the
-    // transfer Submitter's) into the chain — e.g. the async readback
-    // ticket copy. The next submitTransfer waits it, so every
+    // Upload batches and async readbacks publish points on the same
+    // transfer timeline. The next submitTransfer waits on that point, so every
     // transfer-queue submission (upload batches AND downloads) is
     // strictly ordered: per spec, same-queue submissions only respect
     // submission (begin) order and may overlap, which is exactly the
@@ -687,7 +720,7 @@ struct UploadStreamer {
     void chainExternalPoint(const TimelinePoint& tp) noexcept {
         if (!tp.valid())
             return;
-        m_lastTransferSemaphore = tp.semaphore;
+        assert(tp.semaphore == m_transferTimeline);
         uint64_t observed = m_lastTransferValue.load(std::memory_order_relaxed);
         while (tp.value > observed && !m_lastTransferValue.compare_exchange_weak(
                                           observed, tp.value, std::memory_order_release)) {
@@ -705,6 +738,10 @@ struct UploadStreamer {
     };
     struct ThreadUploadState {
         StagingRing ring{};
+        // Published only on allocation or retirement. Other threads must
+        // never inspect this producer's mutable ring or range list.
+        std::atomic<uint64_t> publishedCapacity{0};
+        std::atomic<uint64_t> publishedRetiring{0};
         CommandSubmitHandle curHandle{};
         VkCommandBuffer curCmd = VK_NULL_HANDLE;
         bool hasPending = false;
@@ -761,20 +798,22 @@ struct UploadStreamer {
     };
     ThreadUploadState states_[::tour::config::kNumPoolShards];
     VkDeviceSize ringCapacityPerThread_ = ::tour::config::Runtime().stagingRingPerThread;
-    // Dedicated per-shard bulk contexts (512 MB ring each, lazily created
-    // on the first uploadBufferBulk call so non-bulk users never pay the
-    // host memory): the shard rings stay 32 MB for steady-state frame
-    // uploads. Sharded like states_ so concurrent page deserializers
-    // (async streaming bins) stage mesh geometry into their own bulk ring
-    // — BulkCopyBuffer records into CurrentPoolShard()'s bulk, and
-    // flushLocal() drains it on the producer's own thread.
-    ThreadUploadState bulk_[::tour::config::kNumPoolShards];
+    // Large then small banks. Flat storage lets the existing global drain,
+    // lifetime and pending-destination walks visit every tier. The frame
+    // ring and its upload-ticket sequence remain independent.
+    static constexpr uint32_t kSmallBulkBase = ::tour::config::kNumPoolShards;
+    ThreadUploadState bulk_[2 * ::tour::config::kNumPoolShards];
     const VkDeviceSize bulkRingCapacity_ = ::tour::config::Runtime().bulkRingCapacity;
+    // The large bank can grow while a transfer still reads the old
+    // backing. Both count against this producer's large-bank limit.
+    struct RetiringBulk {
+        StagingRing ring;
+        CommandSubmitHandle lastRead;
+    };
+    std::vector<RetiringBulk> retiringBulk_[::tour::config::kNumPoolShards];
+    void growBulk(uint32_t shard, VkDeviceSize requested);
+    void releaseDrainedBulk(uint32_t shard);
     bool ensureRing(ThreadUploadState& st, VkDeviceSize capacity, const char* debugName);
-    bool ensureBulkRing() {
-        return ensureRing(
-            bulk_[CurrentPoolShard()], bulkRingCapacity_, "UploadStreamer Ring (bulk)");
-    }
     bool ensureShardRing(ThreadUploadState& st);
     VkDeviceSize allocFromRing(ThreadUploadState& st, VkDeviceSize size, VkDeviceSize alignment);
     void ensureCmd(ThreadUploadState& st);
@@ -796,12 +835,9 @@ struct UploadStreamer {
     Submitter* m_transfer = nullptr;
     Submitter* m_graphics = nullptr;
     bool m_hostCopySupported = false;
-    // Newest transfer-batch timeline point (see lastTransferPoint).
-    // The semaphore is set once (first submit) and is then immutable;
-    // only the value races between shards, and losing a concurrent
-    // SMALLER max is harmless (frame consumers only depend on batches
-    // the render thread itself flushed — those are serialized).
-    VkSemaphore m_lastTransferSemaphore = VK_NULL_HANDLE;
+    // All shards publish onto the same Submitter timeline. Capture its handle
+    // before starting producers so only the high-water value needs an atomic.
+    const VkSemaphore m_transferTimeline = VK_NULL_HANDLE;
     std::atomic<uint64_t> m_lastTransferValue{0};
 
     const VkDeviceSize flushThreshold_ = ::tour::config::Runtime().uploadFlushThreshold;
@@ -852,6 +888,10 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // in-flight command buffer still references the object. Must be called
     // after every successful graphics submit (see EndAndPresentFramebuffer).
     void NotifyGraphicsSubmit(VkSemaphore timelineSemaphore, uint64_t timelineValue);
+    TimelinePoint LastGraphicsPoint() const {
+        std::lock_guard lock(m_graphicsPointMutex);
+        return m_graphicsPoint;
+    }
     // Raw device handle (test support): headless integration tests create
     // their OWN timeline semaphores to drive NotifyGraphicsSubmit /
     // ProcessDeferrredTasks like a swapchain would (see
@@ -935,6 +975,9 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     };
     TargetHeapState m_targetHeap;
     ShardedPool<TargetHeapClaimTag, TargetHeapState::Claim> targetHeapClaims_;
+    Holder<ImageHandle> TryCreateImage(const ImageCreateInfo& ci,
+                                       uint64_t maxBytes,
+                                       uint64_t& allocatedBytes);
     Holder<ImageHandle> CreateImage(ImageCreateInfo imageCreateInfo, const void* data = nullptr);
     Holder<TextureHandle> CreateTexture(ImageCreateInfo imageCreateInfo,
                                         const void* data = nullptr);
@@ -1099,7 +1142,11 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // currentLayout must be the image's ACTUAL layout (the rendergraph
     // does not write sync states back; Undefined would discard the
     // contents on transition). Transitions to TRANSFER_SRC and back.
-    bool DownloadDataFromImage(ImageHandle src, ImageLayout currentLayout, void* out, size_t size);
+    bool DownloadDataFromImage(ImageHandle src,
+                               ImageLayout currentLayout,
+                               void* out,
+                               size_t size,
+                               const ImageRegion3D* region = nullptr);
     uint64_t SubmitDepthPixelDownload(ImageHandle src,
                                       ImageLayout currentLayout,
                                       uint32_t x,
@@ -1213,10 +1260,11 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // drain (Process/Flush) must not run concurrently with worker
     // submits – in practice FlushUploads joins workers first.
     mutable std::mutex m_deferredMutex;
-    // Latest graphics submit retirement point (swapchain timeline).
-    // Monotonic while the swapchain lives; reset only with the semaphore.
-    VkSemaphore m_lastGraphicsSemaphore = VK_NULL_HANDLE;
-    uint64_t m_lastGraphicsValue = 0;
+    // A depth readback and a swapchain submission can use different
+    // timelines. Workers must see the semaphore and value from one submit.
+    // Never hold this lock while submitting commands or waiting for the GPU.
+    mutable std::mutex m_graphicsPointMutex;
+    TimelinePoint m_graphicsPoint{};
 
     VkDescriptorSetLayout defaultSetLayout{};
     VkPipelineLayout defaultPipeLayout{};
@@ -1334,6 +1382,11 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     static_assert(::tour::config::kShardedMaxSize <= smvk::limits::MaxTextures,
                   "bindless descriptor budget must cover the full ShardedPool index space");
     ShardedPool<BindlessImageTag, BindlessImage> bindlessImages_;
+    // Each texture takes one slot in each of these thread-owned pools.
+    bool CanCreateTexture() const {
+        return images_.canCreate() && imageViews_.canCreate() && bindlessImages_.canCreate() &&
+               textures_.canCreate();
+    }
     ShardedPool<DescriptorPoolTag, VkDescriptorPool> descriptorPools_;
     ShardedPool<ShaderModuleTag, ShaderModule> shaderModules_;
 
@@ -1495,7 +1548,7 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
   private:
     ImageSubresourceRange ResolveImageSubresourceRange(const Image& image,
                                                        ImageSubresourceRange range) const;
-    Image CreateImageImpl(const ImageCreateInfo& ci);
+    Image CreateImageImpl(const ImageCreateInfo& ci, bool optional = false);
 };
 
 namespace detail {
@@ -1583,6 +1636,9 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     // overlay should show CPU time only.
     double GetLastGpuMs() const {
         return lastGpuMs_;
+    }
+    double GetRetiredGpuFrameMs() const {
+        return freshGpuTiming_ ? lastGpuMs_ : -1.0;
     }
     bool HasGpuTiming() const {
         return gpuTimingValid_;

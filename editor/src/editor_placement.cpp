@@ -7,19 +7,248 @@
 // editor_placement_ui.cpp. This TU is engine-only (unit-testable).
 
 #include "editor_placement.h"
-#include <Engine/Placement/brush_tip_io.h>
+#include <Engine/Utils/parallel.h>
 
 #include "editor_dg.h"
 #include <Engine/Graph/graph.h>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <limits>
 #include <sstream>
+#include <tuple>
 #include <utility>
 
 namespace editor::placement {
+namespace {
+constexpr size_t kMaxPaintRun = 256;
+constexpr int kMaskSide = 256;
+constexpr float kMaskIntervals = kMaskSide - 1;
+// Rasterize either a full cell or the four texels of a single bilinear
+// query. Keep coordinates in the original tile to preserve exact weights.
+void applyStamp(const PaintStamp& stamp,
+                glm::vec2 origin,
+                glm::vec2 spacing,
+                float* data,
+                glm::ivec2 first,
+                int side) {
+    const float cx = (stamp.x - origin.x) / spacing.x;
+    const float cz = (stamp.z - origin.y) / spacing.y;
+    const float rx = stamp.radius / spacing.x;
+    const float rz = stamp.radius / spacing.y;
+    // A zoomed map may include stamps far outside its visible grid.
+    // Reject those before converting to integer coordinates.
+    if (!(stamp.radius > 0 && std::isfinite(stamp.radius) && cx + rx >= first.x - 1 &&
+          cz + rz >= first.y - 1 && cx - rx <= first.x + side && cz - rz <= first.y + side))
+        return;
+    const tour::brush::TipSampler sampler(stamp.tip);
+    const int x0 = std::max(first.x, int(std::floor(cx - rx)));
+    const int x1 = std::min(first.x + side - 1, int(std::ceil(cx + rx)));
+    const int z0 = std::max(first.y, int(std::floor(cz - rz)));
+    const int z1 = std::min(first.y + side - 1, int(std::ceil(cz + rz)));
+    // A smooth round tip only needs radial falloff. Keep the same
+    // float operations and clamp after every dab, including erasers.
+    const bool round = !stamp.tip.patterned();
+    const float signedOpacity = stamp.erase ? -stamp.opacity : stamp.opacity;
+    for (int z = z0; z <= z1; ++z) {
+        float* row = data + (z - first.y) * side;
+        const float dz = (float(z) - cz) * spacing.y;
+        for (int x = x0; x <= x1; ++x) {
+            if (row[x - first.x] == (stamp.erase ? 0.f : 1.f))
+                continue;
+            const float dx = (float(x) - cx) * spacing.x;
+            const float dist = std::sqrt(dx * dx + dz * dz) / stamp.radius;
+            const float force = round ? tour::brush::TipSampler::smooth(1.f - dist)
+                                      : sampler.influence(dist,
+                                                          dx / stamp.radius,
+                                                          dz / stamp.radius,
+                                                          origin.x + x * spacing.x,
+                                                          origin.y + z * spacing.y);
+            row[x - first.x] = std::clamp(row[x - first.x] + signedOpacity * force, 0.f, 1.f);
+        }
+    }
+}
+} // namespace
+
+void SavePaintRuns(std::vector<std::pair<std::string, std::string>>& rows,
+                   uint64_t graph,
+                   const std::vector<PaintStamp>& stamps,
+                   tour::brush::TipStream& tips) {
+    const auto base = "place.paint." + std::to_string(graph) + ".";
+    for (size_t first = 0; first < stamps.size();) {
+        const auto& head = stamps[first];
+        const bool patterned = head.tip.patterned();
+        auto shape = head.tip;
+        size_t end = first + 1;
+        while (end < stamps.size() && end - first < kMaxPaintRun) {
+            const auto& s = stamps[end];
+            // A pressure path can change scale, force and orientation
+            // every contact while retaining the same brush definition.
+            shape.angle = s.tip.angle;
+            if (s.erase != head.erase || (patterned ? shape != s.tip : s.tip.patterned()))
+                break;
+            ++end;
+        }
+        auto& value = rows.emplace_back(base + std::to_string(first), std::string{}).second;
+        value.reserve(24 + (end - first) * 20);
+        auto number = [&](float x) {
+            char buffer[32];
+            value.append(buffer, std::to_chars(buffer, std::end(buffer), x).ptr);
+        };
+        for (const float v : {head.x, head.z, head.radius, head.opacity}) {
+            number(v);
+            value += ' ';
+        }
+        value += head.erase ? '1' : '0';
+        if (patterned) {
+            value += ' ';
+            value += tips.encode(head.tip);
+        }
+        for (size_t i = first + 1; i < end; ++i) {
+            const auto& prev = stamps[i - 1];
+            const auto& point = stamps[i];
+            const bool changed = point.radius != prev.radius || point.opacity != prev.opacity ||
+                                 (patterned && point.tip.angle != prev.tip.angle);
+            // '|' inherits the preceding point. '~' explicitly replaces
+            // the three pen values so a truncated row is detectable.
+            value += changed ? '~' : '|';
+            number(point.x);
+            value += ' ';
+            number(point.z);
+            if (changed) {
+                for (float v : {point.radius, point.opacity, patterned ? point.tip.angle : 0.f}) {
+                    value += ' ';
+                    number(v);
+                }
+            }
+        }
+        first = end;
+    }
+}
+
+bool LoadPaintRun(std::string_view value,
+                  std::vector<PaintStamp>& stamps,
+                  tour::brush::TipStream& tips) {
+    // Validate the entire run before advancing image references or appending
+    // any points. A truncated row must not leave a partial brush stroke.
+    struct Point {
+        float x, z, radius, opacity, angle;
+        bool changed;
+    };
+    std::array<Point, kMaxPaintRun - 1> points; // The header holds the first point.
+    size_t count = 0;
+    const auto head = value.substr(0, value.find_first_of("|~"));
+    value.remove_prefix(head.size());
+    const auto number = [&](float& field) {
+        const auto read = std::from_chars(value.data(), value.data() + value.size(), field);
+        if (read.ec != std::errc{} || !std::isfinite(field))
+            return false;
+        value.remove_prefix(size_t(read.ptr - value.data()));
+        return true;
+    };
+    const auto next = [&](float& field) {
+        if (value.empty() || value.front() != ' ')
+            return false;
+        value.remove_prefix(1);
+        return number(field);
+    };
+    while (!value.empty()) {
+        if (count == points.size() || (value.front() != '|' && value.front() != '~'))
+            return false;
+        auto& p = points[count++];
+        p.changed = value.front() == '~';
+        value.remove_prefix(1);
+        if (!number(p.x) || !next(p.z))
+            return false;
+        if (p.changed &&
+            (!next(p.radius) || !next(p.opacity) || !next(p.angle) || p.radius < .5f ||
+             p.radius > 256.f || p.opacity < 0.f || p.opacity > 1.f || std::abs(p.angle) > 360.f))
+            return false;
+    }
+    PaintStamp stamp;
+    int erase;
+    std::istringstream in{std::string(head)};
+    if (!(in >> stamp.x >> stamp.z >> stamp.radius >> stamp.opacity >> erase) ||
+        !std::isfinite(stamp.x) || !std::isfinite(stamp.z) ||
+        !(stamp.radius >= .5f && stamp.radius <= 256.f) ||
+        !(stamp.opacity >= 0.f && stamp.opacity <= 1.f) || (erase != 0 && erase != 1))
+        return false;
+    std::string pattern;
+    if (std::getline(in >> std::ws, pattern) && !tips.decode(pattern, stamp.tip))
+        return false;
+    stamp.erase = erase != 0;
+    stamps.push_back(stamp);
+    for (size_t i = 0; i < count; ++i) {
+        const auto& p = points[i];
+        stamp.x = p.x;
+        stamp.z = p.z;
+        if (p.changed) {
+            stamp.radius = p.radius;
+            stamp.opacity = p.opacity;
+            stamp.tip.angle = p.angle;
+        }
+        stamps.push_back(stamp);
+    }
+    return true;
+}
+
+// Only reuse identical prefixes. Undo cannot simply subtract dabs, as
+// saturation and erasing both lose information about the previous value.
+size_t ScatterMask::update(const std::vector<PaintStamp>& stamps,
+                           glm::vec2 origin,
+                           glm::vec2 extent,
+                           std::span<const size_t> bin) {
+    constexpr size_t stride = 256;
+    const size_t count = bin.empty() ? stamps.size() : bin.size();
+    const auto at = [&](size_t i) -> const PaintStamp& { return stamps[bin.empty() ? i : bin[i]]; };
+    const auto spacing =
+        glm::vec2(extent.x > 0 ? extent.x : 1.f, extent.y > 0 ? extent.y : 1.f) / kMaskIntervals;
+    if (mask.origin != origin || mask.spacing != spacing || !mask.valid()) {
+        mask.width = mask.height = kMaskSide;
+        mask.channels = 1;
+        mask.origin = origin;
+        mask.spacing = spacing;
+        mask.weights.assign(size_t(mask.width) * mask.height, 0.f);
+        applied.clear();
+        for (auto& saved : checkpoints)
+            saved.count = 0;
+    }
+    size_t common = 0;
+    while (common < applied.size() && common < count && applied[common] == at(common))
+        ++common;
+    if (common < applied.size()) {
+        const Checkpoint* base = nullptr;
+        for (auto& saved : checkpoints) {
+            if (saved.count > common)
+                saved.count = 0;
+            // Keep at least one dab to replay for a changed nonempty
+            // mask. A zero return lets the caller reuse placement results.
+            if (saved.count && saved.count < count && (!base || saved.count > base->count))
+                base = &saved;
+        }
+        if (base)
+            mask.weights = base->weights;
+        else
+            std::fill(mask.weights.begin(), mask.weights.end(), 0.f);
+        applied.resize(base ? base->count : 0);
+    }
+    const size_t start = applied.size();
+    for (size_t i = start; i < count; ++i) {
+        if (i && i % stride == 0) {
+            auto& saved = checkpoints[(i / stride) % 2];
+            saved.count = i;
+            saved.weights = mask.weights;
+        }
+        const auto& stamp = at(i);
+        applyStamp(stamp, origin, spacing, mask.weights.data(), {}, kMaskSide);
+        applied.push_back(stamp);
+    }
+    return count - start;
+}
+
 namespace {
 
 using namespace tour;
@@ -27,6 +256,424 @@ using namespace detail;
 namespace dg = editor::dg;
 
 } // namespace
+
+void PreviewCache::clearTrace() {
+    traceId.reset();
+    picked = -1;
+}
+
+void PreviewCache::beginRefresh(uint64_t graph) {
+    if (traceGraph != graph)
+        clearTrace();
+    traceGraph = graph;
+    picked = -1;
+}
+
+int PreviewCache::indexOf(const tour::StableID& id) const {
+    for (size_t i = 0; i < accepted.size(); ++i)
+        if (accepted[i].id == id)
+            return int(i);
+    return -1;
+}
+
+void PreviewCache::restoreTrace() {
+    picked = traceId ? indexOf(*traceId) : -1;
+}
+
+bool PreviewCache::pin(int index) {
+    if (!ok || dirty || index < 0 || size_t(index) >= accepted.size())
+        return false;
+    picked = index;
+    traceId = accepted[index].id;
+    return true;
+}
+
+const PreviewPoint* PreviewCache::traced() const {
+    if (!ok || dirty || !traceId || picked < 0 || size_t(picked) >= accepted.size())
+        return nullptr;
+    return accepted[picked].id == *traceId ? &accepted[picked] : nullptr;
+}
+
+std::vector<float> PreviewCache::traceValues() {
+    const auto* point = traced();
+    if (!point)
+        return {};
+    const auto& pp = *point;
+    ::tour::DomainSample s;
+    const auto* mask = paint.mask.valid() ? &paint.mask : nullptr;
+    if (const auto cell = scatter.cells.find({pp.tile.x, pp.tile.z});
+        useScatterCells && cell != scatter.cells.end()) {
+        s = cell->second.domain().sample(pp.id);
+        mask = &cell->second.paint.mask;
+    } else if (domainKind == ::tour::DomainKind::Grid)
+        s = grid.sample(pp.id, pp.candidate);
+    else if (domainKind == ::tour::DomainKind::Heightfield)
+        s = terrainDom.sample(pp.id);
+    else if (domainKind == ::tour::DomainKind::PointCloud)
+        s = pointCloud.sample(pp.candidate);
+    else
+        s = ::tour::SampleMeshSurface(mesh, pp.id);
+    return ::tour::EvaluateProgram(compiled.program, s, mask);
+}
+
+MapMarkerSample PreviewCache::mapSample(float pixelsPerMetre) const {
+    // At full density allow roughly four pixels between dots. Sample the
+    // same stable subset for the map overlay and its hit test at every zoom.
+    if (!useScatterCells || !scatter.candidatesPerCell())
+        return {1.f};
+    const float side = SceneScatterPreview::CellSize * pixelsPerMetre;
+    return {std::min(1.f, side * side / (16.f * scatter.candidatesPerCell()))};
+}
+
+namespace {
+struct MarkerHit {
+    int index = -1;
+    float distance2 = 7.f * 7.f;
+    void consider(size_t i, glm::vec2 delta) {
+        const float d2 = glm::dot(delta, delta);
+        // Keep the first placement in Trace order on an exact tie, like nearby.
+        if (d2 < distance2 || (index == -1 && d2 == distance2)) {
+            distance2 = d2;
+            index = int(i);
+        }
+    }
+};
+} // namespace
+
+int PreviewCache::mapMarker(glm::vec2 xz, float pixelsPerMetre, glm::vec2 lo, glm::vec2 hi) const {
+    if (!ok || dirty || !(pixelsPerMetre > 0.f))
+        return -1;
+    const auto sample = mapSample(pixelsPerMetre);
+    MarkerHit hit;
+    for (size_t i = 0; i < accepted.size(); ++i) {
+        const auto& point = accepted[i];
+        const glm::vec2 p(point.p.x, point.p.z);
+        if (p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y && sample.includes(point.id))
+            hit.consider(i, (p - xz) * pixelsPerMetre);
+    }
+    return hit.index;
+}
+
+int PreviewCache::viewportMarker(const glm::mat4& vp, glm::vec2 size, glm::vec2 pixel) const {
+    if (!ok || dirty || size.x < 40 || size.y < 40 || pixel.x < 0 || pixel.y < 0 ||
+        pixel.x >= size.x || pixel.y >= size.y)
+        return -1;
+    const MarkerSample sample{accepted.size()};
+    MarkerHit hit;
+    for (size_t i = 0; i < accepted.size(); ++i) {
+        const auto& point = accepted[i];
+        if (!sample.includes(point.id))
+            continue;
+        const auto uv = ProjectMarker(vp, point.p);
+        if (uv && uv->x >= 0 && uv->y >= 0 && uv->x < 1 && uv->y < 1)
+            hit.consider(i, *uv * size - pixel);
+    }
+    return hit.index;
+}
+
+const tour::EcotopeMaskData& SceneScatterPreview::overview(glm::vec2 lo, glm::vec2 hi) {
+    // A display-only mask for the whole map viewport. Snap to a world
+    // lattice with a gutter so small pans can reuse the same projection.
+    // Cap replay work on zooming into thousands of overlapping strokes.
+    const auto size = hi - lo;
+    float area = 0;
+    for (const auto& stamp : indexed)
+        if (stamp.radius > 0 && stamp.radius <= 256)
+            area += stamp.radius * stamp.radius;
+    const auto pitch = std::max({.5f, size.x / 224, size.y / 224, std::sqrt(area) / 1024});
+    const float step = std::exp2(std::ceil(std::log2(pitch)));
+    const float quantum = 16 * step;
+    const auto origin = glm::floor(lo / quantum) * quantum;
+    mapPaint.update(indexed, origin, glm::vec2(kMaskIntervals * step));
+    return mapPaint.mask;
+}
+
+SceneScatterPreview::Sample SceneScatterPreview::sample(glm::vec2 p) const {
+    // At a closed upper world edge, take the last cell with nonzero area.
+    const auto hi = indexedOrigin + indexedSize;
+    const auto tile = key(glm::min(
+        p,
+        glm::vec2(std::nextafter(hi.x, indexedOrigin.x), std::nextafter(hi.y, indexedOrigin.y))));
+    const auto it = cells.find(tile);
+    if (it != cells.end()) {
+        const auto& cell = it->second;
+        return {tile, cell.paint.mask.Sample(0, p.x, p.y), cell.accepted, previousCount};
+    }
+    const auto bin = bins.find(tile);
+    if (bin == bins.end())
+        return {tile};
+
+    // Query a nonresident painted tile without evicting any placements.
+    // Match EcotopeMaskData::SampleTexel, including closed world edges.
+    const auto base = glm::vec2(tile.first, tile.second) * CellSize;
+    const auto lo = glm::max(base, indexedOrigin);
+    const auto spacing = (glm::min(base + CellSize, hi) - lo) / kMaskIntervals;
+    const auto grid = glm::clamp((p - lo) / spacing, 0.f, float(kMaskSide) - 1.001f);
+    const glm::ivec2 first(grid);
+    float taps[4]{};
+    for (size_t i : bin->second)
+        applyStamp(indexed[i], lo, spacing, taps, first, 2);
+    const float x = grid.x - first.x, z = grid.y - first.y;
+    const float mask = taps[0] * (1 - x) * (1 - z) + taps[1] * x * (1 - z) + taps[2] * (1 - x) * z +
+                       taps[3] * x * z;
+    return {tile, mask, 0, 0, true};
+}
+
+void SceneScatterPreview::Sample::label(char* out, size_t capacity) const {
+    if (unmasked)
+        std::snprintf(out, capacity, "Connect the ecotope mask to paint density.");
+    else if (outsidePreview)
+        std::snprintf(out,
+                      capacity,
+                      "Mask %.1f%%   Tile %d,%d   Outside placement preview",
+                      100 * weight,
+                      tile.first,
+                      tile.second);
+    else if (!candidates)
+        std::snprintf(out, capacity, "Unpainted tile");
+    else
+        std::snprintf(out,
+                      capacity,
+                      "Mask %.1f%%   Tile %d,%d   %u/%u placed",
+                      100 * weight,
+                      tile.first,
+                      tile.second,
+                      accepted,
+                      candidates);
+}
+
+std::optional<SceneScatterPreview::Sample> EditorDoc::scatterAt(glm::vec2 point) const {
+    if (!preview.ok || preview.dirty || preview.compiled.terrainBind != kSceneTerrain ||
+        preview.domainKind != tour::DomainKind::Heightfield)
+        return {};
+    if (!preview.compiled.usesPaintMask)
+        return SceneScatterPreview::Sample{.unmasked = true};
+    if (preview.useScatterCells)
+        return preview.scatter.sample(point);
+    // Undo of the first stroke keeps cells warm for redo. Never expose them.
+    const auto it = paintStamps.find(active);
+    if (it != paintStamps.end() && !it->second.empty())
+        return {};
+    return SceneScatterPreview::Sample{SceneScatterPreview::key(point)};
+}
+
+// History includes node positions. Cell generation only consumes the
+// wiring, node identities and attribute values. A later stroke or undo
+// after a layout change should reuse every untouched terrain tile.
+static bool SamePlacementInputs(const GraphDoc& a, const GraphDoc& b) {
+    if (a.links != b.links || a.nodes.size() != b.nodes.size())
+        return false;
+    return std::equal(
+        a.nodes.begin(), a.nodes.end(), b.nodes.begin(), [](const auto& lhs, const auto& rhs) {
+            const auto& x = lhs.second;
+            const auto& y = rhs.second;
+            return lhs.first == rhs.first && x.id == y.id && x.kind == y.kind && x.f == y.f &&
+                   x.i == y.i && x.s == y.s;
+        });
+}
+
+bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
+                                 const std::vector<PaintStamp>& stamps,
+                                 glm::vec2 center,
+                                 const GraphDoc& graph,
+                                 tour::PlacementSystem::LayerBinding layer,
+                                 bool showRejected,
+                                 std::vector<PreviewPoint>& accepted,
+                                 std::vector<PreviewPoint>& rejected,
+                                 std::vector<tour::RenderInstance>* offline) {
+    accepted.clear();
+    rejected.clear();
+    rebuilt = 0;
+    focus = key(center);
+    const auto n = layer.config.candidatesPerTile;
+    if (!world.valid() || !n || n > 65536)
+        return false;
+    if (!previousGraph || !SamePlacementInputs(*previousGraph, graph) ||
+        previousSeed != layer.program.graphSeed || previousCount != n ||
+        previousRejected != showRejected) {
+        cells.clear();
+        previousGraph = graph;
+        previousSeed = layer.program.graphSeed;
+        previousCount = n;
+        previousRejected = showRejected;
+    }
+    const auto& meta = world.meta;
+    const glm::vec2 origin(meta.originX, meta.originZ);
+    // A branch or undo keeps the bins for the unchanged prefix. Bin
+    // indices are in paint order, so only their tails can be obsolete.
+    if (origin != indexedOrigin || meta.worldSize != indexedSize) {
+        bins.clear();
+        indexed.clear();
+    } else {
+        const auto same =
+            std::mismatch(indexed.begin(), indexed.end(), stamps.begin(), stamps.end()).first;
+        if (same != indexed.end()) {
+            indexed.erase(same, indexed.end());
+            for (auto it = bins.begin(); it != bins.end();) {
+                auto& bin = it->second;
+                bin.erase(std::lower_bound(bin.begin(), bin.end(), indexed.size()), bin.end());
+                if (bin.empty())
+                    it = bins.erase(it);
+                else
+                    ++it;
+            }
+        }
+    }
+    indexedOrigin = origin;
+    indexedSize = meta.worldSize;
+    const size_t firstNew = indexed.size();
+    for (size_t i = firstNew; i < stamps.size(); ++i) {
+        const auto& s = stamps[i];
+        if (!std::isfinite(s.x) || !std::isfinite(s.z) || !(s.radius > 0 && s.radius <= 256))
+            continue;
+        const glm::vec2 p(s.x, s.z);
+        const auto lo = glm::max(origin, p - s.radius);
+        const auto hi = glm::min(origin + meta.worldSize, p + s.radius);
+        if (hi.x <= lo.x || hi.y <= lo.y)
+            continue;
+        const auto a = key(lo);
+        // A footprint ending exactly at the boundary contributes zero
+        // weight beyond it. Do not spend a preview slot on an empty cell.
+        const Key b{int(std::ceil(hi.x / CellSize)) - 1, int(std::ceil(hi.y / CellSize)) - 1};
+        for (int z = a.second; z <= b.second; ++z)
+            for (int x = a.first; x <= b.first; ++x) {
+                const auto base = glm::vec2(x, z) * CellSize;
+                const auto delta =
+                    p - glm::clamp(p,
+                                   glm::max(origin, base),
+                                   glm::min(origin + meta.worldSize, base + CellSize));
+                if (glm::dot(delta, delta) < s.radius * s.radius)
+                    bins[{x, z}].push_back(i);
+            }
+    }
+    indexed.insert(indexed.end(), stamps.begin() + indexed.size(), stamps.end());
+    // Offline results must be independent of preview focus and point budgets.
+    // Refuse oversized jobs before reserving per-tile masks or candidates.
+    if (offline && (bins.size() > 256 || bins.size() * n > (1u << 20)))
+        return false;
+    limited = !offline && bins.size() > MaxCells;
+    std::vector<Key> order;
+    order.reserve(bins.size());
+    for (const auto& [id, _] : bins)
+        order.push_back(id);
+    if (limited) {
+        // Bound preview memory only. All stamps remain in the document.
+        const auto distance = [&](Key k) {
+            double x = double(k.first) - focus.first, z = double(k.second) - focus.second;
+            return x * x + z * z;
+        };
+        std::partial_sort(order.begin(), order.begin() + MaxCells, order.end(), [&](Key a, Key b) {
+            return std::pair{distance(a), a} < std::pair{distance(b), b};
+        });
+        order.resize(MaxCells);
+        std::sort(order.begin(), order.end());
+    }
+    std::erase_if(cells, [&](const auto& entry) {
+        return !std::binary_search(order.begin(), order.end(), entry.first);
+    });
+    const float spacing = layer.config.minSpacing;
+    layer.config.minSpacing = 0; // one shared spacing filter across cell seams
+    struct Owner {
+        tour::TileID tile;
+        Cell* cell;
+        const std::vector<size_t>* indices;
+        glm::vec2 origin, extent;
+        tour::HeightfieldData heights;
+        bool terrainChanged = false;
+        bool updated = false;
+    };
+    std::vector<Owner> owners;
+    owners.reserve(order.size());
+    size_t dirty = 0;
+    for (const auto& id : order) {
+        const auto& indices = bins.at(id);
+        auto& cell = cells[id];
+        const glm::vec2 base = glm::vec2(id.first, id.second) * CellSize;
+        const glm::vec2 lo = glm::max(origin, base);
+        const glm::vec2 hi = glm::min(origin + meta.worldSize, base + CellSize);
+        if (hi.x <= lo.x || hi.y <= lo.y)
+            continue;
+        auto& work =
+            owners.emplace_back(Owner{{id.first, 0, id.second}, &cell, &indices, lo, hi - lo, {}});
+        auto& heights = work.heights;
+        if (!tour::HarvestWorldHeightfield(world, lo, hi, 1, heights))
+            return false;
+        work.terrainChanged = cell.field.heights != heights.heights ||
+                              cell.field.origin != heights.origin ||
+                              cell.field.spacing != heights.spacing;
+        // Only a scheduling estimate. The exact prefix check in ScatterMask
+        // still handles undo, redo, new baselines and replaced brush tips.
+        if (work.terrainChanged || indices.back() >= firstNew)
+            ++dirty;
+    }
+
+    // One writer per independent cell. Keep brush order within the cell
+    // and join before the cross-cell spacing filter reads any candidates.
+    const auto parts = tour::parallel::partCount(std::max<size_t>(1, dirty));
+    tour::parallel::runParts(parts, [&](size_t part) {
+        for (size_t j = part; j < owners.size(); j += parts) {
+            auto& work = owners[j];
+            auto& cell = *work.cell;
+            if (!cell.paint.update(stamps, work.origin, work.extent, *work.indices) &&
+                !work.terrainChanged)
+                continue;
+            work.updated = true;
+            cell.field = std::move(work.heights);
+            const auto domain = cell.domain();
+            auto binding = layer;
+            binding.heightfield = &domain;
+            binding.ecotope = &cell.paint.mask;
+            cell.points = tour::EvaluateTile(binding, work.tile, &cell.ids);
+            cell.rejected.clear();
+            const auto& program = binding.program;
+            for (uint32_t i = 0; showRejected && i < n && cell.rejected.size() < 1500; ++i) {
+                auto stable =
+                    tour::MakeStableID(program.graphSeed, program.nodeId, work.tile, 0, i);
+                const auto s = domain.sample(stable);
+                const auto values = tour::EvaluateProgram(program, s, binding.ecotope);
+                if (!tour::AcceptCandidate(
+                        values[program.acceptIndex], stable, binding.config.densityScale))
+                    cell.rejected.push_back({s.p, 0, i, stable, work.tile});
+            }
+        }
+    });
+    size_t total = 0;
+    for (const auto& owner : owners) {
+        total += owner.cell->points.size();
+        rebuilt += owner.updated;
+    }
+    std::vector<tour::RenderInstance> all;
+    std::vector<tour::StableID> ids;
+    all.reserve(total);
+    ids.reserve(total);
+    for (size_t j = 0; j < owners.size(); ++j) {
+        auto& cell = *owners[j].cell;
+        cell.accepted = 0;
+        const auto offset = uint32_t(j) * n;
+        // Keep the originating cell through the common spacing and sort.
+        for (auto point : cell.points) {
+            point.customB += offset;
+            all.push_back(point);
+        }
+        ids.insert(ids.end(), cell.ids.begin(), cell.ids.end());
+        const size_t count = std::min(cell.rejected.size(), size_t(1500) - rejected.size());
+        rejected.insert(rejected.end(), cell.rejected.begin(), cell.rejected.begin() + count);
+    }
+    if (spacing > 0 && all.size() > 1)
+        tour::ApplyMinDistance(all, ids, spacing, {});
+    tour::SortInstancesForDraw(all, ids);
+    if (offline) {
+        *offline = std::move(all);
+        return true;
+    }
+    for (size_t i = 0; i < all.size(); ++i) {
+        const auto& p = all[i];
+        const auto& owner = owners[p.customB / n];
+        ++owner.cell->accepted;
+        accepted.push_back({p.position, p.prototypeId, p.customB % n, ids[i], owner.tile});
+    }
+    return true;
+}
 
 // ---- names / pins -----------------------------------------------------------
 // The DG registry (editor_placement_dg.cpp) is the single source of
@@ -40,7 +687,9 @@ const char* NodeKindCategory(NodeKind k) {
     const dg::NodeType* t = PlacementType(k);
     return t ? t->category.c_str() : "?";
 }
-uint32_t NodeKindCapabilities(NodeKind) {
+uint32_t NodeKindCapabilities(NodeKind kind) {
+    if (kind == NodeKind::RayWorld || kind == NodeKind::Canopy || kind == NodeKind::Clouds)
+        return ::tour::PlacementCapability_CPU;
     return ::tour::PlacementCapability_CPU | ::tour::PlacementCapability_GPU;
 }
 const char* PinTypeName(PinType t) {
@@ -55,6 +704,8 @@ const char* PinTypeName(PinType t) {
         return "xform";
     case PinType::Spacing:
         return "spacing";
+    case PinType::Instances:
+        return "instances";
     default:
         return "?";
     }
@@ -72,6 +723,8 @@ dg::Channel PinChannel(PinType t) {
         return dg::Channel::Xform;
     case PinType::Spacing:
         return dg::Channel::Spacing;
+    case PinType::Instances:
+        return dg::Channel::Instances;
     }
     return dg::Channel::None;
 }
@@ -87,6 +740,8 @@ PinType ChannelPin(dg::Channel c) {
         return PinType::Xform;
     case dg::Channel::Spacing:
         return PinType::Spacing;
+    case dg::Channel::Instances:
+        return PinType::Instances;
     }
     return PinType::Field;
 }
@@ -136,7 +791,7 @@ uint32_t GraphDoc::allocId() {
 namespace {
 // Defaults come from the TYPE schema (the DataBlock's declared default
 // values) — the historical positional f/i/s layout, by slot.
-void DefaultParams(PNode& n) {
+void DefaultParams(PNode& n, size_t rows = 2) {
     const dg::NodeType* t = PlacementType(n.kind);
     if (!t)
         return;
@@ -164,6 +819,12 @@ void DefaultParams(PNode& n) {
             ns = std::max(ns, a.slot + 1);
             break;
         }
+    }
+    if (n.kind == NodeKind::Prototypes) {
+        // The schema describes capacity. Only active rows participate in
+        // compilation, history and persistence.
+        nd = uint32_t(2 + 2 * rows);
+        ns = uint32_t(rows);
     }
     n.f.resize(nd);
     n.i.resize(ni);
@@ -243,6 +904,16 @@ void BuildDefaultGraph(GraphDoc& doc) {
     doc.addLink(xform, "xform", layer, "xform");
     doc.addLink(spacing, "spacing", layer, "spacing");
 }
+void BuildCanopyGraph(GraphDoc& doc) {
+    doc.nodes.clear();
+    doc.links.clear();
+    doc.nextId = 1;
+    const auto source = doc.addNode(NodeKind::Canopy, 20, 65);
+    const auto output = doc.addNode(NodeKind::RayWorld, 285, 65);
+    doc.addLink(source, "instances", output, "source");
+    WriteKnob(*doc.find(output), "band", 1);
+    WriteKnob(*doc.find(output), "trim", .55f);
+}
 
 // ---- serialization ---------------------------------------------------------------
 // Node lines speak the DG: `n <type> <attr>=<value>... | <strAttr>=<v>...`
@@ -254,19 +925,26 @@ std::string SerializeNode(const PNode& n) {
     if (!t)
         return "0 0 0"; // unknown kind: minimal legacy line
     std::string o = "n " + t->name;
+    const bool prototypes = n.kind == NodeKind::Prototypes;
+    if (prototypes)
+        o += " rows=" + std::to_string(n.s.size());
     for (const dg::AttributeDef& a : t->attrs) {
         if (!a.is(dg::kAttrStorable) || a.type == dg::AttrType::String)
             continue;
         if (a.type == dg::AttrType::Double) {
+            if (prototypes && a.slot >= 2 + 2 * n.s.size())
+                continue;
             const float v = (a.slot < n.f.size()) ? n.f[a.slot] : float(a.defDouble);
             o += " " + std::string(a.longName) + "=" + FStr(v);
         } else {
-            const int v = (a.slot < n.i.size()) ? n.i[a.slot] : 0;
+            const int v = (a.slot < n.i.size()) ? n.i[a.slot] : int(a.defInt);
             o += " " + std::string(a.longName) + "=" + std::to_string(v);
         }
     }
     for (const dg::AttributeDef& a : t->attrs) {
         if (!a.is(dg::kAttrStorable) || a.type != dg::AttrType::String)
+            continue;
+        if (prototypes && a.slot >= n.s.size())
             continue;
         const std::string& v = (a.slot < n.s.size()) ? n.s[a.slot] : std::string();
         o += " | " + std::string(a.longName) + "=" + v;
@@ -308,7 +986,22 @@ bool ParseNode(const std::string& val, PNode& out, std::string* repaired) {
         if (!kind)
             return false;
         out.kind = *kind;
-        DefaultParams(out);
+        size_t rows = 2;
+        if (out.kind == NodeKind::Prototypes) {
+            // Records without a count described exactly two prototypes.
+            bool seen = false;
+            std::string token;
+            while (head >> token) {
+                if (!token.starts_with("rows="))
+                    continue;
+                const auto* end = token.data() + token.size();
+                const auto [last, error] = std::from_chars(token.data() + 5, end, rows);
+                if (seen || error != std::errc{} || last != end || !rows || rows > kPrototypeRows)
+                    return false;
+                seen = true;
+            }
+        }
+        DefaultParams(out, rows);
         // Numeric/typed overrides: "<attr>=<value>" tokens.
         auto applyAttr = [&](const std::string& tok) {
             const size_t eq = tok.find('=');
@@ -358,6 +1051,9 @@ bool ParseNode(const std::string& val, PNode& out, std::string* repaired) {
         for (size_t k = 1; k < parts.size(); ++k)
             if (!parts[k].empty())
                 applyAttr(parts[k]);
+        if (out.kind == NodeKind::Prototypes &&
+            (out.s.size() != rows || out.f.size() != 2 + 2 * rows))
+            return false;
         return ValidateLoadedKnobs(out, repaired);
     }
     // ---- legacy positional form ----
@@ -606,8 +1302,7 @@ struct Ctx {
 };
 } // namespace
 
-CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
-    CompileResult r;
+static ::tour::ValidationResult ValidateTopology(const GraphDoc& doc) {
     // Reuse the engine's shared structural graph validation. Placement
     // supplies its pin schemas and its own instruction compiler below;
     // other graph consumers can choose different schemas/evaluators.
@@ -623,19 +1318,230 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         topology.nodes.emplace(id, std::move(n));
     }
     for (const auto& [id, link] : doc.links)
-        topology.links.emplace(
-            id, ::tour::Link{id, link.from, link.to, link.fromPin, link.toPin});
-    const auto validated = ::tour::Validate(topology);
+        topology.links.emplace(id, ::tour::Link{id, link.from, link.to, link.fromPin, link.toPin});
+    return ::tour::Validate(topology);
+}
+
+KnobEdit EditorDoc::editPrototype(uint32_t node,
+                                  PrototypeAction action,
+                                  size_t row,
+                                  Float2 params,
+                                  bool firstDelta) {
+    auto* graph = current();
+    auto* target = graph ? graph->find(node) : nullptr;
+    if (!target || target->kind != NodeKind::Prototypes || painting())
+        return KnobEdit::Invalid;
+    const auto count = target->s.size();
+    if (!count || count > kPrototypeRows || target->f.size() != 2 + 2 * count)
+        return KnobEdit::Invalid;
+    if (action == PrototypeAction::Add) {
+        if (count == kPrototypeRows)
+            return KnobEdit::Invalid;
+        pushUndo();
+        target->s.push_back("Proto" + std::to_string(count));
+        target->f.insert(target->f.end(), {1.f, .5f});
+    } else {
+        if (row >= count)
+            return KnobEdit::Invalid;
+        const auto offset = 2 + 2 * row;
+        if (action == PrototypeAction::Remove) {
+            if (count == 1)
+                return KnobEdit::Invalid;
+            pushUndo();
+            target->s.erase(target->s.begin() + row);
+            target->f.erase(target->f.begin() + offset, target->f.begin() + offset + 2);
+        } else {
+            const auto [weight, radius] = params;
+            if (!(weight >= 0 && weight <= 100 && radius >= .05f && radius <= 32))
+                return KnobEdit::Invalid;
+            if (target->f[offset] == weight && target->f[offset + 1] == radius)
+                return KnobEdit::Unchanged;
+            if (firstDelta)
+                pushUndo();
+            target->f[offset] = weight;
+            target->f[offset + 1] = radius;
+        }
+    }
+    preview.dirty = true;
+    return KnobEdit::Changed;
+}
+
+KnobEdit EditorDoc::bindTerrain(uint32_t node, int source) {
+    auto* graph = current();
+    auto* target = graph ? graph->find(node) : nullptr;
+    if (!target || target->kind != NodeKind::Terrain || source < -1 || painting())
+        return KnobEdit::Invalid;
+    if (target->terrainSource() == source)
+        return KnobEdit::Unchanged;
+    pushUndo();
+    if (target->i.empty())
+        target->i.push_back(1);
+    SetAttrI(*target, "terrainBind", source);
+    preview.dirty = true;
+    return KnobEdit::Changed;
+}
+
+KnobEdit EditorDoc::editKnob(uint32_t node,
+                             const std::string& name,
+                             const KnobValue& value,
+                             bool firstDelta) {
+    auto* graph = current();
+    auto* target = graph ? graph->find(node) : nullptr;
+    if (!target || painting())
+        return KnobEdit::Invalid;
+    if (ReadKnob(*target, name) == value)
+        return KnobEdit::Unchanged;
+    PNode draft = *target;
+    if (!WriteKnob(draft, name, value))
+        return KnobEdit::Invalid;
+    if (firstDelta)
+        pushUndo();
+    target->f = std::move(draft.f);
+    preview.dirty = true;
+    return KnobEdit::Changed;
+}
+
+bool EditorDoc::moveNode(uint32_t node, glm::vec2 at, bool firstDelta) {
+    auto* graph = current();
+    auto* target = graph ? graph->find(node) : nullptr;
+    if (!target || painting() || !std::isfinite(at.x) || !std::isfinite(at.y) ||
+        (target->pos[0] == at.x && target->pos[1] == at.y))
+        return false;
+    if (firstDelta)
+        pushUndo();
+    target->pos[0] = at.x;
+    target->pos[1] = at.y;
+    return true;
+}
+
+WireEdit EditorDoc::wire(uint32_t to,
+                         const std::string& input,
+                         uint32_t from,
+                         const std::string& output) {
+    auto* graph = current();
+    const auto* target = graph ? graph->find(to) : nullptr;
+    if (!target || painting())
+        return WireEdit::InvalidPin;
+    const auto pins = NodeInputs(target->kind);
+    if (std::none_of(pins.begin(), pins.end(), [&](const PinDef& p) { return input == p.name; }))
+        return WireEdit::InvalidPin;
+    const auto* old = graph->inputLink(to, input);
+    if (from == 0 && !output.empty())
+        return WireEdit::InvalidPin;
+    if ((!old && !from) || (old && old->from == from && old->fromPin == output))
+        return WireEdit::Unchanged;
+
+    // Validate the proposed wiring with the compiler's port and cycle rules.
+    // Incomplete graphs are editable. A failed drop must not remove a good
+    // wire, allocate an ID in the live graph or discard the redo stack.
+    GraphDoc trial = *graph;
+    if (old)
+        trial.removeLink(old->id);
+    if (from) {
+        if (!trial.addLink(from, output, to, input))
+            return WireEdit::InvalidPin;
+        if (!ValidateTopology(trial).ok)
+            return WireEdit::InvalidGraph;
+    }
+    pushUndo();
+    graph->links.swap(trial.links);
+    graph->nextId = trial.nextId;
+    selectedLink = -1;
+    preview.dirty = true;
+    return WireEdit::Changed;
+}
+
+bool ValidRayBundle(std::string_view stem) {
+    if (stem.empty() || stem.size() > 64 ||
+        stem.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") !=
+            stem.npos)
+        return false;
+    std::string name(stem);
+    for (auto& ch : name)
+        if (ch >= 'a' && ch <= 'z')
+            ch = char(ch - 'a' + 'A');
+    return name != "AUX" && name != "NUL" && name != "CON" && name != "PRN" &&
+           !(name.size() == 4 && (name.starts_with("COM") || name.starts_with("LPT")) &&
+             name[3] >= '0' && name[3] <= '9');
+}
+
+KnobEdit EditorDoc::editRayBundle(uint32_t node, std::string_view stem) {
+    auto* graph = current();
+    auto* n = graph ? graph->find(node) : nullptr;
+    if (!n || n->kind != NodeKind::RayWorld || painting() || !ValidRayBundle(stem))
+        return KnobEdit::Invalid;
+    if (GetAttrS(*n, "bundle") == stem)
+        return KnobEdit::Unchanged;
+    pushUndo();
+    SetAttrS(*n, "bundle", std::string(stem));
+    preview.dirty = true;
+    return KnobEdit::Changed;
+}
+
+CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
+    CompileResult r;
+    const auto validated = ValidateTopology(doc);
     if (!validated.ok) {
         r.error = "placement graph: " + validated.error;
         return r;
     }
-    // Exactly one Layer (MVP: single-layer preview).
+    // Compile offline sinks separately. The normal placement program never
+    // sees their density filters, even when both branches share a Layer.
+    bool hasRayNode = false;
+    for (const auto& [id, n] : doc.nodes) {
+        if (n.kind != NodeKind::RayWorld)
+            continue;
+        hasRayNode = true;
+        const auto shape = ReadKnobAs<int>(n, "representation");
+        const auto band = ReadKnobAs<int>(n, "band");
+        const auto row = ReadKnobAs<int>(n, "prototype");
+        const auto density = ReadKnobAs<float>(n, "density");
+        const auto limit = ReadKnobAs<int>(n, "tileLimit");
+        const auto trim = ReadKnobAs<float>(n, "trim");
+        if (!shape || !band || !row || !density || !limit || !trim) {
+            r.error = "Invalid RT world settings on node " + std::to_string(id);
+            return r;
+        }
+        if (RayShape(*shape) == RayShape::Off || *density == 0)
+            continue;
+        const auto* link = doc.inputLink(id, "source");
+        if (!link) {
+            r.error = "Connect instances to RT world node " + std::to_string(id);
+            return r;
+        }
+        const auto source = doc.nodes.at(link->from).kind;
+        RayOutput out{id,
+                      source,
+                      RayShape(*shape),
+                      *band != 0,
+                      *row,
+                      *density,
+                      *limit,
+                      *trim,
+                      GetAttrS(n, "bundle")};
+        if (out.shape == RayShape::Isosurface && !ValidRayBundle(out.bundle)) {
+            r.error = "Use a project sample bundle name without a path or extension";
+            return r;
+        }
+        for (const auto& other : r.rayOutputs)
+            if (other.overlaps(out)) {
+                r.error = "RT world outputs select overlapping prototype rows";
+                return r;
+            }
+        r.rayOutputs.push_back(out);
+    }
+    // A standalone world-source graph has no raster layer.
     std::vector<uint32_t> layers;
     for (const auto& [id, n] : doc.nodes)
         if (n.kind == NodeKind::Layer)
             layers.push_back(id);
     if (layers.empty()) {
+        if (hasRayNode) {
+            r.gpuOk = false;
+            r.gpuBlocker = "Offline RT world";
+            r.ok = true;
+            return r;
+        }
         r.error = "no Layer (output) node";
         return r;
     }
@@ -643,6 +1549,7 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.error = "more than one Layer node (MVP: one per graph)";
         return r;
     }
+    r.hasLayer = true;
     const PNode& layer = doc.nodes.at(layers[0]);
     // Domain (required).
     const PLink* dl = doc.inputLink(layer.id, "domain");
@@ -685,10 +1592,7 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.terrain.height = F.size() > 4 ? std::max(0.0f, F[4]) : 8.0f;
         r.terrain.freq = F.size() > 5 ? std::max(1e-4f, F[5]) : 0.02f;
         r.terrain.seed = dn->i.size() > 0 && dn->i[0] >= 0 ? (uint64_t)(uint32_t)dn->i[0] : 1;
-        // Live-terrain binding (i[1]): a created terrain group world node.
-        // When set, previews/evaluation sample the group's LIVE painted
-        // grid (see RefreshPlacementPreview) instead of the analytic one.
-        r.terrainBind = (dn->i.size() > 1 && dn->i[1] >= 0) ? (uint32_t)dn->i[1] : UINT32_MAX;
+        r.terrainBind = uint32_t(dn->terrainSource());
     } else if (dn->kind == NodeKind::PointCloud) {
         r.domainKind = ::tour::DomainKind::PointCloud;
         r.pointStroke = dn->i.empty() ? -1 : dn->i[0];
@@ -760,7 +1664,7 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
             r.error = "Prototypes node needs at least one row";
             return r;
         }
-        if (n > 8) {
+        if (n > kPrototypeRows) {
             r.error = "more than 8 prototypes (GPU kernel limit)";
             return r;
         }
@@ -779,6 +1683,11 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.prototypes.add(p);
         r.warning = "no Prototypes linked: single default prototype";
     }
+    for (const auto& out : r.rayOutputs)
+        if (out.source == NodeKind::Layer && out.prototype >= int(r.prototypes.size())) {
+            r.error = "RT world prototype is outside Layer.protos";
+            return r;
+        }
     // Transform (optional).
     const PLink* xl = doc.inputLink(layer.id, "xform");
     if (xl) {
@@ -811,10 +1720,94 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.error = "Layer seed is empty";
         return r;
     }
+    r.usesPaintMask =
+        std::any_of(r.program.instrs.begin(), r.program.instrs.end(), [](const auto& op) {
+            return op.op == tour::FieldOp::EcotopeMask;
+        });
     r.program.graphSeed = r.seed ^ (graphId * 0x9e3779b97f4a7c15ull);
     r.ok = true;
-    r.gpuOk = true; // MVP: every kind lowers to both backends
+    r.gpuOk = true;
     return r;
+}
+
+static bool HasRayOutput(const GraphDoc& doc) {
+    return std::any_of(doc.nodes.begin(), doc.nodes.end(), [](const auto& entry) {
+        return entry.second.kind == NodeKind::RayWorld;
+    });
+}
+
+void EditorDoc::rememberRayInputs() {
+    auto& saved = rayInputs.emplace();
+    for (const auto& [id, doc] : graphs) {
+        if (!HasRayOutput(doc))
+            continue;
+        saved.graphs.emplace(id, doc);
+        if (const auto it = paintStamps.find(id); it != paintStamps.end() && !it->second.empty())
+            saved.paint.emplace(id, it->second);
+    }
+    saved.paintChanged = false;
+}
+
+void EditorDoc::forgetRayInputs() {
+    rayInputs.reset();
+}
+
+bool EditorDoc::rayInputsChanged() const {
+    if (!rayInputs)
+        return firstRayOutput().first != 0;
+    const auto& saved = *rayInputs;
+    size_t count = 0;
+    for (const auto& [id, doc] : graphs) {
+        if (!HasRayOutput(doc))
+            continue;
+        const auto old = saved.graphs.find(id);
+        if (old == saved.graphs.end() || !SamePlacementInputs(old->second, doc))
+            return true;
+        ++count;
+        const auto before = saved.paint.find(id);
+        const auto now = paintStamps.find(id);
+        const size_t size = now == paintStamps.end() ? 0 : now->second.size();
+        if (size != (before == saved.paint.end() ? 0 : before->second.size()))
+            return true;
+    }
+    if (count != saved.graphs.size())
+        return true;
+    // Large brush histories only need a full comparison after replacement.
+    // During a drag, append, clear and cancellation are covered by sizes.
+    if (!saved.paintChanged)
+        saved.paintChanged =
+            std::any_of(saved.paint.begin(), saved.paint.end(), [&](const auto& p) {
+                return p.second != paintStamps.at(p.first);
+            });
+    return *saved.paintChanged;
+}
+
+RayPlan CompileRayPlan(const std::map<uint64_t, GraphDoc>& graphs) {
+    RayPlan plan;
+    std::vector<RayOutput> shared;
+    for (const auto& [id, doc] : graphs) {
+        if (!HasRayOutput(doc))
+            continue;
+        auto result = CompileGraph(doc, id);
+        if (!result.ok) {
+            plan.error = doc.name + ": " + result.error;
+            return plan;
+        }
+        for (const auto& output : result.rayOutputs) {
+            plan.measured |= output.shape == RayShape::Isosurface;
+            if (output.source == NodeKind::Layer)
+                continue; // Each Layer belongs to its own graph.
+            for (const auto& other : shared)
+                if (other.overlaps(output)) {
+                    plan.error = doc.name + " duplicates a scene source in another RT graph";
+                    return plan;
+                }
+            shared.push_back(output);
+        }
+        if (!result.rayOutputs.empty())
+            plan.graphs.emplace(id, std::move(result.rayOutputs));
+    }
+    return plan;
 }
 
 // ---- EditorDoc ----------------------------------------------------------------------
@@ -838,11 +1831,95 @@ uint64_t EditorDoc::addGraph(const std::string& name) {
     active = id;
     return id;
 }
-namespace {
-std::string SerializeSnapshot(const EditorDoc& doc);
+std::pair<uint64_t, uint32_t> EditorDoc::firstRayOutput() const {
+    for (const auto& [id, graph] : graphs)
+        for (const auto& [node, data] : graph.nodes)
+            if (data.kind == NodeKind::RayWorld)
+                return {id, node};
+    return {};
 }
+
+bool EditorDoc::openRayGraph() {
+    auto [id, node] = firstRayOutput();
+    const bool create = !id;
+    if (create) {
+        pushUndo();
+        addGraph("RT canopy");
+        BuildCanopyGraph(*current());
+        std::tie(id, node) = firstRayOutput();
+    }
+    active = id;
+    showGraph = true;
+    selected = int(node);
+    selectedLink = linkFrom = -1;
+    pan[0] = pan[1] = 0;
+    preview.dirty = true;
+    return create;
+}
+
+EditorDoc::Snapshot EditorDoc::capture() const {
+    Snapshot snap{graphs, {}, active, nextGraph};
+    const Snapshot* old =
+        undoPos >= 0 && size_t(undoPos) < undoStack.size() ? &undoStack[undoPos] : nullptr;
+    constexpr size_t blockSize = 256;
+    for (const auto& [id, stamps] : paintStamps) {
+        // On release the pending suffix is already visible to the preview.
+        // Leave it out of the undo state without mutating the live vector.
+        const size_t count = stroke && stroke->graph == id ? stroke->first : stamps.size();
+        if (!count)
+            continue;
+        auto& dst = snap.paint[id];
+        const auto* src = old && old->paint.contains(id) ? &old->paint.at(id) : nullptr;
+        for (size_t i = 0; i < count; i += blockSize) {
+            const auto first = stamps.begin() + i;
+            const auto end = stamps.begin() + std::min(count, i + blockSize);
+            if (src && dst.size() < src->size()) {
+                const auto& prior = (*src)[dst.size()];
+                if (std::equal(first, end, prior->begin(), prior->end())) {
+                    dst.push_back(prior);
+                    continue;
+                }
+            }
+            dst.push_back(std::make_shared<const Snapshot::Block>(first, end));
+        }
+    }
+    return snap;
+}
+
+void EditorDoc::restore(const Snapshot& snap) {
+    if (rayInputs)
+        rayInputs->paintChanged.reset();
+    // Keep the property panel on the same node through parameter and
+    // stroke edits. IDs are local to a graph and may be reused after deletion.
+    if (selected >= 0) {
+        const auto* graph = current();
+        const auto* old = graph ? graph->find(uint32_t(selected)) : nullptr;
+        const auto next = snap.graphs.find(active);
+        const auto* restored =
+            next == snap.graphs.end() ? nullptr : next->second.find(uint32_t(selected));
+        if (snap.active != active || !old || !restored || old->kind != restored->kind)
+            selected = -1;
+    }
+    graphs = snap.graphs;
+    paintStamps.clear();
+    for (const auto& [id, blocks] : snap.paint) {
+        auto& dst = paintStamps[id];
+        size_t count = 0;
+        for (const auto& block : blocks)
+            count += block->size();
+        dst.reserve(count);
+        for (const auto& block : blocks)
+            dst.insert(dst.end(), block->begin(), block->end());
+    }
+    active = snap.active;
+    nextGraph = snap.nextGraph;
+    preview.dirty = true;
+    selectedLink = linkFrom = -1;
+    linkFromPin.clear();
+}
+
 void EditorDoc::pushUndo() {
-    std::string snap = SerializeSnapshot(*this);
+    auto snap = capture();
     // Widget activation can call pushUndo before the user changes anything;
     // keep the redo branch intact for that no-op case. A real branch is
     // discarded here when its before-state differs from the current entry.
@@ -857,168 +1934,82 @@ void EditorDoc::pushUndo() {
     }
     undoPos = (int)undoStack.size() - 1;
 }
-namespace {
-std::string SnapshotFloat(float value) {
-    char buffer[48];
-    std::snprintf(buffer, sizeof(buffer), "%.9g", (double)value);
-    return buffer;
-}
 
-std::string SerializeSnapshot(const EditorDoc& doc) {
-    std::string snap;
-    for (const auto& [gid, graph] : doc.graphs) {
-        snap += "G " + std::to_string(gid) + " " + graph.name + "\n";
-        snap += SerializeGraph(graph);
-    }
-    snap += "A " + std::to_string(doc.active) + "\n";
-    tour::brush::TipStream tips;
-    for (const auto& [gid, stamps] : doc.paintStamps)
-        for (const PaintStamp& stamp : stamps)
-            snap += "T " + std::to_string(gid) + " " + SnapshotFloat(stamp.x) + " " +
-                    SnapshotFloat(stamp.z) + " " + SnapshotFloat(stamp.radius) + " " +
-                    SnapshotFloat(stamp.opacity) + " " + (stamp.erase ? "1" : "0") +
-                    (stamp.tip.alpha ? " " + tips.encode(stamp.tip) : "") + "\n";
-    return snap;
-}
-
-// Restores snapshot text (G/A envelope, graph blocks and T paint stamps)
-// into the full placement document. Returns false on corrupt input and
-// leaves outputs untouched.
-bool RestoreSnapshot(const std::string& snap,
-                     std::map<uint64_t, GraphDoc>& graphs,
-                     std::map<uint64_t, std::vector<PaintStamp>>& paintStamps,
-                     uint64_t& active,
-                     uint64_t& nextGraph) {
-    std::map<uint64_t, GraphDoc> g;
-    std::map<uint64_t, std::vector<PaintStamp>> stamps;
-    uint64_t act = 0;
-    bool hasActive = false;
-    tour::brush::TipStream tips;
-    std::istringstream in(snap);
-    std::string line, block;
-    uint64_t gid = 0;
-    bool inGraph = false;
-    auto flush = [&]() -> bool {
-        if (!inGraph)
-            return true;
-        GraphDoc d;
-        if (!ParseGraph(block, d))
-            return false;
-        g[gid] = std::move(d);
-        block.clear();
-        inGraph = false;
-        return true;
-    };
-    while (std::getline(in, line)) {
-        if (line.rfind("G ", 0) == 0) {
-            if (!flush())
-                return false;
-            std::istringstream h(line.substr(2));
-            if (!(h >> gid))
-                return false;
-            std::string nm;
-            std::getline(h, nm);
-            while (!nm.empty() && nm.front() == ' ')
-                nm.erase(nm.begin());
-            block = "N " + nm + "\n"; // ParseGraph expects the N-name line
-            inGraph = true;
-        } else if (line.rfind("A ", 0) == 0) {
-            if (!flush())
-                return false;
-            try {
-                act = std::stoull(line.substr(2));
-            } catch (...) {
-                return false;
-            }
-            hasActive = true;
-        } else if (line.rfind("T ", 0) == 0) {
-            if (!flush())
-                return false;
-            std::istringstream row(line.substr(2));
-            uint64_t gid = 0;
-            PaintStamp stamp;
-            int erase = 0;
-            if (!(row >> gid >> stamp.x >> stamp.z >> stamp.radius >> stamp.opacity >> erase) ||
-                (erase != 0 && erase != 1))
-                return false;
-            std::string pattern;
-            if (std::getline(row >> std::ws, pattern) && !tips.decode(pattern, stamp.tip))
-                return false;
-            stamp.erase = erase != 0;
-            stamps[gid].push_back(stamp);
-        } else if (inGraph && !line.empty()) {
-            block += line + "\n";
-        }
-    }
-    if (!flush())
+bool EditorDoc::appendPaint(PaintStamp stamp) {
+    if (!current() || (stroke && stroke->graph != active))
         return false;
-    if (!hasActive)
-        return false;
-    graphs = g;
-    paintStamps = std::move(stamps);
-    active = g.contains(act) ? act : (g.empty() ? 0 : g.begin()->first);
-    uint64_t mx = 0;
-    for (const auto& [id, d] : graphs)
-        mx = std::max(mx, id);
-    nextGraph = mx + 1;
+    auto& stamps = paintStamps[active];
+    // Stamps belong to the document. The scene preview limits resident
+    // tiles separately and can evict them without losing authored dabs.
+    if (!stroke)
+        stroke = Stroke{active, stamps.size()};
+    stamps.push_back(std::move(stamp));
+    if (rayInputs)
+        rayInputs->paintChanged.reset();
+    preview.dirty = true;
     return true;
 }
-} // namespace
-bool EditorDoc::undo() {
-    if (undoStack.empty()) {
-        undoStack.push_back(SerializeSnapshot(*this));
-        undoPos = 0;
+
+glm::vec2 EditorDoc::scatterCenter(glm::vec2 camera) {
+    if (stroke && stroke->graph == active) {
+        const auto& stamps = paintStamps.at(active);
+        if (stamps.size() > stroke->first)
+            return {stamps.back().x, stamps.back().z};
+    }
+    auto& anchor = preview.scatter.anchor;
+    if (anchor &&
+        (anchor->graph != active || anchor->cameraTile != SceneScatterPreview::key(camera)))
+        anchor.reset();
+    return anchor ? anchor->endpoint : camera;
+}
+
+bool EditorDoc::finishPaint(bool cancel, std::optional<glm::vec2> camera) {
+    if (!stroke)
+        return false;
+    const auto [graph, first] = *stroke;
+    auto it = paintStamps.find(graph);
+    if (it == paintStamps.end() || it->second.size() <= first) {
+        stroke.reset();
         return false;
     }
-
-    // pushUndo() is called before each edit, so the live post-edit state is
-    // not in the stack yet. Capture it here as the redo state, then restore
-    // the immediately preceding snapshot.
-    const std::string current = SerializeSnapshot(*this);
-    if (undoPos < 0 || undoPos >= (int)undoStack.size())
-        undoPos = (int)undoStack.size() - 1;
-    if (undoStack[(size_t)undoPos] != current) {
-        undoStack.resize((size_t)(undoPos + 1));
-        undoStack.push_back(current);
-        if (undoStack.size() > 50) {
-            undoStack.erase(undoStack.begin());
-            --undoPos;
+    if (cancel) {
+        it->second.resize(first);
+        preview.dirty = true;
+    } else {
+        pushUndo();
+        undoStack.resize(size_t(undoPos + 1));
+        auto& anchor = preview.scatter.anchor;
+        anchor.reset();
+        if (camera) {
+            const auto& last = it->second.back();
+            anchor = SceneScatterPreview::Anchor{
+                graph, SceneScatterPreview::key(*camera), {last.x, last.z}};
         }
-        undoPos = (int)undoStack.size() - 1;
     }
+    stroke.reset();
+    return true;
+}
+
+bool EditorDoc::undo() {
+    if (stroke)
+        return false;
+    // Capture the current state for redo if the edit has just finished.
+    pushUndo();
     if (undoPos <= 0)
         return false;
-    std::map<uint64_t, GraphDoc> g;
-    std::map<uint64_t, std::vector<PaintStamp>> stamps;
-    uint64_t a = 0, ng = nextGraph;
-    if (!RestoreSnapshot(undoStack[(size_t)(undoPos - 1)], g, stamps, a, ng))
-        return false;
-    --undoPos;
-    graphs = g;
-    paintStamps = std::move(stamps);
-    active = a;
-    nextGraph = ng;
-    preview.dirty = true;
-    selected = -1;
-    selectedLink = -1;
+    restore(undoStack[--undoPos]);
     return true;
 }
+
 bool EditorDoc::redo() {
-    if (undoPos + 1 >= (int)undoStack.size())
+    if (stroke || undoPos < 0 || size_t(undoPos + 1) >= undoStack.size())
         return false;
-    std::map<uint64_t, GraphDoc> g;
-    std::map<uint64_t, std::vector<PaintStamp>> stamps;
-    uint64_t a = 0, ng = nextGraph;
-    if (!RestoreSnapshot(undoStack[(size_t)(undoPos + 1)], g, stamps, a, ng))
+    // An edit that followed a no-op pushUndo has diverged from history.
+    if (capture() != undoStack[undoPos]) {
+        undoStack.resize(size_t(undoPos + 1));
         return false;
-    ++undoPos;
-    graphs = g;
-    paintStamps = std::move(stamps);
-    active = a;
-    nextGraph = ng;
-    preview.dirty = true;
-    selected = -1;
-    selectedLink = -1;
+    }
+    restore(undoStack[++undoPos]);
     return true;
 }
 

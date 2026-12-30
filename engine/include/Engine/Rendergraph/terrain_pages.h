@@ -33,6 +33,10 @@ class TerrainTileCache {
     bool Matches(size_t count, size_t bytes) const {
         return count == count_ && bytes == bytes_;
     }
+    // Distinguish immutable sources even if a later cache reuses this address.
+    uint64_t Identity() const {
+        return id_;
+    }
     size_t Capacity() const {
         return entries_.size();
     }

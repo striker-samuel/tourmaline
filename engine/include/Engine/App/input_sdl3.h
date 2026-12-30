@@ -12,6 +12,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <vector>
 
 namespace smvk {
@@ -30,7 +31,17 @@ class SdlInputBackend {
     // (with the device name) so Input can track the device.
     bool Translate(const SDL_Event& src, tour::Event& out);
 
+    // One window owns scene coordinates. Zero restores the main window.
+    // UI sees the original events before this routing step, and only the
+    // main window may request application shutdown.
+    void SetSceneWindow(SDL_WindowID id) {
+        sceneWindow_ = id;
+    }
+    bool RouteWindowEvent(SDL_Event& event, SDL_WindowID main, const tour::Input& input);
+
   private:
+    SDL_WindowID sceneWindow_{};
+    std::array<bool, tour::MouseButtonCount> penMouse_{};
     struct OpenGamepad {
         tour::GamepadId id = 0;
         SDL_Gamepad* handle = nullptr;

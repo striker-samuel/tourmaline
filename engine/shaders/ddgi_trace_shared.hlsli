@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "common.hlsli"
+#include "ray_origin.hlsli"
 #include "ddgi_common.hlsli"
 
 // Compact diffuse proxy shared by both ray-query paths. The coarsest
@@ -147,14 +148,16 @@ DdgiRay TraceProbePath(FrameUniforms frame, GPU_PTR_READ(RayMaterialBuffer) rayM
 
         result.radiance += throughput * baseColor * emissive;
         // Keep the offset local to the hit, independent of cascade spacing.
-        const float3 start = hitPoint + normal * 0.004f;
+        const float3 start = OffsetRayOrigin(hitPoint, normal, 0.004f);
         const float ndl = saturate(dot(normal, sunDir));
         if (sunScale > 0.0f && frame.env.sunColor.w > 0.0f && ndl > 0.0f) {
             RayDesc sunRay;
             sunRay.Origin = start;
             sunRay.Direction = sunDir;
             sunRay.TMin = 0.0f;
-            sunRay.TMax = maxDistance;
+            // A distant caster can shadow a nearby bounce. Match the default
+            // RT sun reach without changing probe moments or longer bake rays.
+            sunRay.TMax = max(maxDistance, 200.0f);
             RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> sunQ;
             sunQ.TraceRayInline(rayScene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
                                 0xff, sunRay);

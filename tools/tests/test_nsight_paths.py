@@ -42,6 +42,25 @@ class NsightTracePathTests(unittest.TestCase):
             self.assertEqual(json.loads(config.read_text(encoding="utf-8"))["scratch_dir"],
                              str(scratch.resolve()))
 
+    def test_windows_trace_uses_cli_target_and_one_frame_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = root / "Benchmark.exe"
+            exe.write_bytes(b"fixture")
+            pak = root / "forest.pak"
+            pak.write_bytes(b"test input")
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log):
+                rc = perf.main(["trace", "--exe", str(exe), "--pak", str(pak),
+                                "--platform", "Windows", "--trace-frames", "2",
+                                "--paths-config", str(root / "paths.json"), "--dry-run"])
+            self.assertEqual(rc, 0)
+            cmd = json.loads(log.getvalue())["command"]
+            self.assertIn("--platform=Windows (x86_64)", cmd)
+            self.assertEqual([x for x in cmd if x.startswith(("--limit-to-frames=", "--num-frames="))],
+                             ["--limit-to-frames=2"])
+            self.assertIn("--bench 4", " ".join(cmd))
+
     def test_ten_frame_trace_plan_uses_selected_disks_without_running(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -68,7 +87,7 @@ class NsightTracePathTests(unittest.TestCase):
             cmd = result["command"]
             self.assertIn("--start-after-frames=10", cmd)
             self.assertIn("--limit-to-frames=10", cmd)
-            self.assertIn("--num-frames=10", cmd)
+            self.assertFalse(any(x.startswith(("--num-frames=", "--platform=")) for x in cmd))
             self.assertIn("--bench 12", " ".join(cmd))
             # The harness RESOLVES the capture/scratch dirs before
             # planning (resolve_paths/expanduser().resolve()) - on hosts

@@ -9,6 +9,17 @@
 // RecordGpuCascade / HintGpuCascade are WorldRenderer member/static helpers.
 std::array<WorldRenderer::GpuCascadeSubmission, smvk::kMaxCascades> gpuCascades{};
 
+// Every animated page shares the current pose buffer and global base.
+const uint32_t cascadeSkinCount =
+    fc.skinDeformedValid ? m_skinLastSpan.end - m_skinLastSpan.first : 0;
+const auto attachCascadePose = [&](tour::gpu_scene::RasterVsPush& vs) {
+    if (cascadeSkinCount) {
+        vs.skinDeformed = fc.skinDeformedBda;
+        vs.skinDeformedBase = fc.skinDeformedBase;
+        vs.skinValid = (cascadeSkinCount << 1u) | 1u;
+    }
+};
+
 static const bool s_gpuSceneShadows = [] {
     const char* e = std::getenv("TOURMALINE_GPU_SCENE_SHADOWS");
     return !e || std::strcmp(e, "0") != 0;
@@ -159,7 +170,7 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
         // FrameArena allocations remain valid until the recording callbacks
         // have copied the entire compute push data.
         const auto ticketStart = std::chrono::steady_clock::now();
-        const auto tickets = m_gpuSceneSync.LeafTicketsFrame(m_gpuSceneDatabase);
+        const auto tickets = leafTickets();
         const double ticketMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ticketStart)
                 .count();
@@ -187,10 +198,8 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
         // covers its entire visible set on every frame.
         const std::span<const tour::gpu_scene::LeafTicket> batchSpan(tickets);
         const auto selectStart = std::chrono::steady_clock::now();
-        const auto selected = tour::gpu_scene::SelectPassedInstanceRangesFrame(
-            m_gpuSceneDatabase, batchSpan, unionFrustum,
-            tour::gpu_scene::CandidateMode::Frustum, tour::gpu_scene::MaxPassedLeafRanges,
-            tour::gpu_scene::MaxShadowBatchCandidates);
+        const auto selected = m_gpuSceneSync.SelectPublishedLeaves(
+            m_gpuSceneDatabase, unionFrustum, tour::gpu_scene::MaxShadowBatchCandidates);
         const double selectMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - selectStart)
                 .count();
@@ -475,6 +484,7 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
                     result.vs = {workBda, addresses.instances, viewBda,
                                  uint32_t(m_gpuSceneDatabase.instances.Size()),
                                  raster.commandCapacity};
+                    attachCascadePose(result.vs);
 
                     // All scratch is owned per flight by the candidate validator.
                     // This pass must precede the first cascade render pass.
@@ -685,6 +695,7 @@ if (fusedActive && shadowProgramsReady) {
             result.viewLogical = resources.viewLogical;
             result.vs = {workBda, addresses.instances, viewBda, instanceCount,
                          rasterPush.commandCapacity};
+            attachCascadePose(result.vs);
 
             const uint32_t groups = (instanceCount + 63u) / 64u;
             auto& pass = m_rendergraph->AddComputePass("GpuSceneCascadeBuildFused");
@@ -915,6 +926,7 @@ if (m_hierarchyRenderActive && shadowProgramsReady && m_gpuSceneRasterDrawActive
             result.expandedLogical = hierarchy.expandedLogical;
             result.vs = {workBda, m_hierarchyExpandedBda, viewBda, totalRows,
                          rasterPush.commandCapacity};
+            attachCascadePose(result.vs);
 
             const uint32_t groups = (candidates + 63u) / 64u;
             auto& pass = m_rendergraph->AddComputePass("GpuSceneHierarchyShadow");

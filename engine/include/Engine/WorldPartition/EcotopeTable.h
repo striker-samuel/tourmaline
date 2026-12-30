@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -77,16 +78,24 @@ struct EcotopeTable {
                 w[m.index[i]] += m.weight[i] * factor;
         }
         EcotopeMix Pack() const {
+            return PackRows(UINT32_MAX);
+        }
+
+        // Sparse blends can supply a superset of the participating rows.
+        // Visit in ordinal order to preserve stable ties and float rounding.
+        EcotopeMix PackRows(uint32_t candidates) const {
+            static_assert(Capacity == 32);
             EcotopeMix result;
             std::array<float, 4> best{};
             float sum = 0;
-            for (unsigned i = 0; i < Capacity; ++i) {
+            for (; candidates; candidates &= candidates - 1) {
+                const auto i = std::countr_zero(candidates);
                 if (w[i] <= 0)
                     continue;
                 sum += w[i];
                 float v = w[i];
                 uint8_t id = uint8_t(i);
-                for (unsigned j = 0; j < 4; ++j)
+                for (unsigned j = 0; j < 4 && v > 0; ++j)
                     if (v > best[j]) {
                         std::swap(best[j], v);
                         std::swap(result.index[j], id);
@@ -98,10 +107,12 @@ struct EcotopeTable {
             // Round cumulative weights to retain exactly 255 for full coverage.
             float cumulative = 0;
             unsigned previous = 0;
-            for (unsigned i = 0; i < 4; ++i) {
+            for (unsigned i = 0; i < 4 && best[i] > 0; ++i) {
                 cumulative += best[i];
-                const unsigned next =
-                    unsigned(std::lround(std::min(255.f, sum) * (cumulative / top)));
+                const float value = std::min(255.f, sum) * (cumulative / top);
+                // Nonnegative UNORM. Widen before adding the half unit so
+                // the float immediately below a tie still rounds down.
+                const unsigned next = unsigned(double(value) + .5);
                 result.weight[i] = uint8_t(next - previous);
                 previous = next;
             }
@@ -152,10 +163,26 @@ struct EcotopeTable {
     // ECO2: source bindings, table, then runs of identical index/weight tuples, in tile order.
     // A tile with no paint is a single zero count, with no allocation on load.
     template <class GetTile>
-    std::vector<uint8_t> Encode(unsigned blocks, unsigned side, GetTile get) const {
+    std::vector<uint8_t> Encode(unsigned blocks,
+                                unsigned side,
+                                GetTile get,
+                                std::span<const uint8_t> previous = {},
+                                std::span<const uint8_t> dirty = {}) const {
         if (!Valid())
             throw std::runtime_error("Invalid ecotope palette");
+        // Preserve the validated run bytes of unchanged tiles. A reduced
+        // palette needs a full recheck of all indices before writing.
+        RunIndex reuse;
+        if (!previous.empty()) {
+            if (dirty.size() != size_t(blocks) * blocks)
+                throw std::runtime_error("Invalid ecotope edit grid");
+            const auto prior = Decode(previous, blocks, side, &reuse);
+            if (prior.rows.size() > rows.size())
+                reuse.clear();
+        }
         std::vector<uint8_t> out{'E', 'C', 'O', '2'};
+        if (!previous.empty())
+            out.reserve(previous.size() + 65536);
         auto u32 = [&](uint32_t v) {
             for (int i = 0; i < 4; ++i)
                 out.push_back(uint8_t(v >> (8 * i)));
@@ -172,6 +199,13 @@ struct EcotopeTable {
             out.push_back(row.wetland);
         }
         for (unsigned i = 0; i < blocks * blocks; ++i) {
+            if (!reuse.empty() && !dirty[i]) {
+                const auto runs = reuse[i];
+                u32(runs.empty() ? 0u : side * side);
+                if (!runs.empty())
+                    out.insert(out.end(), runs.begin(), runs.end());
+                continue;
+            }
             const Tile& t = get(i);
             if (t.empty() ||
                 std::none_of(t.begin(), t.end(), [](auto& m) { return m.Total() != 0; })) {
@@ -183,8 +217,9 @@ struct EcotopeTable {
             u32(uint32_t(t.size()));
             for (size_t a = 0, b; a < t.size(); a = b) {
                 const auto& m = t[a];
-                if (m.Total() > 255 || std::any_of(m.index.begin(), m.index.end(),
-                                                   [&](auto id) { return id >= rows.size(); }))
+                if (m.Total() > 255 || std::any_of(m.index.begin(), m.index.end(), [&](auto id) {
+                        return id >= rows.size();
+                    }))
                     throw std::runtime_error("Invalid ecotope paint");
                 for (b = a + 1; b < t.size() && t[b] == m; ++b) {
                 }

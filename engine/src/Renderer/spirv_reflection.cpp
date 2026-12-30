@@ -37,12 +37,18 @@ ShaderStage ToRhiStages(uint32_t reflectStages) {
 
 BindingKind ResourceKind(SpvReflectDescriptorType type) {
     switch (type) {
-    case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE: return BindingKind::Sampled;
-    case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER: return BindingKind::Sampler;
-    case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER: return BindingKind::StorageBuffer;
-    case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_IMAGE: return BindingKind::StorageImage;
-    case SPV_REFLECT_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: return BindingKind::Acceleration;
-    default: return BindingKind::Unknown;
+    case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+        return BindingKind::Sampled;
+    case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER:
+        return BindingKind::Sampler;
+    case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+        return BindingKind::StorageBuffer;
+    case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+        return BindingKind::StorageImage;
+    case SPV_REFLECT_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+        return BindingKind::Acceleration;
+    default:
+        return BindingKind::Unknown;
     }
 }
 
@@ -355,7 +361,7 @@ bool ValidateEngineShader(const SpirvReflection& shader, bool rayQueries, std::s
         if (r.set != 0 || r.binding >= slots.size())
             return fail("outside the engine layout");
         const auto& slot = slots[r.binding];
-        if ((BindlessStages & shader.stage) != shader.stage)
+        if ((BindingStages(slot.binding, true) & shader.stage) != shader.stage)
             return fail("stage cannot see this binding");
         if (r.binding == kBinding_RayTracingScene && !rayQueries)
             return fail("ray queries disabled");

@@ -14,7 +14,7 @@
 // (The SGGI half — the baked .sggi world-field lattice dots — is
 // RETIRED with the legacy octree: stage 3 of the octree retirement.)
 //
-// Draws in the ImGui foreground per viewport (no depth test — occluded
+// Draws in the viewport window (no depth test — occluded
 // markers stay visible, like the App's probe overlays); the
 // baked-manifest capture overlay keeps its own (distance) colors, so
 // predicted-vs-baked never share a channel: predicted cubemap probes
@@ -208,9 +208,9 @@ void EditorApp::RefreshCubemapDensity() {
     Log(std::string("Cubemap density (") + m_cubemapDensityScene + "): " + m_cubemapDensityInfo);
 }
 
-void EditorApp::DrawBakeDensityOverlay() {
+void EditorApp::DrawBakeDensityOverlay(ImDrawList* dl) {
     // MODAL: GI authoring previews belong to LIGHTING mode.
-    if (m_mode != EditorMode::Lighting)
+    if (!ProbeToolsVisible())
         return;
     if (!m_world)
         return;
@@ -220,7 +220,7 @@ void EditorApp::DrawBakeDensityOverlay() {
     // read live like DrawCaptureBallOverlay so the two never disagree).
     std::vector<CubemapProbeRow> bakedRows;
     CubemapProbeRowsFromFile(bakedRows);
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const auto offset = StageHost()->Pos;
     for (int i = 0; i < ViewportCount(); ++i) {
         const EditorViewport& vp = m_viewports[i];
         const glm::mat4 vpm = vp.viewProj;
@@ -239,12 +239,12 @@ void EditorApp::DrawBakeDensityOverlay() {
             // draw over the view through the eye-plane-only test.
             if (ndc.z < 0.0f || ndc.z > 1.0f)
                 return false;
-            out.x = vp.rect.x + (ndc.x * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = vp.rect.y + (ndc.y * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = offset.x + vp.rect.x + (ndc.x * 0.5f + 0.5f) * float(vp.rect.w);
+            out.y = offset.y + vp.rect.y + (ndc.y * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
-        dl->PushClipRect(ImVec2(vp.rect.x, vp.rect.y),
-                         ImVec2(vp.rect.x + vp.rect.w, vp.rect.y + vp.rect.h),
+        dl->PushClipRect(ImVec2(offset.x + vp.rect.x, offset.y + vp.rect.y),
+                         ImVec2(offset.x + vp.rect.x + vp.rect.w, offset.y + vp.rect.y + vp.rect.h),
                          true);
         // ---- cubemap density: predicted probes, depth-colored ----
         {
@@ -281,11 +281,11 @@ void EditorApp::DrawBakeDensityOverlay() {
                               "(depth red->pink, placement markers)",
                               m_cubemapDensity.size(),
                               bakedRows.size());
-            DensityCaption(dl, vp.rect.x, vp.rect.y, 52.0f, ccap);
+            DensityCaption(dl, offset.x + vp.rect.x, offset.y + vp.rect.y, 52.0f, ccap);
             if (!m_cubemapDensityInfo.empty())
                 DensityCaption(dl,
-                               vp.rect.x,
-                               vp.rect.y,
+                               offset.x + vp.rect.x,
+                               offset.y + vp.rect.y,
                                68.0f,
                                m_cubemapDensityInfo.c_str(),
                                IM_COL32(180, 200, 220, 255));

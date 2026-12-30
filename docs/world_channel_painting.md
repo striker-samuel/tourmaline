@@ -1,8 +1,10 @@
 # Painting world channels
 
-Open **World Map** with **C** in the editor and select **Ecotopes**. Browse to
-the source directory containing `terrain.meta`, the height PNGs and the mask
-PNGs. The editor loads those source files in the background. The current
+Open **World Map** with **C** in the editor and select **Ecotopes**. With an
+attached terrain, the editor loads its source in the background. You can
+also browse to the directory containing `terrain.meta`, height and mask PNGs.
+For 3D painting select **Brush > World channels**. Both views work on the
+same document when bound to the same source. The current
 editor can open up to 8 × 8 height tiles and 48 × 48 mask tiles.
 
 ## Brushes
@@ -15,9 +17,16 @@ Heath, Wetland and Wet meadow use the same tool. Each is a text file in
 
 | Channel | Target | What consumes it |
 | --- | --- | --- |
-| `surface.ecotope` | Normalized meadow, heath and wetland mix | Ground and grass colors on ecotope terrain, wetland placement rejection |
+| `surface.ecotope` | Palette rows, sampled mix or foundation weights | Ground and grass colors on ecotope terrain, wetland placement rejection |
 | `placement.density` | Probability from 0 to 1 | Procedural placement where the graph reads the green mask |
 | `terrain.coverage` | Solid fraction from 0 to 1 | Terrain holes and navigation support. Below 0.5 is a hole |
+
+Use **Row operation** to blend palette rows, remove just the chosen rows,
+or fill unpainted weight. The picker preserves up to four painted rows and
+the weight left for the local source. Selecting a new row returns to manual
+blending. Density and coverage support Set, Add, Subtract, Multiply, Minimum
+and Maximum. The [interaction guide](editor_brush_interactions.md) explains
+how to register new operations.
 
 A stroke multiplies the channel weight by brush flow, radial falloff and
 optional pen pressure. Radius and elevation limits are in metres. Spacing

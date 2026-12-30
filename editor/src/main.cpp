@@ -2,13 +2,18 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_app.h"
+#include "editor_presentation.h"
+#include <optional>
+#include <string_view>
 
+#include <Engine/Memory/alloc_config.h>
 #include <Engine/Memory/memory.h>
 #include <Engine/Rendergraph/dlss.h>        // DlssSetStartupEnabled (Streamline never loads here)
 #include <Engine/Utils/shader_hot_reload.h> // the dev watched recompile (TOURMALINE_SHADER_RELOAD)
 #include <Engine/Utils/shader_library.h>    // the engine shader mount (before the Live view)
 #include <Engine/debug_log.h>               // SetTraceEnabled (mute engine dashboards)
 
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,10 +35,49 @@
 // ---------------------------------------------------------------------------
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_video.h>
 #include <dbghelp.h>
+#include <shobjidl.h>
 #include <windows.h>
 
 namespace {
+
+// The launcher supplies the desktop's identity. Never switch desktops or
+// move another process's window. Fail closed if the target has gone away.
+bool PlaceOnDesktop(SDL_Window* window, const GUID& target) {
+    auto hwnd = static_cast<HWND>(SDL_GetPointerProperty(
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    if (!hwnd)
+        return false;
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(init) && init != RPC_E_CHANGED_MODE)
+        return false;
+    IVirtualDesktopManager* manager = nullptr;
+    HRESULT result =
+        CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&manager));
+    if (SUCCEEDED(result)) {
+        result = manager->MoveWindowToDesktop(hwnd, target);
+        GUID actual{};
+        if (SUCCEEDED(result))
+            result = manager->GetWindowDesktopId(hwnd, &actual);
+        if (SUCCEEDED(result) && actual != target)
+            result = E_FAIL;
+        manager->Release();
+    }
+    if (SUCCEEDED(init))
+        CoUninitialize();
+    if (FAILED(result)) {
+        std::fprintf(stderr,
+                     "[Editor] Cannot open on requested desktop (0x%08lx)\n",
+                     static_cast<unsigned long>(result));
+        return false;
+    }
+    std::cerr << "[Editor] Verified virtual desktop before show\n";
+    SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+    SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+    return true;
+}
 
 FILE* g_crashLog = nullptr;
 
@@ -325,28 +369,55 @@ void InstallCrashHandler() {
 namespace {
 
 void PrintUsage(const char* prog) {
-    std::cout << "Usage: " << (prog ? prog : "Editor")
-              << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
-                 " [--content-dir <dir>] [--strict]\n"
-              << "  --project is REQUIRED: the editor never picks a project\n"
-              << "  itself — EditorLauncher.exe owns selection (recents +\n"
-              << "  New/Browse) and spawns this exe with --project.\n"
-              << "  --scene opens any SOURCE scene at boot (the same dispatch\n"
-              << "  as the open dialog: .tour replays the authored scene,\n"
-              << "  .gltf/.glb runs the import funnel — glTF is import-only\n"
-              << "  content and the editor is the importer). Cooked paks run\n"
-              << "  in the App (the editor is the WYSIWYG authoring tool;\n"
-              << "  pak opens are refused).\n"
-              << "  --strict: resource-pool exhaustion ABORTS with a fatal\n"
-              << "  diagnostic instead of degrading silently (dev/diagnosis;\n"
-              << "  same as TOURMALINE_STRICT=1 — see AGENTS.md).\n";
+    std::cout
+        << "Usage: " << (prog ? prog : "Editor")
+        << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
+           " [--content-dir <dir>] [--display <n>] [--fullscreen] [--unlit | --matcap] [--strict]"
+           " [--present fifo|mailbox|immediate|relaxed] [--max-fps N]"
+           " [--editor-tcp PORT [--editor-tcp-actions [--editor-tcp-project]]]\n"
+        << "  --editor-tcp PORT enables local status on IPv4 loopback (0 for a free port).\n"
+        << "  --editor-tcp-project also permits explicit project writes, including bake exports "
+           "and registered clip cues.\n"
+        << "  --editor-tcp-actions requires TOURMALINE_EDITOR_TCP_TOKEN (64 lowercase hex "
+           "digits).\n"
+        << "  --matcap[=clay|silver|terracotta] starts terrain relief inspection (Shift+F2).\n"
+        << "  --unlit starts the primary viewport in fast editing mode (F2).\n"
+        << "  --present selects the editor window presentation mode. Immediate may tear.\n"
+        << "  --max-fps limits interactive rendering to 1..1000 FPS. Zero removes the cap.\n"
+        << "  --display selects a connected display by number, starting at 1.\n"
+        << "  --fullscreen fills that display at its current resolution.\n"
+        << "  --project is REQUIRED: the editor never picks a project\n"
+        << "  itself — EditorLauncher.exe owns selection (recents +\n"
+        << "  New/Browse) and spawns this exe with --project.\n"
+        << "  --scene opens any SOURCE scene at boot (the same dispatch\n"
+        << "  as the open dialog: .tour replays the authored scene,\n"
+        << "  .gltf/.glb runs the import funnel — glTF is import-only\n"
+        << "  content and the editor is the importer). Cooked paks run\n"
+        << "  in the App (the editor is the WYSIWYG authoring tool;\n"
+        << "  pak opens are refused).\n"
+        << "  --strict: resource-pool exhaustion ABORTS with a fatal\n"
+        << "  diagnostic instead of degrading silently (dev/diagnosis;\n"
+        << "  same as TOURMALINE_STRICT=1 — see AGENTS.md).\n";
+}
+
+tour::config::GpuMemoryProfile EditorGpuProfile() {
+    using tour::config::GpuMemoryProfile;
+    const char* value = std::getenv("TOURMALINE_EDITOR_GPU_PROFILE");
+    if (!value || !*value || std::strcmp(value, "editor") == 0)
+        return GpuMemoryProfile::Editor;
+    if (std::strcmp(value, "runtime") != 0)
+        std::fprintf(
+            stderr, "[Editor] Unknown TOURMALINE_EDITOR_GPU_PROFILE='%s', using runtime\n", value);
+    return GpuMemoryProfile::Runtime;
 }
 
 } // namespace
 
 int main(int argc, const char* argv[]) {
-    // Reserve linear-allocator virtual address space FIRST (see
-    // Engine/Memory/memory.h) — before any subsystem init.
+    // InitMemory freezes the profile and per-heap overrides on first use.
+    tour::config::MemCliOverrides memory{};
+    memory.gpuProfile = EditorGpuProfile();
+    tour::config::ApplyMemCliOverrides(memory);
     tour::InitMemory();
     // Mute the periodic engine dashboards ([GfxProbe]/[GfxFilter]
     // view + dispatch, [exposure] record/download — SMVK_TRACE_LOG):
@@ -402,7 +473,13 @@ int main(int argc, const char* argv[]) {
     const char* scenePath = nullptr;
     const char* outPak = nullptr;
     const char* projectDir = nullptr;
+    editor::tcp::Config tcp;
+    bool tcpActions = false;
     bool strict = false;
+    bool fullscreen = false, unlit = false;
+    std::optional<tour::TerrainMatCap::Finish> matCap;
+    uint32_t display = 0;
+    std::optional<unsigned> present, limit;
     for (int i = 1; i < argc; ++i) {
         const char* a = argv[i];
         // --scene: the GENERIC source-scene open (any .tour or
@@ -429,6 +506,60 @@ int main(int argc, const char* argv[]) {
             outPak = argv[++i];
         } else if (std::strncmp(a, "--out-pak=", 10) == 0) {
             outPak = a + 10;
+        } else if (std::strcmp(a, "--editor-tcp") == 0 ||
+                   std::strncmp(a, "--editor-tcp=", 13) == 0) {
+            const char* port = a[12] == '=' ? a + 13 : (i + 1 < argc ? argv[++i] : "");
+            if (!tcp.parsePort(port)) {
+                PrintUsage(argv[0]);
+                return EXIT_FAILURE;
+            }
+        } else if (std::strcmp(a, "--editor-tcp-actions") == 0 && !tcpActions) {
+            tcpActions = true;
+        } else if (std::strcmp(a, "--editor-tcp-project") == 0 && !tcp.projectWrites) {
+            tcp.projectWrites = true;
+        } else if (std::strcmp(a, "--unlit") == 0) {
+            unlit = true;
+            matCap.reset();
+        } else if (std::strcmp(a, "--matcap") == 0 || std::strncmp(a, "--matcap=", 9) == 0) {
+            using Finish = tour::TerrainMatCap::Finish;
+            const std::string_view choice = a[8] ? a + 9 : "clay";
+            if (choice == "clay")
+                matCap = Finish::Clay;
+            else if (choice == "silver")
+                matCap = Finish::Silver;
+            else if (choice == "terracotta")
+                matCap = Finish::Terracotta;
+            else {
+                std::cerr << "Expected clay, silver or terracotta for --matcap.\n";
+                return EXIT_FAILURE;
+            }
+            unlit = false;
+        } else if (std::strcmp(a, "--present") == 0 || std::strncmp(a, "--present=", 10) == 0) {
+            const char* value = a[9] == '=' ? a + 10 : (i + 1 < argc ? argv[++i] : "");
+            const auto mode = editor::presentation::Parse(value);
+            if (present || !mode) {
+                std::cerr << "Provide one --present mode (fifo, mailbox, immediate or relaxed).\n";
+                return EXIT_FAILURE;
+            }
+            present = mode;
+        } else if (std::strcmp(a, "--max-fps") == 0 || std::strncmp(a, "--max-fps=", 10) == 0) {
+            const char* value = a[9] == '=' ? a + 10 : (i + 1 < argc ? argv[++i] : "");
+            const auto fps = editor::presentation::ParseLimit(value);
+            if (limit || !fps) {
+                std::cerr << "Provide one --max-fps limit in 0..1000.\n";
+                return EXIT_FAILURE;
+            }
+            limit = fps;
+        } else if (std::strcmp(a, "--fullscreen") == 0) {
+            fullscreen = true;
+        } else if (std::strcmp(a, "--display") == 0 || std::strncmp(a, "--display=", 10) == 0) {
+            const char* value = a[9] == '=' ? a + 10 : (i + 1 < argc ? argv[++i] : "");
+            const char* end = value + std::strlen(value);
+            const auto [last, error] = std::from_chars(value, end, display);
+            if (error != std::errc{} || last != end || !display) {
+                std::cerr << "--display requires a positive display number.\n";
+                return EXIT_FAILURE;
+            }
         } else if (std::strcmp(a, "--strict") == 0) {
             // STRICT RESOURCES (see AGENTS.md): resource-pool exhaustion
             // aborts with a fatal diagnostic instead of degrading
@@ -448,7 +579,24 @@ int main(int argc, const char* argv[]) {
     // never picks a project itself — the launcher (EditorLauncher.exe)
     // owns selection (recents + New/Browse) and spawns this exe with
     // --project. The old in-editor blocking modal is gone with the flow.
-    if (!projectDir) {
+    if (tcp.projectWrites && !tcpActions) {
+        PrintUsage(argv[0]);
+        return EXIT_FAILURE;
+    }
+    if (tcpActions) {
+        const auto* key = std::getenv("TOURMALINE_EDITOR_TCP_TOKEN");
+        if (!key || !tcp.setToken(key)) {
+            PrintUsage(argv[0]);
+            return EXIT_FAILURE;
+        }
+        // Child processes launched from Editor must not inherit the control key.
+#ifdef _WIN32
+        _putenv_s("TOURMALINE_EDITOR_TCP_TOKEN", "");
+#else
+        unsetenv("TOURMALINE_EDITOR_TCP_TOKEN");
+#endif
+    }
+    if (!projectDir || !*projectDir) {
         std::cerr << "Editor: no project (--project <dir> required; the "
                      "EditorLauncher picks one)\n";
         PrintUsage(argv[0]);
@@ -499,6 +647,42 @@ int main(int argc, const char* argv[]) {
     }
 
     editor::EditorApp app;
+#if defined(TOURMALINE_EDITOR_PLAY_V1_LINKED)
+    app.SetGameEntry(&tourmaline_play_v1);
+#elif defined(TOURMALINE_EDITOR_GAME_LINKED)
+    app.SetGameEntry(&TourmalineEditorEntry);
+#endif
+    app.SetEditorGpuProfile(memory.gpuProfile == tour::config::GpuMemoryProfile::Editor);
+    app.ConfigureTcp(std::move(tcp));
+    if (unlit || matCap)
+        app.StartEditingView(matCap);
+    static_assert(int(smvk::PresentMode::Fifo) == 0 && int(smvk::PresentMode::Mailbox) == 1 &&
+                  int(smvk::PresentMode::Immediate) == 2 &&
+                  int(smvk::PresentMode::FifoRelaxed) == 3);
+    if (present)
+        app.SetPresentMode(smvk::PresentMode(*present));
+    if (limit)
+        app.SetMaxFps(*limit);
+    app.SetFullscreen(fullscreen);
+    app.SetStartupDisplay(display);
+    if (!app.ConfigureBrushReplay(std::getenv("TOURMALINE_EDITOR_BRUSH_REPLAY"))) {
+        std::cerr << "Brush replay requires TOURMALINE_EDITOR_PREFS_DIR and 1..1000 cycles "
+                     "or tcp-assets, tcp, tcp-path, tcp-box, tcp-path-box or tcp-windows with "
+                     "authenticated "
+                     "editor actions.\n";
+        return EXIT_FAILURE;
+    }
+#ifdef _WIN32
+    if (const wchar_t* desktop = _wgetenv(L"TOURMALINE_EDITOR_DESKTOP_GUID"); desktop && *desktop) {
+        GUID target{};
+        if (FAILED(IIDFromString(desktop, &target)) || target == GUID_NULL) {
+            std::cerr << "Invalid TOURMALINE_EDITOR_DESKTOP_GUID.\n";
+            return EXIT_FAILURE;
+        }
+        app.SetWindowPlacement([target](SDL_Window* w) { return PlaceOnDesktop(w, target); });
+    }
+#endif
+    app.SetHitchLogMs(run.hitchLogMs);
     // The REQUIRED project (checked above): the launcher's pick. Opens at
     // Initialize (replacing the old prefs auto-reopen + the modal).
     app.SetBootProject(projectDir, run);
@@ -516,7 +700,7 @@ int main(int argc, const char* argv[]) {
     if (outPak)
         app.SetOutPak(outPak);
     try {
-        if (!app.Run())
+        if (!app.Run() || !app.BrushReplaySucceeded())
             return EXIT_FAILURE;
     } catch (const std::exception& e) {
         std::cerr << "\nERROR: " << e.what() << std::endl;

@@ -5,27 +5,21 @@
 // different namespace/selection mode in EditorApp's parent world.
 // The host's ResourceManager and GPU device remain shared.
 #include "editor_app.h"
+#include "editor_change_ui.h"
+#include "editor_prefab_files.h"
 #include "editor_prefab_sync.h"
 #include "editor_secondary_view.h"
 #include "editor_world_session.h"
 #include <Engine/Asset/tour.h>
 #include <Engine/Scene/scene.h>
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <filesystem>
-#include <fstream>
 #include <glm/gtx/matrix_decompose.hpp>
 #include <source_import/gltf.h>
 #include <string>
 #include <system_error>
 #include <utility>
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <Windows.h>
-#endif
 
 namespace editor {
 namespace {
@@ -70,25 +64,7 @@ bool SameSource(const std::string& a, const std::string& b) {
     const fs::path y = fs::weakly_canonical(fs::path(b), ec);
     return !ec && x == y;
 }
-bool FingerprintFile(const fs::path& path, uint64_t& fingerprint) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input)
-        return false;
-    uint64_t hash = 14695981039346656037ull;
-    char bytes[65536];
-    while (input) {
-        input.read(bytes, sizeof(bytes));
-        const std::streamsize count = input.gcount();
-        for (std::streamsize i = 0; i < count; ++i) {
-            hash ^= static_cast<uint8_t>(bytes[i]);
-            hash *= 1099511628211ull;
-        }
-    }
-    if (!input.eof())
-        return false;
-    fingerprint = hash;
-    return true;
-}
+using prefab::FingerprintFile;
 uint32_t PrefabSourceNode(const tour::World& world, uint32_t mergedNode) {
     if (world.pages.empty() || world.pageMergedNodes.empty())
         return UINT32_MAX;
@@ -122,6 +98,12 @@ void EditorApp::RequestReturnFromPrefab(bool save) {
 }
 
 void EditorApp::ProcessFullPrefabNavigation() {
+    if ((m_fullPrefabReturnRequested || !m_fullPrefabRequestedPath.empty()) &&
+        !AllowHullReplacement()) {
+        m_fullPrefabReturnRequested = false;
+        m_fullPrefabRequestedPath.clear();
+        return;
+    }
     if (m_fullPrefabReturnRequested) {
         m_fullPrefabReturnRequested = false;
         if (m_fullPrefabParentSnapshot.empty())
@@ -136,12 +118,12 @@ void EditorApp::ProcessFullPrefabNavigation() {
         const std::vector<EditorCam> parentCameras = m_fullPrefabParentCameras;
         const std::vector<uint32_t> parentSelection = m_fullPrefabParentSelection;
         const uint32_t parentSelected = m_fullPrefabParentSelected;
-        if (!OpenTourFile(snapshot)) {
+        if (!OpenTourFile(snapshot, TourOpen::Snapshot)) {
             Log("Prefab: could not restore parent snapshot: " + snapshot);
             return;
         }
         m_tourPath = target;
-        m_tourDirty = dirty;
+        SetTourDirty(dirty);
         if (!parentCameras.empty())
             m_editorCams = parentCameras;
         const auto restored = editor::world_session::RestoreSelection(
@@ -188,7 +170,7 @@ void EditorApp::ProcessFullPrefabNavigation() {
     // Save a copy of the live document, preserving original path and
     // dirty flag. Never call CloseScene (which writes the parent file).
     const std::string previousTarget = TourTarget();
-    const bool previousDirty = m_tourDirty;
+    const bool previousDirty = TourDirty();
     const std::vector<EditorCam> previousCameras = m_editorCams;
     const std::vector<uint32_t> previousSelection = m_selection;
     const uint32_t previousSelected = m_selected;
@@ -204,12 +186,12 @@ void EditorApp::ProcessFullPrefabNavigation() {
         Log("Prefab: failed to open source; recovering parent snapshot.");
         // Do not silently discard the parent snapshot when recovery
         // fails: keep the file for manual recovery and report its path.
-        if (!OpenTourFile(tmp.generic_string())) {
+        if (!OpenTourFile(tmp.generic_string(), TourOpen::Snapshot)) {
             Log("Prefab: parent recovery failed; snapshot retained: " + tmp.generic_string());
             return;
         }
         m_tourPath = previousTarget;
-        m_tourDirty = previousDirty;
+        SetTourDirty(previousDirty);
         m_editorCams = previousCameras;
         const auto restored = editor::world_session::RestoreSelection(
             previousSelected,
@@ -230,6 +212,110 @@ void EditorApp::ProcessFullPrefabNavigation() {
         "' (Save & Return or Discard & Return in File).");
 }
 
+// Average the joint cloud instead of assuming a particular DCC root or
+// bone name. The armature can stay fixed while its pelvis travels.
+static glm::vec3 PreviewCenterXZ(const tour::WorldPage& page) {
+    const auto& transforms = page.m_hierarchy.globalTransform;
+    glm::dvec3 sum(0);
+    uint32_t count = 0;
+    for (auto node : page.skeleton.joints) {
+        if (node >= transforms.size())
+            continue;
+        const auto& p = transforms[node][3];
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+            continue;
+        sum += glm::dvec3(p);
+        ++count;
+    }
+    if (!count)
+        return {};
+    glm::vec3 center(sum / double(count));
+    // The draw applies the mesh instance transform after the skin palette.
+    // In particular, imported models can carry a rotated or scaled basis.
+    for (const auto& row : page.m_hierarchy.tables.meshes) {
+        if (row.node < transforms.size() && row.mesh != UINT32_MAX &&
+            page.GetMeshSkinStream(tour::WorldPageStaticMeshHandle::Mint(row.mesh))) {
+            center = glm::vec3(transforms[row.node] * glm::vec4(center, 1));
+            break;
+        }
+    }
+    return {center.x, 0, center.z};
+}
+
+bool EditorApp::StartPrefabAnimation(const tour::Clip& clip, bool graph) {
+    if (!m_prefab.world || !(clip.duration > 0) || !std::isfinite(clip.duration))
+        return false;
+    for (size_t i = 0; i < m_prefab.world->pages.size(); ++i) {
+        auto& page = *m_prefab.world->pages[i];
+        if (!page.hasSkeleton || !page.skeleton.Count())
+            continue;
+        StopPrefabAnimation();
+        m_prefabAnimationClusterIndex = i;
+        m_prefabAnimationRest = page.m_hierarchy.localTransform;
+        m_previewBindCenter = PreviewCenterXZ(page);
+        m_graphPose = graph;
+        if (!graph) {
+            m_prefabAnimationClip = clip;
+            m_prefabAnimationSource = m_assetsSel;
+            m_previewClipIndex = m_animationInspectClip;
+            m_prefabTimeline = m_cueDraft;
+            m_prefabTimeline.play(clip);
+        }
+        m_prefabAnimationPreview = true;
+        m_showPrefabWindow = true;
+        return true;
+    }
+    return false;
+}
+
+void EditorApp::RestorePreviewJoints() {
+    if (!m_prefab.world || m_prefabAnimationClusterIndex >= m_prefab.world->pages.size())
+        return;
+    auto& h = m_prefab.world->pages[m_prefabAnimationClusterIndex]->m_hierarchy;
+    if (h.localTransform.size() == m_prefabAnimationRest.size()) {
+        for (auto joint : m_posedJoints)
+            tour::SetLocalTransform(
+                h, tour::MakeNodeHandle(h, joint), m_prefabAnimationRest[joint]);
+        if (!m_posedJoints.empty())
+            tour::recalculateGlobalTransforms(h);
+    }
+    m_posedJoints.clear();
+}
+
+void EditorApp::StopPrefabAnimation() {
+    if (!m_prefabAnimationPreview)
+        return;
+    RestorePreviewJoints();
+    m_graphPose = false;
+    m_prefabAnimationPreview = false;
+    m_prefabTimeline = {};
+    m_prefabAnimationRest.clear();
+    m_prefabAnimationSource.clear();
+    m_prefabAnimationClip = {};
+}
+
+void EditorApp::SamplePrefabAnimation() {
+    if (!m_prefabAnimationPreview || !m_prefab.world ||
+        m_prefabAnimationClusterIndex >= m_prefab.world->pages.size())
+        return;
+    if (m_graphPose && !m_stateGraph.Player()) {
+        StopPrefabAnimation();
+        return;
+    }
+    auto& page = *m_prefab.world->pages[m_prefabAnimationClusterIndex];
+    const auto* clip = m_graphPose ? m_stateGraph.PreviewClip() : &m_prefabAnimationClip;
+    // A state may animate fewer joints than its predecessor, or none.
+    // Restore only the last pose's targets. Leave unrelated edits intact.
+    RestorePreviewJoints();
+    if (!clip || page.m_hierarchy.localTransform.size() != m_prefabAnimationRest.size())
+        return;
+    for (const auto& track : clip->tracks)
+        if (track.joint < m_prefabAnimationRest.size())
+            m_posedJoints.push_back(track.joint);
+    page.SampleAnimationAt(*clip,
+                           m_graphPose ? m_stateGraph.Timeline().time : m_prefabTimeline.time);
+}
+
 void EditorApp::RequestOpenPrefab(const std::string& path) {
     if (path.empty())
         return;
@@ -241,6 +327,7 @@ void EditorApp::RequestOpenPrefab(const std::string& path) {
                          "Save or Revert before opening another.";
         return;
     }
+    ++m_tcpScene;
     m_prefabRequestedPath = path; // actual load at safe frame boundary
 }
 
@@ -262,6 +349,7 @@ bool EditorApp::LoadPrefabWorld(const std::string& path) {
         return false;
     }
     auto newWorld = tour::MakeProcess<tour::World>();
+    tour::AllocateStaticVertexFmt(*m_context);
     tour::WorldPage& cluster = newWorld->LoadPage(*m_context);
     cluster.SetRetainUploads(true);
     addNode(cluster.m_hierarchy, -1, 0);
@@ -294,6 +382,8 @@ bool EditorApp::LoadPrefabWorld(const std::string& path) {
         m_prefab.error = "Prefab replay failed: " + applyErr;
         return false;
     }
+    for (const auto& issue : issues)
+        Log("Prefab: " + issue, console::Level::Warning);
     m_context->FlushUploads();
     newWorld->ResolveAndFixup_pages();
     if (newWorld->m_hierarchy.hierarchy.size() < 2) {
@@ -301,9 +391,10 @@ bool EditorApp::LoadPrefabWorld(const std::string& path) {
         return false;
     }
     ClosePrefabWorld();
+    m_graphPose = false;
+    m_posedJoints.clear();
     m_prefabAnimationPreview = false;
-    m_prefabAnimationPlaying = false;
-    m_prefabAnimationTime = 0.0f;
+    m_prefabTimeline = {};
     m_prefabAnimationRest.clear();
     m_prefabAnimationSource.clear();
     m_prefab.path = path;
@@ -322,7 +413,11 @@ bool EditorApp::LoadPrefabWorld(const std::string& path) {
     m_prefab.dragNode = UINT32_MAX;
     m_prefab.dragField = -1;
     m_prefab.error.clear();
+    if (!issues.empty())
+        m_prefab.error =
+            std::to_string(issues.size()) + " load warning(s). See Console for details.";
     m_prefab.distance = 7.0f;
+    m_prefab.orthographic = false;
     m_prefab.focus = glm::vec3(0.0f);
     // Fit the independent prefab camera to the source definition,
     // not to the parent world's overall bounds.
@@ -330,6 +425,15 @@ bool EditorApp::LoadPrefabWorld(const std::string& path) {
     if (bounds.mx.x >= bounds.mn.x) {
         m_prefab.focus = (bounds.mn + bounds.mx) * 0.5f;
         m_prefab.distance = std::max(glm::length(bounds.mx - bounds.mn) * 1.35f, 1.5f);
+        // Long weapons and the rest pose's arm span make the scene diagonal
+        // a poor framing measure for an upright character.
+        if (cluster.hasSkeleton && bounds.mx.y > bounds.mn.y) {
+            const auto span = bounds.mx - bounds.mn;
+            const auto extent = std::max(span.y, .6f * std::max(span.x, span.z));
+            m_prefab.distance = std::max(extent * 1.72f, .25f);
+            m_prefab.yaw = -.70f;
+            m_prefab.pitch = .10f;
+        }
     }
     m_showPrefabWindow = true;
     // The actual renderer is created by the boundary step, not by
@@ -372,6 +476,10 @@ void EditorApp::RestorePrefabPreview() {
 void EditorApp::ClosePrefabWorld() {
     // Unsaved temporary source edits NEVER enter the parent .tour.
     RestorePrefabPreview();
+    if (m_prefabTexture || m_retiredPrefabTexture)
+        WaitForDeviceIdle();
+    DropPrefabTexture(m_retiredPrefabTexture);
+    DropPrefabTexture(m_prefabTexture);
     m_prefabRendererRenderable = false;
     if (!m_prefabComposeLogical.empty()) {
         m_rendergraph->FreeImageView(m_prefabComposeLogical);
@@ -384,11 +492,13 @@ void EditorApp::ClosePrefabWorld() {
         m_prefabRenderer.reset();
     }
     m_prefabRendererValid = false;
+    m_graphPose = false;
+    m_posedJoints.clear();
     m_prefabAnimationPreview = false;
-    m_prefabAnimationPlaying = false;
-    m_prefabAnimationTime = 0.0f;
+    m_prefabTimeline = {};
     m_prefabAnimationRest.clear();
     m_prefabAnimationSource.clear();
+    m_layerBrush = {};
     m_prefab.world.reset();
     m_prefab.path.clear();
     m_prefab.sourceFingerprint = 0;
@@ -400,6 +510,11 @@ void EditorApp::ClosePrefabWorld() {
 bool EditorApp::ParentHasTransformOverride(uint32_t node) const {
     for (size_t i = 0; i < m_historyCursor && i < m_history.size(); ++i) {
         const EditCmd& c = m_history[i];
+        if (c.verb == EditVerb::TransformGesture &&
+            std::any_of(c.transforms.begin(),
+                        c.transforms.end(),
+                        [node](const TransformChange& item) { return item.node == node; }))
+            return true;
         if (c.node != node)
             continue;
         if (c.verb == EditVerb::Translate || c.verb == EditVerb::Rotate ||
@@ -437,10 +552,8 @@ void EditorApp::SyncPrefabPreview() {
         const auto& ref = m_references[ri];
         if (ref.root || !ref.enabled)
             continue;
-        const std::string resolved = ri < m_refResolved.size() && !m_refResolved[ri].empty()
-                                         ? m_refResolved[ri]
-                                         : (fs::path(m_projectRoot) / ref.source).string();
-        if (!SameSource(resolved, m_prefab.path))
+        const auto* binding = m_referenceLayout.prefab(ri);
+        if (!binding || !SameSource(PrefabSource(ri), m_prefab.path))
             continue;
         const uint32_t placeholder = RefPlaceholderNode(ri);
         if (placeholder == UINT32_MAX)
@@ -456,13 +569,15 @@ void EditorApp::SyncPrefabPreview() {
             const auto& wanted = source.localTransform[n];
             const auto& saved = m_prefab.savedLocals[n];
             const std::string sourceName = ::tour::getNodeName(source, int(n));
-            const std::string& stableId = GetNodeUuid(source, n);
+            const auto& sourceId = GetNodeUuid(source, n);
+            const auto stableId = tour::PrefabNodeUuid(binding->scope, sourceId);
             // UUIDs survive node renames and are copied by World merge.
             // An ambiguous UUID within this occurrence MUST NOT fall back
             // to a name, which could silently update the wrong node.
-            if (!stableId.empty() && sourceUuidCounts[stableId] != 1)
+            if (!stableId.empty() && sourceUuidCounts[sourceId] != 1)
                 continue;
-            const std::string expected = ref.name + ":" + sourceName;
+            const std::string expected =
+                (ref.nameSpace.empty() ? ref.name : ref.nameSpace) + ":" + sourceName;
             if (stableId.empty() && (sourceCounts[sourceName] != 1 || parentCounts[expected] != 1))
                 continue; // legacy unique-name compatibility
             uint32_t target =
@@ -525,6 +640,7 @@ void EditorApp::PrefabUndo() {
     auto previous = std::move(m_prefab.undo.back());
     m_prefab.undo.pop_back();
     m_prefab.document = std::move(previous.doc);
+    RestorePrefabColors();
     m_prefab.world->m_hierarchy.localTransform = std::move(previous.locals);
     ::tour::MarkAllRootsChanged(m_prefab.world->m_hierarchy);
     ::tour::recalculateGlobalTransforms(m_prefab.world->m_hierarchy);
@@ -538,6 +654,7 @@ void EditorApp::PrefabRedo() {
     auto next = std::move(m_prefab.redo.back());
     m_prefab.redo.pop_back();
     m_prefab.document = std::move(next.doc);
+    RestorePrefabColors();
     m_prefab.world->m_hierarchy.localTransform = std::move(next.locals);
     ::tour::MarkAllRootsChanged(m_prefab.world->m_hierarchy);
     ::tour::recalculateGlobalTransforms(m_prefab.world->m_hierarchy);
@@ -548,6 +665,7 @@ void EditorApp::RevertPrefab() {
     if (!m_prefab.world)
         return;
     m_prefab.document = m_prefab.saved;
+    RestorePrefabColors();
     m_prefab.world->m_hierarchy.localTransform = m_prefab.savedLocals;
     ::tour::MarkAllRootsChanged(m_prefab.world->m_hierarchy);
     ::tour::recalculateGlobalTransforms(m_prefab.world->m_hierarchy);
@@ -595,39 +713,10 @@ bool EditorApp::SavePrefab() {
             minted.push_back({local, merged, id});
         }
     }
-    // Never truncate an authored .tour on an interrupted save.
-    // The same-directory staging file makes replacement atomic.
     const fs::path destination(m_prefab.path);
-    fs::path staging = destination;
-    staging += std::string(".prefab-save-") +
-               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-    if (!tour::SaveTour(staging.string(), candidate, err)) {
-        std::error_code cleanup;
-        fs::remove(staging, cleanup);
-        m_prefab.error = "Saving prefab: " + err;
-        return false;
-    }
-    uint64_t beforeReplaceFingerprint = 0;
-    if (!FingerprintFile(destination, beforeReplaceFingerprint) ||
-        beforeReplaceFingerprint != m_prefab.sourceFingerprint) {
-        std::error_code cleanup;
-        fs::remove(staging, cleanup);
-        m_prefab.error = "Prefab source changed while saving. Reopen it before retrying.";
-        return false;
-    }
-    std::error_code replaceError;
-#ifdef _WIN32
-    if (!::MoveFileExW(staging.c_str(),
-                       destination.c_str(),
-                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        replaceError = std::make_error_code(std::errc::io_error);
-#else
-    fs::rename(staging, destination, replaceError);
-#endif
-    if (replaceError) {
-        std::error_code cleanup;
-        fs::remove(staging, cleanup);
-        m_prefab.error = "Replacing prefab source failed: " + replaceError.message();
+    if (!prefab::Publish(
+            destination, candidate, {{m_prefab.path, m_prefab.sourceFingerprint}}, true, err)) {
+        m_prefab.error = "Saving prefab. " + err;
         return false;
     }
     // The file replace succeeded: only now publish the newly authored
@@ -645,6 +734,10 @@ bool EditorApp::SavePrefab() {
     m_prefab.savedLocals = m_prefab.world->m_hierarchy.localTransform;
     if (!FingerprintFile(destination, m_prefab.sourceFingerprint))
         m_prefab.sourceFingerprint = 0;
+    NotifyAssetChanged(m_prefab.path,
+                       AssetUpdates::Kind::Asset,
+                       AssetUpdates::Source::Editor,
+                       m_prefab.sourceFingerprint);
     // A successful source save means that preview poses are now the
     // durable source state. Future Revert must restore THIS version.
     prefab_sync::Commit(m_prefab.parentOriginal, m_prefab.parentApplied);
@@ -704,36 +797,43 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
         }
         m_prefabRenderer = std::move(renderer);
         m_prefabRendererValid = true;
+        const auto& scene = m_prefab.world->m_hierarchy;
+        if (scene.tables.lights.empty() &&
+            std::any_of(m_prefab.world->pages.begin(),
+                        m_prefab.world->pages.end(),
+                        [](const auto& page) { return page && page->hasSkeleton; })) {
+            // Neutral inspection of a bare rig. Preserve authored scene lights.
+            auto look = scene.renderSettings;
+            look.autoExposure = false;
+            look.manualExposure *= .42f;
+            look.bloomEnabled = false;
+            look.motionBlurEnabled = false;
+            look.dofEnabled = false;
+            m_prefabRenderer->PushPostfxEnv(look, scene.environment);
+            // The neutral rig preset seeds AA too. Reapply explicit launch
+            // settings, then enforce the secondary renderer's RT restrictions.
+            m_prefabRenderer->ApplyHeadlessPostfxOverrides();
+        }
         m_prefabRenderer->PushRenderQuality(SecondaryQuality(m_renderQuality));
     }
     SyncPrefabPreview(); // recovers after the parent world was rebound
     const glm::vec3 offset(std::cos(m_prefab.pitch) * std::sin(m_prefab.yaw),
                            std::sin(m_prefab.pitch),
                            std::cos(m_prefab.pitch) * std::cos(m_prefab.yaw));
-    const glm::vec3 eye = m_prefab.focus + offset * std::max(m_prefab.distance, 0.15f);
-    m_prefabRenderer->CameraPositioner().lookAt(eye, m_prefab.focus, glm::vec3(0, 1, 0));
+    glm::vec3 focus = m_prefab.focus;
     m_prefabRenderer->SetSceneFovY(45.0f);
+    m_prefabRenderer->SetOrthoHalfHeight(
+        m_prefab.orthographic ? m_prefab.distance * std::tan(glm::radians(22.5f)) : 0.f);
     m_prefabRenderer->SetSelectedNode(m_prefab.selected);
     if (m_prefabAnimationPreview && m_prefabAnimationClusterIndex < m_prefab.world->pages.size()) {
-        auto& cluster = *m_prefab.world->pages[m_prefabAnimationClusterIndex];
-        const float duration = float(std::max(0.0, m_prefabAnimationClip.duration));
-        if (m_prefabAnimationPlaying && duration > 0.0f) {
-            m_prefabAnimationTime += std::max(0.0f, dt) * m_prefabAnimationSpeed;
-            if (m_prefabAnimationLoop) {
-                m_prefabAnimationTime = std::fmod(m_prefabAnimationTime, duration);
-            } else if (m_prefabAnimationTime >= duration) {
-                m_prefabAnimationTime = duration;
-                m_prefabAnimationPlaying = false;
-            }
-        }
-        // Resample from the original pose, never from the previous
-        // frame's pose: untracked channels must remain at bind pose.
-        if (cluster.m_hierarchy.localTransform.size() == m_prefabAnimationRest.size()) {
-            cluster.m_hierarchy.localTransform = m_prefabAnimationRest;
-            cluster.SetAnimClip(m_prefabAnimationClip);
-            std::vector<glm::mat4> palette;
-            cluster.SampleAnimation(m_prefabAnimationTime, palette);
-        }
+        if (!m_graphPose)
+            m_prefabTimeline.advance(m_prefabAnimationClip, dt);
+        SamplePrefabAnimation();
+        // Derive the target from this sample, never the previous camera.
+        // Backward seeks and loop wraps must frame the same pose identically.
+        if (m_prefabAnimationPreview && m_followPreviewMotion)
+            focus += PreviewCenterXZ(*m_prefab.world->pages[m_prefabAnimationClusterIndex]) -
+                     m_previewBindCenter;
         // The renderer performs skinning with the already evaluated pose.
         // Zero dt keeps the shader clock from advancing a second time (the
         // clip is sampled manually above; world timing is application-owned
@@ -749,6 +849,8 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
         timing.presentationDeltaSeconds = dt;
         m_prefabRenderer->SetNextRenderTiming(timing);
     }
+    const glm::vec3 eye = focus + offset * std::max(m_prefab.distance, 0.15f);
+    m_prefabRenderer->CameraPositioner().lookAt(eye, focus, glm::vec3(0, 1, 0));
     const float width = m_prefabRectMax.x - m_prefabRectMin.x;
     const float height = m_prefabRectMax.y - m_prefabRectMin.y;
     if (width < 48 || height < 48)
@@ -782,42 +884,43 @@ void EditorApp::RenderPrefabLayer(smvk::Framebuffer& fb, smvk::Extent2D extent) 
     m_prefabRenderer->RenderLayerInto(frame);
 }
 
-void EditorApp::RecordPrefabComposePass(smvk::LogicalImageViewHandle swapView) {
+// Draw in the child window so the brush ring, popups and detached windows
+// all stack above the image. Publish the layout before the ImGui pass.
+void EditorApp::DrawPrefabImage(ImVec2 origin, ImVec2 size) {
     if (!m_prefabRendererRenderable || !m_prefabRenderer || !m_prefabRendererValid ||
-        m_prefabRenderer->InlineTargetView().empty() || !m_prefabRectFresh)
+        !m_prefabRectFresh)
         return;
-    const ImVec2 fb = ImGui::GetIO().DisplaySize;
-    const float x0 = std::clamp(m_prefabRectMin.x, 0.0f, fb.x);
-    const float y0 = std::clamp(m_prefabRectMin.y, 0.0f, fb.y);
-    const float x1 = std::clamp(m_prefabRectMax.x, 0.0f, fb.x);
-    const float y1 = std::clamp(m_prefabRectMax.y, 0.0f, fb.y);
-    if (x1 - x0 < 8 || y1 - y0 < 8)
+    const auto view = m_prefabRenderer->InlineTargetView();
+    if (view.empty())
         return;
-    if (!m_prefabComposite.Ensure(*m_context))
-        return;
-    if (m_prefabComposePhysical != m_prefabRenderer->InlineTargetView()) {
+    if (view != m_prefabComposePhysical) {
+        // Old UI descriptors can still be in flight. Retire on the
+        // existing resize boundary after presentation, never per stroke.
+        if (m_prefabTexture) {
+            m_retiredPrefabTexture = std::exchange(m_prefabTexture, ImTextureID{});
+            m_wysiwygBoundaryQuiesce = true;
+        }
         if (!m_prefabComposeLogical.empty())
             m_rendergraph->FreeImageView(m_prefabComposeLogical);
-        m_prefabComposeLogical =
-            m_rendergraph->AddExternalImageView(m_prefabRenderer->InlineTargetView(),
-                                                m_prefabRenderer->InlineTargetFormat(),
-                                                "prefabInlineSource");
-        m_prefabComposePhysical = m_prefabRenderer->InlineTargetView();
+        m_prefabComposeLogical = m_rendergraph->AddExternalImageView(
+            view, m_prefabRenderer->InlineTargetFormat(), "prefabInlineSource");
+        m_prefabComposePhysical = view;
     }
     if (m_prefabComposeLogical.empty())
         return;
-    const smvk::LogicalImageViewHandle prefabSwapViews[] = {swapView};
-    m_prefabComposite.AddCompositePass(*m_rendergraph,
-                                       m_prefabComposeLogical,
-                                       m_prefabRenderer->InlineTargetBindlessIndex(),
-                                       0,
-                                       prefabSwapViews,
-                                       smvk::Extent2D{uint32_t(x1 - x0), uint32_t(y1 - y0)},
-                                       false,
-                                       "PrefabWorldCompose",
-                                       uint32_t(x0),
-                                       uint32_t(y0),
-                                       true);
+    if (!m_prefabTexture)
+        m_prefabTexture = RegisterPreviewImage(view);
+    if (!m_prefabTexture)
+        return;
+    smvk::ImageSyncRequest read{};
+    read.layout = smvk::ImageLayout::ShaderReadOnlyOptimal;
+    read.barrierMasks.stageMask = smvk::PipelineStageBit_Fragment;
+    read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+    m_rendergraph->AddComputePass("PrefabPreviewRelease")
+        .AddImageHint(m_prefabComposeLogical, read)
+        .SetRecordFn(&smvk::RecordNoop);
+    ImGui::GetWindowDrawList()->AddImage(
+        m_prefabTexture, origin, ImVec2(origin.x + size.x, origin.y + size.y));
 }
 
 void EditorApp::DrawPrefabWindow() {
@@ -835,17 +938,30 @@ void EditorApp::DrawPrefabWindow() {
     // panels hidden simply leaves the dock viewport covering more).
     const float stageX = m_dockViewportRect.x;
     const float stageW = m_dockViewportRect.w;
-    const bool dock = m_prefabDocked && m_vpLayout == 0 && stageW >= 800.0f;
-    if (dock) {
+    const auto* main = ImGui::GetMainViewport();
+    const float assetWidth = m_workspace != Workspace::World && m_prefabDocked
+                                 ? AssetPreviewWidth(main->WorkSize.x)
+                                 : 0.f;
+    const bool dock = assetWidth > 0 || (m_workspace == Workspace::World && m_prefabDocked &&
+                                         m_vpLayout == 0 && stageW >= 800.0f);
+    if (assetWidth > 0) {
+        ImGui::SetNextWindowViewport(main->ID);
+        ImGui::SetNextWindowPos({main->WorkPos.x + main->WorkSize.x - assetWidth, main->WorkPos.y},
+                                ImGuiCond_Always);
+        ImGui::SetNextWindowSize({assetWidth, main->WorkSize.y}, ImGuiCond_Always);
+    } else if (dock) {
         const float offset = stageW * .54f;
         ImGui::SetNextWindowPos(ImVec2(stageX + offset, m_dockViewportRect.y), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(stageW - offset, m_dockViewportRect.h), ImGuiCond_Always);
     } else
         ImGui::SetNextWindowSize(ImVec2(960, 575), ImGuiCond_FirstUseEver);
     bool showing = m_showPrefabWindow;
-    const std::string title = m_prefab.path.empty()
-                                  ? "Prefab World"
-                                  : "Prefab World - " + fs::path(m_prefab.path).filename().string();
+    const bool animationView = m_workspace == Workspace::Animation ||
+                               m_workspace == Workspace::Graph || m_prefabAnimationPreview;
+    const auto title =
+        std::string(animationView ? "Animation preview" : "Prefab World") +
+        (m_prefab.path.empty() ? "" : " - " + fs::path(m_prefab.path).filename().string()) +
+        (!animationView && m_prefab.dirty ? " *" : "") + "###prefabWorld";
     if (!ImGui::Begin(title.c_str(),
                       &showing,
                       dock ? (ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
@@ -874,89 +990,79 @@ void EditorApp::DrawPrefabWindow() {
     if (m_prefab.world) {
         if (ImGui::SmallButton(m_prefabDocked ? "Float pane" : "Dock pane"))
             m_prefabDocked = !m_prefabDocked;
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", fs::path(m_prefab.path).filename().string().c_str());
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Editing source: %s", m_prefab.path.c_str());
-        if (m_prefab.dirty) {
+        if (!animationView) {
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(.96f, .73f, .3f, 1), "UNSAVED");
-        }
-        if (ImGui::Button("Edit in main editor")) {
-            RequestFullPrefabEdit(m_prefab.path);
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Use the full outliner, inspector, gizmos and scene tools. "
-                              "The current scene is snapshotted; File > Save prefab & return "
-                              "restores it without losing pending changes.");
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!m_prefab.dirty);
-        if (ImGui::Button("Save prefab"))
-            SavePrefab();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(m_prefab.undo.empty());
-        if (ImGui::Button("Undo"))
-            PrefabUndo();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(m_prefab.redo.empty());
-        if (ImGui::Button("Redo"))
-            PrefabRedo();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!m_prefab.dirty);
-        if (ImGui::Button("Revert unsaved"))
-            RevertPrefab();
-        ImGui::EndDisabled();
-        ImGui::Separator();
-        if (m_prefabAnimationPreview) {
+            {
+                ui::PendingChange marker(m_prefab.dirty);
+                ImGui::TextUnformatted(
+                    marker.label(fs::path(m_prefab.path).filename().string()).c_str());
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", m_prefab.path.c_str());
+            if (ImGui::Button("Edit in main editor")) {
+                RequestFullPrefabEdit(m_prefab.path);
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Use the full outliner, inspector, gizmos and scene tools. "
+                                  "The current scene is snapshotted; File > Save prefab & return "
+                                  "restores it without losing pending changes.");
+            ImGui::SameLine();
+            if (ui::SaveChanges(m_prefab.dirty, "Save prefab"))
+                SavePrefab();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(m_prefab.undo.empty());
+            if (ImGui::Button("Undo"))
+                PrefabUndo();
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(m_prefab.redo.empty());
+            if (ImGui::Button("Redo"))
+                PrefabRedo();
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!m_prefab.dirty);
+            if (ImGui::Button("Revert unsaved"))
+                RevertPrefab();
+            ImGui::EndDisabled();
+            ImGui::Separator();
+            DrawLayerBrush();
+        } else
+            ImGui::SameLine();
+        const bool stacked = assetWidth > 0 || ImGui::GetContentRegionAvail().x < 660.f;
+        if (m_prefabAnimationPreview &&
+            (m_workspace == Workspace::Animation || m_workspace == Workspace::Graph)) {
+            if (ImGui::Button("Stop preview##pose"))
+                StopPrefabAnimation();
+            ImGui::SameLine();
+            ImGui::Checkbox("Follow motion", &m_followPreviewMotion);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(
+                    "Track horizontal travel. Turn off to inspect movement against the ground.");
+        } else if (m_graphPose) {
+            ImGui::TextDisabled("Pose follows the state graph timeline.");
+            if (ImGui::Button("Stop graph preview"))
+                StopPrefabAnimation();
+        } else if (m_prefabAnimationPreview) {
             ImGui::SeparatorText("Animation preview");
             ImGui::TextWrapped("%s", m_prefabAnimationClip.name.c_str());
             ImGui::TextDisabled("Preview only - changes are not saved to the prefab");
-            if (ImGui::Button(m_prefabAnimationPlaying ? "Pause##anim" : "Play##anim"))
-                m_prefabAnimationPlaying = !m_prefabAnimationPlaying;
-            ImGui::SameLine();
-            if (ImGui::Button("Restart##anim")) {
-                m_prefabAnimationTime = 0.0f;
-                m_prefabAnimationPlaying = true;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Stop preview##anim")) {
-                if (m_prefabAnimationClusterIndex < m_prefab.world->pages.size()) {
-                    auto& cluster = *m_prefab.world->pages.front();
-                    if (cluster.m_hierarchy.localTransform.size() == m_prefabAnimationRest.size()) {
-                        cluster.m_hierarchy.localTransform = m_prefabAnimationRest;
-                        ::tour::recalculateGlobalTransforms(cluster.m_hierarchy);
-                    }
-                    cluster.SetAnimClip(tour::Clip{});
-                }
-                m_prefabAnimationPreview = false;
-                m_prefabAnimationPlaying = false;
-                m_prefabAnimationRest.clear();
-                m_prefabAnimationSource.clear();
-            }
-            if (m_prefabAnimationPreview) {
-                ImGui::SameLine();
-                ImGui::Checkbox("Loop##anim", &m_prefabAnimationLoop);
-                ImGui::SetNextItemWidth(120);
-                ImGui::SliderFloat("Speed##anim", &m_prefabAnimationSpeed, 0.1f, 3.0f, "%.2fx");
-                const float end = float(std::max(0.0, m_prefabAnimationClip.duration));
-                if (ImGui::SliderFloat("Time##anim",
-                                       &m_prefabAnimationTime,
-                                       0.0f,
-                                       std::max(end, 0.001f),
-                                       "%.3f s"))
-                    m_prefabAnimationPlaying = false;
-            }
+            ImGui::PushID("prefabTransport");
+            m_prefabTimeline.draw(m_prefabAnimationClip);
+            if (ImGui::Button("Stop preview"))
+                StopPrefabAnimation();
+            ImGui::PopID();
+        } else if (animationView) {
+            ImGui::TextDisabled("Select a clip to preview");
         }
         ImGui::Separator();
         const float side = std::clamp(ImGui::GetContentRegionAvail().x * 0.42f, 175.0f, 360.0f);
         const float panelH = std::max(140.0f, ImGui::GetContentRegionAvail().y);
-        ImGui::BeginChild("##prefabView",
-                          ImVec2(-side - 6.0f, panelH),
-                          true,
-                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        ImGui::BeginChild(
+            "##prefabView",
+            ImVec2(animationView || stacked ? 0.f : -side - 6.0f,
+                   !animationView && stacked ? std::max(135.f, panelH * .66f) : panelH),
+            true,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         const ImVec2 size = ImGui::GetContentRegionAvail();
         if (size.x > 8 && size.y > 8) {
@@ -965,9 +1071,11 @@ void EditorApp::DrawPrefabWindow() {
             m_prefabRectFresh = true;
         } else
             m_prefabRectFresh = false;
+        DrawPrefabImage(origin, size);
         ImGui::InvisibleButton("##prefabOrbit",
                                ImVec2(std::max(1.0f, size.x), std::max(1.0f, size.y)));
-        if (ImGui::IsItemHovered()) {
+        const bool compass = DrawCameraCompass(orientation::Target::Prefab, 0, origin, size);
+        if (!compass && ImGui::IsItemHovered()) {
             if (ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
                 m_prefab.yaw -= ImGui::GetIO().MouseDelta.x * .008f;
                 m_prefab.pitch =
@@ -976,9 +1084,18 @@ void EditorApp::DrawPrefabWindow() {
             m_prefab.distance = std::clamp(
                 m_prefab.distance * std::pow(0.88f, ImGui::GetIO().MouseWheel), .25f, 500.0f);
         }
+        if (!animationView && !compass)
+            DrawLayerCursor(origin, size);
         ImGui::EndChild();
-        ImGui::SameLine();
-        ImGui::BeginChild("##prefabInspector", ImVec2(-1, panelH), true);
+        if (animationView) {
+            if (!m_prefab.error.empty())
+                ImGui::TextWrapped("%s", m_prefab.error.c_str());
+            ImGui::End();
+            return;
+        }
+        if (!stacked)
+            ImGui::SameLine();
+        ImGui::BeginChild("##prefabInspector", ImVec2(-1, stacked ? 0.f : panelH), true);
         ImGui::TextDisabled("Prefab nodes (not parent instances)");
         const ::tour::TransformHierarchy& source = m_prefab.world->m_hierarchy;
         ImGui::SetNextItemWidth(-1);
@@ -1052,9 +1169,17 @@ void EditorApp::DrawPrefabWindow() {
             glm::vec3 t, r, sc;
             if (ReadTrs(source.localTransform[node], t, r, sc)) {
                 ImGui::Text("Node %u", node);
+                glm::vec3 saved[3]{};
+                const bool compare =
+                    m_prefab.dirty && node < m_prefab.savedLocals.size() &&
+                    ReadTrs(m_prefab.savedLocals[node], saved[0], saved[1], saved[2]);
                 auto editField = [&](int field, const char* label, glm::vec3& value, float speed) {
                     float data[3] = {value.x, value.y, value.z};
                     const bool changed = ImGui::DragFloat3(label, data, speed);
+                    ui::PendingBar(compare && glm::any(glm::greaterThan(
+                                                  glm::abs(glm::vec3(data[0], data[1], data[2]) -
+                                                           saved[field]),
+                                                  glm::vec3(1.e-4f))));
                     if (changed) {
                         if (m_prefab.dragNode != node || m_prefab.dragField != field) {
                             CapturePrefabUndo();

@@ -203,15 +203,20 @@ struct CandidateSelection {
     }
 };
 
-[[nodiscard]] inline bool PossibleLeafInFrustum(const Leaf& leaf, const RelativeFrustum& view) {
-    // Fail open: invalid/incomplete bounds must NEVER drop geometry.
-    if ((leaf.range.z & LeafFlagBoundsComplete) == 0)
-        return true;
-    const glm::dvec3 center = tour::JoinDoubleFloat(leaf.worldCenter) - view.originWorld;
-    const glm::dvec3 extents(leaf.halfExtents);
+namespace leaf_detail {
+struct LeafGroup {
+    static constexpr size_t Width = 16;
+    glm::dvec3 center{}, extents{};
+    bool complete = false;
+};
+
+inline bool ValidLeafBox(glm::dvec3 center, glm::dvec3 extents) {
     for (int k = 0; k < 3; ++k)
         if (!std::isfinite(center[k]) || !std::isfinite(extents[k]) || extents[k] < 0.0)
-            return true;
+            return false;
+    return true;
+}
+inline bool PossibleLeafBox(glm::dvec3 center, glm::dvec3 extents, const RelativeFrustum& view) {
     for (const auto& p : view.planes) {
         const glm::dvec3 n(p);
         const double reach = glm::dot(glm::abs(n), extents);
@@ -225,6 +230,18 @@ struct CandidateSelection {
             return false;
     }
     return true;
+}
+
+} // namespace leaf_detail
+
+[[nodiscard]] inline bool PossibleLeafInFrustum(const Leaf& leaf, const RelativeFrustum& view) {
+    // Fail open: invalid/incomplete bounds must NEVER drop geometry.
+    if ((leaf.range.z & LeafFlagBoundsComplete) == 0)
+        return true;
+    const glm::dvec3 center = tour::JoinDoubleFloat(leaf.worldCenter) - view.originWorld;
+    const glm::dvec3 extents(leaf.halfExtents);
+    return !leaf_detail::ValidLeafBox(center, extents) ||
+           leaf_detail::PossibleLeafBox(center, extents, view);
 }
 
 // The selector processes one ticket per CPU leaf, not each instance.
@@ -292,6 +309,59 @@ struct FrameCandidateSelection {
     }
 };
 
+namespace leaf_detail {
+[[nodiscard]] inline FrameCandidateSelection SelectCheckedLeaves(
+    const RenderDatabase& db,
+    std::span<const LeafTicket> tickets,
+    const RelativeFrustum& view,
+    CandidateMode mode,
+    uint32_t maxRanges,
+    uint32_t maxCandidates,
+    std::span<const LeafGroup> groups = {}) {
+    FrameCandidateSelection out{};
+    const size_t capacity = std::min<size_t>(tickets.size(), maxRanges);
+    auto* ranges = capacity
+                       ? static_cast<PassedInstanceRange*>(smvk::FrameArena().Allocate(
+                             capacity * sizeof(PassedInstanceRange), alignof(PassedInstanceRange)))
+                       : nullptr;
+    size_t used = 0;
+    for (size_t i = 0; i < tickets.size();) {
+        if (!groups.empty() && i % LeafGroup::Width == 0) {
+            const auto& group = groups[i / LeafGroup::Width];
+            if (group.complete &&
+                !PossibleLeafBox(group.center - view.originWorld, group.extents, view)) {
+                const auto n = std::min(LeafGroup::Width, tickets.size() - i);
+                out.rejectedLeaves += uint32_t(n);
+                i += n;
+                continue;
+            }
+        }
+        const auto& ticket = tickets[i++];
+        const Leaf* leaf = db.leaves.Get(ticket.leaf);
+        if (!leaf || leaf->range.x != ticket.firstMember || leaf->range.y != ticket.memberCount ||
+            ticket.memberCount == 0 ||
+            uint64_t(ticket.firstMember) + ticket.memberCount > db.leafMembers.Size())
+            return {CandidateStatus::InvalidSnapshot};
+        const bool safe = (leaf->range.z & LeafFlagBoundsComplete) != 0;
+        if (!safe)
+            ++out.unculledLeaves;
+        if (mode == CandidateMode::Frustum && safe && !PossibleLeafInFrustum(*leaf, view)) {
+            ++out.rejectedLeaves;
+            continue;
+        }
+        if (used >= capacity || uint64_t(out.candidateCount) + ticket.memberCount > maxCandidates)
+            return {CandidateStatus::CapacityExceeded};
+        PassedInstanceRange range{};
+        range.members = glm::uvec4(ticket.firstMember, ticket.memberCount, out.candidateCount, 0u);
+        range.leaf = glm::uvec4(ticket.leaf.slot, ticket.leaf.generation, 0u, 0u);
+        std::construct_at(ranges + used++, range);
+        out.candidateCount += ticket.memberCount;
+    }
+    out.ranges = std::span<const PassedInstanceRange>(ranges, used);
+    return out;
+}
+} // namespace leaf_detail
+
 [[nodiscard]] inline FrameCandidateSelection SelectPassedInstanceRangesFrame(
     const RenderDatabase& db,
     std::span<const LeafTicket> tickets,
@@ -299,7 +369,6 @@ struct FrameCandidateSelection {
     CandidateMode mode = CandidateMode::Frustum,
     uint32_t maxRanges = MaxPassedLeafRanges,
     uint32_t maxCandidates = MaxPassedInstanceCandidates) {
-    FrameCandidateSelection out{};
     const auto fail = [&](CandidateStatus error) {
         FrameCandidateSelection failed{};
         failed.status = error;
@@ -310,54 +379,137 @@ struct FrameCandidateSelection {
     maxRanges = std::min(maxRanges, MaxPassedLeafRanges);
     maxCandidates = std::min(maxCandidates, MaxPassedInstanceCandidates);
 
-    // Validate unique leaf identities using FrameArena sorting instead of
-    // std::set nodes. The output retains original spatial ticket ordering.
-    if (!tickets.empty()) {
-        auto* keys = static_cast<uint64_t*>(
-            smvk::FrameArena().Allocate(tickets.size() * sizeof(uint64_t), 16));
+    // Validate the entire input before splitting an overflowing shadow batch.
+    // Only one generation per slot can be live. Get below still checks each
+    // generation. A slot bitmap preserves ticket order without sorting every
+    // camera and cascade. Bound scratch by the ticket count for sparse slices.
+    const size_t slots = db.leaves.Size();
+    const size_t words = (slots + 63) / 64;
+    if (tickets.size() > slots)
+        return fail(CandidateStatus::InvalidSnapshot);
+    if (!tickets.empty() && words <= tickets.size()) {
+        auto* seen =
+            static_cast<uint64_t*>(smvk::FrameArena().Allocate(words * sizeof(uint64_t), 16));
+        std::fill_n(seen, words, uint64_t{0});
+        for (const auto& ticket : tickets) {
+            const auto id = ticket.leaf;
+            if (!id || id.slot >= slots)
+                return fail(CandidateStatus::InvalidSnapshot);
+            auto& word = seen[id.slot / 64];
+            const uint64_t bit = uint64_t{1} << (id.slot % 64);
+            if (word & bit)
+                return fail(CandidateStatus::InvalidSnapshot);
+            word |= bit;
+        }
+    } else if (!tickets.empty()) {
+        auto* keys = static_cast<uint32_t*>(
+            smvk::FrameArena().Allocate(tickets.size() * sizeof(uint32_t), 16));
         for (size_t i = 0; i < tickets.size(); ++i) {
             const auto id = tickets[i].leaf;
-            if (!id)
+            if (!id || id.slot >= slots)
                 return fail(CandidateStatus::InvalidSnapshot);
-            keys[i] = (uint64_t(id.slot) << 32) | id.generation;
+            keys[i] = id.slot;
         }
-        if (tickets.size() > 1)
-            std::sort(keys, keys + tickets.size());
-        for (size_t i = 1; i < tickets.size(); ++i)
-            if (keys[i] == keys[i - 1])
-                return fail(CandidateStatus::InvalidSnapshot);
+        std::sort(keys, keys + tickets.size());
+        if (std::adjacent_find(keys, keys + tickets.size()) != keys + tickets.size())
+            return fail(CandidateStatus::InvalidSnapshot);
     }
 
-    const size_t capacity = std::min<size_t>(tickets.size(), maxRanges);
-    auto* ranges = capacity
-                       ? static_cast<PassedInstanceRange*>(smvk::FrameArena().Allocate(
-                             capacity * sizeof(PassedInstanceRange), alignof(PassedInstanceRange)))
-                       : nullptr;
-    size_t used = 0;
-    for (const LeafTicket& ticket : tickets) {
-        const Leaf* leaf = db.leaves.Get(ticket.leaf);
-        if (!leaf || leaf->range.x != ticket.firstMember || leaf->range.y != ticket.memberCount ||
-            ticket.memberCount == 0 ||
-            uint64_t(ticket.firstMember) + ticket.memberCount > db.leafMembers.Size())
-            return fail(CandidateStatus::InvalidSnapshot);
-        const bool safe = (leaf->range.z & LeafFlagBoundsComplete) != 0;
-        if (!safe)
-            ++out.unculledLeaves;
-        if (mode == CandidateMode::Frustum && safe && !PossibleLeafInFrustum(*leaf, view)) {
-            ++out.rejectedLeaves;
-            continue;
-        }
-        if (used >= capacity || uint64_t(out.candidateCount) + ticket.memberCount > maxCandidates)
-            return fail(CandidateStatus::CapacityExceeded);
-        PassedInstanceRange range{};
-        range.members = glm::uvec4(ticket.firstMember, ticket.memberCount, out.candidateCount, 0u);
-        range.leaf = glm::uvec4(ticket.leaf.slot, ticket.leaf.generation, 0u, 0u);
-        std::construct_at(ranges + used++, range);
-        out.candidateCount += ticket.memberCount;
-    }
-    out.ranges = std::span<const PassedInstanceRange>(ranges, used);
-    return out;
+    return leaf_detail::SelectCheckedLeaves(db, tickets, view, mode, maxRanges, maxCandidates);
 }
+
+// Consecutive tickets are ordered by 64 m cell. Bound small runs so a
+// camera or sun view can reject distant rows without touching each leaf.
+// Only a successful full selection certifies a publication. Arbitrary
+// ticket spans (including overflow retries) always use the checked path.
+class PublishedLeafIndex {
+  public:
+    void Clear() {
+        key_ = {};
+        checkedViews_ = 0;
+        groups_.clear();
+    }
+
+    [[nodiscard]] FrameCandidateSelection Select(
+        const RenderDatabase& db,
+        LeafRegistry& registry,
+        const RelativeFrustum& view,
+        uint32_t maxRanges = MaxPassedLeafRanges,
+        uint32_t maxCandidates = MaxPassedInstanceCandidates) {
+        const auto tickets = registry.PublishedTickets(db);
+        const Key key{&db,
+                      &registry,
+                      db.leaves.Revision(),
+                      db.leafMembers.Revision(),
+                      tickets.data(),
+                      tickets.size()};
+        if (key != key_)
+            Clear();
+        // Camera and cascades commonly share two calls in a frame. Avoid
+        // rebuilding the index if the publication changes on every tick.
+        if (checkedViews_ < 2 || tickets.size() < 256) {
+            auto out = SelectPassedInstanceRangesFrame(
+                db, tickets, view, CandidateMode::Frustum, maxRanges, maxCandidates);
+            if (out.Valid() && tickets.size() >= 256) {
+                key_ = key;
+                ++checkedViews_;
+            }
+            return out;
+        }
+        if (!view.Valid())
+            return {CandidateStatus::InvalidView};
+        if (groups_.empty())
+            Build(db, tickets);
+        return leaf_detail::SelectCheckedLeaves(
+            db,
+            tickets,
+            view,
+            CandidateMode::Frustum,
+            std::min(maxRanges, MaxPassedLeafRanges),
+            std::min(maxCandidates, MaxPassedInstanceCandidates),
+            groups_);
+    }
+
+  private:
+    struct Key {
+        const RenderDatabase* database{};
+        const LeafRegistry* registry{};
+        uint64_t leaves{}, members{};
+        const LeafTicket* tickets{};
+        size_t count{};
+        bool operator==(const Key&) const = default;
+    };
+    void Build(const RenderDatabase& db, std::span<const LeafTicket> tickets) {
+        constexpr size_t width = leaf_detail::LeafGroup::Width;
+        groups_.resize((tickets.size() + width - 1) / width);
+        for (size_t i = 0; i < tickets.size(); i += width) {
+            auto& group = groups_[i / width];
+            glm::dvec3 lo(std::numeric_limits<double>::max()), hi(-lo);
+            group.complete = true;
+            for (const auto& t : tickets.subspan(i, std::min(width, tickets.size() - i))) {
+                const auto& leaf = *db.leaves.Get(t.leaf);
+                const auto center = tour::JoinDoubleFloat(leaf.worldCenter);
+                const glm::dvec3 extent(leaf.halfExtents);
+                if (!t.boundsComplete || !leaf_detail::ValidLeafBox(center, extent)) {
+                    group.complete = false;
+                    break;
+                }
+                lo = glm::min(lo, center - extent);
+                hi = glm::max(hi, center + extent);
+            }
+            if (group.complete) {
+                group.center = (lo + hi) * 0.5;
+                // Enclose the child bounds even when far from world zero.
+                const auto rounding = (glm::abs(lo) + glm::abs(hi) + 1.0) *
+                                      (32.0 * std::numeric_limits<double>::epsilon());
+                group.extents = (hi - lo) * 0.5 + rounding;
+            }
+        }
+    }
+    Key key_;
+    unsigned checkedViews_ = 0;
+    std::vector<leaf_detail::LeafGroup> groups_;
+};
 
 // Retry a validated but oversized view as independent, complete leaf lists.
 // Each dispatch gets a zero-based candidate prefix. Never split one leaf:

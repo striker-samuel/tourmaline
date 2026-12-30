@@ -14,7 +14,23 @@ file(GLOB_RECURSE EDITOR_SOURCES CONFIGURE_DEPENDS
     src/*.h
 )
 
-add_executable(Editor ${EDITOR_SOURCES})
+# The CPU persistence fixture exercises the same command, replay and save
+# code as the real editor, without compiling the editor twice.
+list(REMOVE_ITEM EDITOR_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
+add_library(EditorCore OBJECT ${EDITOR_SOURCES})
+target_link_libraries(EditorCore PUBLIC tourmaline_thumbnails)
+add_executable(Editor src/main.cpp)
+target_link_libraries(Editor PRIVATE EditorCore)
+# Only this panel accesses an opt-in authoring workspace. No game host or
+# normal project save depends on a running service or its wire bindings.
+if(TARGET world_repository)
+    target_link_libraries(EditorCore PUBLIC world_repository)
+    set_property(SOURCE src/editor_level_pages.cpp APPEND PROPERTY COMPILE_DEFINITIONS TOURMALINE_LEVEL_PAGES=1)
+    if(TARGET world_repository_ipc)
+        target_link_libraries(EditorCore PUBLIC world_repository_ipc)
+        set_property(SOURCE src/editor_level_pages.cpp APPEND PROPERTY COMPILE_DEFINITIONS TOURMALINE_WORLD_SERVICE=1)
+    endif()
+endif()
 
 # Keep shipped presets separate from edits in the user's asset directory.
 add_custom_command(TARGET Editor POST_BUILD
@@ -28,35 +44,16 @@ add_library(tourmaline_editor_entry INTERFACE)
 add_library(tourmaline::editor_entry ALIAS tourmaline_editor_entry)
 target_include_directories(tourmaline_editor_entry INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(Editor PRIVATE tourmaline_editor_entry)
+target_link_libraries(EditorCore PUBLIC tourmaline_editor_entry)
 
-function(tourmaline_editor_link_game GAME_TARGET)
-    if(NOT TARGET Editor OR NOT TARGET "${GAME_TARGET}")
-        message(FATAL_ERROR "tourmaline_editor_link_game requires Editor and ${GAME_TARGET}")
-    endif()
-    target_link_libraries(Editor PRIVATE ${GAME_TARGET})
-    target_compile_definitions(Editor PRIVATE TOURMALINE_EDITOR_GAME_LINKED=1)
-endfunction()
+include(GameEntry.cmake)
 
-target_compile_definitions(Editor PRIVATE ENGINE_VULKAN)
+target_compile_definitions(EditorCore PUBLIC ENGINE_VULKAN)
 
-# MUST match the engine's DS_DEBUG_VIZ gate (engine/CMakeLists.txt) — the
-# DS_VIZ-gated FrameUniforms/WorldRenderer members shift the engine classes'
-# LAYOUT, and the editor's TUs ALLOCATE those classes (MakeProcess<
-# WorldRenderer>). Without the define the editor's sizeof(WorldRenderer)
-# was 48 B SMALLER than the engine's member offsets: the hosted
-# WorldRenderer's member writes landed PAST its arena allocation, into the
-# next arena object (the hosted RenderGraph — topoHeap_._Myproxy stomped
-# to 1, then the sort's wild-proxy crash took the device down; caught by a
-# Dr0 hardware write watchpoint: UpdateGfxTextureDemand ->
-# m_gfxMetaEpochUploaded = epoch at graph+32). Same DS_VIZ_ON gate as
-# engine/App (root CMakeLists: Debug trees unless forced).
-if(DS_VIZ_ON)
-    target_compile_definitions(Editor PRIVATE DS_DEBUG_VIZ=1)
-endif()
-
-target_include_directories(Editor
-    PRIVATE
+# The engine exports DS_DEBUG_VIZ with its public WorldRenderer layout.
+# Do not maintain a second definition here.
+target_include_directories(EditorCore
+    PUBLIC
         ${CMAKE_SOURCE_DIR}/external/clay
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         # Reuses the engine's ABI-checked FrameUniforms + PushConstants
@@ -84,12 +81,12 @@ option(TOURMALINE_EDITOR_CGAL_INTERSECTIONS
     "Enable CGAL GPL/commercial mesh intersection tools in Editor" OFF)
 if(TOURMALINE_EDITOR_CGAL_INTERSECTIONS)
     find_package(CGAL 6.2 REQUIRED)
-    target_link_libraries(Editor PRIVATE CGAL::CGAL)
-    target_compile_definitions(Editor PRIVATE TOURMALINE_EDITOR_WITH_CGAL=1)
+    target_link_libraries(EditorCore PUBLIC CGAL::CGAL)
+    target_compile_definitions(EditorCore PUBLIC TOURMALINE_EDITOR_WITH_CGAL=1)
 endif()
 
-target_link_libraries(Editor
-    PRIVATE
+target_link_libraries(EditorCore
+    PUBLIC
         engine
         source_import
         project_pipeline
@@ -115,9 +112,9 @@ target_link_libraries(Editor
 # on this link line - every other target (App, the tests, the tools) already
 # links it that way.
 if(TARGET Vulkan::Headers) # CMake 3.24+, header-only interface target
-    target_link_libraries(Editor PRIVATE Vulkan::Headers)
+    target_link_libraries(EditorCore PUBLIC Vulkan::Headers)
 elseif(Vulkan_INCLUDE_DIRS)
-    target_include_directories(Editor PRIVATE ${Vulkan_INCLUDE_DIRS})
+    target_include_directories(EditorCore PUBLIC ${Vulkan_INCLUDE_DIRS})
 endif()
 # The gate at the exact site that broke (cmake/VulkanLinkGuard.cmake): fails
 # the CONFIGURE if anything - here, transitively through the engine's volk -
@@ -129,6 +126,7 @@ if(WIN32)
     # main.cpp crash stack writer (SymFromAddr/SymGetLineFromAddr64);
     # the Linux counterpart uses glibc's execinfo backtrace (in libc).
     target_link_libraries(Editor PRIVATE Dbghelp)
+    target_link_libraries(EditorCore PUBLIC ole32 uuid ws2_32)
 endif()
 
 set_target_properties(Editor PROPERTIES
@@ -198,6 +196,15 @@ add_custom_command(TARGET Editor POST_BUILD
     COMMENT "Staging DCC glTF export runners"
 )
 
+# Refresh a script-only change even when no C++ file needs relinking.
+add_custom_target(EditorTerrainBridge
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Editor>/tools"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/tools/terrain_bridge.py"
+        "$<TARGET_FILE_DIR:Editor>/tools/terrain_bridge.py"
+    VERBATIM)
+add_dependencies(Editor EditorTerrainBridge)
+
 tourmaline_stage_sdl3(Editor)
 
 # ---------------------------------------------------------------------------
@@ -227,3 +234,9 @@ add_custom_command(TARGET Editor POST_BUILD
             "$<TARGET_FILE_DIR:Editor>/content/shaders"
     COMMENT "Syncing compiled shaders next to Editor.exe"
 )
+
+# Optional native syntax check for tools/editor_cli.py.
+add_executable(EditorValidate validate_tour.cpp)
+target_link_libraries(EditorValidate PRIVATE engine source_import)
+set_target_properties(EditorValidate PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+tourmaline_stage_sdl3(EditorValidate)

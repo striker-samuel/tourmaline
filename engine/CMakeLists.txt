@@ -35,6 +35,14 @@ file(GLOB_RECURSE ENGINE_SRC CONFIGURE_DEPENDS
 
 add_library(engine STATIC ${ENGINE_SRC})
 
+# Preserve the same binary32 operations as the standalone placement replay
+# target and the precise heightfield shader. MSVC defaults to /fp:precise.
+if(NOT MSVC)
+    set_source_files_properties(src/Placement/placement_tile.cpp
+        src/Placement/placement_domain.cpp src/Placement/placement_eval.cpp
+        PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
+endif()
+
 include("${TOURMALINE_SOURCE_DIR}/cmake/SimdKernels.cmake")
 tourmaline_configure_simd("${CMAKE_CURRENT_SOURCE_DIR}/src/Utils/simd")
 
@@ -82,11 +90,6 @@ target_include_directories(engine
         ${TOURMALINE_SOURCE_DIR}/external/streamline/include
         # stb_image/stb_image_write (LutIo PNG readback).
         ${TOURMALINE_SOURCE_DIR}/external/stb
-        # source_import helper used by the world renderer
-        # (GltfPunctualAimAxis): headers only — the lib itself stays with
-        # the executables (source_import PUBLIC-links engine, so linking it
-        # here would be a dependency cycle).
-        ${TOURMALINE_SOURCE_DIR}/tools/source_import/include
         # miniaudio (vendored single-header, device-less configuration):
         # the audio DSP/node-graph core — include path is PRIVATE (the
         # engine's public headers never mention ma_* types; all miniaudio
@@ -176,7 +179,9 @@ endif()
 # DS_VIZ_ON: Debug trees unless forced); must match the DXC define or
 # the CPU/GPU layout diverges.
 if(DS_VIZ_ON)
-    target_compile_definitions(engine PRIVATE DS_DEBUG_VIZ=1)
+    # WorldRenderer has conditional members. Every client allocating a
+    # renderer must see the same layout, including tests and project hosts.
+    target_compile_definitions(engine PUBLIC DS_DEBUG_VIZ=1)
 endif()
 
 if(TOURMALINE_NSIGHT_MARKERS)

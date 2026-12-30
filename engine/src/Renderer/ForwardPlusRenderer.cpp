@@ -702,6 +702,7 @@ void ForwardPlusRenderer::AppendPrepass(smvk::FrameContext& base, bool fallbackO
         frame.fallbackOnly = fallbackOnly;
         frame.gbufferOn = gbufferOn;
         prepass.SetRecordFn(&RecordPrepass, this);
+        fc.seedDepthPrimed = true;
     }
 }
 

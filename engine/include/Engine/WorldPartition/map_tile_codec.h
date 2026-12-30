@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 // Deterministic, bounded little-endian cooked Map tile placement page.
-// This codec produces an independently addressable blob suitable for SMP8
-// PakWriter; integration into the project cooker and PakReader is a later
-// step. Scene geometry and local BVHs remain separate referenced assets.
+// Each SMPA tile is independently seekable. Geometry and local BVHs stay separate.
 
 #include <Engine/WorldPartition/WorldMap.h>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 namespace tour {
@@ -76,47 +79,104 @@ inline bool EncodeTile(const tour::worldpartition::WorldTileKey& tile,
     out = std::move(result);
     return true;
 }
-inline bool DecodeTile(std::span<const uint8_t> bytes,
-                       tour::worldpartition::WorldTileKey expected,
-                       std::vector<CookedMapPlacement>& out) {
+namespace tile_detail {
+inline bool FiniteTransform(const CookedMapPlacement& placement) {
+#if defined(__SSE2__) || defined(_M_X64)
+    // MTL2 uses IEEE binary64. A non-finite value has every exponent bit
+    // set. Test two doubles at a time without evaluating signalling NaNs.
+    static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8);
+    const auto mask = _mm_set_epi32(0x7ff00000, 0, 0x7ff00000, 0);
+    const auto exponent = _mm_set1_epi32(0x7ff00000);
+    auto invalid = _mm_setzero_si128();
+    for (int col = 0; col < 4; ++col)
+        for (int row = 0; row < 4; row += 2) {
+            __m128i pair;
+            std::memcpy(&pair, &placement.worldTransform[col][row], sizeof pair);
+            const auto bits = _mm_and_si128(pair, mask);
+            invalid = _mm_or_si128(invalid, _mm_cmpeq_epi32(bits, exponent));
+        }
+    return !_mm_movemask_epi8(invalid);
+#else
+    for (int col = 0; col < 4; ++col)
+        for (int row = 0; row < 4; ++row)
+            if (!std::isfinite(placement.worldTransform[col][row]))
+                return false;
+    return true;
+#endif
+}
+enum class AppendResult { Ready, Invalid, Full };
+inline AppendResult AppendTile(std::span<const uint8_t> bytes,
+                               worldpartition::WorldTileKey expected,
+                               std::vector<CookedMapPlacement>& out,
+                               size_t limit) {
     if (bytes.size() < kTileHeaderBytes)
-        return false;
+        return AppendResult::Invalid;
     size_t pos = 0;
     uint32_t magic = 0, version = 0, count = 0;
     uint64_t world = 0, x = 0, z = 0;
     if (!ReadU32(bytes, pos, magic) || magic != kTileMagic || !ReadU32(bytes, pos, version) ||
         version != 2 || !ReadU64(bytes, pos, world) || !ReadU64(bytes, pos, x) ||
         !ReadU64(bytes, pos, z) || !ReadU32(bytes, pos, count) || count > kMaxPlacementsPerTile)
-        return false;
+        return AppendResult::Invalid;
     if (!world || world != expected.world || std::bit_cast<int64_t>(x) != expected.cell.x ||
         std::bit_cast<int64_t>(z) != expected.cell.z)
-        return false;
+        return AppendResult::Invalid;
     if (size_t(count) > (std::numeric_limits<size_t>::max() - kTileHeaderBytes) / kPlacementBytes ||
         bytes.size() != kTileHeaderBytes + size_t(count) * kPlacementBytes)
-        return false;
-    std::vector<CookedMapPlacement> records;
-    records.reserve(count);
-    uint64_t previousId = 0;
-    for (uint32_t i = 0; i < count; ++i) {
-        CookedMapPlacement rec{};
-        if (!ReadU64(bytes, pos, rec.mapNodeId) || !ReadU64(bytes, pos, rec.sceneAssetId) ||
-            !rec.mapNodeId || rec.mapNodeId <= previousId || !rec.sceneAssetId)
-            return false;
-        previousId = rec.mapNodeId;
-        for (int c = 0; c < 4; ++c)
-            for (int r = 0; r < 4; ++r) {
-                uint64_t bits = 0;
-                if (!ReadU64(bytes, pos, bits))
-                    return false;
-                const double v = std::bit_cast<double>(bits);
-                if (!std::isfinite(v))
-                    return false;
-                rec.worldTransform[c][r] = v;
-            }
-        records.push_back(rec);
+        return AppendResult::Invalid;
+
+    const size_t first = out.size();
+    if (first > limit || count > limit - first)
+        return AppendResult::Full;
+    out.resize(first + count);
+    // MTL2 has a 36-byte header. The payload is unaligned, so an aliasing
+    // span of dmat4 would be UB. Copy directly into aligned caller storage.
+    if constexpr (std::endian::native == std::endian::little &&
+                  std::is_trivially_copyable_v<CookedMapPlacement> &&
+                  sizeof(CookedMapPlacement) == kPlacementBytes &&
+                  offsetof(CookedMapPlacement, mapNodeId) == 0 &&
+                  offsetof(CookedMapPlacement, sceneAssetId) == 8 &&
+                  offsetof(CookedMapPlacement, worldTransform) == 16) {
+        if (count)
+            std::memcpy(static_cast<void*>(out.data() + first),
+                        bytes.data() + pos,
+                        count * kPlacementBytes);
+    } else {
+        // Non-native layout. The exact length check above covers every word.
+        for (size_t i = first; i < out.size(); ++i) {
+            auto& record = out[i];
+            ReadU64(bytes, pos, record.mapNodeId);
+            ReadU64(bytes, pos, record.sceneAssetId);
+            for (int col = 0; col < 4; ++col)
+                for (int row = 0; row < 4; ++row) {
+                    uint64_t bits = 0;
+                    ReadU64(bytes, pos, bits);
+                    record.worldTransform[col][row] = std::bit_cast<double>(bits);
+                }
+        }
     }
+    uint64_t previousId = 0;
+    for (size_t i = first; i < out.size(); ++i) {
+        const auto& record = out[i];
+        if (record.mapNodeId <= previousId || record.sceneAssetId == 0 ||
+            !FiniteTransform(record)) {
+            out.resize(first);
+            return AppendResult::Invalid;
+        }
+        previousId = record.mapNodeId;
+    }
+    return AppendResult::Ready;
+}
+} // namespace tile_detail
+
+inline bool DecodeTile(std::span<const uint8_t> bytes,
+                       worldpartition::WorldTileKey expected,
+                       std::vector<CookedMapPlacement>& out) {
+    std::vector<CookedMapPlacement> records;
+    if (tile_detail::AppendTile(bytes, expected, records, kMaxPlacementsPerTile) !=
+        tile_detail::AppendResult::Ready)
+        return false;
     out = std::move(records);
     return true;
 }
-
 } // namespace tour

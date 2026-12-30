@@ -16,12 +16,19 @@
 // Hand-rolled runner (no test framework dependency): each check prints
 // PASS/FAIL, the process exits nonzero on any failure.
 
+#include <Engine/Asset/ktx_write.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <ktx.h>
+#include <vector>
 
+#include "../engine/src/Renderer/ktx_initial_tail.h"
 #include "../tools/pak_cooker/ecotope_collections.h"
+#include <Engine/Asset/ktx_decode.h>
 #include <Engine/Placement/canopy_projection.h>
 #include <Engine/RHI/streaming_copy.h>
 #include <Engine/Renderer/gpu_scene_texture_demand.h>
@@ -46,18 +53,21 @@ void Check(bool cond, const char* name) {
 void TestBiomePalette() {
     using namespace tour::worldchannels;
     EcotopeTable island;
-    island.rows = {{"Meadow", 0, 0}, {"Heath", 255, 0}, {"Snow", 0, 255},
-                   {"Coastal lime", 68, 0}, {"Copper foothills", 240, 0},
-                   {"Cedar belt", 0, 185}, {"Frost pine", 0, 255}};
+    island.rows = {{"Meadow", 0, 0},
+                   {"Heath", 255, 0},
+                   {"Snow", 0, 255},
+                   {"Coastal lime", 68, 0},
+                   {"Copper foothills", 240, 0},
+                   {"Cedar belt", 0, 185},
+                   {"Frost pine", 0, 255}};
     island.foundation = {0, 1, 2};
     const EcotopeTable::Tile paint{{{6}, {255}}};
     auto bytes = island.Encode(1, 1, [&](unsigned) -> const auto& { return paint; });
     Check(EcotopeTable::DecodeRows(bytes, 1, 1) == island,
           "biome order and names survive identical channel weights");
     bool restored = false;
-    auto decoded = EcotopeTable::Decode(bytes, 1, 1, [&](unsigned, auto tile) {
-        restored = tile == paint;
-    });
+    auto decoded =
+        EcotopeTable::Decode(bytes, 1, 1, [&](unsigned, auto tile) { restored = tile == paint; });
     Check(restored && decoded == island, "full decode retains biome paint");
     auto obsolete = bytes;
     obsolete[3] = '1';
@@ -78,9 +88,8 @@ void TestBiomePalette() {
     custom.rows.emplace_back("Ice", 0, 255);
     EcotopeTable::Tile split{{{0}, {255}}, {{1}, {255}}, {{1}, {255}}, {{0}, {77}}};
     const EcotopeTable::Tile empty;
-    auto packed = custom.Encode(2, 2, [&](unsigned i) -> const auto& {
-        return i == 3 ? split : empty;
-    });
+    auto packed =
+        custom.Encode(2, 2, [&](unsigned i) -> const auto& { return i == 3 ? split : empty; });
     Check(index.Load(packed, 2, 2) == custom && index.Sample(.1f, .1f).Total() == 0 &&
               index.Sample(.5f, .5f) == split[0] && index.Sample(.8f, .5f) == split[1] &&
               index.Sample(1, 1) == split[3] && index.Sample(-1, 0).Total() == 0,
@@ -98,8 +107,7 @@ void TestBiomePalette() {
     Check(row.SetName(longest) && !row.SetName(longest + "x") && row.Name() == longest,
           "accept 255 name bytes and reject overflow without truncation");
     const auto renamed = island.Encode(1, 1, [&](unsigned) -> const auto& { return paint; });
-    Check(EcotopeTable::DecodeRows(renamed, 1, 1) == island,
-          "round-trip a full-length biome name");
+    Check(EcotopeTable::DecodeRows(renamed, 1, 1) == island, "round-trip a full-length biome name");
     Check(!row.SetName("") && !row.SetName("bad\nname") &&
               !row.SetName(std::string_view("a\0b", 3)),
           "reject empty names, newlines and embedded nulls");
@@ -126,14 +134,15 @@ void TestEcotopeCollections() {
     using namespace tour::worldchannels;
     using Kind = EcotopeCollections::Kind;
     EcotopeTable table;
-    table.rows = {{"Blue owner", 0, 255}, {"Other", 0, 0}, {"Ridge", 255, 0},
-                  {"Ash", 0, 0}, {"Ice", 0, 255}};
+    table.rows = {
+        {"Blue owner", 0, 255}, {"Other", 0, 0}, {"Ridge", 255, 0}, {"Ash", 0, 0}, {"Ice", 0, 255}};
     table.foundation = {1, 2, 0};
     const uint8_t mask[] = {0, 0, 255, 255};
     EcotopeTable::Tile paint{{{3, 4, 0, 0}, {128, 127, 0, 0}}};
     Check(terraincook::ContributingRows(mask, paint, table) == 24, "both painted IDs, no base");
     --paint[0].weight[0];
-    Check(terraincook::ContributingRows(mask, paint, table) == 25, "partial paint keeps mapped row");
+    Check(terraincook::ContributingRows(mask, paint, table) == 25,
+          "partial paint keeps mapped row");
     Check(terraincook::ContributingRows(mask, {}, table) == 1, "unpainted blue uses row zero");
 
     EcotopeCollections c;
@@ -217,11 +226,25 @@ void TestEcotopeCollections() {
                   areaAt(1, 0, 1.f, 4.f) && areaAt(0, 1, 3.f, 2.f) && areaAt(2, 0, 2.f, 3.f) &&
                   areaAt(33, 2, 2.f, 3.f) && areaAt(10, 32, 1.5f, 3.5f),
               "canopy projection tracks species, empty stands and unpainted blocks");
+        for (uint32_t id = 0; id < 4; ++id) {
+            const auto part = projection.Bake(roundtrip, 2, id);
+            bool matches = part.width == 32 && part.range == cover.range;
+            for (uint32_t row = 0; matches && row < part.width; ++row) {
+                auto src = part.rg.begin() + row * 64;
+                auto offset = ((id / 2 * 32 + row) * cover.width + id % 2 * 32) * 2;
+                matches &= std::equal(src, src + 64, cover.rg.begin() + offset);
+            }
+            Check(matches, "one painted cover tile is byte-identical to the full atlas");
+        }
+        Check(projection.Bake(roundtrip, 2, 4).rg.empty(), "reject out-of-range cover tile");
         roundtrip.tiles[2].stands.pop_back();
         Check(projection.Bake(roundtrip, 2).rg.empty(), "reject malformed stand dimensions");
         roundtrip.tiles[2].stands.clear();
         roundtrip.tiles[0].stands.clear();
         Check(projection.Bake(roundtrip, 2).rg.empty(), "no cover atlas for a uniform palette");
+        const auto erased = projection.Bake(roundtrip, 2, 0);
+        Check(erased.width == 32 && erased.rg[0] == 128 && erased.rg[1] == 191,
+              "erasing the last painted stand restores the palette mean");
         Check(rejects([&] { cook("canopyMix 3 80 1"); }) &&
                   rejects([&] { cook("canopyMix 3 80 1 4 7"); }) &&
                   rejects([&] { cook("canopyMix 3 80 8 0"); }) &&
@@ -371,6 +394,94 @@ void TestNativeMipTails() {
     }
 }
 
+void TestInitialTail() {
+    using namespace tour::streaming;
+    using Tails = tour::TextureStreamer::MipTails;
+    for (uint32_t format : {37u, 43u, 145u}) {
+        ktxTextureCreateInfo ci{};
+        ci.vkFormat = format;
+        ci.baseWidth = 129;
+        ci.baseHeight = 63;
+        ci.baseDepth = ci.numLayers = ci.numFaces = 1;
+        ci.numDimensions = 2;
+        ci.numLevels = 8;
+        ktxTexture2* raw{};
+        if (ktxTexture2_Create(&ci, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &raw) != KTX_SUCCESS) {
+            Check(false, "initial tail fixture");
+            return;
+        }
+        KtxImage original(raw);
+        for (size_t i = 0; i < raw->dataSize; ++i)
+            raw->pData[i] = uint8_t(i * 17 + i / 233);
+        Check(!ReadInitialTail(*raw, 1), "initial tail leaves uncompressed data alone");
+        if (ktxTexture2_DeflateZstd(raw, 3) != KTX_SUCCESS) {
+            Check(false, "initial tail fixture compression");
+            return;
+        }
+        std::vector<uint8_t> encoded;
+        if (!tour::WriteKtx2Blob(*raw, encoded)) {
+            Check(false, "initial tail fixture encoding");
+            return;
+        }
+        auto* data = encoded.data();
+        const auto bytes = encoded.size();
+        auto read = [&](auto flags) -> KtxImage {
+            ktxTexture2* image{};
+            if (!tour::IsKtx2Magic(data, bytes) ||
+                ktxTexture2_CreateFromMemory(data, bytes, flags, &image) != KTX_SUCCESS)
+                return {};
+            return KtxImage(image);
+        };
+        auto full = read(KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT);
+        if (!full) {
+            Check(false, "initial tail reference");
+            return;
+        }
+        const auto all = Tails::FromKtx(*full);
+        for (uint32_t first : {1u, 2u, 4u, 7u}) {
+            auto source = read(KTX_TEXTURE_CREATE_NO_FLAGS);
+            if (!source) {
+                Check(false, "initial tail header");
+                return;
+            }
+            Check(!ReadInitialTail(*source, 0) && !ReadInitialTail(*source, ci.numLevels),
+                  "initial tail declines a full or empty chain");
+            auto tail = ReadInitialTail(*source, first);
+            if (!tail) {
+                Check(false, "initial tail loads native Zstd levels");
+                continue;
+            }
+            const auto part = Tails::FromKtx(*tail);
+            bool same = tail->numLevels == ci.numLevels - first && tail->vkFormat == format &&
+                        ktxTexture2_GetTransferFunction_e(tail.get()) ==
+                            ktxTexture2_GetTransferFunction_e(full.get()) &&
+                        Tails::FromKtx(*source).bytes == all.bytes;
+            for (uint32_t l = 0; same && l < tail->numLevels; ++l) {
+                ktx_size_t f{}, t{};
+                const auto n = ktxTexture_GetImageSize(ktxTexture(full.get()), l + first);
+                same = part.bytes[l] == all.bytes[l + first] &&
+                       ktxTexture_GetImageSize(ktxTexture(tail.get()), l) == n &&
+                       ktxTexture2_GetImageOffset(full.get(), l + first, 0, 0, &f) == KTX_SUCCESS &&
+                       ktxTexture2_GetImageOffset(tail.get(), l, 0, 0, &t) == KTX_SUCCESS &&
+                       !std::memcmp(full->pData + f, tail->pData + t, n);
+            }
+            Check(same, "initial tail matches full decode bytes, transfer, dimensions and budget");
+        }
+        // The serialized Zstd payload starts with the smallest mip. Damage its
+        // frame header while keeping the KTX index intact.
+        const auto start = std::search(data, data + bytes, raw->pData, raw->pData + raw->dataSize);
+        if (start == data + bytes) {
+            Check(false, "initial tail fixture payload");
+            return;
+        }
+        *start ^= 0xff;
+        auto corrupt = read(KTX_TEXTURE_CREATE_NO_FLAGS);
+        Check(corrupt && !ReadInitialTail(*corrupt, 3) &&
+                  !read(KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT),
+              "initial tail and full decode reject a damaged resident level");
+    }
+}
+
 void TestFutureView() {
     tour::TextureWarmup shot;
     glm::mat4 view(1);
@@ -450,6 +561,78 @@ void TestWantedMipDistance() {
     const uint32_t big =
         TextureStreamer::WantedMipForDistance(kMips, 4096, 5.0f, kH, kFov, 8.0f, 0.0f);
     Check(big < small, "wanted: larger world size asks sharper");
+}
+
+void TestDemandBlocks() {
+    using namespace tour::gpu_scene;
+    Table<Instance, 2> rows;
+    TextureFootprints footprints;
+    const auto origin = glm::dvec3(1.e9, 0., -1.e9);
+    const auto eye = tour::SplitDoubleFloat(origin);
+    const glm::vec3 forward{0, 0, -1};
+    std::array<Handle<Instance>, 99> ids{};
+    Instance item;
+    item.refs.z = 0;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        item.worldPosition = tour::SplitDoubleFloat(origin + glm::dvec3(0, 0, i < 32 ? -12 : -56));
+        item.localSphere = {0, 0, 0, 2};
+        ids[i] = rows.Insert(item);
+    }
+    const auto publish = [&](uint32_t flight) {
+        footprints.Sync(rows, flight);
+        Check(rows.Publish(flight, false, [](size_t, const void*, size_t) { return true; }),
+              "demand blocks: drain pending flight");
+    };
+    publish(0);
+    publish(1);
+    std::array<MaterialDistance, 2> dist{};
+    footprints.Resolve(eye, forward, dist);
+    Check(dist[0].pivot2 == 144 && dist[0].radii2 == 36 && std::isinf(dist[1].pivot2),
+          "demand blocks: nearest of three full runs and tail");
+    dist[0].pivot2 = dist[1].pivot2 = 0;
+    footprints.Resolve(eye, forward, dist);
+    Check(dist[0].pivot2 == 144 && std::isinf(dist[1].pivot2),
+          "demand blocks: cached minima exclude transient placement contributions");
+
+    // A far pivot in a previously skipped run can win by centre or radius.
+    // These edits share a block and are all in the low half at this origin.
+    item.localSphere.z = 50;
+    Check(rows.Update(ids[55], item), "demand blocks: offset sphere");
+    item.localSphere = {0, 0, 0, 14};
+    Check(rows.Update(ids[43], item), "demand blocks: scaled sphere");
+    publish(0);
+    footprints.Resolve(eye, forward, dist);
+    Check(dist[0].pivot2 == 144 && dist[0].radii2 == 9,
+          "demand blocks: unchanged camera sees new centre minimum");
+    footprints.Resolve(eye, -forward, dist);
+    Check(dist[0].pivot2 == 144 && std::isinf(dist[0].radii2),
+          "demand blocks: rotation rechecks the front hemisphere");
+    const auto moved = tour::SplitDoubleFloat(origin + glm::dvec3(0, 0, -3));
+    footprints.Resolve(moved, forward, dist);
+    Check(dist[0].pivot2 == 81 && dist[0].radii2 == 2.25f,
+          "demand blocks: sub-ULP camera move changes both minima");
+    Check(rows.Erase(ids[55]), "demand blocks: remove centre winner");
+    publish(1);
+    footprints.Resolve(eye, forward, dist);
+    Check(dist[0].radii2 == 16, "demand blocks: second flight sees remaining sphere");
+
+    item.refs.z = 1;
+    item.localSphere.w = 1;
+    item.worldPosition = tour::SplitDoubleFloat(origin + glm::dvec3(0, 0, -2));
+    const auto reused = rows.Insert(item);
+    Check(reused.slot == ids[55].slot, "demand blocks: reuse tombstone");
+    item.refs.z = 0;
+    item.worldPosition = tour::SplitDoubleFloat(origin + glm::dvec3(0, 0, -1));
+    Check(rows.Update(ids[98], item), "demand blocks: tail edit");
+    publish(0);
+    footprints.Resolve(eye, forward, std::span(dist).first(1));
+    Check(dist[0].pivot2 == 1, "demand blocks: process partial final run");
+    footprints.Resolve(eye, forward, dist);
+    Check(dist[1].pivot2 == 4 && dist[0].radii2 == 16,
+          "demand blocks: material count and mixed runs invalidate old results");
+    dist[1].pivot2 = 0;
+    footprints.Accumulate(eye, forward, dist);
+    Check(dist[1].pivot2 == 0, "demand blocks: reduction retains seeded minima");
 }
 
 void TestInstanceDemand() {
@@ -582,7 +765,9 @@ int main() {
     TestStreamingCopyBudget();
     TestResidentBytes();
     TestNativeMipTails();
+    TestInitialTail();
     TestInstanceDemand();
+    TestDemandBlocks();
     TestAdmission();
     TestFutureView();
     TestWantedMipCoverage();

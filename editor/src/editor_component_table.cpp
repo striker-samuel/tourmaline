@@ -98,6 +98,7 @@ std::string Lower(std::string value) {
 } // namespace
 
 void EditorApp::DrawComponentTable() {
+    m_panelWindows.prepare("Component Spreadsheet");
     if (!ImGui::Begin(
             "Component Spreadsheet", &m_showComponentTable, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();

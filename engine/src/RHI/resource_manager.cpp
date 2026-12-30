@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "ray_texture_dependencies.h"
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/spirv_reflection.h>
 #include <Engine/smvk.h>
 #include <array>
 #include <atomic>
+#include <cstring>
 #include <mutex>
-#include <unordered_set>
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
 #endif
@@ -41,14 +42,21 @@ struct ResourceManager::Impl {
     std::atomic<uint64_t> textureBindingRevision{1};
     std::atomic<uint64_t> nonCubeTextureBindingRevision{1};
     std::atomic<uint64_t> rayTextureRevision{1};
-    std::mutex opacityMutex;
-    std::unordered_set<uint32_t> opacitySlots;
+    std::mutex rayTextureMutex;
+    detail::RayTextureDependencies rayTextures;
     uint64_t rayTracingWorldRevision = 0;
-    void BindingChanged(bool cube, bool affectsOpacity = true) {
-        if (!cube && affectsOpacity)
-            rayTextureRevision.fetch_add(1, std::memory_order_release);
-        if (!cube)
+    uint32_t TextureSlot(TextureHandle h) const {
+        // A failed descriptor allocation may leave an empty sampled handle.
+        const auto* t = vulkan.textures_.get(h);
+        return t && !t->bindless.empty() ? t->bindless.index() : UINT32_MAX;
+    }
+    void BindingChanged(bool cube, uint32_t slot, bool stableMip = false) {
+        if (!cube) {
+            std::lock_guard lock(rayTextureMutex);
+            if (rayTextures.invalidates(slot, stableMip))
+                rayTextureRevision.fetch_add(1, std::memory_order_release);
             nonCubeTextureBindingRevision.fetch_add(1, std::memory_order_release);
+        }
         textureBindingRevision.fetch_add(1, std::memory_order_release);
     }
     VulkanResourceManager vulkan;
@@ -101,11 +109,17 @@ Holder<ImageHandle> ResourceManager::CreateImage(const ImageCreateInfo& ci, cons
     ImageHandle raw = h.release();
     return Holder<ImageHandle>{this, raw};
 }
+Holder<ImageHandle> ResourceManager::TryCreateImage(const ImageCreateInfo& ci,
+                                                    uint64_t maxBytes,
+                                                    uint64_t& allocatedBytes) {
+    auto h = impl_->vulkan.TryCreateImage(ci, maxBytes, allocatedBytes);
+    return Holder<ImageHandle>{this, h.release()};
+}
 Holder<TextureHandle> ResourceManager::CreateTexture(const ImageCreateInfo& ci, const void* data) {
     auto h = impl_->vulkan.CreateTexture(ci, data);
     TextureHandle raw = h.release();
     if (raw.valid())
-        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw));
+        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw), impl_->TextureSlot(raw));
     return Holder<TextureHandle>{this, raw};
 }
 Holder<TextureHandle> ResourceManager::CreateTexture(ktxTexture2& texture,
@@ -114,7 +128,7 @@ Holder<TextureHandle> ResourceManager::CreateTexture(ktxTexture2& texture,
     auto h = impl_->vulkan.CreateTexture(texture, debugName, imageCreateInfo);
     TextureHandle raw = h.release();
     if (raw.valid())
-        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw));
+        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw), impl_->TextureSlot(raw));
     return Holder<TextureHandle>{this, raw};
 }
 Holder<TextureHandle> ResourceManager::CreateStreamingTexture(ktxTexture2& texture,
@@ -126,7 +140,7 @@ Holder<TextureHandle> ResourceManager::CreateStreamingTexture(ktxTexture2& textu
         texture, firstMip, mipCount, debugName, imageCreateInfo);
     TextureHandle raw = h.release();
     if (raw.valid())
-        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw));
+        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw), impl_->TextureSlot(raw));
     return Holder<TextureHandle>{this, raw};
 }
 void ResourceManager::RetargetStreamingTexture(TextureHandle handle,
@@ -149,10 +163,8 @@ bool ResourceManager::StageStreamingTexture(TextureHandle handle,
     if (!impl_->vulkan.StageStreamingTexture(
             handle, texture, firstMip, mipCount, debugName, upload, budget))
         return false;
-    const auto slot = GetTextureBindlessIndex(handle);
-    std::lock_guard lock(impl_->opacityMutex);
-    impl_->BindingChanged(wasCube && impl_->vulkan.IsCubemapTexture(handle),
-                          impl_->opacitySlots.contains(slot));
+    impl_->BindingChanged(
+        wasCube && impl_->vulkan.IsCubemapTexture(handle), impl_->TextureSlot(handle), true);
     return true;
 }
 Holder<BindlessImageHandle> ResourceManager::CreateBindlessImage(ImageViewHandle viewHandle,
@@ -188,6 +200,13 @@ Holder<BufferHandle> ResourceManager::CreateBuffer(size_t size,
     auto h = impl_->vulkan.CreateBuffer(static_cast<VkDeviceSize>(size), bufferType, debugName);
     BufferHandle raw = h.release();
     return Holder<BufferHandle>{this, raw};
+}
+Holder<BufferHandle> ResourceManager::CreateReadbackStorage(size_t size, const char* debugName) {
+    auto h = impl_->vulkan.CreateBuffer(static_cast<VkDeviceSize>(size),
+                                        BufferType_Storage,
+                                        debugName,
+                                        VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT);
+    return Holder<BufferHandle>{this, h.release()};
 }
 Holder<BufferHandle> ResourceManager::CreateGpuSceneBuffer(size_t size, const char* debugName) {
     auto h = impl_->vulkan.CreateBuffer(
@@ -228,6 +247,21 @@ Holder<DescriptorPoolHandle> ResourceManager::CreateDescriptorPool(
     auto h = impl_->vulkan.CreateDescriptorPool(vkSizes, debugName);
     DescriptorPoolHandle raw = h.release();
     return Holder<DescriptorPoolHandle>{this, raw};
+}
+bool ResourceManager::ReadRetiredBuffer(BufferHandle handle, void* dst, size_t size) {
+    if (handle.empty() || !dst || !size)
+        return false;
+    auto& device = impl_->vulkan;
+    auto buffer = device.buffers_.get(handle);
+    if (!buffer || !buffer->isMappable() || size > buffer->size)
+        return false;
+    auto src = device.MapBuffer(handle);
+    if (!src)
+        return false;
+    device.InvalidateStagingRange(handle, 0, size);
+    std::memcpy(dst, src, size);
+    device.UnmapBuffer(handle);
+    return true;
 }
 void* ResourceManager::MapBuffer(BufferHandle handle) {
     return impl_->vulkan.MapBuffer(handle);
@@ -293,6 +327,12 @@ bool ResourceManager::DownloadDataFromImage(ImageHandle src,
                                             void* out,
                                             size_t size) {
     return impl_->vulkan.DownloadDataFromImage(src, currentLayout, out, size);
+}
+bool ResourceManager::DownloadImageRegion(ImageHandle src,
+                                          ImageLayout currentLayout,
+                                          const ImageRegion3D& region,
+                                          std::span<uint8_t> out) {
+    return impl_->vulkan.DownloadDataFromImage(src, currentLayout, out.data(), out.size(), &region);
 }
 uint64_t ResourceManager::SubmitDepthPixelDownload(ImageHandle src,
                                                    ImageLayout currentLayout,
@@ -433,6 +473,10 @@ std::vector<GpuMemoryHeap> ResourceManager::GetGpuMemoryInfo() const {
     if (!impl_)
         return {};
     return impl_->vulkan.GetGpuMemoryInfo();
+}
+UploadRingMemory ResourceManager::GetUploadRingMemory() const {
+    const auto* streamer = impl_ ? impl_->vulkan.GetStreamer() : nullptr;
+    return streamer ? streamer->ringMemory() : UploadRingMemory{};
 }
 GpuMemoryWarningResult ResourceManager::PollGpuMemoryWarning(double elapsedSeconds) {
     GpuMemoryPressureSample sample{};
@@ -578,6 +622,32 @@ void ResourceManager::FlushUploads() {
 void ResourceManager::FlushUploadsLocal() {
     impl_->vulkan.FlushUploadsLocal();
 }
+ResourceManager::UploadFence ResourceManager::FlushUploadsTracked() {
+    FlushUploadsLocal();
+    auto& vk = impl_->vulkan;
+    // submit() advances its timeline under the same mutex used by
+    // nextSignalPoint(). Snapshot only submissions which already exist.
+    const auto last = [](const Submitter* queue) -> uint64_t {
+        return queue ? queue->nextSignalPoint().value - 1 : 0;
+    };
+    return {last(vk.GetTransferSubmitter()), last(vk.GetGraphicsSubmitter())};
+}
+
+bool ResourceManager::UploadsRetired(UploadFence point) const {
+    auto& vk = impl_->vulkan;
+    const auto done = [&](const Submitter* queue, uint64_t value) {
+        if (!value)
+            return true;
+        uint64_t completed = 0;
+        return vkGetSemaphoreCounterValue(vk.VkDeviceHandle(),
+                                          queue->nextSignalPoint().semaphore,
+                                          &completed) == VK_SUCCESS &&
+               completed >= value;
+    };
+    return done(vk.GetTransferSubmitter(), point.transfer) &&
+           done(vk.GetGraphicsSubmitter(), point.graphics);
+}
+
 bool ResourceManager::SupportsRayQueries() const {
     return impl_->vulkan.SupportsRayQueries();
 }
@@ -591,12 +661,12 @@ bool ResourceManager::BuildRayTracingWorld(std::span<const RayTracingInstance> i
     // The build reads the static monoblocks, which may still be uploading.
     impl_->vulkan.WaitForUploads();
     ++impl_->rayTracingWorldRevision;
+    detail::RayTextureDependencies inputs;
+    for (const auto& inst : instances)
+        inputs.include(inst);
     {
-        std::lock_guard lock(impl_->opacityMutex);
-        impl_->opacitySlots.clear();
-        for (const auto& inst : instances)
-            if (inst.opacityMode == 1 && inst.opacityTextureIndex != UINT32_MAX)
-                impl_->opacitySlots.insert(inst.opacityTextureIndex);
+        std::lock_guard lock(impl_->rayTextureMutex);
+        impl_->rayTextures = inputs;
     }
     return impl_->vulkan.BuildRayTracingWorld(
         instances, allowTlasRefit, RayTracingTextureRevision());
@@ -620,8 +690,8 @@ uint64_t ResourceManager::RayTracingWorldRevision() const {
 void ResourceManager::ClearRayTracingWorld() {
     ++impl_->rayTracingWorldRevision;
     {
-        std::lock_guard lock(impl_->opacityMutex);
-        impl_->opacitySlots.clear();
+        std::lock_guard lock(impl_->rayTextureMutex);
+        impl_->rayTextures = {};
     }
     impl_->vulkan.ClearRayTracingWorld();
 }
@@ -662,9 +732,12 @@ void ResourceManager::DestroyBuffer(BufferHandle h) {
     destroy(&impl_->vulkan, h);
 }
 void ResourceManager::DestroyTexture(TextureHandle h) {
+    if (h.empty())
+        return;
     const bool cube = impl_->vulkan.IsCubemapTexture(h);
+    const auto slot = impl_->TextureSlot(h);
     destroy(&impl_->vulkan, h);
-    impl_->BindingChanged(cube);
+    impl_->BindingChanged(cube, slot);
 }
 void ResourceManager::DestroyBindlessImage(BindlessImageHandle h) {
     destroy(&impl_->vulkan, h);

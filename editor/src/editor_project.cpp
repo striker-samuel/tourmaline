@@ -161,6 +161,13 @@ bool EditorApp::OpenProject(const std::string& dir) {
         Log("Not a project (no " + std::string(kProjMarker) + "): " + root);
         return false;
     }
+    if (root != m_projectRoot && !AllowHullReplacement())
+        return false;
+    if (root != m_projectRoot &&
+        (m_stateGraph.Dirty() || m_prefab.dirty || m_effect.dirty || !m_cueEdits.empty())) {
+        Log("Save or discard pending asset edits before changing projects.");
+        return false;
+    }
     // The identity contract (current-format policy — the pipeline's
     // Project::Open enforces the same row): no valid guid, no project.
     // Actionable, never a silent name-derived fallback.
@@ -197,6 +204,44 @@ bool EditorApp::OpenProject(const std::string& dir) {
     // it — CloseScene suspends + retires safely; the tour autosave
     // contract in CloseScene keeps edits safe).
     CloseScene();
+    // Preview render targets retire at the frame boundary. Never let a
+    // pending request for the previous project replace the new selection.
+    m_prefabRequestedPath.clear();
+    m_prefabRequestClose = bool(m_prefab.world);
+    m_showPrefabWindow = false;
+    ++m_tcpScene;
+    ++m_projectGeneration;
+    m_showLevelPages = false;
+    m_levelPanel.reset();
+    m_assetUpdateGuid.clear();
+    m_animationSourceChanged = false;
+    m_assetChanges = {};
+    m_assetsSel.clear();
+    m_assetsAnchor.clear();
+    m_assetsSelSet.clear();
+    m_assetsDir.clear();
+    m_assetGenericPath.clear();
+    m_animationInspectDoc.reset();
+    m_effect.blank();
+    m_stateGraph = {};
+    m_stateGraph.newPath = [this] {
+        const auto dir = AssetCreateDirectory(m_projectRoot, m_assetsDir, "animations");
+        std::error_code ec;
+        if (dir.empty())
+            return std::string{};
+        std::filesystem::create_directories(dir, ec);
+        return ec ? std::string{}
+                  : UniqueAssetCreatePath(dir, "New State Graph", ".statemachine").generic_string();
+    };
+    m_stateGraph.published = [this](const std::string& path) {
+        if (!ProjectRelativePath(path).empty()) {
+            AdoptProjectAsset(path, "statemachine");
+            NotifyAssetChanged(path,
+                               AssetUpdates::Kind::Graph,
+                               AssetUpdates::Source::Editor,
+                               AssetUpdates::revision(m_stateGraph.SavedSource()));
+        }
+    };
     m_projectRoot = root;
     m_projectName = ReadProjectName(root);
     if (m_projectName.empty())
@@ -223,7 +268,8 @@ bool EditorApp::OpenProject(const std::string& dir) {
             else
                 Log("Project: cannot migrate 'scratch/' -> "
                     "'artifacts/': " +
-                    ec.message());
+                        ec.message(),
+                    console::Level::Warning);
         }
     }
     if (!OpenCacheDb())
@@ -232,6 +278,7 @@ bool EditorApp::OpenProject(const std::string& dir) {
             "cache is unusable — cache disabled for this session.");
     // Source-asset directory over the project (Explorer-side
     // moves/renames heal through the sidecars on rescan).
+    m_assetIndex = {};
     m_assetDb.Close();
     if (m_store) {
         std::string dberr;
@@ -242,9 +289,9 @@ bool EditorApp::OpenProject(const std::string& dir) {
                     std::to_string(stats.moved) + " re-pointed, " + std::to_string(stats.derived) +
                     " derived, " + std::to_string(stats.missing) + " missing.");
             else
-                Log("Asset directory rescan failed: " + dberr);
+                Log("Asset directory rescan failed: " + dberr, console::Level::Warning);
         } else {
-            Log("Asset directory unavailable: " + dberr);
+            Log("Asset directory unavailable: " + dberr, console::Level::Warning);
         }
     }
     SavePrefs();
@@ -268,13 +315,14 @@ bool EditorApp::NewProjectOrOpen(const std::string& dir) {
     fs::create_directories(fs::path(root) / "paks", ec);
     fs::create_directories(fs::path(root) / "gi", ec);
     if (ec) {
-        Log("Project: cannot scaffold '" + root + "': " + ec.message());
+        Log("Project: cannot scaffold '" + root + "': " + ec.message(), console::Level::Error);
         return false;
     }
     {
         std::ofstream out(fs::path(root) / kProjMarker, std::ios::binary | std::ios::trunc);
         if (!out) {
-            Log("Project: cannot write " + std::string(kProjMarker) + " in '" + root + "'.");
+            Log("Project: cannot write " + std::string(kProjMarker) + " in '" + root + "'.",
+                console::Level::Error);
             return false;
         }
         // The identity is minted ONCE here (creation); every later
@@ -303,7 +351,7 @@ std::string EditorApp::CreateSceneAsset(const std::string& dir) {
     std::error_code ec;
     fs::create_directories(folder, ec);
     if (ec) {
-        Log("New scene: cannot create directory: " + ec.message());
+        Log("New scene: cannot create directory: " + ec.message(), console::Level::Error);
         return {};
     }
     const fs::path path = UniqueAssetCreatePath(folder, "New Scene", ".tour");
@@ -321,7 +369,7 @@ std::string EditorApp::CreateSceneAsset(const std::string& dir) {
     m_assetsSel = path.generic_string();
     m_assetsSelSet = {m_assetsSel};
     Log("New scene: created '" + path.generic_string() + "'.");
-    if ((m_world && m_tourDirty) || m_prefab.dirty) {
+    if ((m_world && TourDirty()) || m_prefab.dirty) {
         Log("New scene: current scene/prefab has unsaved work; created and "
             "selected the new scene without switching. Save the current "
             "scene before opening it.");
@@ -345,12 +393,13 @@ std::string EditorApp::CreateAssetFolder(const std::string& dir) {
     std::error_code ec;
     fs::create_directories(folder, ec);
     if (ec) {
-        Log("New folder: cannot create parent directory: " + ec.message());
+        Log("New folder: cannot create parent directory: " + ec.message(), console::Level::Error);
         return {};
     }
     const fs::path path = UniqueAssetCreatePath(folder, "New Folder");
     if (path.empty() || !fs::create_directory(path, ec)) {
-        Log("New folder: " + (ec ? ec.message() : "cannot create directory"));
+        Log("New folder: " + (ec ? ec.message() : "cannot create directory"),
+            console::Level::Error);
         return {};
     }
     m_assetsDir = path.generic_string();
@@ -390,18 +439,19 @@ void EditorApp::AdoptProjectAsset(const std::string& assetPath, const std::strin
     std::string guid, err;
     if (smvk::cache::ReadAssetMeta(assetPath, guid, err)) {
         if (!m_assetDb.AdoptFile(assetPath, guid, importer, err))
-            Log("Asset directory: cannot adopt '" + assetPath + "': " + err);
+            Log("Asset directory: cannot adopt '" + assetPath + "': " + err, console::Level::Error);
         return;
     }
     if (err != "no .meta")
         Log("Asset directory: " + err + " — issuing a fresh GUID.");
     guid = tour::GenerateUuid();
     if (!smvk::cache::WriteAssetMeta(assetPath, guid, importer, err)) {
-        Log("Asset directory: cannot write .meta for '" + assetPath + "': " + err);
+        Log("Asset directory: cannot write .meta for '" + assetPath + "': " + err,
+            console::Level::Error);
         return;
     }
     if (!m_assetDb.AdoptFile(assetPath, guid, importer, err))
-        Log("Asset directory: cannot adopt '" + assetPath + "': " + err);
+        Log("Asset directory: cannot adopt '" + assetPath + "': " + err, console::Level::Error);
     else
         Log("Asset directory: new GUID " + guid + " for '" + assetPath + "'.");
 }
@@ -437,7 +487,8 @@ std::string EditorApp::ImportAssetFile(const std::string& srcPath) {
     const fs::path destDir = fs::path(m_projectRoot) / "content" / "models" / stem;
     fs::create_directories(destDir, ec);
     if (ec) {
-        Log("Import: cannot create '" + destDir.generic_string() + "': " + ec.message());
+        Log("Import: cannot create '" + destDir.generic_string() + "': " + ec.message(),
+            console::Level::Error);
         return {};
     }
     // DEPENDENCY CLOSURE (structure-preserving): parse the source
@@ -461,12 +512,14 @@ std::string EditorApp::ImportAssetFile(const std::string& srcPath) {
         fs::create_directories(to.parent_path(), cec);
         if (cec) {
             Log("Import: cannot create '" + to.parent_path().generic_string() +
-                "': " + cec.message());
+                    "': " + cec.message(),
+                console::Level::Error);
             return false;
         }
         fs::copy_file(from, to, fs::copy_options::overwrite_existing, cec);
         if (cec) {
-            Log("Import: copy failed '" + from.generic_string() + "': " + cec.message());
+            Log("Import: copy failed '" + from.generic_string() + "': " + cec.message(),
+                console::Level::Error);
             return false;
         }
         ++copiedFiles;
@@ -491,7 +544,8 @@ std::string EditorApp::ImportAssetFile(const std::string& srcPath) {
             if (!LoadModelFromSourceFile(deps, srcPath.c_str(), &extraDeps)) {
                 Log("Import: source parse failed — copied the model "
                     "file only (dependencies may dangle; the Path "
-                    "editor can relink).");
+                    "editor can relink).",
+                    console::Level::Warning);
             } else {
                 for (const auto& b : deps.buffers)
                     if (!b.uri.empty() && b.uri.rfind("data:", 0) != 0)
@@ -511,7 +565,8 @@ std::string EditorApp::ImportAssetFile(const std::string& srcPath) {
             if (!fs::is_regular_file(from, fec)) {
                 ++missing;
                 Log("Import: dependency missing at the source: '" + uri + "' (" +
-                    from.generic_string() + ").");
+                        from.generic_string() + ").",
+                    console::Level::Warning);
                 continue;
             }
             fs::path to = (destDir / rel).lexically_normal();
@@ -591,7 +646,8 @@ std::string EditorApp::CreateTextureAsset(const std::string& srcPath, const std:
         destDir = (fs::path(m_projectRoot) / "content").generic_string();
     fs::create_directories(destDir, ec);
     if (ec) {
-        Log("Create texture: cannot create '" + destDir + "': " + ec.message());
+        Log("Create texture: cannot create '" + destDir + "': " + ec.message(),
+            console::Level::Error);
         return {};
     }
     // Copy the source in (skip when already there).
@@ -599,7 +655,8 @@ std::string EditorApp::CreateTextureAsset(const std::string& srcPath, const std:
     if (!fs::equivalent(src, srcIn, ec)) {
         fs::copy_file(src, srcIn, fs::copy_options::overwrite_existing, ec);
         if (ec) {
-            Log("Create texture: copy failed '" + srcPath + "': " + ec.message());
+            Log("Create texture: copy failed '" + srcPath + "': " + ec.message(),
+                console::Level::Error);
             return {};
         }
     }
@@ -624,7 +681,8 @@ std::string EditorApp::CreateTextureAsset(const std::string& srcPath, const std:
     t.source = src.filename().string();
     std::string err;
     if (!smvk::assets::SaveTextureAsset(texPath, t, err)) {
-        Log("Create texture: cannot write '" + texPath.generic_string() + "': " + err);
+        Log("Create texture: cannot write '" + texPath.generic_string() + "': " + err,
+            console::Level::Error);
         return {};
     }
     // Identity: the guid rides the file (inline) AND the sidecar (the
@@ -633,9 +691,12 @@ std::string EditorApp::CreateTextureAsset(const std::string& srcPath, const std:
         std::string merr;
         if (!smvk::cache::WriteAssetMeta(texPath.generic_string(), t.guid, "texture", merr))
             Log("Create texture: cannot write .meta for '" + texPath.generic_string() +
-                "': " + merr);
+                    "': " + merr,
+                console::Level::Error);
     }
     AdoptProjectAsset(texPath.generic_string(), "texture");
+    NotifyAssetChanged(
+        texPath.generic_string(), AssetUpdates::Kind::Texture, AssetUpdates::Source::Editor, 0);
     m_assetsSel = texPath.generic_string();
     Log("Create texture: '" + texPath.filename().string() + "' from '" + src.filename().string() +
         "' (edit the import settings in the "
@@ -645,6 +706,11 @@ std::string EditorApp::CreateTextureAsset(const std::string& srcPath, const std:
 }
 
 void EditorApp::OnInputEvent(const tour::Event& e) {
+    const bool selectionEdge =
+        m_tool == Tool::Select && m_selMode == SelMode::Mesh &&
+        (e.type == tour::EventType::MouseButtonDown || e.type == tour::EventType::MouseButtonUp);
+    if (BrushActive() || selectionEdge)
+        m_brushPath.collect(e, m_input);
     // OS drag-and-drop (Windows Explorer -> the asset browser): collect
     // the FileDrop batch + the drop point (window coords; the LAST file's
     // point is the release point). The normalized event owns its path
@@ -744,8 +810,9 @@ std::string EditorApp::ImportMeshArtifactFor(const std::string& gltfPath,
         fs::path(gltfPath).filename().generic_string() + "'...");
     if (!smvk::assets::ImportMeshSource(gltfPath, guid, nullptr, cfg, manifest, &stats, &derr)) {
         Log("Import: mesh importer failed: " + derr +
-            " — the scene does NOT open from the glTF (glTF is "
-            "import-only; fix the source and re-import).");
+                " — the scene does NOT open from the glTF (glTF is "
+                "import-only; fix the source and re-import).",
+            console::Level::Error);
         return {};
     }
     Log("Import: derived assets (" + std::to_string(stats.geometryBlobs) + " geometry, " +
@@ -838,11 +905,12 @@ void EditorApp::ReimportAsset(const std::string& path) {
                     break;
                 }
         if (bound) {
-            if (ReloadReferencesViaTemp()) {
+            if (QueueReference()) {
                 Log("Reimport: refreshed the live scene with unsaved edits preserved.");
                 TaskWindowFinish(true, "Reimport finished; scene refreshed.");
             } else {
-                Log("Reimport: rebuilt source; live reload failed. Reopen the scene.");
+                Log("Reimport: rebuilt source; live reload failed. Reopen the scene.",
+                    console::Level::Error);
                 TaskWindowFinish(false, "Reimport derived, but live scene refresh failed.");
             }
         } else {
@@ -862,7 +930,8 @@ void EditorApp::ReimportAsset(const std::string& path) {
         }
         const fs::path source = fs::path(path).parent_path() / texture.source;
         if (!fs::is_regular_file(source, ec)) {
-            Log("Reimport: missing texture source: " + source.generic_string());
+            Log("Reimport: missing texture source: " + source.generic_string(),
+                console::Level::Error);
             TaskWindowFinish(false, "Reimport failed: missing texture source.");
             return;
         }
@@ -953,7 +1022,7 @@ void EditorApp::ArmProjectWatcher() {
 //                 ONLY when the source changed; the identity ledger
 //                 preserves every GUID) + the GEOMETRY RE-OPEN flow
 //                 (item 16): when the SCENE'S OWN source re-derived,
-//                 the world rebinds through ReloadReferencesViaTemp —
+//                 the world rebinds through QueueReference —
 //                 the temp-tour snapshot preserves unsaved edits, so
 //                 the fresh geometry lands without losing any session
 //                 state (referenced models keep the reference-editor
@@ -974,9 +1043,23 @@ void EditorApp::ConsumeWatchedProjectChanges() {
         return;
     const EditorContentServer::Batch batch = m_contentServer->Poll(150);
     if (!batch.warning.empty())
-        Log("Content server: " + batch.warning);
+        Log("Content server: " + batch.warning, console::Level::Warning);
     if (batch.recoveredOverflow)
         Log("Content server: recovered missed source events after overflow.");
+    // A single publish can include hundreds of sidecars. Reconcile
+    // them before routing any source, irrespective of lexical order.
+    if (std::any_of(batch.changes.begin(), batch.changes.end(), [](const auto& change) {
+            return change.route == editor::WatchRoute::MetaSidecar;
+        })) {
+        smvk::cache::RescanStats stats;
+        std::string rerr;
+        if (m_assetDb.RescanProject(stats, rerr)) {
+            m_assetsMetaScanDir.clear();
+            Log("Watcher reconciled " + std::to_string(stats.adopted) + " new and " +
+                std::to_string(stats.moved) + " moved assets.");
+        } else
+            Log("Watcher rescan failed (" + rerr + ").", console::Level::Warning);
+    }
     for (const EditorContentServer::Change& c : batch.changes) {
         const std::string name = std::filesystem::path(c.path).filename().generic_string();
         // A removed source keeps its rows (the registry heals on the
@@ -995,26 +1078,32 @@ void EditorApp::ConsumeWatchedProjectChanges() {
             // so the switch is exhaustive over the classifier.
             break;
         case editor::WatchRoute::MetaSidecar:
-            // Identity sidecars (incl. the .gltf.meta ledger): rescan.
-            {
-                smvk::cache::RescanStats stats;
-                std::string rerr;
-                if (m_assetDb.RescanProject(stats, rerr))
-                    Log("Watcher: identity sidecar '" + name +
-                        "' — "
-                        "rescanned (" +
-                        std::to_string(stats.adopted) + " adopted, " + std::to_string(stats.moved) +
-                        " re-pointed).");
-                else
-                    Log("Watcher: rescan failed (" + rerr + ").");
+            break; // Already reconciled once for this batch.
+        case editor::WatchRoute::AnimationSource:
+        case editor::WatchRoute::GraphSource: {
+            const bool clip = c.route == editor::WatchRoute::AnimationSource;
+            std::error_code ec;
+            if (std::filesystem::path(c.path).extension() == ".tourfx") {
+                NotifyAssetChanged(
+                    c.path, AssetUpdates::Kind::Effect, AssetUpdates::Source::Watcher, c.version);
+                break;
             }
+            NotifyAssetChanged(c.path,
+                               clip ? AssetUpdates::Kind::Animation : AssetUpdates::Kind::Graph,
+                               AssetUpdates::Source::Watcher,
+                               c.version);
+            if (!clip && !m_stateGraph.Path().empty() &&
+                std::filesystem::equivalent(c.path, m_stateGraph.Path(), ec) &&
+                (!c.version || c.version != AssetUpdates::revision(m_stateGraph.SavedSource())))
+                Log("Graph changed on disk. Reload " + name + " to see the new version.");
             break;
+        }
         case editor::WatchRoute::GltfSource: {
             Log("Watcher: published mesh source '" + name + "' changed — checking the artifact.");
             bool rederived = false;
             const std::string artifact = ImportMeshArtifactFor(c.path, &rederived);
             if (artifact.empty()) {
-                Log("Watcher: mesh import failed — keeping the live world.");
+                Log("Watcher: mesh import failed — keeping the live world.", console::Level::Error);
                 break;
             }
             if (!rederived) {
@@ -1034,19 +1123,30 @@ void EditorApp::ConsumeWatchedProjectChanges() {
                 }
             }
             if (bound) {
-                if (ReloadReferencesViaTemp())
+                if (QueueReference())
                     Log("Watcher: published geometry refreshed LIVE "
                         "(working .tour changes preserved).");
                 else
                     Log("Watcher: geometry rebind failed — old world "
-                        "retained where possible; reopen scene to retry.");
+                        "retained where possible; reopen scene to retry.",
+                        console::Level::Error);
             } else {
                 Log("Watcher: new geometry derived; will bind on the "
                     "next scene/reference load.");
             }
             break;
         }
-        case editor::WatchRoute::TourDoc:
+        case editor::WatchRoute::TourDoc: {
+            // The local editor already rebound this revision after applying
+            // overrides. A later external revision still needs a notification.
+            std::string guid;
+            if (m_assetDb.IsOpen() && m_assetDb.GuidForPath(c.path, guid)) {
+                const auto before = m_assetChanges.cursor();
+                NotifyAssetChanged(
+                    c.path, AssetUpdates::Kind::Asset, AssetUpdates::Source::Watcher, c.version);
+                if (before == m_assetChanges.cursor())
+                    break;
+            }
             // Authored scenes: NEVER auto-replay (an external edit must
             // not silently overwrite unsaved editor work).
             Log("Watcher: '" + name +
@@ -1054,6 +1154,7 @@ void EditorApp::ConsumeWatchedProjectChanges() {
                 "to apply (external edits never overwrite unsaved "
                 "editor work).");
             break;
+        }
         case editor::WatchRoute::TextureSource:
             LiveRefreshTextureAsset(c.path);
             break;
@@ -1144,7 +1245,8 @@ void EditorApp::LiveRefreshTextureAsset(const std::string& changedImagePath) {
                                                                             &replaced);
     if (h.empty()) {
         Log("Watcher: texture refresh failed for '" + name +
-            "': " + (err.empty() ? "import failed" : err));
+                "': " + (err.empty() ? "import failed" : err),
+            console::Level::Error);
         return;
     }
     if (!replaced.empty()) {

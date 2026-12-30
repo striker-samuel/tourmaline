@@ -5,6 +5,31 @@ Source of truth: `engine/include/Engine/Asset/tour.h`, `engine/src/Asset/tour.cp
 `editor/src/editor_app.cpp`, `editor/src/editor_cook.cpp`,
 `editor/src/editor_world.cpp`.
 
+A project opens in **Project assets** by default. Choose **Empty scene** for a
+scratch document, or supply `--scene` to open a level directly. [Animation
+clips and state graphs](editor_animation_preview.md) work without a level.
+The Workspace menu switches between these tools and an open scene.
+The Outliner supports [prefab overrides and variants](editor_prefab_overrides.md)
+on loaded scene references.
+
+Choose **Workspace → Theme** in any workspace. Graphite is the default.
+Light, Midnight and Evergreen also apply to floating panels and controls
+over the scene. The palette changes on the next frame and the editor
+remembers it on exit. This is a local preference. It does not dirty the
+project or change the light in the scene.
+
+| Meaning | Visual cue |
+| --- | --- |
+| Selected tool | Tinted button with an underline in the theme accent |
+| Pending change | Orange edge or asterisk beside the edited value |
+| Inherited value | Violet text in the override comparison |
+| Conflict or error | Red text with a reason |
+| Warning | Yellow in dark themes, ochre on Light |
+
+The [editor TCP protocol](editor_tcp.md) exposes the same palette choice
+and reports how many SVG icons loaded. Missing icons fall back to drawn
+shapes. The background work session cannot change the user interface.
+
 The file version is `kTourVersion = 1`. The loader warns and skips
 unknown verbs. Attribute validation depends on the verb. For example,
 an unknown `setExportAttr` field fails parsing.
@@ -104,7 +129,17 @@ reference -n 0 -source "shot.tour" -name "shotA" -t 1 0 3 -enabled off;
 | `-source` | `.gltf` (raw geometry) or `.tour` (import its source, replay its commands with id offsets) |
 | `-name` | Placeholder node name (`REF <name>`) |
 | `-t x y z` | Optional placement offset |
-| `-enabled off` | Unloaded (kept in list, not bound; Maya load/unload) |
+| `-enabled off` | Hide the subtree. Its nodes stay bound and addressable. |
+
+Right-click the placeholder or a child in the Outliner and choose **Reference > Unload**.
+The editor retains a dimmed placeholder and its transform while releasing the
+occurrence and skipping nested imports. **Reference > Load** brings it back.
+Use **Reload** to read an updated source. The root source always stays bound.
+These actions rebuild the scene at a frame boundary from the working document
+and preserve the camera and authored changes. As with reopening a scene, the
+replay rebuilds history and clears redo. Unload state lasts for this session
+until the reference list changes or the scene reopens. Saves and cooks still
+include the reference and its edits. Use the Visible checkbox for persistent hiding.
 
 Bound at import by `ApplySceneReferences` (recursive, cycle-guarded).
 Referenced nodes are ordinary nodes once inlined — overrides apply per occurrence.
@@ -431,7 +466,7 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
    │  m_importImages (importer data records), m_clusterBase (world<->cluster
    │  translation), m_deletedNodes, m_disabledRefRoots
    ├─ Document: m_history/m_historyCursor (cap 300), m_orphanTourCmds, m_tourPath/Dirty,
-   │  autosave (%APPDATA%/tourmalineEditor/autosave/<stem>.tour) + recovery dialog
+   │  autosave (%APPDATA%/tourmalineEditor/autosave/<path-key>/<stem>.tour) + recovery dialog
    ├─ View: m_editorCams (Persp/Top/Side), m_viewports[4] (cam+ViewMode+rect+frame slice),
    │  SecondView inset, per-(flight,viewport) frame ring
    ├─ Interaction: EditorMode LAYOUT/LIGHTING/TEST/PROFILE (modal_bindings.h registry),
@@ -453,7 +488,8 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
   layout Single or Quad 2×2; hovered viewport is ACTIVE (input/gizmo/shadows/framing).
   `ViewMode` is per-viewport (F-keys act on active). The shared live-preview policy
   prioritizes the active F8 viewport, then another F8 viewport, then viewport 0
-  when it is Lit. The full renderer uses perspective cameras; orthographic views
+  in Lit, Unlit, MatCap or LODs. F5 colors the selected terrain patches and mesh
+  detail levels. The full renderer uses perspective cameras. Orthographic views
   remain on editor-native rendering. Central rect = window minus the docks/tool tabs.
 
 ### 7.2 Scene loading flows
@@ -481,8 +517,28 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
   `Undo/Redo`, `CoalesceHistory` (keep last per collapsible class; creates/paints kept),
   `ClearHistory`. Inspector/gizmo drags coalesce via `PendingCmd` (`TrackDrag/FinishDrag`).
 * `SaveTour[To|Incremental]` (explicit save / `<stem>.NNNN.tour`), `LoadTour`
-  (replay into stack, undoable), `AutosaveTour` on every mutating path,
-  `LatestTourPath` + `CheckAutosaveOffer`/`DrawRecoverDialog` (never silent).
+  (replay into stack, undoable). The window, save prompts and TCP
+  `tour_dirty` use the same saved history position. Undoing or redoing
+  to that position clears the unsaved indicator and retires the recovery
+  file written by this document. Branching across the saved position or
+  editing outside the history invalidates it until the next save or load.
+* `CheckAutosaveOffer` and `DrawRecoverDialog` offer the newer recovery copy on
+  direct source and .tour opens. The slot is keyed by the normalized absolute
+  save target, including the project directory. Pre-existing unkeyed files
+  directly under `autosave/` stay untouched. Check these manually before
+  moving a scene or restoring an older session.
+* Recovery files group 2 to 128 consecutive sculpt overrides per
+  `terrainHeight -n FIRST -run COUNT HEX ;` line. Each R16 sample uses
+  four hexadecimal digits, most significant first. Isolated overrides
+  and all explicit scene saves keep the decimal `-v` form. Both forms
+  require strictly increasing indices. Older builds cannot read runs.
+* **Recover autosave** rebuilds the scene from that document at the next
+  frame boundary. It retains the recovery file and marks the original target
+  dirty. Save commits the restored edits to the project. **Keep tour file**
+  and closing the dialog keep the current scene and recovery file. Closing
+  an unchanged scene leaves both alone. A later edit replaces the recovery
+  file, and saving the scene clears it. A private profile uses
+  `TOURMALINE_EDITOR_PREFS_DIR/autosave` with the same layout.
 * `CmdToTour` drops editor-created deletes via creates' live-state emission;
   cluster-backed deletes persist as `Verb::Delete` (+ preceding `uuid` lines).
 
@@ -493,14 +549,14 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
 | Modal keys | `editor_modal.cpp`, `modal_bindings.h` | One registry `kModalBindings`; exact key+mods match, file order = priority; `1-4` switch modes anywhere; `ValidateModalBindings` debug-checks overlaps |
 | Picking/gizmo | `editor_pick.cpp`, `editor_gizmo.cpp` | CPU brute-force ray (no accel); face/vertex are highlight-only; shift = snap; one upload/one line pass per visible viewport |
 | Overrides | `editor_overrides.cpp` | Regex expand + guarded restore; `HasLocalOverride` history scan; inspector badges (local vs inherited/wide) |
-| References | `editor_references.cpp` | `m_references` master list + `m_refPlaceholders`; add/remove/replace/reload/enable; `ReloadReferencesViaTemp` (snapshot temp tour, no lost edits); `DisplaceCreatedUnderRef` placeholder dance (`REFPH_*`) |
+| References | `editor_references.cpp` | `m_references` master list + `m_refPlaceholders`; add/remove/replace/reload/enable; `QueueReference` and `ProcessReferenceRequest` (in-memory working document); `DisplaceCreatedUnderRef` placeholder dance (`REFPH_*`) |
 | Environment | `editor_env.cpp` | `EditorEnv` aliases `tour::SceneEnv`. The default and per-node environments persist through `editorSet` and cook into the scene. |
 | Placement | `editor_placement*.cpp` | Scatter graphs and live CPU preview. Cook can process baked placement assets. |
 | Images/file nodes | `editor_app.h` | `ImageDef` stores the path, wrapping, color space and filter. The texture cook uses `fileNode` declarations. |
 | Paths | `editor_paths.cpp` | Unified source/tour/ref/URI/cook/atlas view; live relink = undoable slot reassign + `path.remap.*`; copy-fix is cook-safe |
 | Cook/Run | `editor_cook.cpp` | `CookToPak` snapshots the coalesced tour for the cook worker. `CookFeed` displays progress. Run the cooked output with App using `--pak` or `--project`. |
 | LM inspect/export | `editor_lmexport.cpp` | `.sglm` atlas inspection and offscreen unwrapped PNG export; F8 now uses the full renderer's baked-GI debug rather than the retired lightmap-only shader |
-| Live preview | `editor_render.cpp`, `editor_live_preview_policy.h` | One inlined `WorldRenderer`: viewport 0 Lit by default or the chosen F8 baked view; propagates current selection and draws subtree bounds in the full renderer |
+| Live preview | `editor_render.cpp`, `editor_live_preview_policy.h` | One inline `WorldRenderer` serves the selected F8 baked view or the primary Lit, Unlit, MatCap or LOD view and draws selection bounds |
 | Asset browser | `editor_ui.cpp`, `editor_asset_inspect.h`, `editor_asset_browser_nav.h` | Typed inspectors for recognized asset formats; fallback file/directory metadata and bounded, read-only UTF-8 preview for other entries; hide internal cubemap/GI-cook artifacts from browser tiles and collections (not from disk or cooking) |
 | Branding/prefs/dialogs | `editor_branding.cpp`, `editor_native_dialog.cpp` | Tourmaline gem + generated logo (chrome only); native open/save; prefs auto-save on shutdown/close |
 
@@ -512,11 +568,33 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
 
 ### 7.6 UI layout (docks)
 
-Menu bar (gem mark) → tool topbar tabs (Select/Transform/Terrain/Placement/Modes) →
-left Outliner (Scene/VFS tabs) + right Inspector (node/World/material/env/givolume/cubemap/
-overrides) + bottom dock (Overrides/Console) → central viewport(s) + viewport overlay
-(mode legend, Play bar, recovery/save/cook/terrain dialogs). Panels are siblings —
-never overlap the rendered view; splitters resize (`m_outlinerW/inspectorW/bottomDockH`).
+The [docking guide](editor_docking.md) describes the default workspace.
+The Outliner opens with search and the settings gear on one row. Use
+**Show Non-DAG** in the gear menu for images, materials and editor cameras.
+
+The Outliner displays bare node names in the `globals:` namespace, such as
+`globals:node0`. It keeps existing names such as `Island:Forest` intact.
+`globals:World` opens global render settings. These labels only affect display
+and search. They do not rename nodes in the project or change replay targets.
+An icon appears when the node type has one. Hidden nodes appear dimmed.
+
+Click an arrow to expand a branch. Click a name to select it, Ctrl-click
+to toggle and Shift-click to select a range in either direction, including
+rows beyond the screen. A viewport pick expands the ancestors and scrolls
+to the selected row. Search includes collapsed branches and works on the
+displayed name. Large results arrive progressively as the editor scans.
+
+For a mesh pick the editor rejects objects outside the cursor ray and uses
+the mesh’s existing meshlet bounds to skip groups of triangles. It tests
+the remaining triangles against the retained geometry. Meshes without a
+usable meshlet partition use the full triangle walk. If the editor has no
+CPU geometry for an object, it picks the world bounding box. Face and
+vertex picks always require retained geometry.
+
+The Inspector previews the currently resident diffuse texture over a checkerboard
+with the material tint applied. A streamed texture can sharpen as its finer mips
+arrive. Hover the preview to see its resident dimensions. A color swatch appears
+when there is no usable texture binding.
 
 ---
 

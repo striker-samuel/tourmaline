@@ -25,6 +25,9 @@
 #include <vector>
 
 #include <Engine/Asset/content_registry.h>
+#include <Engine/Particles/effect_document.h>
+#include <Engine/Particles/effect_plan.h>
+#include <Engine/Utils/file_update.h>
 #include <project_pipeline/build_pipeline.h>
 #include <project_pipeline/build_plan.h>
 #include <project_pipeline/import_pipeline.h>
@@ -48,6 +51,7 @@
 #include <Engine/Asset/catalog_c.h> // TOUR_C_KIND_* (the C ABI kind bytes)
 #include <Engine/Asset/pak.h>
 #include <Engine/Asset/tour.h>
+#include <Engine/Asset/touranim.h>
 #include <Engine/Scene/skybox_asset.h>
 
 #include "cook_tool.h"
@@ -321,6 +325,178 @@ void TestProjectModel() {
     }
 }
 
+// Model a DCC re-export with two named animations whose source indices swap.
+void TestAnimationCueReimport() {
+    const auto root = fs::temp_directory_path() / "tourmaline_pp_cues";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const auto external = root / "external";
+    const auto family = root / "project/content/models/actor";
+    bool created = false;
+    std::string err;
+    smvk::project::ImportRequest req;
+    req.project =
+        smvk::project::Project::Init((root / "project").generic_string(), "Cues", created, err);
+    smvk::project::ImportResult result;
+    auto reimport = [&](bool reversed, float duration) {
+        const auto src = WriteGridGltf(external, "actor", 12, 0, true);
+        req.source = src.gltf;
+        std::ifstream input(src.gltf, std::ios::binary);
+        std::string json((std::istreambuf_iterator<char>(input)), {});
+        input.close();
+        // Keep the grid's existing indices, append two accessors in a second buffer.
+        auto append = [&](const char* key, const std::string& data) {
+            const auto start = json.find(std::string("\"") + key + "\":[");
+            json.insert(json.find("}]", start) + 1, "," + data);
+        };
+        append("buffers", R"({"uri":"motion.bin","byteLength":32})");
+        append(
+            "bufferViews",
+            R"({"buffer":1,"byteOffset":0,"byteLength":8},{"buffer":1,"byteOffset":8,"byteLength":24})");
+        append(
+            "accessors",
+            R"({"bufferView":3,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[)" +
+                std::to_string(duration) +
+                R"(]},{"bufferView":4,"componentType":5126,"count":2,"type":"VEC3"})");
+        const auto motion = [](const std::string& name) {
+            return R"({"name":")" + name +
+                   R"(","samplers":[{"input":3,"output":4}],"channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]})";
+        };
+        json.insert(1,
+                    R"("animations":[)" + motion(reversed ? "run" : "walk") + "," +
+                        motion(reversed ? "walk" : "run") + "],");
+        const float samples[] = {0, duration, 0, 0, 0, 0, 1, 0};
+        std::ofstream(src.gltf, std::ios::binary) << json;
+        std::ofstream(external / "motion.bin", std::ios::binary)
+            .write(reinterpret_cast<const char*>(samples), sizeof(samples));
+        err.clear();
+        const bool ok = smvk::project::ImportProjectAsset(req, result, err);
+        if (!ok)
+            std::cerr << "Cue import: " << err << "\n";
+        return ok;
+    };
+    auto lookup = [&](const char* name, fs::path& file) {
+        smvk::assets::AssetManifest m;
+        if (smvk::assets::LoadAssetManifest(family / "actor.gltf", m, err))
+            for (const auto& entry : m.entries)
+                if (entry.kind == smvk::assets::AssetKind::Anim && entry.name == name) {
+                    file = family / entry.file;
+                    return entry.guid;
+                }
+        return std::string{};
+    };
+    fs::path walk, run;
+    Check(reimport(false, 1.f), "cue.import");
+    const auto id = lookup("walk", walk);
+    Check(!id.empty(), "cue.import.named-clip");
+    if (id.empty())
+        return;
+    std::ofstream(walk, std::ios::binary | std::ios::app)
+        << "\ncue 0.75 sound \"step.left\";\ncue 0.75 effect \"dust\";\n";
+    Check(reimport(true, 1.f) && result.derived && lookup("walk", walk) == id,
+          "cue.reimport.keeps-reordered-guid");
+    tour::AnimDoc doc;
+    const auto intact = [&] {
+        doc = {};
+        return tour::LoadTourAnim(walk.string(), doc, err) && doc.clips.size() == 1 &&
+               doc.clips[0].name == "walk" && doc.clips[0].cues.size() == 2 &&
+               doc.clips[0].cues[0].tag == "step.left" && doc.clips[0].cues[1].tag == "dust";
+    };
+    Check(intact(), "cue.reimport.keeps-tags");
+    doc = {};
+    Check(!lookup("run", run).empty() && tour::LoadTourAnim(run.string(), doc, err) &&
+              doc.clips.size() == 1 && doc.clips.front().cues.empty(),
+          "cue.reimport.unrelated-clean");
+    std::ofstream(family / "handmade.material") << "authored material";
+    const auto contents = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const auto snapshot = [&] {
+        std::map<fs::path, std::string> bytes;
+        for (const auto& f : fs::recursive_directory_iterator(family))
+            if (f.is_regular_file())
+                bytes[f.path().lexically_relative(family)] = contents(f.path());
+        bytes["#registry"] = contents(req.project.RegistryPath());
+        return bytes;
+    };
+    const auto original = snapshot();
+    Check(original.contains("shared/stone.png") && !original.at("#registry").empty(),
+          "cue.reimport.has-nested-dependency-and-registry");
+
+    using File = tour::io::StagedOutput;
+    const auto failRegistry = +[](File::Step op, const fs::path& path) {
+        return op == File::Step::Install && path.filename() == "project-imports.txt"
+                   ? std::make_error_code(std::errc::permission_denied)
+                   : std::error_code{};
+    };
+    File::testFault = failRegistry;
+    const bool registered = reimport(false, 2.f);
+    File::testFault = nullptr;
+    Check(!registered && err.find("registry") != std::string::npos && snapshot() == original,
+          "cue.reimport.failed-registry-restores-entire-family");
+    using Update = tour::io::FileUpdate;
+    const auto unavailable = [](Update::Step op, const fs::path& path) {
+        return op != Update::Step::Restore && path.filename() == "actor.gltf"
+                   ? std::make_error_code(std::errc::permission_denied)
+                   : std::error_code{};
+    };
+    Update::testFault = [](Update::Step op, const fs::path&) {
+        return op != Update::Step::Restore ? std::make_error_code(std::errc::permission_denied)
+                                           : std::error_code{};
+    };
+    const bool first = reimport(false, 2.f);
+    Update::testFault = unavailable;
+    const bool firstRetained =
+        !first && err.find("Cannot install") != std::string::npos && snapshot() == original;
+    const bool middle = reimport(false, 2.f);
+    Update::testFault = nullptr;
+    Check(firstRetained, "cue.reimport.first-install-failure");
+    Check(!middle && err.find("actor.gltf") != std::string::npos && snapshot() == original,
+          "cue.reimport.move-and-copy-fail-midway");
+
+    File::testFault = failRegistry;
+    Update::testFault = [](Update::Step op, const fs::path& path) {
+        return op == Update::Step::Restore && path.filename() == "actor.gltf"
+                   ? std::make_error_code(std::errc::permission_denied)
+                   : std::error_code{};
+    };
+    const bool incomplete = reimport(false, 2.f);
+    Update::testFault = nullptr;
+    File::testFault = nullptr;
+    bool recovered = false;
+    for (const auto& file : fs::directory_iterator(family)) {
+        if (file.path().filename().string().starts_with("actor.gltf.tmp-") &&
+            err.find(file.path().generic_string()) != std::string::npos &&
+            contents(file.path()) == original.at("actor.gltf")) {
+            fs::rename(file.path(), family / "actor.gltf", ec);
+            recovered = !ec;
+            break;
+        }
+    }
+    Check(!incomplete && err.find("Rollback failed") != std::string::npos && recovered &&
+              snapshot() == original,
+          "cue.reimport.restore-failure-retains-and-reports-backup");
+
+    const auto oldWalk = walk;
+    Update::testFault = [](Update::Step op, const fs::path&) {
+        return op == Update::Step::Move ? std::make_error_code(std::errc::cross_device_link)
+                                        : std::error_code{};
+    };
+    const bool retried = reimport(false, 1.f);
+    Update::testFault = nullptr;
+    Check(retried && lookup("walk", walk) == id && walk != oldWalk && !fs::exists(oldWalk) &&
+              intact() && contents(family / "handmade.material") == "authored material" &&
+              contents(family / "shared/stone.png") == original.at("shared/stone.png"),
+          "cue.reimport.retry-retires-only-owned-files");
+    Check(!reimport(true, .5f) && err.find("step.left") != std::string::npos,
+          "cue.reimport.rejects-shorter");
+    Check(intact() && doc.clips[0].duration == 1, "cue.reimport.failed-publish-keeps-prior");
+    std::ofstream(walk, std::ios::binary | std::ios::app) << "cue -1 effect \"bad\";\n";
+    Check(!reimport(true, 2.f) && err.find("invalid cue") != std::string::npos,
+          "cue.reimport.rejects-malformed");
+}
+
 void TestImportLifecycle() {
     const fs::path tmp = fs::temp_directory_path() / "tourmaline_pp_import";
     std::error_code ec;
@@ -417,8 +593,16 @@ void TestImportLifecycle() {
         req.settings.lodRatios = {0.5f, 0.25f};
         smvk::project::ImportResult r3;
         std::string err;
+        const auto standalone = family / "impact.anim";
+        const std::string authored = "clip -name \"impact\" -duration 1 -fps 30;\n"
+                                     "cue 0.5 sound \"hit\";\n";
+        std::ofstream(standalone, std::ios::binary) << authored;
         Check(smvk::project::ImportProjectAsset(req, r3, err) && r3.derived,
               "import.settings-change-rederives");
+        std::ifstream saved(standalone, std::ios::binary);
+        std::string contents;
+        std::getline(saved, contents, '\0');
+        Check(contents == authored, "import.preserves-standalone-animation");
         // The published chain honors the new ratios: fewer levels.
         smvk::assets::MeshAsset asset;
         std::string aerr;
@@ -536,6 +720,21 @@ void TestFingerprint() {
           "fingerprint.derive-ok");
     Check(!smvk::assets::MeshArtifactStale(src.gltf, a), "fingerprint.same-settings-current");
     Check(smvk::assets::MeshArtifactStale(src.gltf, b), "fingerprint.changed-settings-stale");
+
+    // Default meshlet settings before the canopy builder separated permanent
+    // triangles from snow and litter. The source digest and asset IDs match.
+    const auto current = man;
+    man.importFingerprint = "aa17df2e3426416aea96875b576d1a10";
+    Check(smvk::assets::SaveAssetManifest(src.gltf, man, err) &&
+              smvk::assets::MeshArtifactStale(src.gltf, a),
+          "fingerprint.unpartitioned-meshlets-stale");
+    Check(smvk::assets::ImportMeshSource(src.gltf, "", nullptr, a, man, nullptr, &err) &&
+              man.guid == current.guid && man.sourceDigest == current.sourceDigest &&
+              !man.entries.empty() && man.entries.size() == current.entries.size() &&
+              man.entries.front().guid == current.entries.front().guid &&
+              man.importFingerprint == current.importFingerprint &&
+              !smvk::assets::MeshArtifactStale(src.gltf, a),
+          "fingerprint.partition-upgrade-once");
 }
 
 // The SUBASSET IDENTITY contract (the identity ledger): logical
@@ -728,14 +927,21 @@ void TestRecipeParsing() {
         smvk::project::RecipeDiagnostic error;
         const std::string spec =
             "recipe 1\nproject Demo\nentry B.tour\n[pak game]\noutput game.pak\n"
-            "world Forest A.tour\nddgi-pages gi/forest\nworld Castle B.tour\n";
-        Check(smvk::project::ParseProjectRecipeText(spec, multi, error) &&
-                  multi.paks.size() == 1 && multi.paks[0].worlds.size() == 2 &&
+            "world Forest A.tour\nddgi-pages gi/forest\nray-hulls bakes/forest.rayhulls\nworld "
+            "Castle B.tour\n";
+        Check(smvk::project::ParseProjectRecipeText(spec, multi, error) && multi.paks.size() == 1 &&
+                  multi.paks[0].worlds.size() == 2 &&
                   multi.paks[0].worlds[0].ddgiPages == "gi/forest" &&
+                  multi.paks[0].worlds[0].rayHulls == "bakes/forest.rayhulls" &&
+                  multi.paks[0].worlds[1].rayHulls.empty() &&
                   multi.paks[0].worlds[1].ddgiPages.empty() && multi.entry == "B.tour",
               "recipe.independent-worlds");
-        for (const auto* invalid : {"world Forest C.tour", "world C A.tour",
-                                    "ddgi-pages ../escape", "scene C.tour"})
+        for (const auto* invalid : {"world Forest C.tour",
+                                    "world C A.tour",
+                                    "ddgi-pages ../escape",
+                                    "ray-hulls ../escape",
+                                    "ray-hulls a\nray-hulls b",
+                                    "scene C.tour"})
             Check(!smvk::project::ParseProjectRecipeText(spec + invalid, multi, error),
                   "recipe.invalid-world");
     }
@@ -1405,8 +1611,9 @@ void TestRecipeResolution() {
             "ddgi-pages bakes/inside\n";
         Check(smvk::project::ParseProjectRecipeText(spec, multi, diagnostic) &&
                   smvk::project::ResolveRecipe(project, multi, resolved, error) &&
-                  resolved.entryPak == "both" && resolved.entryScene == "content/scenes/props.tour" &&
-                  resolved.paks.size() == 1 && resolved.paks[0].worlds.size() == 2 &&
+                  resolved.entryPak == "both" &&
+                  resolved.entryScene == "content/scenes/props.tour" && resolved.paks.size() == 1 &&
+                  resolved.paks[0].worlds.size() == 2 &&
                   resolved.paks[0].worlds[1].ddgiPages == "bakes/inside" &&
                   resolved.paks[0].sceneArtifacts.size() == 2,
               "resolve.two-worlds-second-entry");
@@ -3267,6 +3474,70 @@ void TestBuildPlanExecutor() {
             }
         }
     }
+    // Exercise the real asset-only pack adapter with a generated identity.
+    // The second session sees only the published package, never the source.
+    {
+        namespace fx = tour::motion;
+        const std::string path = "content/assembly.tourfx";
+        const auto source = fs::path(project.root) / path;
+        fx::EffectDocument doc;
+        doc.graph = tour::Graph::Default();
+        doc.graph.topology.nodes.at(1) = tour::Graph::MakeNode(1, fx::origin);
+        doc.layout = {{1, {0, 0}}, {2, {260, 0}}};
+        doc.graph.programs.emplace(2, fx::Program::preset(fx::Kernel::Wall));
+        std::ofstream(source) << fx::serialize(doc);
+        smvk::project::BuildPlan release;
+        smvk::project::ProjectRecipe r;
+        smvk::project::RecipeDiagnostic diagnostic;
+        auto recipe =
+            "recipe 1\nentry content/scenes/grid.tour\nbake gi\nbake cubemaps off\n"
+            "[pak world]\noutput world.pak\nscene content/scenes/grid.tour\ndepends effects\n"
+            "[pak effects]\noutput effects.pak\ninclude content/*.tourfx\n";
+        std::string why;
+        Check(smvk::project::ParseProjectRecipeText(recipe, r, diagnostic) &&
+                  smvk::project::ResolveRecipe(project, r, release, why),
+              "particleeffect.recipe");
+        auto effects = release.FindPak("effects");
+        Check(effects && effects->assets.size() == 1 &&
+                  effects->assets.front().kind == smvk::project::PlanAssetKind::ParticleEffect,
+              "particleeffect.classified");
+        InProcessAdapter adapter;
+        smvk::project::BuildPlanOptions opts;
+        opts.publishDir = (tmp / "publish-effects").generic_string();
+        smvk::project::BuildPlanReport built;
+        Check(smvk::project::ExecuteBuildPlan(project, release, adapter, opts, built, why) &&
+                  built.paks.size() == 2,
+              "particleeffect.release");
+        if (!why.empty())
+            std::cout << "effect build: " << why << '\n';
+        if (built.paks.size() == 2) {
+            fs::rename(source, tmp / "cold-backup.tourfx", ec);
+            Check(!ec && !fs::exists(source), "particleeffect.source-unmounted");
+            tour::ContentRegistry registry;
+            auto& output = built.paks[0].output;
+            Check(registry.DiscoverPak(fs::path(output).filename().generic_string(), output, why),
+                  "particleeffect.discovery");
+            auto* identity = registry.Find(smvk::kCatalogKindParticleEffect, path);
+            Check(identity && identity->id >= 0xd000 && identity->id <= 0xdfff,
+                  "particleeffect.id");
+            fx::EffectPlan compiled;
+            Check(identity && fx::loadEffect(registry, identity->id, compiled, why) &&
+                      compiled.sinks.size() == 1 && compiled.sinks.front().binding &&
+                      compiled.sinks.front().binding->targets.size() == 256,
+                  "particleeffect.cold-published");
+            Check(!fx::loadEffect(registry, 0x1000, compiled, why) && !why.empty() &&
+                      !compiled.sinks.empty(),
+                  "particleeffect.retain-on-failure");
+        }
+        doc.graph.programs.at(2).prototype = "missing";
+        std::ofstream(source) << fx::serialize(doc);
+        paktool::PakArgs args;
+        args.contentDir = project.root;
+        args.contentSet = {path};
+        args.outPak = (tmp / "bad-fx.pak").generic_string();
+        Check(paktool::Run(args) != 0 && !fs::exists(args.outPak),
+              "particleeffect.missing-dependency");
+    }
 }
 
 // ---- the content-id registry + the generated project.h ---------------
@@ -3415,6 +3686,42 @@ void TestProjectCatalog() {
               catalog.meshes[0].id >= 0x3000,
           "catalog.namespaces");
     // (the texture namespace fills from the include-claiming plan below)
+    {
+        auto worlds = plan;
+        auto& world = worlds.paks.front();
+        world.worlds.push_back({"Marsh", world.scene, "bakes", "bakes/marsh.rayhulls"});
+        const auto dir = fs::path(project.root) / "bakes";
+        fs::create_directories(dir);
+        const auto hull = dir / "marsh.rayhulls";
+        std::ofstream(hull) << "before";
+        const auto hullTime = fs::last_write_time(hull);
+        const auto page = dir / "c1_1_0_-1.ddgipage";
+        std::ofstream(dir / "ddgimanifest") << page.filename().string() << "\n";
+        std::ofstream(page) << "before";
+        const auto time = fs::last_write_time(page);
+        smvk::project::ProjectCatalog previous, changed;
+        std::vector<std::string> files;
+        Check(smvk::project::GenerateProjectCatalog(project, worlds, db, previous, files, err) &&
+                  std::find(files.begin(), files.end(), page.generic_string()) != files.end() &&
+                  std::find(files.begin(), files.end(), (dir / "ddgimanifest").generic_string()) !=
+                      files.end(),
+              "catalog.ddgi-deps");
+        std::ofstream(page) << "edited";
+        fs::last_write_time(page, time);
+        Check(smvk::project::GenerateProjectCatalog(project, worlds, db, changed, files, err) &&
+                  previous.cookInputs != changed.cookInputs &&
+                  previous.entryScene == changed.entryScene,
+              "catalog.ddgi-backdated-page");
+        std::ofstream(hull) << "edited";
+        fs::last_write_time(hull, hullTime);
+        Check(smvk::project::GenerateProjectCatalog(project, worlds, db, previous, files, err) &&
+                  std::find(files.begin(), files.end(), hull.generic_string()) != files.end() &&
+                  previous.cookInputs != changed.cookInputs,
+              "catalog.ray-hulls-backdated-file");
+        std::ofstream(dir / "ddgimanifest") << "../bad.ddgipage\n";
+        Check(!smvk::project::ListDdgiInputs(dir.generic_string(), files, err),
+              "catalog.ddgi-rejects-nested-path");
+    }
 
     smvk::project::GenerationStamp stamp;
     stamp.generation = 7;
@@ -3715,7 +4022,9 @@ void TestProjectCatalog() {
                       // single-space literal.
                       && FindNameValue(text, "Nil", "= 0,") &&
                       FindNameValue(text, "Scene", "= 10,") && FindNameValue(text, "Gi", "= 63,") &&
-                      FindNameValue(text, "NavMesh", "= 122,"),
+                      FindNameValue(text, "NavMesh", "= 122,") &&
+                      FindNameValue(text, "ParticleEffect", "= 123,") &&
+                      text.find("project::ParticleEffectKey") != std::string::npos,
                   "catalog.header-gi-kind-lane");
         }
     }
@@ -4882,16 +5191,23 @@ void TestSkyboxAsset() {
         a.environment.fogDensity = 0.02f;
         a.atmosphere.rayleigh = 1.5f;
         a.atmosphere.mie = 2.0f;
-        a.panoramaUri = "content/sky/evening.hdr";
-        a.panoramaBlend = 0.4f;
+        a.environment.volumetricAnisotropy = -.4f;
+        a.environment.volumetricSun = 2.5f;
+        a.environment.volumetricDensity = .03f;
+        a.environment.volumetricHeightBase = 13.f;
+        a.environment.volumetricHeightFalloff = .002f;
         const tour::SkyboxAsset b = tour::ReadSkyboxAsset(tour::WriteSkyboxAsset(a));
         Check(glm::all(glm::equal(b.environment.skyColor, a.environment.skyColor)) &&
                   std::abs(b.environment.skyIntensity - a.environment.skyIntensity) < 1e-3f &&
                   std::abs(b.environment.sunElevation - a.environment.sunElevation) < 1e-3f &&
                   std::abs(b.environment.fogDensity - a.environment.fogDensity) < 1e-3f &&
                   b.atmosphere.rayleigh == a.atmosphere.rayleigh &&
-                  b.atmosphere.mie == a.atmosphere.mie && b.panoramaUri == a.panoramaUri &&
-                  std::abs(b.panoramaBlend - a.panoramaBlend) < 1e-3f,
+                  b.atmosphere.mie == a.atmosphere.mie &&
+                  b.environment.volumetricAnisotropy == -.4f &&
+                  b.environment.volumetricSun == 2.5f && b.environment.volumetricDensity == .03f &&
+                  b.environment.volumetricHeightBase == 13.f &&
+                  b.environment.volumetricHeightFalloff == .002f &&
+                  b.environment.volumetrics == 0 && b.environment.fogQuality == 1,
               "skybox.json-roundtrip");
     }
     // A malformed skybox refuses to parse (loud, never a silent default).
@@ -4903,6 +5219,17 @@ void TestSkyboxAsset() {
             threw = true;
         }
         Check(threw, "skybox.malformed-refused");
+        for (float blend : {0.f, 1.f}) {
+            bool refused = false;
+            try {
+                (void)tour::ReadSkyboxAsset({{"panorama", "sky.hdr"}, {"panoramaBlend", blend}});
+            } catch (const std::runtime_error& ex) {
+                refused = std::string(ex.what()).find("unsupported") != std::string::npos;
+            }
+            Check(refused, "skybox.unsupported-backdrop");
+        }
+        Check(tour::ReadSkyboxAsset({{"scattering", 1.f}}).environment.fogQuality == 2,
+              "skybox.scattering-selects-volumetric-tier");
     }
 }
 
@@ -4918,6 +5245,7 @@ int main(int argc, char** argv) {
     TestProjectResourcePaths();
     TestProjectModel();
     TestImportLifecycle();
+    TestAnimationCueReimport();
     TestFingerprint();
     TestSubassetIdentity();
     TestShaderAssets();

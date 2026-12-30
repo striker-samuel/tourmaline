@@ -19,7 +19,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <string_view>
 #include <iomanip>
 #include <iterator>
 #include <limits>
@@ -27,6 +26,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -284,17 +284,24 @@ std::string StageExe(const char* base) {
 class SubprocessStageAdapter final : public StageAdapter {
   public:
     int Cook(const CookStageArgs& a, std::string& err) override {
-        return RunStage(StageExe("Cook").c_str(),
-                        {a.contentDir,
-                         "--tour",
-                         a.tour,
-                         "--cubemap",
-                         a.cubemap ? "on" : "off",
-                         "--lightmap",
-                         a.lightmap ? "on" : "off",
-                         "--lods",
-                         a.lods ? "on" : "off"},
-                        err);
+        std::vector<std::string> args = {
+            a.contentDir, "--tour", a.tour, "--cubemap", a.cubemap ? "on" : "off"};
+        if (a.cubemap) {
+            // Sparse adaptive octree placement instead of the dense uniform
+            // grid: reflection probes stay in the tens (open cells stay
+            // coarse, near-surface cells refine) rather than the O(scene /
+            // 8 m)^3 lattice, and the budget keeps them within the
+            // renderer's kForwardPlusMaxProbes residency.
+            args.push_back("--cubemap-octree");
+            args.push_back("on");
+            args.push_back("--cubemap-octree-budget");
+            args.push_back("64");
+        }
+        args.push_back("--lightmap");
+        args.push_back(a.lightmap ? "on" : "off");
+        args.push_back("--lods");
+        args.push_back(a.lods ? "on" : "off");
+        return RunStage(StageExe("Cook").c_str(), args, err);
     }
     int GiBaker(const GiBakerStageArgs& a, std::string& err) override {
         return RunStage(
@@ -314,10 +321,14 @@ class SubprocessStageAdapter final : public StageAdapter {
             args.push_back("--tour");
             args.push_back(a.tour);
         }
+        for (const auto& file : a.schemaFiles)
+            args.insert(args.end(), {"--schema", file});
         for (const auto& world : a.worlds) {
             args.insert(args.end(), {"--world", world.name, world.scene});
             if (!world.ddgiPages.empty())
                 args.insert(args.end(), {"--world-ddgi", world.ddgiPages});
+            if (!world.rayHulls.empty())
+                args.insert(args.end(), {"--world-ray-hulls", world.rayHulls});
         }
         if (!a.mapFile.empty()) {
             args.push_back("--map");
@@ -696,31 +707,15 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
             return false;
         }
         for (const auto& world : SceneInputs(pak.scene, pak.worlds)) {
+            if (!world.rayHulls.empty() && !remember(projectRoot / world.rayHulls))
+                return false;
             if (!world.ddgiPages.empty()) {
-                const auto dir = projectRoot / world.ddgiPages;
-                if (!remember(dir / "ddgimanifest"))
+                std::vector<std::string> files;
+                if (!ListDdgiInputs((projectRoot / world.ddgiPages).generic_string(), files, err))
                     return false;
-                std::ifstream pages(dir / "ddgimanifest");
-                std::string name;
-                while (std::getline(pages, name)) {
-                    if (!name.empty() && name.back() == '\r')
-                        name.pop_back();
-                    constexpr std::string_view suffix = ".ddgipage";
-                    std::string_view cell(name);
-                    if (cell.starts_with("c1_"))
-                        cell.remove_prefix(3);
-                    if (!cell.ends_with(suffix) || cell.size() > 35 + suffix.size() ||
-                        cell.find_first_not_of("-0123456789_") != cell.size() - suffix.size()) {
-                        err = "Invalid DDGI page in " + world.ddgiPages;
+                for (const auto& path : files)
+                    if (!remember(path))
                         return false;
-                    }
-                    if (!remember(dir / name))
-                        return false;
-                }
-                if (!pages.eof() || pages.bad()) {
-                    err = "Unreadable DDGI manifest in " + world.ddgiPages;
-                    return false;
-                }
             }
             if (!options.sceneSnapshot.empty()) {
                 // The editor owns and reads back its explicit writable snapshot.
@@ -759,8 +754,8 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
         for (const auto& world : SceneInputs(pak.scene, pak.worlds)) {
             const auto& tourAbs = stageTours.at(world.scene);
             if (!fs::is_regular_file(tourAbs, ec)) {
-                err =
-                    "[Cook] the scene tour is missing: " + tourAbs.lexically_normal().generic_string();
+                err = "[Cook] the scene tour is missing: " +
+                      tourAbs.lexically_normal().generic_string();
                 return false;
             }
             {
@@ -808,8 +803,7 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
         smvk::cache::AssetDatabase db;
         if (!registryRoot.empty() && db.Open(registryRoot, project.root, err)) {
             std::vector<std::string> deps;
-            if (!GenerateProjectCatalog(project, plan, db, catalog, deps, err) ||
-                !CollectNodeSchemas(project.root, catalog.schemas, err)) {
+            if (!GenerateProjectCatalog(project, plan, db, catalog, deps, err)) {
                 err = "the pre-stage catalog failed: " + err;
                 return false;
             }
@@ -893,6 +887,8 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
                     world.scene = stageTours.at(world.scene).generic_string();
                     if (!world.ddgiPages.empty())
                         world.ddgiPages = (projectRoot / world.ddgiPages).generic_string();
+                    if (!world.rayHulls.empty())
+                        world.rayHulls = (projectRoot / world.rayHulls).generic_string();
                 }
             }
             stage.levelName = options.levelName;
@@ -902,6 +898,7 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
             // an unresolved referenced path with a NON-empty table
             // fails the stage (never silently omit a sound).
             stage.soundIds = soundIds;
+            stage.schemaFiles = catalog.schemaFiles;
             // The cross-pak excludes: every VFS-addressable asset owned
             // by a DECLARED dependency pak is not embedded here — the
             // materials keep their refs, the runtime resolves them
@@ -992,14 +989,17 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
                                 row.sceneName = scenes.front().name;
                             } else {
                                 const auto it = std::find_if(
-                                    pak.worlds.begin(), pak.worlds.end(),
-                                    [&](const auto& world) { return world.scene == e.path; });
-                                if (it == pak.worlds.end() || !tour::HasIndependentWorlds(*reader) ||
+                                    pak.worlds.begin(), pak.worlds.end(), [&](const auto& world) {
+                                        return world.scene == e.path;
+                                    });
+                                if (it == pak.worlds.end() ||
+                                    !tour::HasIndependentWorlds(*reader) ||
                                     scenes.size() != pak.worlds.size() ||
                                     std::count_if(scenes.begin(), scenes.end(), [&](const auto& s) {
                                         return s.name == it->name;
                                     }) != 1) {
-                                    err = "[Pak " + pak.id + "] missing or ambiguous world " + e.path;
+                                    err =
+                                        "[Pak " + pak.id + "] missing or ambiguous world " + e.path;
                                     return false;
                                 }
                                 row.sceneName = it->name;
@@ -1251,11 +1251,17 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
             // this ledger records the recipe edge that produced the pak.
             for (const PlanPak& pak : plan.paks) {
                 if (pak.worlds.empty())
-                    receipt << "scene " << std::quoted(pak.id) << ' ' << std::quoted(pak.scene) << "\n";
+                    receipt << "scene " << std::quoted(pak.id) << ' ' << std::quoted(pak.scene)
+                            << "\n";
                 for (const auto& world : pak.worlds)
                     receipt << "world " << std::quoted(pak.id) << ' ' << std::quoted(world.name)
-                            << ' ' << std::quoted(world.scene) << ' ' << std::quoted(world.ddgiPages)
-                            << "\n";
+                            << ' ' << std::quoted(world.scene) << ' '
+                            << std::quoted(world.ddgiPages) << "\n";
+                for (const auto& world : pak.worlds)
+                    if (!world.rayHulls.empty())
+                        receipt << "ray-hulls " << std::quoted(pak.id) << ' '
+                                << std::quoted(world.name) << ' ' << std::quoted(world.rayHulls)
+                                << "\n";
                 for (const std::string& artifact : pak.sceneArtifacts)
                     receipt << "scene-artifact " << std::quoted(pak.id) << ' '
                             << std::quoted(artifact) << "\n";
@@ -1334,6 +1340,8 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
                     return false;
                 }
                 f.state = "verified";
+                f.owner = plan.paks[i].id;
+                f.inputs = catalog.cookInputs.at(f.owner);
                 pakPrints.push_back(std::move(f));
             }
             std::string text;
@@ -1628,7 +1636,7 @@ bool BuildProject(const Project& project,
     {
         std::error_code mkEc;
         fs::create_directories(outPak.parent_path(), mkEc);
-        const std::vector<std::string> a = {
+        std::vector<std::string> a = {
             project.root,
             refSource,
             "--tour",
@@ -1638,6 +1646,12 @@ bool BuildProject(const Project& project,
             "--verify",
             "on",
         };
+        std::vector<NodeSchema> schemas;
+        std::vector<std::string> schemaFiles;
+        if (!CollectNodeSchemas(project.root, schemas, err, &schemaFiles))
+            return false;
+        for (const auto& file : schemaFiles)
+            a.insert(a.end(), {"--schema", file});
         const int rc = RunStage(StageExe("Pak").c_str(), a, err);
         if (rc != 0) {
             err = err.empty() ? ("the Pak stage failed (exit " + std::to_string(rc) +

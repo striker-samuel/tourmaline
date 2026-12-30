@@ -3,17 +3,218 @@
 // (ddgi_bake_page.h): the immutable, world-space, versioned on-disk form the
 // interactive bake persists and the non-RT / far-cascade reader reloads.
 #include <Engine/GI/ddgi_page.h>
-#include <Engine/Rendergraph/ddgi_types.h>
+#include <Engine/GI/ddgi_page_output.h>
+#include <Engine/GI/ddgi_page_plan.h>
+#include <Engine/GI/ddgi_prototype_plan.h>
+#include <Engine/GI/ddgi_residency.h>
 #include <Engine/Rendergraph/ddgi_bake_pages.h>
+#include <Engine/Rendergraph/ddgi_types.h>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <vector>
 
 using namespace smvk::ddgi;
 
+static void TestPagePublication(BakePageHeader page) {
+    namespace fs = std::filesystem;
+    using File = tour::io::StagedOutput;
+    using namespace tour::gi;
+    const auto root = fs::temp_directory_path() /
+                      ("tourmaline-ddgi-" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    assert(fs::create_directory(root));
+    const auto read = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        assert(in);
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {});
+    };
+
+    std::string manifest, error;
+    const auto dir = root / "bake";
+    std::vector<uint8_t> irr(page.irradianceBytes, 1), dist(page.distanceBytes, 2), bytes;
+    const auto save = [&](const fs::path& destination) {
+        assert(PackBakePage(page, irr.data(), dist.data(), nullptr, bytes));
+        return SaveDdgiPage(destination, page, bytes, manifest, error);
+    };
+    assert(save({}) && manifest.empty() && fs::is_empty(root));
+    const auto blocked = root / "blocked";
+    std::ofstream(blocked) << "file";
+    assert(!save(blocked) && !error.empty() && manifest.empty() && fs::is_regular_file(blocked));
+
+    assert(save(dir));
+    const auto file = dir / DdgiPageName(page);
+    const auto index = dir / "ddgimanifest";
+    const auto before = read(file);
+    const auto original = read(index);
+    const auto previous = manifest;
+    assert(before == bytes && manifest == file.filename().string() + "\n");
+
+    irr.front() = 3;
+    ++page.revision;
+    const auto priorIntact = [&] {
+        assert(read(index) == original && read(file) == before && manifest == previous);
+        assert(std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 2);
+    };
+    File::testFault = [](File::Step op, const fs::path& name) {
+        return op == File::Step::Close && name.extension() == ".ddgipage"
+                   ? std::make_error_code(std::errc::no_space_on_device)
+                   : std::error_code{};
+    };
+    // A new name forces the close failure on the payload itself, before
+    // any previous version would have to be backed up.
+    ++page.keyZ;
+    page.origin[2] += 14;
+    assert(!save(dir) && !error.empty());
+    priorIntact();
+    File::testFault = [](File::Step op, const fs::path& name) {
+        return op == File::Step::Install && name.filename() == "ddgimanifest"
+                   ? std::make_error_code(std::errc::permission_denied)
+                   : std::error_code{};
+    };
+    assert(!save(dir) && !error.empty());
+    priorIntact();
+    --page.keyZ;
+    page.origin[2] -= 14;
+    assert(!save(dir) && error.find("ddgimanifest") != error.npos);
+    priorIntact();
+    File::testFault = nullptr;
+
+    assert(save(dir) && manifest == previous && read(file) == bytes && bytes != before);
+    ++page.keyZ;
+    page.origin[2] += 14;
+    assert(save(dir));
+    size_t loaded = 0;
+    std::ifstream stream(index);
+    for (std::string name; std::getline(stream, name);) {
+        const auto blob = read(dir / name);
+        BakePageHeader h{};
+        const uint8_t *i, *d, *o;
+        assert(UnpackBakePage(blob.data(), blob.size(), h, i, d, o));
+        assert(DdgiPageLayoutMatches(h) && DdgiPageName(h) == name);
+        assert(h.Solar() == page.Solar() && h.revision == page.revision && i[0] == 3);
+        ++loaded;
+    }
+    assert(loaded == 2);
+    stream.close();
+    fs::remove_all(root);
+}
+
+static void TestDdgiHierarchy() {
+    using tour::gi::ProbeRegion;
+    const auto region = ProbeRegion(-0.1, 0, 15.9, 6, 16, 120);
+    assert(region.x == -8 && region.y == 8 && region.z == 8);
+    assert(region.extent == 182);
+    assert(region == ProbeRegion(-16, 15, 0, 6, 16, 120));
+    assert(region != ProbeRegion(0, 0, 15.9, 6, 16, 120));
+    assert(region != ProbeRegion(-0.1, 0, 15.9, 6, 16, 180));
+    assert(ProbeRegion(NAN, 0, 0, 6, 16, 120).extent == 0);
+
+    tour::gi::DdgiPrototypePlan<unsigned> plan;
+    int builds = 0;
+    const auto pair = [&](auto& out) {
+        ++builds;
+        out = {10, 11};
+    };
+    plan.Admit(8, 0, 5, pair);
+    plan.Admit(9, 0, 5, pair);
+    plan.Admit(10, 0, 5, pair); // Skip both surfaces, leaving room for a smaller placement.
+    plan.Admit(11, 2, 5, [](auto& out) { out.push_back(20); });
+    plan.Admit(12, 3, 5, [](auto&) {});
+    assert(builds == 1 && plan.emitted == 5 && plan.dropped == 1);
+    assert(plan.placements.size() == 3 && plan.placements.back().slot == 11);
+    assert(plan.prototypes.at(plan.placements[1].prototype)[1] == 11);
+}
+
 int main() {
+    {
+        using Index = tour::gi::DdgiResidency;
+        Index cells;
+        // The global catalog may exceed the shader table and the VRAM window.
+        for (int i = -600; i <= 600; ++i) {
+            BakePageHeader h{};
+            h.spacing = 4;
+            h.origin[0] = float(i * 28);
+            cells.Add(h, uint32_t(i + 600));
+        }
+        auto r = cells.Select({-13, 1, 1}, 2, 0);
+        assert(r.page == 599);
+        cells.Commit(r);
+        cells.Publish(0);
+        const auto next = cells.Select({13, 1, 1}, 2, 1);
+        assert(next.page == 600 && r.slot != next.slot);
+        cells.Commit(next);
+        cells.Publish(1);
+        assert(cells.Select({13, 999, 1}, 2, 0).page == Index::Empty);
+        auto reuse = cells.Select({-1110, 1, 1}, 2, 1);
+        assert(reuse.page == 560 && reuse.slot == r.slot);
+        cells.Commit(reuse);
+        cells.Publish(1);
+        assert(cells.Select({-1110, 1, 1}, 2, 0).page == Index::Empty);
+    }
+    {
+        using Index = tour::gi::DdgiResidency;
+        Index window;
+        for (uint32_t i = 0; i <= Index::Capacity; ++i) {
+            BakePageHeader h{};
+            h.spacing = 2;
+            h.origin[0] = 14.f * i;
+            window.Add(h, i);
+        }
+        // Fill the table while one flight is reading. A new neighborhood
+        // cannot overwrite that flight, even though no old pages are active.
+        for (uint32_t i = 0; i < Index::Capacity; ++i) {
+            auto req = window.Select({1, 0, 0}, 1024, 0);
+            assert(req.page == i);
+            window.Commit(req);
+        }
+        window.Publish(0);
+        const std::array<float, 3> eye{14.f * Index::Capacity + 1, 0, 0};
+        assert(window.Select(eye, .5f, 1).page == Index::Empty);
+        auto req = window.Select(eye, .5f, 0);
+        assert(req.page == Index::Capacity && req.slot < Index::Capacity);
+        window.Commit(req);
+        window.Publish(0);
+        assert(window.Select(eye, .5f, 1).page == Index::Empty);
+    }
+    {
+        std::istringstream plan("# forest\n-11 33 -317 1\n-11 33 -317 0\n-11 33 -317 1 # shared\n");
+        auto keys = tour::gi::ReadDdgiPagePlan(plan);
+        assert(keys.size() == 2 && keys.contains({-11, 33, -317, 0}) &&
+               keys.contains({-11, 33, -317, 1}));
+        std::string huge;
+        for (unsigned i = 0; i <= kDdgiMaxBakedPages; ++i)
+            huge += std::to_string(i) + " 0 0 1\n";
+        for (const auto* bad : {"",
+                                "# empty",
+                                "1 2 3",
+                                "1 2 3 -1",
+                                "1 2 3 2",
+                                "1 2 3 0 extra",
+                                "1 2 3 0\n4 a 5 1",
+                                huge.c_str()}) {
+            bool refused = false;
+            try {
+                std::istringstream input(bad);
+                (void)tour::gi::ReadDdgiPagePlan(input);
+            } catch (const std::runtime_error&) {
+                refused = true;
+            }
+            assert(refused);
+        }
+    }
+    static_assert(tour::gi::DdgiPoolChunk(0, 1, false) == 8);
+    static_assert(tour::gi::DdgiPoolChunk(0, 1, true) == 1);
+    static_assert(tour::gi::DdgiPoolChunk(0, 65, false) == 64);
+    static_assert(tour::gi::DdgiPoolChunk(64, 65, false) == 8);
+    static_assert(tour::gi::DdgiPoolChunk(kDdgiMaxBakedPages - 1, kDdgiMaxBakedPages, false) == 1);
+    static_assert(tour::gi::DdgiPageBytes(true) > tour::gi::DdgiPageBytes(false));
+    TestDdgiHierarchy();
     // A carried cell must be refreshed once every four updates even if the
     // camera moves exactly one probe per frame in either direction.
     for (int step : {-1, 0, 1}) {
@@ -162,6 +363,7 @@ int main() {
     h.distanceBytes = 512 * kDistanceBins * sizeof(DistanceMoments);
     h.offsetBytes = 0;
     assert(tour::gi::DdgiPageLayoutMatches(h));
+    TestPagePublication(h);
     {
         auto coarse = h;
         coarse.spacing = 4.f;
@@ -221,6 +423,7 @@ int main() {
     assert(!tour::gi::DdgiPageLayoutMatches(h)); // single key is incomplete
     h.irradianceBytes = solar.irradiance.size();
     assert(tour::gi::DdgiPageLayoutMatches(h));
+    TestPagePublication(h);
     assert(PackBakePage(h, solar.irradiance.data(), solar.distance.data(), nullptr, blob));
     assert(UnpackBakePage(blob.data(), blob.size(), out, oIr, oDist, oOff));
     assert(out.Solar() && oDist - oIr == static_cast<std::ptrdiff_t>(h.irradianceBytes));

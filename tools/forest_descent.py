@@ -99,7 +99,7 @@ def _woodland_runs(rgba, lo, mix, scanned):
     return records
 
 
-def paint(folder, route, *, waterways=True, scanned=False, roads=None, erosion=None, region=None):
+def paint(folder, route, *, waterways=True, scanned=False, roads=None, erosion=None, region=None, trace=None):
     sea = read(folder / "world.effects").get("waterLevel", 29.) if scanned or roads is not None or erosion else 29.
     height, clearing, valley, protected = graded_ground(folder, route, waterways=waterways, roads=roads, sea=sea)
     if erosion:
@@ -137,13 +137,22 @@ def paint(folder, route, *, waterways=True, scanned=False, roads=None, erosion=N
                 px, pz = np.broadcast_arrays((x+20000)*.1024-.5, (z+20000)*.1024-.5)
                 y = cv2.remap(height, px, pz, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
                 density, lo, mix = woodland(x, z, y, route)
+                observe = trace is not None and (i, j) == (trace.x, trace.z)
+                if observe:
+                    trace.record("woodland", density)
                 if copses:
                     plant_copses(density, copses, x, z, y, route, sea)
+                if observe:
+                    trace.record("copses", density, len(copses) > 0)
                 if clearing is not None:
                     wet = cv2.remap(clearing, px, pz, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
                     density = np.rint(density * (1 - wet)).astype("u1")
+                if observe:
+                    trace.record("water", density, clearing is not None)
                 slope = np.hypot(*np.gradient(y, 40000 / 10240))
                 density[slope > 1.08] = 0
+                if observe:
+                    trace.record("slope", density)
                 path = folder / f"m_{i:02}_{j:02}.png"
                 rgba = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
                 # Paint meadow on the banks, leaving unmodified slopes and
@@ -159,10 +168,14 @@ def paint(folder, route, *, waterways=True, scanned=False, roads=None, erosion=N
                     # shadows and the matching ecotope collection runs.
                     rgba = lowland_mask(rgba, x, z, y, route)
                     density = rgba[:, :, 1]
+                if observe:
+                    trace.record("lowland", density, scanned)
                 if roads is not None:
                     roads.clear_trees(x, z, density)
                     rgba[:, :, 1] = density
                 png(path, rgba)
+                if observe:
+                    trace.record("roads", density, roads is not None)
                 totals += np.bincount(lo.ravel(), weights=density.ravel(), minlength=4)
                 records = _woodland_runs(rgba, lo, mix, scanned)
                 if scanned:
@@ -565,11 +578,13 @@ def stage_effects(base, terrain, zone, weather=None, *, waterways=False):
 
 def build(base, forest, out, tools, bake=True, weather=None, waterways=True, library=None, roads=None,
           scanned_trees=False, canopy_roundness=1., grass_coverage_min=4, scale_reference=None,
-          erosion=None, erosion_region=None):
+          erosion=None, erosion_region=None, trace=None, canopy_iso=0., export_crowns=False):
     if erosion_region is not None and not erosion:
         raise ValueError("An erosion region requires a seed and an erosion export")
     if not 0 <= grass_coverage_min <= 512:
         raise ValueError("Grass coverage minimum must be 0..512 texels per cell")
+    if not 0. <= canopy_iso <= 1. or ((canopy_iso or export_crowns) and not scanned_trees):
+        raise ValueError("Crown export and canopy iso blend [0,1] require scanned trees")
     if not 0. <= canopy_roundness <= 1.:
         raise ValueError("Canopy roundness must be in [0,1]")
     if out.exists():
@@ -601,7 +616,9 @@ def build(base, forest, out, tools, bake=True, weather=None, waterways=True, lib
         if not library:
             raise ValueError("Scanned trees require a prepared library")
         import island_trees
-        island_trees.emit(content / "models/Trees", library, roundness=canopy_roundness)
+        island_trees.emit(content / "models/Trees", library, roundness=canopy_roundness,
+                          iso_blend=canopy_iso, iso_folder=out / "crowns" if export_crowns else None,
+                          crown_file=out / "bakes/canopy.crowns" if export_crowns else None)
         rules = 'ecotopes1\nrule "GPU canopy" 3 4 5 6\n' + island_trees.canopy_rules()
     else:
         rules = trees(forest, content / "models/Trees")
@@ -611,7 +628,7 @@ def build(base, forest, out, tools, bake=True, weather=None, waterways=True, lib
                      library / "ground/turf/moss")
     write(terrain / "ecotopes.placement", rules)
     masks = paint(terrain, zone["descent"], waterways=waterways, scanned=library is not None, roads=roads,
-                  erosion=erosion, region=erosion_region)
+                  erosion=erosion, region=erosion_region, trace=trace)
     # The original capture manifest describes an empty slope. Do not copy
     # baked radiance for a different map.
     lines = [s.replace("SnowIsland", "ForestDescent") for s in
@@ -630,6 +647,8 @@ def build(base, forest, out, tools, bake=True, weather=None, waterways=True, lib
         if roads and (roads.camps or roads.rests):
             from island_camp import stage
             stage(out, library, tools, roads, lines)
+    if trace is not None:
+        trace.finish(terrain, library is not None)
     if scale_reference is not None:
         from island_scale import stage as stage_scale
         stage_scale(out, tools, read(scale_reference), lines)
@@ -645,6 +664,10 @@ if __name__ == "__main__":
     parser.add_argument("--library", type=Path, help="Local island scan library with prototypes/ and sources/")
     parser.add_argument("--grass-coverage-min-cell", type=int, default=4, metavar="TEXELS",
                         help="Smallest grass mip cell to correct (default 4, 0 disables, 1 includes 1x1)")
+    parser.add_argument("--canopy-iso", type=float, default=0.,
+                        help="Blend scanned foliage normals toward the detailed crown hull [0,1]")
+    parser.add_argument("--export-crowns", action="store_true",
+                        help="Write the editor crown library and per-species bundles under crowns/")
     parser.add_argument("--canopy-roundness", type=float, default=1.,
                         help="Baked leaf normal blend, 0 for individual sprigs to 1 for rounded crowns")
     parser.add_argument("--scanned-trees", action="store_true",
@@ -659,9 +682,18 @@ if __name__ == "__main__":
     parser.add_argument("--skip-probes", action="store_true", help="Quick preview without the GPU reflection bake")
     parser.add_argument("--weather", choices=("clear", "storm", "heavyStorm"),
                         help="Fix one profile for both probe capture and playback. Defaults to the map.")
+    parser.add_argument("--woodland-trace-dir", type=Path, help="Fresh diagnostic directory outside output")
+    parser.add_argument("--woodland-trace-tile", nargs=2, type=int, metavar=("TX", "TZ"))
     args = parser.parse_args()
+    if (args.woodland_trace_dir is None) != (args.woodland_trace_tile is None):
+        parser.error("Provide both --woodland-trace-dir and --woodland-trace-tile")
+    trace = None
+    if args.woodland_trace_dir is not None:
+        from woodland_trace import WoodlandTrace
+        trace = WoodlandTrace(args.woodland_trace_dir, args.woodland_trace_tile, args.out)
     build(args.base.resolve(), args.forest.resolve(), args.out.resolve(), args.bin.resolve(),
           bake=not args.skip_probes, weather=args.weather, waterways=not args.dry_valleys,
           library=args.library, roads=args.roads, scanned_trees=args.scanned_trees,
+          canopy_iso=args.canopy_iso, export_crowns=args.export_crowns,
           canopy_roundness=args.canopy_roundness, grass_coverage_min=args.grass_coverage_min_cell,
-          scale_reference=args.scale_reference, erosion=args.wm_erosion, erosion_region=args.erosion_region)
+          scale_reference=args.scale_reference, erosion=args.wm_erosion, erosion_region=args.erosion_region, trace=trace)

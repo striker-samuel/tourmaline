@@ -155,10 +155,19 @@ class AssetDatabase {
     // is gone (kept — a retarget, not a delete). The healing pass for
     // Explorer-side moves/renames.
     bool RescanProject(RescanStats& stats, std::string& err);
+    // Compare on the same open connection only. Includes writes here
+    // and commits through other registry connections. Never persist it.
+    bool ChangeToken(uint64_t& token) const;
     // Full listing (asset browser): every registered row, ordered by
     // stored path. `path` stays the STORED form (project-relative or
     // absolute) — resolve for display/opening via ResolvePath.
     bool All(std::vector<AssetRecord>& out, std::string& err);
+    // Indexed identity lookup of the stored row, including missing sources.
+    // Success with an empty record means the GUID is unknown.
+    bool FindGuid(const std::string& guid, AssetRecord& out);
+    // Inspect at most 128 registry entries per call, without touching files.
+    // Resume after the returned cursor, zero means end of this scan.
+    bool FindNext(const std::string& term, int64_t& cursor, AssetRecord& out);
     // Absolute path for a STORED row path ({} when the db is closed).
     // No existence requirement (the browser marks missing rows).
     std::string ResolvePath(const std::string& storedPath) const;

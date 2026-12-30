@@ -46,6 +46,7 @@
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/gfx_types.h>
 #include <Engine/Renderer/vertex_layouts.h>
+#include <Engine/Rendergraph/ao_compose.h>
 #include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Rendergraph/rendergraph.h>
@@ -137,12 +138,8 @@ struct SsgiAoComposePush {
     float sharpness = 8.0f;     // depth edge weight
     float intensity = 1.0f;     // aoEff = lerp(1, ao, intensity) (the old hot.aoIntensity)
     float maxDistance = 25.0f;  // rep-dist decode (matches raw/blur)
-    // Diffuse-ambient baseline output (the diffuse SSGI replacement
-    // contract — ssgi_diffuse.h's chain): 1 = the compose writes its
-    // THIRD color attachment (max(aoTerm - envSpec, 0) * aoEff), the
-    // exact slice the diffuse SSGI composite replaces. Requires the
-    // envSpec leg (the subtraction reads it); 0 = unwritten.
-    uint32_t diffuseAmbientOn = 0;
+    // Output count is fixed by the selected fragment module.
+    uint32_t reserved = 0;
     uint32_t pad0 = 0;
 };
 static_assert(sizeof(SsgiAoComposePush) == 72);
@@ -529,11 +526,10 @@ struct Ssgi {
     Holder<ShaderModuleHandle> ssaoFragModule;
     Holder<ShaderModuleHandle> saoFragModule;
     Holder<ShaderModuleHandle> blurFragModule;
-    Holder<ShaderModuleHandle> composeFragModule;
+    tour::AoComposeShaders compose;
     ShaderProgram ssaoRawProgram{};
     ShaderProgram saoRawProgram{};
     ShaderProgram blurProgram{};
-    ShaderProgram composeProgram{};
 
     struct HzbMipFrame {
         ShaderProgram* program = nullptr;
@@ -627,9 +623,8 @@ struct Ssgi {
     }
     [[nodiscard]] bool ShadersValid() const {
         return ssaoRawProgram.shaderCount != 0 && saoRawProgram.shaderCount != 0 &&
-               blurProgram.shaderCount != 0 && composeProgram.shaderCount != 0 &&
-               !vsModule.empty() && !ssaoFragModule.empty() && !saoFragModule.empty() &&
-               !blurFragModule.empty() && !composeFragModule.empty();
+               blurProgram.shaderCount != 0 && compose.Ready() && !vsModule.empty() &&
+               !ssaoFragModule.empty() && !saoFragModule.empty() && !blurFragModule.empty();
     }
     [[nodiscard]] bool Valid() const {
         return TargetsValid() && ShadersValid();
@@ -776,7 +771,7 @@ struct Ssgi {
             const std::string ssao = ssaoPath ? ssaoPath : kSsgiSsaoPsPath;
             const std::string sao = saoPath ? saoPath : kSsgiSaoPsPath;
             const std::string blur = blurPath ? blurPath : kSsgiBlurPsPath;
-            const std::string compose = composePath ? composePath : kSsgiComposePsPath;
+            const std::string base = composePath ? composePath : kSsgiComposePsPath;
             if (vsModule.empty())
                 vsModule = ctx.CreateShaderModule(readFile(vs), "ssgiVert");
             if (ssaoFragModule.empty())
@@ -785,13 +780,13 @@ struct Ssgi {
                 saoFragModule = ctx.CreateShaderModule(readFile(sao), "ssgiSaoRawFrag");
             if (blurFragModule.empty())
                 blurFragModule = ctx.CreateShaderModule(readFile(blur), "ssgiBlurFrag");
-            if (composeFragModule.empty())
-                composeFragModule = ctx.CreateShaderModule(readFile(compose), "ssgiComposeFrag");
+            if (!compose.Ensure(ctx, base, vsModule))
+                return false;
         } catch (...) {
             return false;
         }
         if (vsModule.empty() || ssaoFragModule.empty() || saoFragModule.empty() ||
-            blurFragModule.empty() || composeFragModule.empty())
+            blurFragModule.empty())
             return false;
         Shader vsS{.module = vsModule, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
         Shader ssaoPS{
@@ -800,12 +795,9 @@ struct Ssgi {
             .module = saoFragModule, .entryPoint = "mainPS", .stage = ShaderStage::Fragment};
         Shader blurPS{
             .module = blurFragModule, .entryPoint = "mainPS", .stage = ShaderStage::Fragment};
-        Shader composePS{
-            .module = composeFragModule, .entryPoint = "mainPS", .stage = ShaderStage::Fragment};
         ssaoRawProgram = {.shaders = {vsS, ssaoPS}, .shaderCount = 2};
         saoRawProgram = {.shaders = {vsS, saoPS}, .shaderCount = 2};
         blurProgram = {.shaders = {vsS, blurPS}, .shaderCount = 2};
-        composeProgram = {.shaders = {vsS, composePS}, .shaderCount = 2};
         return true;
     }
 
@@ -813,12 +805,11 @@ struct Ssgi {
         ssaoRawProgram = ShaderProgram();
         saoRawProgram = ShaderProgram();
         blurProgram = ShaderProgram();
-        composeProgram = ShaderProgram();
+        compose.Reset();
         vsModule = {};
         ssaoFragModule = {};
         saoFragModule = {};
         blurFragModule = {};
-        composeFragModule = {};
     }
 
     // HOT-RELOAD consumer leg (Rendergraph/ShaderSwap.h): fresh-first
@@ -833,14 +824,13 @@ struct Ssgi {
         any |= SwapShaderModule(ctx, kSsgiSsaoPsPath, "ssgiSsaoRawFrag", ssaoFragModule, retired);
         any |= SwapShaderModule(ctx, kSsgiSaoPsPath, "ssgiSaoRawFrag", saoFragModule, retired);
         any |= SwapShaderModule(ctx, kSsgiBlurPsPath, "ssgiBlurFrag", blurFragModule, retired);
-        any |= SwapShaderModule(
-            ctx, kSsgiComposePsPath, "ssgiComposeFrag", composeFragModule, retired);
+        any |= compose.Reload(ctx, kSsgiComposePsPath, retired);
         if (!any)
             return false;
         ssaoRawProgram = ShaderProgram();
         saoRawProgram = ShaderProgram();
         blurProgram = ShaderProgram();
-        composeProgram = ShaderProgram();
+        compose.ClearPrograms();
         EnsureShaders(ctx);
         return true;
     }
@@ -1163,7 +1153,6 @@ struct Ssgi {
             // the envSpec leg is bound (the baseline reads envSpec).
             const bool diffuseAmbientOn =
                 !diffuseAmbientOutView.empty() && diffuseAmbient.Valid() && envSpecOn;
-            push.diffuseAmbientOn = diffuseAmbientOn ? 1u : 0u;
             push.pad0 = 0;
             push.fullW = fullExtent.width;
             push.fullH = fullExtent.height;
@@ -1181,22 +1170,13 @@ struct Ssgi {
                 composeInputs.push_back(envSpecView);
             RenderPass& pass = rg.AddPass(composeName ? composeName : "SsgiAoCompose");
             pass.SetOffset(0, 0).SetExtent(fullExtent).SetInputImages(composeInputs);
-            {
-                // Color attachments: the AO-applied HDR, then the paired
-                // env-spec export (the SSR contract), then the diffuse-
-                // ambient baseline (the diffuse SSGI contract) — each
-                // only while its consumer chain is on (the shader leaves
-                // the unwritten outputs undefined, exactly the envSpec
-                // pattern).
-                std::vector<LogicalImageViewHandle> composeColors;
-                composeColors.push_back(postHdr.Current().logicalView);
-                if (envSpecOn)
-                    composeColors.push_back(envSpecOutView.empty() ? envSpecComposed.logical
-                                                                   : envSpecOutView);
-                if (diffuseAmbientOn)
-                    composeColors.push_back(diffuseAmbientOutView);
-                pass.SetColor(composeColors, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
-            }
+            std::vector<LogicalImageViewHandle> composeColors{postHdr.Current().logicalView};
+            if (envSpecOn)
+                composeColors.push_back(envSpecOutView.empty() ? envSpecComposed.logical
+                                                               : envSpecOutView);
+            if (diffuseAmbientOn)
+                composeColors.push_back(diffuseAmbientOutView);
+            pass.SetColor(composeColors, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
             {
                 BufferSyncRequest hzbRead{};
                 hzbRead.barrierMasks.accessMask = AccessFlags::ShaderRead;
@@ -1205,7 +1185,7 @@ struct Ssgi {
             }
             RenderFrame<SsgiAoComposePush>& frame =
                 rg.PassFrameData<RenderFrame<SsgiAoComposePush>>(pass);
-            frame.program = const_cast<ShaderProgram*>(&composeProgram);
+            frame.program = const_cast<ShaderProgram*>(compose.Select(composeColors.size()));
             frame.push = push;
             pass.SetRecordFn(&RecordRender<SsgiAoComposePush>);
         }

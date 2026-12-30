@@ -10,8 +10,11 @@ lighting. Explicit AO settings can now use depth from hills and buildings.
 
 ## Close buildings and sun shadows
 
-The Bistro terrain demo selects indexed GPU Scene rendering at startup.
-The terrain and procedural placements still have their own draw passes.
+The original Bistro terrain demo has only a hidden shell prototype and
+selects indexed GPU Scene rendering at startup. Enabling Bistro scattering
+in a populated world preserves the usual task/mesh preference on supported
+hardware. The choice is fixed for the session. Procedural placements and
+terrain have their own draw passes and backend controls.
 The interactive `App` viewer requests mailbox presentation for this demo
 to avoid waiting two refresh intervals on a missed deadline. The usual
 device fallback applies if mailbox is unavailable. Use `--present fifo`
@@ -24,6 +27,70 @@ on supported hardware. Press **U** to switch between the selected GPU
 backend and CPU direct drawing. The HUD identifies an empty GPU view
 separately. Search the log for `[GpuSceneRaster]` to see the frame and
 reason for each path change.
+
+### Mixed-world timing, 29 December 2026
+
+This comparison uses the Highlands package with the Bistro scatter
+preset enabled, a 7,872-triangle origin shell, nine resident tiles and
+202,766 admitted static draws. The synthetic valley flight above has
+a different workload. Both routes use the
+[forest comparison settings](rt_placement_hulls.md), including 3840 × 2160
+output, 2880 × 1620 internal resolution, linear scaling, AA off, live
+DDGI, RT sun, fog, SSR, one coverage pass and the shared pipeline cache.
+Each row has five uncapped launches, ten warmup frames and 356 measured
+frames each on an RTX 5070 Ti. Repeat values are medians of the four
+later launches. The GPU timing covers 354 retired frames per launch.
+The frame loop includes presentation. Timing and validation ran separately.
+
+| Route | Scene / solid trees | First loop p95 (ms) | Repeat loop p50 / p95 / p99 (ms) | Repeat GPU p95 (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Flight | Indexed / indexed | 24.32 | 22.31 / 24.45 / 24.94 | 21.68 |
+| Flight | Indexed / mesh | 22.27 | 21.00 / 22.06 / 22.51 | 19.28 |
+| Flight | Mesh / mesh | 17.05 | 16.28 / 17.15 / 17.48 | 14.42 |
+| Walk | Indexed / indexed | 31.50 | 30.09 / 31.45 / 31.92 | 28.42 |
+| Walk | Indexed / mesh | 25.88 | 24.28 / 25.44 / 25.98 | 22.47 |
+| Walk | Mesh / mesh | 19.64 | 18.41 / 19.60 / 20.43 | 16.40 |
+
+The old mixed preset at `a4155df0a` supplies the first row of each group.
+At `4680f21bc` force `TOURMALINE_GPU_SCENE_TASK_MESH=0` for the
+second row or leave the switch unset for the third. Keep the opaque
+shells and impostor cards indexed in all three. The six sampled shadow
+candidate counts matched on each route. In the three paired flight
+captures the largest channel difference between the two defaults
+was 6/255. The two walking pairs peaked at 18/255. These samples cover
+five camera positions.
+
+### Optional task/mesh for opaque placements
+
+A second 30-launch comparison used the same settings, routes and package.
+GPU Scene and trees used task/mesh in every run. Only the shell draw
+path changed between the two rows for each route. The control was the
+previous build at `4680f21bc` with repeat loop p95 of 16.98 ms in flight
+and 19.56 ms on foot.
+
+| Route | Shell path | First loop p95 (ms) | Repeat loop p50 / p95 / p99 (ms) | Repeat GPU p95 (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Flight | Indexed | 17.06 | 16.20 / 17.08 / 17.40 | 14.31 |
+| Flight | Task/mesh | 16.99 | 15.93 / 16.72 / 16.99 | 14.19 |
+| Walk | Indexed | 19.41 | 18.49 / 19.49 / 20.06 | 16.37 |
+| Walk | Task/mesh | 19.25 | 18.10 / 19.19 / 19.64 | 16.27 |
+
+In a separate synchronization validation run, camera frame 60 submitted
+20 shell instances and 157,440 triangles before task culling. The mesh
+stage emitted 64,985. At frame 300 it emitted 18,920 of 78,720. The
+outer sun cascade at frame 240 emitted 118,782 of 149,568. The cost
+depends on how much of each mesh survives and on the number of placements.
+Across the same five 4K frame pairs, at most 0.013% of pixels changed
+by more than 4/255 in any RGB channel. The largest individual channel
+delta was 39/255. In a separate mesh-only control, disabling just the
+shell meshlet cull changed at most 4/255 on flight frame 210 and 1/255
+on walking frames 75 and 340. This isolates culling from raster path
+differences on those three frames.
+
+Use [the placement switch](gpu_placement.md#opaque-procedural-meshes)
+to measure a different asset. The indexed shell remains the default.
+
+### Main pass and shadows
 
 The indexed main pass can use the standard fragment shader when the
 published material table has no layered rows. A layered edit restores
@@ -56,7 +123,7 @@ shadows. DDGI still uses depth statistics for probe spacing.
 
 The renderer selects visible terrain patches once for the main camera.
 The depth prepass, GPU Scene occluder pass and Main share their heights,
-edge stitching, skirts and interpolated hole mask. The reflection selects
+edge stitching and interpolated hole mask. The reflection selects
 its own coarse roots. Water writes opaque depth in Main. Depth-only passes
 also draw its surface with the vertex shader alone. The G-buffer variant
 keeps the ground normals and materials for its receivers. Ripples animate
@@ -94,7 +161,11 @@ and runs independently of the texture fetch time budget.
   with spacing limits and a four-pixel split threshold. Balancing limits
   neighbouring patches to one level of difference, including at a missing
   page. Interior vertices morph toward the parent. Odd vertices on a finer
-  edge collapse onto shared samples. The skirts drop 3 m.
+  edge collapse onto shared samples. The runtime patch grid has no skirts.
+  At the outside of a refined patch, extra vertices snap to the adjacent
+  patch's endpoints before evaluating bumps and tracks. Adjacent refined
+  leaves share their full-resolution edge across root and page boundaries.
+  Scatter uses the same displaced corners.
 - When the placement pass builds a current-frame terrain depth pyramid,
   `TerrainPatchCull` reuses it to compact visible patch IDs for Main. Each
   group of 64 candidates writes one indexed indirect command. The direct
@@ -308,6 +379,16 @@ try {
     Pop-Location
 }
 ```
+
+### Checking terrain seams
+
+On Highlands, use position `5000,1229,-3000` and forward `.6,-.22,.55`
+with relief and bed bumps enabled. A crack used to show clear depth on
+the hillside below the branches, near pixels (630, 1560) to (810, 1300)
+at 3840 × 2160 output and 2880 × 1620 internal. Inspect depth as well
+as color. The whole frame should have coverage. Also check the four-way
+root join at `-1000,1124.41,-9000` looking along `0,.13,1`. Small sky
+openings between branches at the top are expected there.
 
 ## River and water plane
 

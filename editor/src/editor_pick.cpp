@@ -11,6 +11,7 @@
 // fall back to AABB picking.
 
 #include "editor_app.h"
+#include "editor_pick_meshlets.h"
 
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Renderer/renderview.h>
@@ -123,6 +124,38 @@ glm::vec3 EditorApp::MouseRay(float mouseX,
     return glm::normalize(f - n);
 }
 
+// A point pick, the brush depth cross and a selection rectangle all use
+// the same candidate geometry. Visibility is checked live after rejection.
+const EditorApp::PickBounds& EditorApp::PickCandidates() const {
+    auto& cache = m_pickBounds;
+    const auto& scene = m_world->m_hierarchy;
+    if (cache.topology == m_world->gpuSceneTopologyRevision &&
+        cache.transforms == scene.globalTransformRevision &&
+        cache.geometry == m_world->meshBoundsRevision)
+        return cache;
+    const tour::IteratorFlags req = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
+                                                        tour::IteratorFlagBit_StaticVertexFmt);
+    const auto& indices = m_world->ItemIndicesFor(req);
+    for (auto& helper : m_helperDraws)
+        helper.valid = false;
+    cache.Rebuild(indices.size(), [&](auto& rows) {
+        for (auto index : indices) {
+            const auto& item = m_world->drawItems[index];
+            const auto* mesh = m_world->GetMesh(item.mesh);
+            if (!mesh || item.node >= scene.globalTransform.size())
+                continue;
+            const auto& g = mesh->geometry;
+            const tour::Aabb box{g.aabbMin, g.aabbMax};
+            rows.push_back(
+                {item.node, item.mesh, box.transformed(scene.globalTransform[item.node]), index});
+        }
+    });
+    cache.topology = m_world->gpuSceneTopologyRevision;
+    cache.transforms = scene.globalTransformRevision;
+    cache.geometry = m_world->meshBoundsRevision;
+    return cache;
+}
+
 std::optional<EditorApp::PickHit> EditorApp::PickNode(int vpIdx,
                                                       float mouseX,
                                                       float mouseY,
@@ -130,80 +163,73 @@ std::optional<EditorApp::PickHit> EditorApp::PickNode(int vpIdx,
     if (!m_world || m_world->m_hierarchy.hierarchy.empty())
         return std::nullopt;
     glm::vec3 origin;
-    const glm::mat4 viewProj = m_viewports[std::clamp(vpIdx, 0, kMaxViewports - 1)].viewProj;
-    const glm::vec3 dir = MouseRay(mouseX, mouseY, extent, viewProj, origin);
+    const auto& vp = m_viewports[std::clamp(vpIdx, 0, kMaxViewports - 1)];
+    const glm::vec3 dir = MouseRay(mouseX, mouseY, extent, vp.viewProj, origin);
+    return PickRay(origin, dir, HelperMain(vp));
+}
+
+std::optional<EditorApp::PickHit> EditorApp::PickRay(glm::vec3 origin,
+                                                     glm::vec3 dir,
+                                                     const std::optional<glm::mat4>& main,
+                                                     bool trianglesOnly) const {
+    std::optional<PickBounds::Frustum> inMain;
+    if (main)
+        inMain.emplace(*main);
     const glm::vec3 inv(1.0f / dir.x, 1.0f / dir.y, 1.0f / dir.z);
 
     PickHit best{};
     best.t = FLT_MAX;
     bool found = false;
-    const tour::IteratorFlags req = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
-                                                        tour::IteratorFlagBit_StaticVertexFmt);
-    m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
-        if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
-            return; // hidden subtrees are not pickable
-        tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
-        if (!mesh)
+    const auto& scene = m_world->m_hierarchy;
+    auto overlaps = [&](const tour::Aabb& box) {
+        float t;
+        return RayAabb(origin, inv, box.mn, box.mx, t) && t < best.t;
+    };
+    PickCandidates().ForEachCandidate(overlaps, [&](const PickBounds::Entry& item) {
+        float entry;
+        if (!RayAabb(origin, inv, item.bounds.mn, item.bounds.mx, entry) || entry >= best.t ||
+            (inMain && !(*inMain)(item.bounds)) || !tour::IsVisibleNode(scene, int(item.node)))
             return;
-        const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
-        glm::vec3 c;
-        float r = 0.0f;
-        smvk::MeshBoundsToWorld(model, mesh->geometry.aabbMin, mesh->geometry.aabbMax, c, r);
-        // Broadphase: sphere test.
-        const glm::vec3 oc = c - origin;
-        const float tca = glm::dot(oc, dir);
-        if (tca < 0.0f && glm::dot(oc, oc) > r * r)
-            return;
-        const float d2 = glm::dot(oc, oc) - tca * tca;
-        if (d2 > r * r)
-            return;
-        if (found && tca - r >= best.t)
-            return; // cannot beat the current best
-
+        const auto& model = scene.globalTransform[item.node];
         float tHit = FLT_MAX;
         const tour::MeshData* up = MeshUploadOf(item.mesh);
         if (up && !up->vertices.empty()) {
-            // Exact triangle walk over the retained CPU geometry (the
-            // same data the GPU draws — node-local positions mapped by
-            // the node's global transform).
-            const size_t vcount = up->vertices.size();
-            glm::vec3 a, b, cc;
-            auto vAt = [&](uint32_t idx, glm::vec3& out) {
-                if (idx >= vcount)
-                    return false;
-                out = glm::vec3(model * glm::vec4(up->vertices[idx].pos, 1.0f));
-                return true;
+            // Preserve the exact retained CPU triangles, including their
+            // original world-space transform and double-sided hit test.
+            const auto triangle = [&](uint32_t a, uint32_t b, uint32_t c) {
+                if (a >= up->vertices.size() || b >= up->vertices.size() ||
+                    c >= up->vertices.size())
+                    return;
+                const auto world = [&](uint32_t i) {
+                    return glm::vec3(model * glm::vec4(up->vertices[i].pos, 1.f));
+                };
+                const float t = RayTri(origin, dir, world(a), world(b), world(c));
+                if (t > 0.f && t < tHit)
+                    tHit = t;
             };
-            if (!up->indices.empty()) {
-                const size_t tcount = up->indices.size() / 3;
-                for (size_t t = 0; t < tcount; ++t) {
-                    const uint32_t ix[3] = {
-                        up->indices[t * 3 + 0], up->indices[t * 3 + 1], up->indices[t * 3 + 2]};
-                    if (!vAt(ix[0], a) || !vAt(ix[1], b) || !vAt(ix[2], cc))
-                        continue;
-                    const float th = RayTri(origin, dir, a, b, cc);
-                    if (th > 0.0f && th < tHit)
-                        tHit = th;
-                }
-            } else {
-                // Non-indexed: vertices ARE the triangle list.
-                for (size_t t = 0; t + 2 < vcount; t += 3) {
-                    if (!vAt(uint32_t(t), a) || !vAt(uint32_t(t + 1), b) ||
-                        !vAt(uint32_t(t + 2), cc))
-                        continue;
-                    const float th = RayTri(origin, dir, a, b, cc);
-                    if (th > 0.0f && th < tHit)
-                        tHit = th;
-                }
+            const auto intersects = [&](const tour::Aabb& box) {
+                float t;
+                return RayAabb(origin, inv, box.mn, box.mx, t) && t < std::min(best.t, tHit);
+            };
+            const auto& indices = up->indices;
+            const auto* mesh = m_world->GetMesh(item.mesh);
+            if (indices.empty()) {
+                for (size_t i = 0; i + 2 < up->vertices.size(); i += 3)
+                    triangle(uint32_t(i), uint32_t(i + 1), uint32_t(i + 2));
+            } else if (!mesh || !mesh->meshlets ||
+                       !picking::VisitMeshlets(*mesh->meshlets,
+                                               up->vertices.size(),
+                                               indices.size(),
+                                               model,
+                                               intersects,
+                                               triangle)) {
+                tHit = FLT_MAX;
+                for (size_t i = 0; i + 2 < indices.size(); i += 3)
+                    triangle(indices[i], indices[i + 1], indices[i + 2]);
             }
-        } else {
-            // AABB fallback (unretained geometry).
-            glm::vec3 mn = glm::vec3(model * glm::vec4(mesh->geometry.aabbMin, 1.0f));
-            glm::vec3 mx = glm::vec3(model * glm::vec4(mesh->geometry.aabbMax, 1.0f));
-            const glm::vec3 lo = glm::min(mn, mx), hi = glm::max(mn, mx);
-            float ta = 0.0f;
-            if (RayAabb(origin, inv, lo, hi, ta))
-                tHit = ta;
+        } else if (!trianglesOnly) {
+            // The broad phase already intersected the rotated mesh's world bounds.
+            tHit = entry;
         }
         if (tHit < FLT_MAX && (!found || tHit < best.t)) {
             best.node = item.node;
@@ -300,8 +326,9 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
                                                              float mouseX,
                                                              float mouseY,
                                                              smvk::Extent2D extent) const {
-    // MODAL: markers only draw (and only pick) in LIGHTING mode.
-    if (m_mode != EditorMode::Lighting)
+    // Layout can also show pins while the probe panel is open.
+    const bool lighting = m_mode == EditorMode::Lighting;
+    if (!ProbeToolsVisible())
         return std::nullopt;
     if (!m_world || m_world->m_hierarchy.hierarchy.empty())
         return std::nullopt;
@@ -337,7 +364,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
         best.t = t;
         found = true;
     };
-    if (m_showLightGizmos) {
+    if (lighting && m_showLightGizmos) {
         for (const ::tour::LightRow& _row : scene.tables.lights) {
             const ::tour::NodeId node = _row.node;
             const auto& li = _row.light;
@@ -347,7 +374,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
             consider(node, glm::vec3(scene.globalTransform[node][3]));
         }
     }
-    if (m_showGiVolumeGizmos) {
+    if (lighting && m_showGiVolumeGizmos) {
         for (const ::tour::GiVolumeRow& _row : scene.tables.giVolumes) {
             const ::tour::NodeId node = _row.node;
             const auto& def = _row.volume;
@@ -358,7 +385,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
             consider(node, (mn + mx) * 0.5f);
         }
     }
-    if (m_showAudioRoomGizmos) {
+    if (lighting && m_showAudioRoomGizmos) {
         // Audio rooms: pick by the OBB's center (the same shape decode
         // the gizmo draws).
         for (const tour::AudioRoomRow& _row : scene.tables.audioRooms) {
@@ -382,6 +409,8 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
             consider(node, glm::vec3(scene.globalTransform[node][3]));
         }
     }
+    if (!lighting)
+        return found ? std::optional<PickHit>(best) : std::nullopt;
     // Locators: bare transform nodes (the teal crosses in the gizmo
     // pass — see IsLocatorNode). Click-to-select like the light
     // markers; the 14 px threshold matches.

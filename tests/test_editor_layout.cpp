@@ -1,8 +1,11 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
+#include "editor_recovery.h"
 #include "ui/commands.h"
 #include "ui/workspace.h"
+#include <chrono>
 #include <cstdlib>
+#include <fstream>
 
 using namespace editor::ui;
 static void check(bool ok) {
@@ -43,7 +46,49 @@ static void TestSearch() {
     check(StepCommand(rows, 1, 1) == -1 && StepCommand({}, -1, 1) == -1);
 }
 
+static void TestSceneRecovery() {
+    namespace fs = std::filesystem;
+    using namespace editor::recovery;
+    const auto root = fs::temp_directory_path() /
+                      ("tour-recovery-" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto doc = root / "content" / "Main.tour";
+    const auto saves = root / "saves";
+    const auto slot = Slot(saves, doc);
+    check(slot.filename() == doc.filename() && slot.parent_path().parent_path() == saves);
+    check(slot == Slot(saves, root / "content" / "scenes" / ".." / "Main.tour"));
+    check(slot != Slot(saves, root / "other" / "Main.tour"));
+    check(slot != Slot(saves, root / "content" / "another" / "Main.tour"));
+    check(Slot(saves, {}).empty() && Slot({}, doc).empty());
+#ifdef _WIN32
+    check(slot.parent_path() == Slot(saves, root / "Content" / "main.tour").parent_path());
+#else
+    check(slot != Slot(saves, root / "Content" / "main.tour"));
+#endif
+    check(!Newer(slot, doc) && !fs::exists(root));
+    check(fs::create_directory(root));
+    fs::create_directories(slot.parent_path());
+    fs::create_directories(doc.parent_path());
+    const auto legacy = saves / doc.filename();
+    std::ofstream(legacy) << "old";
+    check(!Newer(slot, doc));
+    std::ofstream(slot) << "snapshot";
+    check(Newer(slot, doc));
+    std::ofstream(doc) << "scene";
+    const auto now = fs::last_write_time(slot);
+    fs::last_write_time(doc, now);
+    check(!Newer(slot, doc));
+    fs::last_write_time(doc, now + std::chrono::seconds(10));
+    check(!Newer(slot, doc));
+    fs::last_write_time(doc, now - std::chrono::seconds(10));
+    check(Newer(slot, doc));
+    check(fs::remove(slot) && fs::remove(legacy) && fs::remove(doc));
+    check(fs::remove(slot.parent_path()) && fs::remove(doc.parent_path()));
+    check(fs::remove(saves) && fs::remove(root));
+}
+
 int main() {
+    TestSceneRecovery();
     TestSearch();
     // Saved 2452 px layout, with Outliner, Inspector and World Map all
     // beside the viewport. Restoring it at 1920 formerly reset every dock.
@@ -67,7 +112,7 @@ int main() {
         check(w.dock.x == -100 && w.dock.y == 130 && w.dock.w == width);
         check(w.dock.h == 492 && w.status.y == 622 && w.status.h == 28);
         const auto hidden = ArrangeWorkspace({0, 0, width, 600}, 22, 28, false);
-        check(hidden.dock.y == 22 && hidden.dock.h == 578);
+        check(hidden.dock.y == 0 && hidden.dock.h == 600 && hidden.menu.h == 0);
     }
     const auto tiny = ArrangeWorkspace({}, 22, 28, true);
     check(tiny.dock.h >= 0);

@@ -256,6 +256,9 @@ function(compile_shaders SOURCE_DIR BINARY_DIR TARGET_NAME)
                 endif()
             endforeach()
         endif()
+        if (NOT DS_VIZ_ON AND FILE_NAME MATCHES "^light_tile_")
+            continue()
+        endif()
         set(OUTPUT_FILE "${BINARY_DIR}/${FILE_NAME}.spv")
         set(_SPIRV_VALIDATE_OUTPUT_COMMAND)
         if(TOURMALINE_VALIDATE_SPIRV)
@@ -304,6 +307,11 @@ function(compile_shaders SOURCE_DIR BINARY_DIR TARGET_NAME)
                     # output crashes the compiler, so take the proven
                     # Release codegen instead.
                     list(APPEND _COMMON -O3 -Qstrip_debug)
+                elseif (_STAGE STREQUAL "ms" OR _STAGE STREQUAL "as")
+                    # These stages use device addresses only. At -Od DXC retains
+                    # unused global textures from common.hlsli in OpEntryPoint,
+                    # violating the bindless stage mask. DCE them and keep lines.
+                    list(APPEND _COMMON -O1 -Zi -Qembed_debug -fspv-debug=vulkan)
                 else()
                     list(APPEND _COMMON -Od -Zi -Qembed_debug -fspv-debug=vulkan)
                 endif()

@@ -82,9 +82,60 @@ compile_shaders(
     RUNTIME_ROOT "${CMAKE_BINARY_DIR}"
 )
 
-add_executable(GameProject
-	main.cpp
-)
+# Both the executable and the isolated gameplay target consume this exact
+# layout. Reconfigure on header edits, including same-sized field reorders.
+set(_abi_header "${TOURMALINE_SOURCE_DIR}/app/src/GameModule.h")
+set(_game_header "${CMAKE_CURRENT_SOURCE_DIR}/game/GameContract.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_abi_header}" "${_game_header}")
+file(SHA256 "${_abi_header}" _abi)
+file(SHA256 "${_game_header}" _game)
+string(TOUPPER "${CMAKE_BUILD_TYPE}" _cfg)
+string(SHA256 _contract
+    "${_abi}|${_game}|${CMAKE_SYSTEM_NAME}|${CMAKE_SYSTEM_PROCESSOR}|${CMAKE_SIZEOF_VOID_P}|${CMAKE_CXX_COMPILER_ID}|${CMAKE_CXX_COMPILER_VERSION}|${CMAKE_CXX_STANDARD}|${_cfg}|${CMAKE_CXX_FLAGS}|${CMAKE_CXX_FLAGS_${_cfg}}|${CMAKE_MSVC_RUNTIME_LIBRARY}")
+string(SUBSTRING "${_contract}" 0 16 _contract_id)
+add_library(sample_game_contract INTERFACE)
+target_include_directories(sample_game_contract INTERFACE
+    "${TOURMALINE_SOURCE_DIR}/app/src" "${CMAKE_CURRENT_SOURCE_DIR}/game")
+target_compile_definitions(sample_game_contract INTERFACE GAME_CONTRACT_ID=0x${_contract_id}ULL)
+
+add_executable(GameProject main.cpp)
+target_link_libraries(GameProject PRIVATE sample_game_contract)
+if(TOURMALINE_HOT_RELOAD)
+    set(_publication "${CMAKE_CURRENT_BINARY_DIR}/live")
+    set(_stage "${CMAKE_CURRENT_BINARY_DIR}/stage")
+    add_library(GameCode MODULE game/Game.cpp)
+    target_link_libraries(GameCode PRIVATE sample_game_contract)
+    target_compile_definitions(GameCode PRIVATE TOUR_GAME_MODULE_EXPORT=1)
+    set_target_properties(GameCode PROPERTIES
+        PREFIX "" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+        RUNTIME_OUTPUT_DIRECTORY "${_stage}" LIBRARY_OUTPUT_DIRECTORY "${_stage}"
+        PDB_OUTPUT_DIRECTORY "${_stage}")
+    set(_publish "${TOURMALINE_SOURCE_DIR}/cmake/PublishGameModule.cmake")
+    set(_args "-DROOT=${_publication}" "-DMODULE=$<TARGET_FILE:GameCode>")
+    if(MSVC)
+        # A debugger finds the immutable sibling PDB, never the linker's.
+        target_link_options(GameCode PRIVATE "/PDBALTPATH:%_PDB%")
+        list(APPEND _args "-DSYMBOLS=$<TARGET_PDB_FILE:GameCode>")
+    endif()
+    set_property(TARGET GameCode APPEND PROPERTY LINK_DEPENDS "${_publish}")
+    add_custom_command(TARGET GameCode POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" ${_args} -P "${_publish}" VERBATIM)
+    add_custom_target(GameCode_publish
+        COMMAND "${CMAKE_COMMAND}" ${_args} -P "${_publish}"
+        DEPENDS GameCode VERBATIM)
+    add_custom_target(GameCode_prune
+        COMMAND "${CMAKE_COMMAND}" "-DROOT=${_publication}"
+            -P "${TOURMALINE_SOURCE_DIR}/cmake/PruneGameModules.cmake"
+        COMMENT "Prune old GameCode generations after closing all games and debuggers"
+        VERBATIM)
+
+    add_dependencies(GameProject GameCode)
+    target_compile_definitions(GameProject PRIVATE
+        TOUR_GAME_PUBLICATION="${_publication}" TOUR_GAME_FILENAME="$<TARGET_FILE_NAME:GameCode>")
+    target_link_libraries(GameProject PRIVATE tourmaline_game_reload)
+else()
+    target_sources(GameProject PRIVATE game/Game.cpp)
+endif()
 # The family .spv must exist before the exe runs (the renderer's
 # onAttach loads them best-effort); the exe sits in the build root, so
 # the BINARY_DIR tree above is already exe-relative content/shaders.

@@ -22,6 +22,7 @@
 #include <charconv>
 #include <cstdio>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 
 #include <project_pipeline/import_pipeline.h>
@@ -39,11 +40,15 @@ struct RegistryRow {
     uint32_t meshlets = 0;
 };
 
-std::vector<RegistryRow> ParseRegistry(const std::string& path) {
+std::vector<RegistryRow> ParseRegistry(const std::string& path, bool* readable = nullptr) {
     std::vector<RegistryRow> rows;
     std::ifstream in(path, std::ios::binary);
-    if (!in)
+    if (!in) {
+        std::error_code ec;
+        if (readable)
+            *readable = !std::filesystem::exists(path, ec) && !ec;
         return rows;
+    }
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r')
@@ -95,6 +100,8 @@ std::vector<RegistryRow> ParseRegistry(const std::string& path) {
             }
         }
     }
+    if (readable)
+        *readable = in.eof() && !in.bad();
     return rows;
 }
 
@@ -107,8 +114,8 @@ bool WriteRegistry(const std::string& path, const std::vector<RegistryRow>& rows
             << "\tguid=" << r.st.guid << "\n"
             << "\toriginal=" << r.st.original << "\n"
             << "\tfingerprint=" << r.st.fingerprint << "\n"
-            << "\tgeometry=" << r.geometry << "\n\tlods=" << r.lods
-            << "\n\tmeshlets=" << r.meshlets << "\n";
+            << "\tgeometry=" << r.geometry << "\n\tlods=" << r.lods << "\n\tmeshlets=" << r.meshlets
+            << "\n";
     }
     if (!out)
         return false;
@@ -173,7 +180,12 @@ bool UpdateRow(const Project& project,
                const std::string& projectRelativeSource,
                const std::string& originalSource,
                const std::string& importFingerprint) {
-    std::vector<RegistryRow> rows = ParseRegistry(project.RegistryPath());
+    static std::mutex writer;
+    std::lock_guard lock(writer);
+    bool readable = false;
+    auto rows = ParseRegistry(project.RegistryPath(), &readable);
+    if (!readable)
+        return false;
     RegistryRow row;
     row.st.source = projectRelativeSource;
     row.st.guid = result.guid;

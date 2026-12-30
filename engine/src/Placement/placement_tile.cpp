@@ -3,13 +3,32 @@
 
 #include <Engine/Placement/placement_tile.h>
 
+#include "../../shaders/placement_shared.hlsl.h"
+#include <Engine/Placement/placement_replay.h>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace tour {
-using namespace ::smvk;
 namespace {
+
+bool Finite(float value) {
+    return std::isfinite(value);
+}
+template <typename V> bool Finite(const V& value) {
+    for (int i = 0; i < value.length(); ++i)
+        if (!Finite(value[i]))
+            return false;
+    return true;
+}
+template <typename V> bool AllFinite(const V& values) {
+    for (const auto& value : values)
+        if (!Finite(value))
+            return false;
+    return true;
+}
 
 // Model matrix for transient draws is built by the caller; yaw-only here.
 float SlopeDegFromNormal(const glm::vec3& n) {
@@ -276,6 +295,13 @@ void PlacementSystem::UpdateResidency(uint64_t programId,
         }
     }
 
+    // All requested dirty tiles have just received replacement tokens.
+    // Any remaining dirty entry is outside the interest set. Retire it
+    // now so it cannot retain an uncounted GPU slot or a removed canopy.
+    std::erase_if(tiles_, [programId](const auto& entry) {
+        return entry.first.programId == programId && entry.second.state == TileState::Dirty;
+    });
+
     // 2) LRU-touch every resident interest tile (never evict interests).
     for (const TileID& tile : wanted) {
         auto it = tiles_.find(TileKey{tile, programId});
@@ -382,9 +408,14 @@ bool PlacementSystem::CancelActivation(const TileKey& key,
     return true;
 }
 
-std::vector<RenderInstance> EvaluateTile(const PlacementSystem::LayerBinding& layer,
-                                         TileID tile,
-                                         std::vector<StableID>* idsOut) {
+static std::vector<RenderInstance> EvaluateTileImpl(const PlacementSystem::LayerBinding& layer,
+                                                    TileID tile,
+                                                    std::vector<StableID>* idsOut,
+                                                    const PlacementFieldPlan* plan,
+                                                    PlacementReplay::Rotation rotation) {
+    std::vector<float> scratch(plan ? plan->ScalarCount() : 0);
+    const bool scheduleTerrain = plan && layer.domainKind == DomainKind::Heightfield &&
+                                 layer.heightfield && layer.heightfield->field && !layer.spline;
     std::vector<RenderInstance> accepted;
     std::vector<StableID> acceptedIds;
     const uint32_t n = layer.domainKind == DomainKind::PointCloud && layer.pointCloud
@@ -419,6 +450,14 @@ std::vector<RenderInstance> EvaluateTile(const PlacementSystem::LayerBinding& la
                 if (!layer.spline->sample(
                         *layer.heightfield, Random02Of(key, RandomChannel::Position), i, n, s, yaw))
                     continue;
+            } else if (scheduleTerrain) {
+                const auto& hf = *layer.heightfield;
+                const Random02 j = Random02Of(id, RandomChannel::Position);
+                const float x = hf.extentMin.x + j.x * (hf.extentMax.x - hf.extentMin.x);
+                const float z = hf.extentMin.y + j.y * (hf.extentMax.y - hf.extentMin.y);
+                s.p = {x, plan->NeedsHeight() ? hf.field->sampleHeight(x, z) : 0.f, z};
+                if (plan->NeedsNormal())
+                    s.n = hf.field->sampleNormal(x, z);
             } else
                 s = layer.heightfield->sample(id);
             break;
@@ -431,12 +470,21 @@ std::vector<RenderInstance> EvaluateTile(const PlacementSystem::LayerBinding& la
         }
         if (!layer.program.valid())
             continue;
-        auto values = EvaluateProgram(layer.program, s, layer.ecotope);
-        float density = values[layer.program.acceptIndex];
+        float density =
+            plan ? EvaluatePlannedField(*plan, s, layer.ecotope, scratch.data(), scratch.size())
+                 : EvaluateProgram(layer.program, s, layer.ecotope)[layer.program.acceptIndex];
         if (layer.spline && layer.domainKind == DomainKind::Heightfield)
             density *= layer.spline->coverage(*layer.heightfield, {s.p.x, s.p.z});
         if (!AcceptCandidate(density, id, layer.config.densityScale))
             continue;
+
+        if (scheduleTerrain) {
+            const auto& field = *layer.heightfield->field;
+            if (!plan->NeedsHeight())
+                s.p.y = field.sampleHeight(s.p.x, s.p.z);
+            if (!plan->NeedsNormal() && layer.config.slopeToRock && layer.prototypes.size() > 1)
+                s.n = field.sampleNormal(s.p.x, s.p.z);
+        }
 
         // Prototype: weighted pick on VARIANT, optional slope-to-rock rule.
         uint32_t proto = 0;
@@ -452,7 +500,12 @@ std::vector<RenderInstance> EvaluateTile(const PlacementSystem::LayerBinding& la
         }
         RenderInstance in;
         in.position = s.p;
-        in.rotation = QuatFromYaw(yaw);
+        if (rotation == PlacementReplay::Rotation::FieldShader) {
+            const auto yw = placement_shared::PlacementHeightfieldYaw(yaw);
+            in.rotation = {0.f, yw.x, 0.f, yw.y};
+        } else {
+            in.rotation = QuatFromYaw(yaw);
+        }
         float sc = UniformScaleFromId(id, layer.config.minScale, layer.config.maxScale);
         in.scale = glm::vec3(sc);
         in.prototypeId = proto;
@@ -468,6 +521,232 @@ std::vector<RenderInstance> EvaluateTile(const PlacementSystem::LayerBinding& la
     if (idsOut)
         *idsOut = acceptedIds;
     return accepted;
+}
+
+std::vector<RenderInstance> EvaluateTile(const PlacementSystem::LayerBinding& layer,
+                                         TileID tile,
+                                         std::vector<StableID>* idsOut) {
+    // A heightfield brush preview can regenerate several thousand samples
+    // per changed tile. Reuse the replay scheduler's scratch and defer terrain
+    // samples until acceptance when density needs only the paint mask.
+    // Keep the reference path for programs the scheduler cannot represent.
+    PlacementFieldPlan plan;
+    const bool schedule =
+        layer.domainKind == DomainKind::Heightfield && !layer.spline &&
+        plan.Compile(layer.program, layer.ecotope ? layer.ecotope->channels : 0) ==
+            PlacementFieldPlan::Error::None;
+    return EvaluateTileImpl(
+        layer, tile, idsOut, schedule ? &plan : nullptr, PlacementReplay::Rotation::Native);
+}
+
+std::optional<PlacementReplay> PlacementReplay::Capture(const PlacementSystem::LayerBinding& src,
+                                                        TileID tile,
+                                                        Rotation rotation) {
+    if (rotation == Rotation::FieldShader &&
+        (src.domainKind != DomainKind::Heightfield || src.spline))
+        return std::nullopt;
+    PlacementReplay copy;
+    copy.rotation_ = rotation;
+    copy.tile_ = tile;
+    if (copy.plan_.Compile(src.program, src.ecotope ? src.ecotope->channels : 0) !=
+        PlacementFieldPlan::Error::None)
+        return std::nullopt;
+    const auto& cfg = src.config;
+    if (!Finite(cfg.densityScale) || !Finite(cfg.minSpacing) || cfg.minSpacing < 0 ||
+        !Finite(cfg.minScale) || !Finite(cfg.maxScale) || !Finite(cfg.slopeThresholdDeg) ||
+        !Finite(src.prototypes.totalWeight()) ||
+        (src.spline && src.domainKind != DomainKind::Heightfield))
+        return std::nullopt;
+    copy.layer_.programId = src.programId;
+    copy.layer_.program = src.program;
+    copy.layer_.domainKind = src.domainKind;
+    copy.layer_.prototypes = src.prototypes;
+    copy.layer_.config = src.config;
+    auto spacingValid = [](glm::vec2 s) {
+        return s.x > 0 && s.y > 0 && std::isfinite(s.x) && std::isfinite(s.y);
+    };
+    // Bilinear sampling reads base and base+1. For very large planes
+    // the float upper clamp can round to the last texel itself.
+    auto sampleable = [](uint32_t n) {
+        return n >= 2 && double(float(n) - 1.001f) < double(n - 1);
+    };
+    // Match ConstraintVolumeForLayer's float divisions before rounding.
+    // The volume dimensions are uint32 and the linear cell key is int64.
+    auto fitsVolume = [&](glm::vec2 extent, float height, uint32_t yPad) {
+        if (!cfg.minSpacing)
+            return true;
+        const float x = extent.x / cfg.minSpacing, y = height / cfg.minSpacing,
+                    z = extent.y / cfg.minSpacing;
+        if (!(x < 0x1p32f && y < 0x1p32f && z < 0x1p32f))
+            return false;
+        return (uint64_t(x) + 2) <= uint64_t(INT64_MAX) / (uint64_t(y) + yPad) / (uint64_t(z) + 2);
+    };
+    auto fitsUnbounded = [&](const auto& positions) {
+        if (cfg.minSpacing)
+            for (const auto& p : positions)
+                for (int i = 0; i < 3; ++i)
+                    if (!(std::abs(p[i] / cfg.minSpacing) < 0x1p63f))
+                        return false;
+        return true;
+    };
+    if (src.ecotope) {
+        if (!sampleable(src.ecotope->width) || !sampleable(src.ecotope->height) ||
+            !src.ecotope->valid() || !spacingValid(src.ecotope->spacing) ||
+            !Finite(src.ecotope->origin) || !AllFinite(src.ecotope->weights) ||
+            src.ecotope->weights.size() / src.ecotope->channels !=
+                size_t(src.ecotope->width) * src.ecotope->height)
+            return std::nullopt;
+        copy.mask_ = *src.ecotope;
+    }
+    switch (src.domainKind) {
+    case DomainKind::Grid:
+        if (!src.grid || !src.grid->cellCount() || !Finite(src.grid->origin) ||
+            !spacingValid(src.grid->extent) || !fitsVolume(src.grid->extent, 128.f, 2) ||
+            uint64_t(src.grid->cellsX) * src.grid->cellsZ > UINT32_MAX)
+            return std::nullopt;
+        copy.grid_ = *src.grid;
+        break;
+    case DomainKind::MeshSurface:
+        if (!src.mesh || !src.mesh->triangleCount() || src.mesh->indices.size() % 3 ||
+            src.mesh->triangleCount() > UINT32_MAX || !AllFinite(src.mesh->positions) ||
+            !fitsUnbounded(src.mesh->positions) || !AllFinite(src.mesh->normals) ||
+            !AllFinite(src.mesh->uvs) ||
+            ((!src.mesh->aliasProb.empty() || !src.mesh->aliasIndex.empty()) &&
+             !src.mesh->hasAlias()))
+            return std::nullopt;
+        for (auto index : src.mesh->indices)
+            if (index >= src.mesh->positions.size() ||
+                (!src.mesh->normals.empty() && index >= src.mesh->normals.size()) ||
+                (!src.mesh->uvs.empty() && index >= src.mesh->uvs.size()))
+                return std::nullopt;
+        if (src.mesh->hasAlias()) {
+            if (src.mesh->aliasIndex.size() != src.mesh->triangleCount())
+                return std::nullopt;
+            for (float prob : src.mesh->aliasProb)
+                if (!(prob >= 0.f && prob <= 1.f))
+                    return std::nullopt;
+            for (auto index : src.mesh->aliasIndex)
+                if (index >= src.mesh->triangleCount())
+                    return std::nullopt;
+        }
+        copy.mesh_ = *src.mesh;
+        break;
+    case DomainKind::PointCloud:
+        if (!src.pointCloud || !src.pointCloud->valid() || !(src.pointCloud->tile == tile) ||
+            src.pointCloud->positions.size() > UINT32_MAX ||
+            !AllFinite(src.pointCloud->positions) || !fitsUnbounded(src.pointCloud->positions) ||
+            !AllFinite(src.pointCloud->normals))
+            return std::nullopt;
+        copy.points_ = *src.pointCloud;
+        break;
+    case DomainKind::Heightfield:
+        if (!src.heightfield || !src.heightfield->field || !src.heightfield->field->valid() ||
+            !sampleable(src.heightfield->field->width) ||
+            !sampleable(src.heightfield->field->height) ||
+            !spacingValid(src.heightfield->field->spacing) ||
+            !Finite(src.heightfield->field->origin) ||
+            !AllFinite(src.heightfield->field->heights) ||
+            !spacingValid(src.heightfield->extentMax - src.heightfield->extentMin))
+            return std::nullopt;
+        if (cfg.minSpacing) {
+            const auto& samples = src.heightfield->field->heights;
+            auto [lo, hi] = std::minmax_element(samples.begin(), samples.end());
+            if (!fitsVolume(src.heightfield->extentMax - src.heightfield->extentMin, *hi - *lo, 3))
+                return std::nullopt;
+        }
+        copy.domain_ = *src.heightfield;
+        copy.domain_.field = nullptr;
+        copy.heights_ = *src.heightfield->field;
+        if (src.spline) {
+            if (!src.spline->valid())
+                return std::nullopt;
+            copy.spline_ = *src.spline;
+        }
+        break;
+    default:
+        return std::nullopt;
+    }
+    return copy;
+}
+
+// PLR1: five little-endian header words followed by 16 words per survivor.
+// Include the full ID, omit redundant stableLow and all ABI padding.
+static void EncodePlacementReplay(PlacementReplayResult& result, TileID tile) {
+    SortInstancesForDraw(result.instances, result.ids);
+    auto& bytes = result.bytes;
+    bytes.reserve(20 + 64 * result.instances.size());
+    auto word = [&](uint32_t x) {
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            bytes.push_back(uint8_t(x >> shift));
+    };
+    auto scalar = [&](float x) { word(x == 0.f ? 0u : std::bit_cast<uint32_t>(x)); };
+    word(0x31524c50u);
+    word(uint32_t(tile.x));
+    word(uint32_t(tile.y));
+    word(uint32_t(tile.z));
+    word(uint32_t(result.instances.size()));
+    for (size_t i = 0; i < result.instances.size(); ++i) {
+        const auto& row = result.instances[i];
+        for (auto lane : result.ids[i].w)
+            word(lane);
+        word(row.prototypeId);
+        word(row.customB);
+        for (int k = 0; k < 3; ++k)
+            scalar(row.position[k]);
+        for (int k = 0; k < 4; ++k)
+            scalar(row.rotation[k]);
+        for (int k = 0; k < 3; ++k)
+            scalar(row.scale[k]);
+    }
+}
+
+PlacementReplayResult PlacementReplay::Run(Backend backend) const {
+    // Bind only local views. Copies, moves and concurrent replay never
+    // retain pointers into the original layer or a previous snapshot.
+    auto binding = layer_;
+    auto hf = domain_;
+    hf.field = &heights_;
+    binding.grid = &grid_;
+    binding.mesh = &mesh_;
+    binding.pointCloud = &points_;
+    binding.heightfield = &hf;
+    binding.ecotope = mask_.valid() ? &mask_ : nullptr;
+    binding.spline = spline_ ? &*spline_ : nullptr;
+    PlacementReplayResult result;
+    result.instances = EvaluateTileImpl(
+        binding, tile_, &result.ids, backend == Backend::Scheduled ? &plan_ : nullptr, rotation_);
+    EncodePlacementReplay(result, tile_);
+    return result;
+}
+
+std::optional<std::vector<uint8_t>> PlacementReplay::EncodeReadback(const RenderInstance* survivors,
+                                                                    size_t survivorCount,
+                                                                    uint32_t overflow) const {
+    const uint32_t count = layer_.domainKind == DomainKind::PointCloud
+                               ? points_.pointCount()
+                               : layer_.config.candidatesPerTile;
+    if (overflow || survivorCount > count || (survivorCount && !survivors))
+        return std::nullopt;
+    PlacementReplayResult result;
+    std::unordered_set<uint32_t> seen;
+    result.ids.reserve(survivorCount);
+    result.instances.reserve(survivorCount);
+    for (size_t i = 0; i < survivorCount; ++i) {
+        const auto& row = survivors[i];
+        if (row.prototypeId >= std::max<size_t>(1, layer_.prototypes.size()) ||
+            !Finite(row.position) || !Finite(row.rotation) || !Finite(row.scale))
+            return std::nullopt;
+        if (row.rootGrade || row.customB >= count || !seen.insert(row.customB).second)
+            return std::nullopt;
+        auto id =
+            MakeStableID(layer_.program.graphSeed, layer_.program.nodeId, tile_, 0, row.customB);
+        if (row.stableLow != id.w[0])
+            return std::nullopt;
+        result.ids.push_back(id);
+        result.instances.push_back(row);
+    }
+    EncodePlacementReplay(result, tile_);
+    return std::move(result.bytes);
 }
 
 ConstraintVolume ConstraintVolumeForLayer(const PlacementSystem::LayerBinding& layer) {
@@ -667,7 +946,7 @@ void SortInstancesForDraw(std::vector<RenderInstance>& instances, std::vector<St
         for (int w = 0; w < 4; ++w)
             if (ids[a].w[w] != ids[b].w[w])
                 return ids[a].w[w] < ids[b].w[w];
-        return false;
+        return instances[a].customB < instances[b].customB;
     };
     std::sort(order.begin(), order.end(), less);
     std::vector<RenderInstance> si;

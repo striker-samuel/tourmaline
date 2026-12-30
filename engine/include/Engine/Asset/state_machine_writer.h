@@ -42,6 +42,12 @@ inline std::string SerializeStateMachineText(const StateMachineAsset& doc) {
     for (const auto& state : doc.states)
         out << "state " << state << '\n';
     out << "entry " << doc.states[doc.entry] << '\n';
+    for (const auto& [name, motion] : doc.motions) {
+        if (doc.State(name) == UINT32_MAX || !motion.Valid())
+            return {};
+        out << "motion " << name << ' ' << motion.guid << ' ' << motion.clip
+            << (motion.loop ? " loop " : " once ") << motion.speed << '\n';
+    }
     for (const auto& t : doc.transitions) {
         if (t.to >= doc.states.size() || t.parameter >= doc.parameters.size() ||
             (t.from != UINT32_MAX && t.from >= doc.states.size()))

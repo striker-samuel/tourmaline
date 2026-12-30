@@ -30,13 +30,13 @@
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/asset_plan.h>
 #include <Engine/Asset/asset_registry.h>
+#include <Engine/Asset/candidate_notes.h>
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/compression.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/mesh_preparation_policy.h>
 #include <Engine/Asset/meshlet.h>
 #include <Engine/Asset/pak.h>
-#include <Engine/WorldPartition/env_tile_pak.h>
 #include <Engine/Asset/pak_pager.h>
 #include <Engine/Asset/shape_asset.h>
 #include <Engine/Asset/tour.h>
@@ -46,7 +46,10 @@
 #include <Engine/Scene/scene.h>
 #include <Engine/Utils/shader_library.h> // the unified shader reader (dev trees + engine-shaders.pak)
 #include <Engine/Vfs/vfs.h>
+#include <Engine/WorldPartition/env_tile_pak.h>
 #include <Engine/platform.h> // readFile (exe-relative shader loads)
+#include <manifest_inspection.h>
+#include <sstream>
 
 namespace {
 
@@ -249,6 +252,28 @@ void TestTextureSourceLifetime() {
           "texture.source.rehash-preserves-streaming-pointer");
 }
 
+void TestCandidateNotes() {
+    using namespace tour::notes;
+    const List source{{{1, 2, 3}, 1, "Review only"}};
+    for (bool candidate : {false, true}) {
+        tour::PakWriter writer;
+        Check(writer.AddBlob(tour::PakAssetKind::Shape, "a.shape", {1}), "notes.common-asset");
+        Check(addCandidateNotes(writer, candidate ? serialize(source) : ""), "notes.write");
+        const auto image = writer.Finalize();
+        std::string error;
+        auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), error);
+        Check(reader.has_value(), "notes.open");
+        if (!reader)
+            continue;
+        Check(bool(reader->Find(tour::PakAssetKind::CandidateNotes, candidatePath)) == candidate,
+              "notes.candidate-only");
+        List loaded = source;
+        Check(readCandidateNotes(*reader, loaded), "notes.read");
+        Check(candidate ? loaded.size() == 1 && loaded[0].text == "Review only" : loaded.empty(),
+              "notes.release-clears-candidate");
+    }
+}
+
 void TestShapePakBlobs() {
     using namespace smvk;
     const auto cloud = ::tour::DefaultShapeAsset(::tour::ShapeKind::PointCloud);
@@ -275,11 +300,14 @@ void TestShapePakBlobs() {
     {
         ::tour::PakWriter multi;
         using Kind = ::tour::PakAssetKind;
-        Check(multi.AddBlob(Kind::IndependentWorlds, ::tour::kIndependentWorldsPath,
-                            std::vector<uint8_t>{1}), "world.marker");
+        Check(multi.AddBlob(
+                  Kind::IndependentWorlds, ::tour::kIndependentWorldsPath, std::vector<uint8_t>{1}),
+              "world.marker");
         for (const char* name : {"Forest", "Castle"})
-            Check(multi.AddBlob(Kind::ShapePlacements, ::tour::ScenePlacementPath(name),
-                                std::vector<uint8_t>{uint8_t(name[0])}), "world.placement");
+            Check(multi.AddBlob(Kind::ShapePlacements,
+                                ::tour::ScenePlacementPath(name),
+                                std::vector<uint8_t>{uint8_t(name[0])}),
+                  "world.placement");
         const auto data = multi.Finalize();
         auto worlds = ::tour::PakReader::Open(std::span<const uint8_t>(data), error);
         Check(worlds && ::tour::HasIndependentWorlds(*worlds) &&
@@ -674,6 +702,22 @@ void TestWorldManifestBlob() {
     auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), openErr);
     Check(reader.has_value(), "worldman.open");
     if (reader) {
+        const uint32_t nodes[] = {1};
+        for (const auto style :
+             {tool::NodeDetail::Translation, tool::NodeDetail::TransformColumns}) {
+            std::ostringstream report;
+            tool::DumpManifestFromPak(report, *reader, style, nodes);
+            const auto text = report.str();
+            Check(text.find("truncated") == std::string::npos &&
+                      text.find("mesh m#a verts=4") != std::string::npos &&
+                      text.find("mesh m#b verts=4") != std::string::npos,
+                  "worldman.dump-current-mesh-layout");
+            Check(text.find("Alpha") != std::string::npos &&
+                      text.find("Beta") != std::string::npos &&
+                      (text.find(" cols=(") != std::string::npos) ==
+                          (style == tool::NodeDetail::TransformColumns),
+                  "worldman.dump-distinct-node-detail");
+        }
         const auto* wm =
             reader->Find(::tour::PakAssetKind::WorldManifest, ::tour::kPakWorldManifestPath);
         Check(wm != nullptr, "worldman.blob-present");
@@ -2193,6 +2237,8 @@ void TestLodChain() {
     cfg.lodRatios = {0.6f, 0.3f, 0.12f};
     cfg.lodTargetError = 0.05f;
     auto grid = MakeGrid(16);
+    for (auto& v : grid.vertices)
+        v.normal = {0, 0, -1}; // Incompatible with the grid's +Z winding.
     const size_t baseTris = grid.indices.size() / 3;
     std::vector<smvk::CookedLod> chain;
     Check(smvk::BuildLodChainForUpload(grid, cfg, chain), "lod.grid.valid");
@@ -2212,16 +2258,14 @@ void TestLodChain() {
     Check(strictlyCoarser, "lod.grid.coarser");
     Check(chain.size() <= cfg.lodRatios.size(), "lod.grid.bounded");
 
-    // Sibling normals/tangents must be re-derived from the decimated
-    // topology: LOD0's baked frame (here flat (0,0,1) for a bumpy grid)
-    // interpolates wrongly over the new triangles and shades black.
+    // Backward normals must be re-derived from the decimated topology.
     // Independently re-accumulate area-weighted normals per sibling and
     // compare against what was cooked.
     bool framesRecooked = true;
     for (const auto& l : chain) {
         const auto& up = l.upload;
         std::vector<glm::vec3> acc(up.vertices.size(), glm::vec3(0.0f));
-        for (size_t t = 0; t + 2 < up.indices.size() + 1; t += 3) {
+        for (size_t t = 0; t + 2 < up.indices.size(); t += 3) {
             const uint32_t i0 = up.indices[t], i1 = up.indices[t + 1], i2 = up.indices[t + 2];
             const glm::vec3 fn = glm::cross(up.vertices[i1].pos - up.vertices[i0].pos,
                                             up.vertices[i2].pos - up.vertices[i0].pos);
@@ -2239,7 +2283,7 @@ void TestLodChain() {
             const glm::vec3 expect = (glm::dot(acc[i], acc[i]) > 1e-24f)
                                          ? glm::normalize(acc[i])
                                          : glm::vec3(0.0f, 1.0f, 0.0f);
-            if (glm::dot(n, expect) < 0.999f) { // stale LOD0 (0,0,1) fails here
+            if (glm::dot(n, expect) < 0.999f) {
                 framesRecooked = false;
                 break;
             }
@@ -2255,6 +2299,37 @@ void TestLodChain() {
             break;
     }
     Check(framesRecooked, "lod.grid.frames.recooked");
+
+    // The projected simplifier error only budgets geometry. Dropping
+    // compatible shading normals at the same switch can relight an entire
+    // rock. Exercise preservation and repair in the same sibling.
+    {
+        auto source = MakeGrid(16);
+        const glm::vec3 tilted = glm::normalize(glm::vec3(0.5f, 0.0f, 1.0f));
+        const glm::vec3 face(0.0f, 0.0f, 1.0f);
+        for (auto& v : source.vertices) {
+            v.pos.z = 0.0f;
+            v.normal = v.pos.x < 8.0f ? tilted : glm::vec3(0.0f);
+        }
+        for (bool coverage : {false, true}) {
+            std::vector<smvk::CookedLod> siblings;
+            Check(smvk::BuildLodChainForUpload(source, cfg, siblings, coverage) &&
+                      !siblings.empty(),
+                  "lod.normals.siblings");
+            bool left = false, right = false, framesOk = true;
+            for (const auto& sibling : siblings) {
+                for (const auto& v : sibling.upload.vertices) {
+                    left |= v.pos.x < 8.0f;
+                    right |= v.pos.x >= 8.0f;
+                    const auto expected = (!coverage && v.pos.x < 8.0f) ? tilted : face;
+                    framesOk &= glm::length(v.normal - expected) < 1e-5f &&
+                                fabsf(glm::dot(glm::vec3(v.tangent), v.normal)) < 1e-5f;
+                }
+            }
+            Check(left && right && framesOk,
+                  coverage ? "lod.normals.cutout.rebuild" : "lod.normals.opaque.preserve");
+        }
+    }
 
     // Tiny mesh: 2-tri quad must be fully filtered (min triangles = 8).
     auto quad = MakeQuad();
@@ -2510,6 +2585,17 @@ void TestLodSelection() {
         world.ResolveAndFixup_pages();
         Check(world.meshLocations.size() == 1, "lod.world.meshes");
         Check(world.LodChainLength(0) == 2, "lod.world.chainlen");
+        Check(world.CookedLodStats().meshes == 1 && world.CookedLodStats().siblings == 1,
+              "lod.world.counts");
+        const auto location = world.meshLocations.front();
+        world.meshLocations.clear();
+        Check(world.CookedLodStats().meshes == 0 && world.CookedLodStats().siblings == 0,
+              "lod.world.counts-cleared");
+        world.meshLocations.push_back(location);
+        world.RebuildLodChains();
+        world.RebuildLodChains();
+        Check(world.CookedLodStats().meshes == 1 && world.CookedLodStats().siblings == 1,
+              "lod.world.counts-rebuilt");
         Check(world.ResolveLodMesh(0, 0).has_value(), "lod.world.lod0");
         Check(world.ResolveLodMesh(0, 1).has_value(), "lod.world.lod1");
         Check(!world.ResolveLodMesh(0, 2).has_value(), "lod.world.lod2.miss");
@@ -3956,6 +4042,115 @@ void TestMultiSceneSerialize() {
         Check(scenes[0].tocPath == "<cluster-local>#scene", "multiscene.list.toc0");
         Check(scenes[1].tocPath == "<cluster-local>#scene.1", "multiscene.list.toc1");
     }
+    // Two variants of the same material URI must follow their scene even
+    // when the recipe order changes. The third world has no bake bindings.
+    for (bool reverse : {false, true}) {
+        auto red = makeScene("m#shared", "m#sharedMat", "Red");
+        auto blue = makeScene("m#shared", "m#sharedMat", "Blue");
+        auto empty = makeScene("m#shared", "m#sharedMat", "Empty");
+        empty->independentWorldStem = tour::SceneBakeStem("Empty");
+        const auto prepare = [](tour::WorldPage& page, std::string name, float r, int count) {
+            page.independentWorldStem = tour::SceneBakeStem(name);
+            page.materials.get(page.materials.getHandle(0))->values.diffuse.r = r;
+            page.RegisterGiBinding(tour::GiBinding::Kind::Cubemap, name);
+            for (int i = 0; i < count; ++i)
+                page.RegisterGiBinding(tour::GiBinding::Kind::GiVolume,
+                                       "gi/" + name + std::to_string(i) + ".givolume");
+        };
+        prepare(*red, "Red", 1.f, 8);
+        prepare(*blue, "Blue", 0.f, 1);
+        std::vector<const tour::WorldPage*> pages{red.get(), blue.get(), empty.get()};
+        std::vector<std::string> names{"Red", "Blue", "Empty"};
+        if (reverse) {
+            std::swap(pages[0], pages[1]);
+            std::swap(names[0], names[1]);
+        }
+        tour::PakWriter w;
+        w.AddBlob(tour::PakAssetKind::IndependentWorlds,
+                  tour::kIndependentWorldsPath,
+                  std::vector<uint8_t>{1});
+        // A shared capture endpoint belongs to both worlds. A foreign
+        // volume and a foreign DDGI page must never reach the selected page.
+        const std::string shared = "gi/cubemaps/shared.ktx2";
+        const std::vector<uint8_t> bytes{1, 2, 3};
+        const auto addBake = [&](const std::string& path) {
+            Check(w.AddBlob(tour::PakAssetKind::Texture,
+                            path,
+                            tour::BuildTexturePayload(path, -1, -1, -1, -1, bytes)),
+                  "independent.bake-payload");
+        };
+        addBake(shared);
+        for (auto* page : {red.get(), blue.get()}) {
+            const auto& stem = page->independentWorldStem;
+            const auto& volume = page->giBindings[1].name;
+            addBake(volume);
+            addBake("gi/" + stem + ".ddgipage");
+            std::vector<uint8_t> paths(volume.begin(), volume.end());
+            paths.push_back(0);
+            paths.insert(paths.end(), shared.begin(), shared.end());
+            paths.push_back(0);
+            w.AddBlob(tour::PakAssetKind::Plan, tour::GiRegistryPath(stem), std::move(paths));
+        }
+        Check(SerializeClusters(pages, names, w, nullptr, &err), "independent.serialize");
+        const auto image = w.Finalize();
+        const auto pak = tour::PakReader::Open(std::span<const uint8_t>(image), err);
+        Check(pak.has_value(), "independent.open");
+        if (!pak)
+            continue;
+        const auto materials = pak->BlobsOfKind(tour::PakAssetKind::Material);
+        const auto entries = pak->BlobsOfKind(tour::PakAssetKind::Scene);
+        Check(pak->BlobsOfKind(tour::PakAssetKind::Mesh).size() == 1 && materials.size() == 3 &&
+                  entries.size() == 3,
+              "independent.shared-mesh");
+        std::vector<tour::WorldPageMaterialHandle> handles;
+        for (size_t i = 0; i < materials.size(); ++i)
+            handles.push_back(empty->materials.getHandle(0));
+        for (size_t i = 1; i < handles.size(); ++i)
+            handles[i] = empty->CreateMaterial(tour::MaterialCreateInfo{});
+        SceneLinkMaps links{};
+        links.materials = &handles;
+        for (size_t i = 0; i < entries.size() && i < names.size(); ++i) {
+            tour::TransformHierarchy scene;
+            std::string name;
+            Check(ParseSceneBlob(pak->Payload(*entries[i]), scene, name, &links, err) &&
+                      name == names[i],
+                  "independent.scene");
+            const auto* draw = FindMaterial(scene, 1);
+            Check(draw && draw->material < materials.size(), "independent.draw");
+            if (draw && draw->material < materials.size()) {
+                const auto* entry = materials[draw->material];
+                const auto data = pak->Payload(*entry);
+                const std::string uri = "m#sharedMat";
+                tour::MaterialValues values{};
+                if (data.size() >= 4 + uri.size() + sizeof(values))
+                    std::memcpy(&values, data.data() + 4 + uri.size(), sizeof(values));
+                Check(entry->path == pages[i]->independentWorldStem + "/" + uri &&
+                          data.size() >= 4 + uri.size() + sizeof(values) &&
+                          std::memcmp(data.data() + 4, uri.data(), uri.size()) == 0 &&
+                          values.diffuse.r == (name == "Blue" ? 0.f : 1.f),
+                      "independent.color");
+            }
+            auto loaded = std::make_unique<tour::WorldPage>(nullptr);
+            loaded->SetOfflineMode(true);
+            Check(LoadPageBakes(*loaded, *pak, uint32_t(i), err), "independent.load-bakes");
+            const auto& bindings = loaded->giBindings;
+            if (name == "Empty") {
+                Check(bindings.empty() && !loaded->FindBakePayload(shared) &&
+                          !loaded->FindBakePayload("gi/Red0.givolume"),
+                      "independent.no-bakes");
+                continue;
+            }
+            const auto& other = pages[1 - i]->independentWorldStem;
+            Check(bindings.size() == (name == "Red" ? 9 : 2) && bindings[0].name == name &&
+                      bindings[1].name == "gi/" + name + "0.givolume" &&
+                      loaded->FindBakePayload(bindings[1].name) &&
+                      loaded->FindBakePayload(shared) &&
+                      !loaded->FindBakePayload(pages[1 - i]->giBindings[1].name) &&
+                      loaded->FindBakePayload("gi/" + loaded->independentWorldStem + ".ddgipage") &&
+                      !loaded->FindBakePayload("gi/" + other + ".ddgipage"),
+                  "independent.bakes");
+        }
+    }
     // Named GI bake files round-trip through one Gi blob (union across
     // scenes; parse needs no cluster). The dither flag rides along so
     // the v6 section walk is covered by the listing below.
@@ -4679,6 +4874,7 @@ int main() {
     run("TestPakStreamingWrite", TestPakStreamingWrite);
     run("TestWorldManifestBlob", TestWorldManifestBlob);
     run("TestPakStreamingCapacity", TestPakStreamingCapacity);
+    run("TestCandidateNotes", TestCandidateNotes);
     run("TestShapePakBlobs", TestShapePakBlobs);
     run("TestPakCrcCombine", TestPakCrcCombine);
     run("TestPakCrcParallel", TestPakCrcParallel);

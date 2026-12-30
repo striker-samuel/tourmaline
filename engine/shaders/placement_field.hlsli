@@ -79,8 +79,17 @@ float PlacementSampleEcoMask(PlacementEcoMask eco, uint channel,
 {
     if (channel >= eco.channels)
         return 0.0f;
+#ifdef PLACEMENT_REPLAY_MATH
+    float gx = clamp(PlacementReplayTexel(x, eco.ox, eco.sx), 0.0f, (float)eco.w - 1.001f);
+    float gz = clamp(PlacementReplayTexel(z, eco.oz, eco.sz), 0.0f, (float)eco.h - 1.001f);
+#elif defined(PLACEMENT_CANOPY_MASK)
+    // Match VisitCanopy's world-to-mask conversion before quantization.
+    precise float gx = clamp((x - eco.ox) * (1.f / eco.sx), 0.0f, (float)eco.w - 1.001f);
+    precise float gz = clamp((z - eco.oz) * (1.f / eco.sz), 0.0f, (float)eco.h - 1.001f);
+#else
     float gx = clamp((x - eco.ox) / eco.sx, 0.0f, (float)eco.w - 1.001f);
     float gz = clamp((z - eco.oz) / eco.sz, 0.0f, (float)eco.h - 1.001f);
+#endif
     uint x0 = (uint)gx, z0 = (uint)gz;
     float fx = gx - (float)x0, fz = gz - (float)z0;
     uint base = (channel * eco.h + z0) * eco.w + x0;

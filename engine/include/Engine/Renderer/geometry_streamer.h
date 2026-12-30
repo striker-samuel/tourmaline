@@ -82,6 +82,7 @@
 // before the range returns to the free list.
 
 #include <Core/Memory/alloc_config.h>
+#include <Engine/App/geometry_budget.h>
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -294,31 +295,15 @@ struct GeometryStreamer {
     }
 };
 
-// The config with the env overrides (the DebugImageDumpArmed pattern:
-// static-cached, read once; the headless A/B pins for the eviction
-// policy). TOURMALINE_GEOMETRY_BUDGET_MB clamps the working-set ceiling
-// (small values force eviction churn for testing);
-// TOURMALINE_GEOMETRY_EVICT_IDLE pins the idle window in frames (0 =
-// evictable the frame after its last touch).
-[[nodiscard]] inline const GeometryStreamingConfig& GeometryStreamingRuntimeConfig() {
-    static const GeometryStreamingConfig cfg = [] {
-        GeometryStreamingConfig c{};
-        // Promotions share the static buffers with pinned bases and page
-        // uploads. Keep the legacy eviction stress pin as a lower ceiling.
-        c.gpuBudgetBytes = tour::config::Runtime().GeometryBytes() / 3;
-        if (const char* e = std::getenv("TOURMALINE_GEOMETRY_BUDGET_MB")) {
-            const long mb = std::atol(e);
-            if (mb > 0 && mb <= 4096)
-                c.gpuBudgetBytes = std::min(c.gpuBudgetBytes, uint64_t(mb) << 20);
-        }
-        if (const char* e = std::getenv("TOURMALINE_GEOMETRY_EVICT_IDLE")) {
-            const long f = std::atol(e);
-            if (f >= 0)
-                c.idleFramesBeforeEvict = uint32_t(f);
-        }
-        return c;
-    }();
-    return cfg;
+// Reconfiguring the renderer must use the current host's validated
+// snapshot. The allocation itself remains fixed at process startup.
+[[nodiscard]] inline GeometryStreamingConfig GeometryStreamingRuntimeConfig(
+    const GeometryBudget& budget) {
+    GeometryStreamingConfig config{};
+    config.gpuBudgetBytes = budget.PromotionBytes(tour::config::Runtime().GeometryBytes());
+    if (budget.idleFrames)
+        config.idleFramesBeforeEvict = *budget.idleFrames;
+    return config;
 }
 
 } // namespace tour

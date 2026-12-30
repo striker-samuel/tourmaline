@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// Placement instanced-path vertex shader: draws GPU-resident placement
-// instances via DrawIndexedIndirect, one command per (tile, prototype)
-// bin — the PR03 GPU-visible chain (cull -> prefix -> scatter ->
-// drawbuild writes the visible-index list + the commands' dynamic
-// halves; the CPU only coarse-culls whole tiles and records the
-// indirect draws).
+// Placement instanced-path vertex shader. Per-tile commands index the
+// visible list directly. Batched canopy commands also encode the row
+// of the flight's table in the upper bits of firstInstance.
 //
 //   - INSTANCE FETCH: visible[SV_InstanceID] -> the SOURCE slot ->
 //     the 56-byte instance. SV_InstanceID includes the indirect
@@ -35,6 +32,7 @@
 #include "vertex_pack.hlsli"
 #include "placement_common.hlsli"
 #include "placement_cull.hlsli"
+#include "placement_batch.hlsli"
 #include "gpu_platform.hlsli"
 #include "double_float.hlsli"
 #include "vegetation_wind.hlsli"
@@ -60,8 +58,13 @@ struct PlacementVsMainPush
     uint2 _padL4;                                      // 112 fpLights
     uint2 _padL5;                                      // 120 fpTileCounts
     float4x4 _pad2;                                    // 128
+#ifdef PLACEMENT_MESH
+    uint64_t geometry;                                 // 192 shared static meshlet streams
+    uint64_t commands;                                 // 200 counted task dispatches
+#else
     GPU_PTR_READ(PlacementVisibleBuffer) visible;     // 192
     GPU_PTR_READ(PlacementInstanceBuffer) instances;   // 200
+#endif
     GPU_PTR_READ(RenderViewBuffer) renderViews;       // 208
     uint renderViewIndex;  // 216
     uint cullFlags;        // 220 (debug re-test switch; 0 = trust the chain)
@@ -90,11 +93,50 @@ struct VSIn
     // PlacementGpuTests' bin-range identity checks).
     uint instanceID : SV_InstanceID;
 };
+#ifdef PLACEMENT_MESH
+#include "gpu_scene_palette.hlsli"
+
+// No lightmap on instanced placements. In F3 only, carry packed RGB
+// in the flat lmChunk varying. Indexed draws keep the no-ID sentinel.
+uint PlacementMeshletColor(uint clusterId, uint64_t cluster)
+{
+    uint mode = (pcPV.cullFlags >> 24u) & 7u;
+    [branch] if (!mode)
+        return 0xffffffffu;
+    float3 color;
+    [branch] if (mode == 3u)
+        color = ConeHeatColor(vk::RawBufferLoad<float>(cluster + 44u)); // GsCluster.c.w
+    else if (mode == 4u)
+        color = PsoBinColor((pcPV.cullFlags & 0x80000000u) ? 3u : 1u);
+    else
+        color = MeshletDebugColor(clusterId);
+    uint3 rgb = uint3(round(saturate(color) * 255.f));
+    return rgb.x | (rgb.y << 8u) | (rgb.z << 16u);
+}
+
+VSIn PlacementMeshVertex(PlacementMeshTable table, uint index)
+{
+    uint v = vk::RawBufferLoad<uint>(table.vertices + 4ull * index);
+    uint4 packed = vk::RawBufferLoad<uint4>(table.shading + 16ull * v);
+    uint color = packed.x;
+    VSIn input;
+    input.position = vk::RawBufferLoad<float3>(table.positions + 12ull * v);
+    input.color = float4(color & 255u, (color >> 8u) & 255u,
+                         (color >> 16u) & 255u, color >> 24u) * (1.f / 255.f);
+    input.uv = f16tof32(uint2(packed.y & 65535u, packed.y >> 16u));
+    input.normalPacked = packed.z;
+    input.tangentPacked = packed.w;
+    input.instanceID = 0;
+    return input;
+}
+#endif
+
 struct VSOut
 {
     float4 pos : SV_Position;
 
-    [[vk::location(0)]] float3 color : COLOR0;
+    // The shared debug fragment stage consumes all four COLOR0 components.
+    [[vk::location(0)]] float4 color : COLOR0;
     [[vk::location(1)]] float2 uv : TEXCOORD0;
     [[vk::location(2)]] float3 worldPos : TEXCOORD1;
     [[vk::location(3)]] float3 normal : TEXCOORD2;
@@ -110,7 +152,7 @@ struct VSOut
     [[vk::location(8)]] nointerpolation uint ditherCloseup : TEXCOORD7;
     [[vk::location(9)]] float2 alternateB : TEXCOORD8;
     [[vk::location(10)]] float2 alternateC : TEXCOORD9;
-    [[vk::location(11)]] nointerpolation float2 split : TEXCOORD10;
+    [[vk::location(11)]] nointerpolation float4 split : TEXCOORD10; // thresholds, atlas grid
     // Placement-identity readout for the placement-only debug views
     // (placement_ecotope_debug / placement_randid_debug): .x = prototype/
     // species index (the ecotope canopy palette), .y = the per-instance
@@ -188,13 +230,20 @@ float4 SnowContactPlane(uint64_t table, float2 xz, bool footing, out float cover
     return float4(h,dy*(upper ? -grid.w : grid.w),fade);
 }
 
-VSOut mainVS(VSIn IN)
+// The task shader resolves the tile and grounded transform once for
+// all child meshlets. Indexed instances still use hardware firstInstance.
+#ifdef PLACEMENT_MESH
+VSOut PlacementVertex(VSIn IN, PlacementRenderInstance inst, uint slot)
+#else
+VSOut PlacementVertex(VSIn IN)
+#endif
 {
     VSOut OUT;
     OUT.meshMaterial = pcPV.materialId;
     OUT.ditherCloseup = 0u;
     OUT.alternateB = OUT.alternateC = 0;
     OUT.split = 0;
+#ifndef PLACEMENT_MESH
     // Indirect firstInstance is pre-added to SV_InstanceID by hardware:
     // idx is the position inside the GLOBAL visible list — bin p's draw
     // walks exactly [offsets[p], offsets[p] + counts[p]).
@@ -202,11 +251,25 @@ VSOut mainVS(VSIn IN)
     // THE CHAIN FETCH: visible slot -> source instance. No per-instance
     // test on the hot path — the cull kernel already decided (the
     // degenerate-collapse waste of the pre-chain VS is gone).
-    uint slot = pcPV.visible.Get().v[idx];
+    uint slot;
+    PlacementRenderInstance inst;
+    uint64_t roots = pcPV.ground;
+    [branch] if (pcPV.cullFlags & PLACEMENT_BATCH_DRAW)
+    {
+        uint row = idx >> PLACEMENT_ROW_SHIFT;
+        ShadowTile tile = GPU_PTR_READ(ShadowTile)(pcPV.ground + uint64_t(row) * PLACEMENT_TILE_BYTES).Get();
+        slot = GPU_PTR_READ(BatchIndices)(tile.visible).Get().v[idx & ((1u << PLACEMENT_ROW_SHIFT) - 1)];
+        inst = GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot & 65535u];
+        roots = tile.roots;
+    }
+    else {
+        slot = pcPV.visible.Get().v[idx];
+        inst = pcPV.instances.Get().items[slot & 65535u];
+    }
     uint source = slot & 65535u;
+    inst.position.y = PlacementRootY(roots, source, inst.position.y);
+#endif
     float fadeCode = -1.f - float(slot >> 16u);
-    PlacementRenderInstance inst = pcPV.instances.Get().items[source];
-    inst.position.y = PlacementRootY(pcPV.ground, source, inst.position.y);
     OUT.placementId = uint2(inst.prototypeId, inst.stableLow);
 
     // DEBUG compare switch (PLACEMENT_CULL_DEBUG_RETEST): the legacy
@@ -230,7 +293,7 @@ VSOut mainVS(VSIn IN)
         if (culled)
         {
             OUT.pos = float4(2.0f, 2.0f, 2.0f, 1.0f);
-            OUT.color = float3(0.0f, 0.0f, 0.0f);
+            OUT.color = float4(float3(0.0f, 0.0f, 0.0f), 1.f);
             OUT.uv = float2(0.0f, 0.0f);
             OUT.worldPos = float3(0.0f, 0.0f, 0.0f);
             OUT.normal = float3(0.0f, 1.0f, 0.0f);
@@ -249,7 +312,11 @@ VSOut mainVS(VSIn IN)
     float season = float((inst.customB & 0x1ffffu) | ((inst.prototypeId & 7u) << 17u));
     RenderView view = pcPV.renderViews.Get().views[pcPV.renderViewIndex];
     bool mainView = (view.m_renderViewFlags & RENDERVIEW_FLAG_MAIN_VIEW) != 0u;
-    [branch] if ((pcPV.cullFlags & 0x40000000u) != 0u) {
+#if !defined(PLACEMENT_MESH) || defined(PLACEMENT_CARD_MESH)
+#ifndef PLACEMENT_CARD_MESH
+    [branch] if ((pcPV.cullFlags & 0x40000000u) != 0u)
+#endif
+    {
         // UV magnitudes are radius and layout. Red gives the reference
         // width. Green packs the row and three polar insets. BA stores
         // the row's left and right extents (see FitCard in the importer).
@@ -286,7 +353,7 @@ VSOut mainVS(VSIn IN)
         // Triangular interpolation. Adjacent cells share the same ordering
         // along their common edge, so no change of random phase at a seam.
         float2 f = smoothstep(.16f, .84f, address - tile);
-        OUT.split = float2(min(f.x,f.y), max(f.x,f.y));
+        OUT.split = float4(min(f.x,f.y), max(f.x,f.y), 13.f * float2(pages));
         float ringA, ringB, ringC;
         float3 localRight = CrownRight(tile, localView, ringA);
         float3 localUp = cross(localView, localRight);
@@ -335,7 +402,7 @@ VSOut mainVS(VSIn IN)
         // Far cards have no lightmap. Pass the local offset to reconstruct
         // the crown centre for shadow reception, independent of camera tilt.
         float reach = radius * sx;
-        OUT.color = float3(fadeCode, -reach, season);
+        OUT.color = float4(float3(fadeCode, -reach, season), 1.f);
         // The raster atlas stores signed object-space normals, independent
         // of capture roll. Export the instance's local Y and X axes.
         OUT.normal = mul(R, float3(0,1,0));
@@ -344,6 +411,7 @@ VSOut mainVS(VSIn IN)
         OUT.lmChunk = 0xffffffffu;
         return OUT;
     }
+#endif
     // Snow is part of the near and middle prototypes. Its UV stores
     // the local attachment XZ. The wind height (R) is shared by all
     // vertices in one solid. No separate placement bin or shadow draw.
@@ -372,7 +440,7 @@ VSOut mainVS(VSIn IN)
     // change of basis for depth, light, shadow and reflected views.
     float2 shear = 0.f;
     float vertical = 1.f;
-    [branch] if (canopy && IN.position.y < 1.35f && IN.color.g == 0.f && inst.rootGrade != 0u) {
+    [branch] if (canopy && IN.position.y < CanopyRootHeight && IN.color.g == 0.f && inst.rootGrade != 0u) {
         float2 grade = f16tof32(uint2(inst.rootGrade & 65535u, inst.rootGrade >> 16));
         float drop = dot(grade, local.xz);
         // Snow at ground level follows both sides of the hillside.
@@ -382,8 +450,8 @@ VSOut mainVS(VSIn IN)
         float bend = 1.f - t*t*(3.f-2.f*t);
         // Keep the pivot fixed and avoid folding the uphill roots back
         // into the trunk. Cap the offset on very steep faces.
-        float delta = clamp(drop, -1.5f * sx, 0.f);
-        shear = drop < 0.f && drop > -1.5f * sx ? bend * grade : 0.f;
+        float delta = clamp(drop, -CanopyRootDrop * sx, 0.f);
+        shear = drop < 0.f && drop > -CanopyRootDrop * sx ? bend * grade : 0.f;
         vertical -= delta * (6.f*t*(1.f-t)) / (1.17f * max(sx, 1.e-5f));
         if (footing) {
             vertical = 1.f;
@@ -437,7 +505,7 @@ VSOut mainVS(VSIn IN)
     // Per-vertex authored tint (grass dark-root / bright-tip gradient,
     // flowers, stones); the previous hardcoded white discarded it.
     // The green lane enables near-eye coverage only in a camera draw.
-    OUT.color = canopy ? float3(fadeCode, mainView ? 1.f : 0.f, season) : IN.color.rgb;
+    OUT.color = float4(canopy ? float3(fadeCode, mainView ? 1.f : 0.f, season) : IN.color.rgb, 1.f);
     // Green >= 2 identifies solid snow to all three pixel paths.
     // The signed pivot coordinates must never address the foliage atlas.
     // 2/3 are hanging loads, 4/5 are ground drifts.
@@ -465,3 +533,10 @@ VSOut mainVS(VSIn IN)
 
     return OUT;
 }
+
+#ifndef PLACEMENT_MESH
+VSOut mainVS(VSIn IN)
+{
+    return PlacementVertex(IN);
+}
+#endif

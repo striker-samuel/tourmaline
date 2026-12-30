@@ -77,7 +77,8 @@ enum class PlanAssetKind : uint8_t {
     // content ids and referenced by scenes/worlds via
     // SceneEnv::skyboxUri.
     Skybox,
-    Settings, // package metadata, no gameplay asset ID
+    Settings,       // package metadata, no gameplay asset ID
+    ParticleEffect, // .tourfx source, cooked to a bounded runtime plan
 };
 
 struct PlanAsset {

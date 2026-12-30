@@ -4,8 +4,8 @@
 // Flight-safe GPU Scene task/mesh resources. No GPU readback and no
 // 1024-meshlet-per-submesh gate. See MaxTaskGroups below.
 #include <Engine/RHI/resource_manager.h>
+#include <Engine/Renderer/gpu_scene_raster.h>
 #include <Engine/Renderer/gpu_scene_task_mesh_abi.h>
-#include <Engine/Renderer/gpu_scene_validation.h>
 #include <Engine/Rendergraph/rendergraph.h>
 #include <algorithm>
 #include <array>
@@ -15,28 +15,38 @@
 
 namespace tour::gpu_scene {
 
+// Scalar layout of GsTaskOffsets. Four (start, count) pairs followed by
+// one four-class prefix per block of work. Only active blocks are allocated.
+struct TaskMeshClassRange {
+    uint32_t first = 0, count = 0;
+};
+inline constexpr uint32_t kTaskRasterClasses = 4;
+inline constexpr uint32_t kTaskWorkBlockSize = 256;
+static_assert(sizeof(TaskMeshClassRange) == 8);
+[[nodiscard]] constexpr size_t TaskMeshRangeBytes(uint32_t blocks) {
+    return kTaskRasterClasses * (sizeof(TaskMeshClassRange) + size_t(blocks) * sizeof(uint32_t));
+}
+
 struct TaskMeshGroupCountPush {
     uint64_t work = 0, sceneOffsets = 0, meshes = 0;
-    uint64_t aliases = 0, geometry = 0, counts = 0;
+    uint64_t aliases = 0, geometry = 0, ranks = 0;
     uint32_t sceneCandidateCount = 0, workCapacity = 0, meshCount = 0;
     uint32_t aliasCount = 0, geometryCount = 0, clusterCount = 0;
+    uint64_t taskOffsets = 0;
 };
 struct TaskMeshGroupScatterPush {
-    uint64_t work = 0, taskOffsets = 0, sceneOffsets = 0;
+    uint64_t work = 0, taskOffsets = 0, ranks = 0;
     uint64_t meshes = 0, groups = 0;
     uint32_t sceneCandidateCount = 0, workCapacity = 0;
     uint32_t taskGroupCapacity = 0, meshCount = 0;
 };
 struct TaskMeshDispatchPush {
     uint64_t taskOffsets = 0, arguments = 0;
-    uint32_t workCapacity = 0, taskGroupCapacity = 0;
+    uint32_t blocks = 0, taskGroupCapacity = 0; // zero blocks selects unsorted atomic append
     uint32_t maxX = 0, maxY = 0;
 };
-// Candidate E: the wave-aggregated atomic-append replacement for the
-// count -> scan -> scatter chain. taskOffsets[workCapacity] is the running
-// counter (cleared by TaskMeshGroupClearPush, then accumulated), and its final
-// value is the DrawMeshTasksIndirect count task_dispatch reads. No block sums
-// or block bases are needed.
+// The optional wave-aggregated append path shares an unsorted group range
+// between classes. Its counter occupies the first range's count word.
 struct TaskMeshGroupAppendPush {
     uint64_t work = 0, sceneOffsets = 0, meshes = 0;
     uint64_t aliases = 0, geometry = 0, groups = 0, taskOffsets = 0;
@@ -45,17 +55,16 @@ struct TaskMeshGroupAppendPush {
     uint32_t aliasCount = 0, geometryCount = 0, clusterCount = 0;
     uint32_t reserved = 0;
 };
-// Candidate E helper: zero the append counter word.
 struct TaskMeshGroupClearPush {
     uint64_t taskOffsets = 0;
-    uint32_t workCapacity = 0;
-    uint32_t reserved = 0;
 };
-static_assert(sizeof(TaskMeshGroupCountPush) == 72);
+static_assert(sizeof(TaskMeshGroupCountPush) == 80);
+static_assert(offsetof(TaskMeshGroupCountPush, taskOffsets) == 72);
+static_assert(offsetof(TaskMeshGroupScatterPush, ranks) == 16);
 static_assert(sizeof(TaskMeshGroupScatterPush) == 56);
 static_assert(sizeof(TaskMeshDispatchPush) == 32);
 static_assert(sizeof(TaskMeshGroupAppendPush) == 88);
-static_assert(sizeof(TaskMeshGroupClearPush) == 16);
+static_assert(sizeof(TaskMeshGroupClearPush) == 8);
 
 struct TaskMeshInputs {
     uint64_t work = 0, sceneOffsets = 0, meshes = 0, aliases = 0;
@@ -92,6 +101,8 @@ struct TaskMeshInputs {
     uint64_t prevTransforms = 0;
     uint32_t prevValid = 0;
     uint32_t prevSlots = 0;
+    // Main raster extent, independent of the Hi-Z pyramid and swapchain.
+    uint32_t sampleWidth = 0, sampleHeight = 0;
 };
 // The task path clears four masks per thread. Indexed clears one hash state.
 struct TaskMeshHistoryClearPush {
@@ -105,15 +116,19 @@ struct TaskMeshTemporalFrame {
     smvk::LogicalBufferHandle currentLogical{}, previousLogical{};
     TaskMeshHistoryClearPush clear{};
 };
+struct TaskMeshGroupPrograms {
+    smvk::ShaderProgram& count;
+    smvk::ShaderProgram& scatter;
+    smvk::ShaderProgram& dispatch;
+    smvk::ShaderProgram* append;
+    smvk::ShaderProgram* clear;
+};
 struct TaskMeshDispatchPlan {
     TaskMeshGroupCountPush count{};
-    ParallelWorkBlockPush scanBlock{};
-    ParallelWorkGroupPush scanGroups{};
-    ParallelWorkAddPush scanAdd{};
     TaskMeshGroupScatterPush scatter{};
     TaskMeshDispatchPush indirect{};
-    TaskMeshGroupAppendPush append{}; // candidate E: replaces count/scan/scatter
-    TaskMeshGroupClearPush clear{};   // candidate E: zeroes the append counter
+    TaskMeshGroupAppendPush append{};
+    TaskMeshGroupClearPush clear{};
     TaskMeshGpuPush graphics{};
     uint32_t workCapacity = 0;
     uint32_t taskGroupCapacity = 0;
@@ -122,6 +137,36 @@ struct TaskMeshDispatchPlan {
     smvk::LogicalBufferHandle indirectLogical{};
     smvk::LogicalBufferHandle groupLogical{};
     smvk::LogicalBufferHandle offsetLogical{};
+
+    // Both paths publish ranges and indirect arguments. Only the stable
+    // path needs to scatter after the class bases are known. The caller
+    // supplies the cull chain's barrier policy for the two internal edges.
+    template <class Dependency>
+    void RecordGroups(smvk::CommandBuffer& cmd,
+                      const TaskMeshGroupPrograms& programs,
+                      bool atomicAppend,
+                      Dependency dependency) const {
+        const auto run = [&](smvk::ShaderProgram& program, const auto& push, uint32_t x) {
+            cmd.BindComputePipeline(program);
+            cmd.PushConstants(0, sizeof(push), &push, smvk::ShaderStage::Compute);
+            cmd.Dispatch(x, 1, 1);
+        };
+        auto args = indirect;
+        if (atomicAppend) {
+            run(*programs.clear, clear, 1);
+            dependency(cmd);
+            run(*programs.append, append, scanBlocks);
+            args.blocks = 0;
+        } else {
+            run(programs.count, count, scanBlocks);
+        }
+        dependency(cmd);
+        run(programs.dispatch, args, 1);
+        if (!atomicAppend) {
+            dependency(cmd);
+            run(programs.scatter, scatter, scanBlocks);
+        }
+    }
 };
 
 class TaskMeshRuntime {
@@ -132,8 +177,8 @@ class TaskMeshRuntime {
     // 6645 meshlets -> 208 groups/instance) inflates this far above the
     // exact GPU total; 2M rejected the island's framed view outright and
     // silently dropped the task/mesh leg back to indexed raster. 16M covers
-    // the full terrain set with headroom. (Tighter per-instance sum is a
-    // documented follow-up: the exact total is ~10x smaller.)
+    // the full terrain set with headroom. Prefer the tighter per-instance
+    // sum whenever the producer supplies it.
     static constexpr uint32_t MaxTaskGroups = 16777216u;
     [[nodiscard]] static constexpr uint32_t GroupCapacity(const TaskMeshInputs& in) {
         uint64_t bound = uint64_t(in.workCapacity) * ((uint64_t(in.worstMeshlets) + 31u) / 32u);
@@ -143,10 +188,10 @@ class TaskMeshRuntime {
     }
     static constexpr uint32_t TaskGridX = 1024u;
     struct Flight {
-        smvk::Holder<smvk::BufferHandle> counts, offsets, blockSums, blockBases;
+        smvk::Holder<smvk::BufferHandle> ranks, offsets;
         smvk::Holder<smvk::BufferHandle> groups, indirect, params;
-        size_t countsBytes = 0, offsetsBytes = 0, sumsBytes = 0;
-        size_t basesBytes = 0, groupsBytes = 0, indirectBytes = 0, paramsBytes = 0;
+        size_t ranksBytes = 0, offsetsBytes = 0;
+        size_t groupsBytes = 0, indirectBytes = 0, paramsBytes = 0;
         smvk::LogicalBufferHandle groupsLogical{}, indirectLogical{}, offsetsLogical{};
         smvk::BufferHandle groupsBacking{}, indirectBacking{}, offsetsBacking{};
     };
@@ -282,7 +327,7 @@ class TaskMeshRuntime {
                                (in.historyCapacity != groupCapacity || !in.historyCurrent ||
                                 (in.historyValid && !in.historyPrevious))))
             return false;
-        const uint32_t blocks = (in.workCapacity + 255u) / 256u;
+        const uint32_t blocks = (in.workCapacity + kTaskWorkBlockSize - 1u) / kTaskWorkBlockSize;
         Flight& f = flights[flight];
         const auto ensure = [&](smvk::Holder<smvk::BufferHandle>& h,
                                 size_t& capacity,
@@ -297,32 +342,29 @@ class TaskMeshRuntime {
             capacity = bytes;
             return true;
         };
-        if (!ensure(f.counts, f.countsBytes, size_t(in.workCapacity) * 4u, "Task mesh counts") ||
-            !ensure(f.offsets,
-                    f.offsetsBytes,
-                    size_t(in.workCapacity + 1u) * 4u,
-                    "Task mesh offsets") ||
-            !ensure(f.blockSums, f.sumsBytes, size_t(blocks) * 4u, "Task mesh block sums") ||
-            !ensure(f.blockBases, f.basesBytes, size_t(blocks) * 4u, "Task mesh block bases") ||
+        if (!ensure(f.ranks,
+                    f.ranksBytes,
+                    size_t(in.workCapacity) * sizeof(uint32_t),
+                    "Task mesh ranks") ||
+            !ensure(
+                f.offsets, f.offsetsBytes, TaskMeshRangeBytes(blocks), "Task mesh class ranges") ||
             !ensure(f.groups,
                     f.groupsBytes,
                     size_t(groupCapacity) * sizeof(TaskMeshGpuGroup),
                     "Task mesh groups") ||
             !ensure(f.indirect,
                     f.indirectBytes,
-                    4u * sizeof(TaskMeshIndirectCommand),
+                    kTaskRasterClasses * sizeof(TaskMeshIndirectCommand),
                     "Task mesh indirect") ||
             !ensure(f.params, f.paramsBytes, sizeof(TaskMeshGpuParams), "Task mesh parameters"))
             return false;
 
-        const uint64_t counts = ctx.GetBufferDeviceAddress(f.counts);
+        const uint64_t ranks = ctx.GetBufferDeviceAddress(f.ranks);
         const uint64_t offsets = ctx.GetBufferDeviceAddress(f.offsets);
-        const uint64_t sums = ctx.GetBufferDeviceAddress(f.blockSums);
-        const uint64_t bases = ctx.GetBufferDeviceAddress(f.blockBases);
         const uint64_t groups = ctx.GetBufferDeviceAddress(f.groups);
         const uint64_t indirect = ctx.GetBufferDeviceAddress(f.indirect);
         const uint64_t params = ctx.GetBufferDeviceAddress(f.params);
-        if (!counts || !offsets || !sums || !bases || !groups || !indirect || !params)
+        if (!ranks || !offsets || !groups || !indirect || !params)
             return false;
 
         if (f.groupsBacking != smvk::BufferHandle(f.groups)) {
@@ -384,7 +426,9 @@ class TaskMeshRuntime {
                             in.prevView,
                             in.prevTransforms,
                             in.prevValid,
-                            in.prevSlots};
+                            in.prevSlots,
+                            in.sampleWidth,
+                            in.sampleHeight};
         ctx.UploadDataToBuffer(
             f.params,
             &p,
@@ -398,28 +442,23 @@ class TaskMeshRuntime {
                       in.meshes,
                       in.aliases,
                       in.geometry,
-                      counts,
+                      ranks,
                       in.sceneCandidateCount,
                       in.workCapacity,
                       in.meshCount,
                       in.aliasCount,
                       in.geometryCount,
-                      in.clusterCount};
-        next.scanBlock = {counts, offsets, sums, in.workCapacity, blocks};
-        next.scanGroups = {sums, bases, 0u, blocks, 0xFFFFFFFFu};
-        next.scanAdd = {offsets, sums, bases, in.workCapacity, blocks};
+                      in.clusterCount,
+                      offsets};
         next.scatter = {in.work,
                         offsets,
-                        in.sceneOffsets,
+                        ranks,
                         in.meshes,
                         groups,
                         in.sceneCandidateCount,
                         in.workCapacity,
                         groupCapacity,
                         in.meshCount};
-        // Candidate E: the atomic-append replacement (work rows in, task-group
-        // records + running total out) and its counter clear. The counter IS
-        // taskOffsets[workCapacity], so task_dispatch reads the same total.
         next.append = {in.work,
                        in.sceneOffsets,
                        in.meshes,
@@ -434,7 +473,7 @@ class TaskMeshRuntime {
                        in.aliasCount,
                        in.geometryCount,
                        in.clusterCount};
-        next.clear = {offsets, in.workCapacity, 0u};
+        next.clear = {offsets};
         // Task-dispatch X/Y grid, sized from the device's mesh-shader limits
         // (VkPhysicalDeviceMeshShaderPropertiesEXT) instead of a hardcoded
         // 1024x1024. The old fixed grid capped the total at 1,048,576 task
@@ -442,18 +481,17 @@ class TaskMeshRuntime {
         // overflowed y > maxY in the indirect fill, which zeroed the dispatch
         // and drew nothing while smaller scenes (Sponza) drew correctly.
         const smvk::MeshShaderLimits& meshLimits = smvk::GetMeshShaderLimits();
-        const uint32_t taskGridX = meshLimits.maxTaskWorkGroupCount[0] != 0u
-                                       ? meshLimits.maxTaskWorkGroupCount[0]
-                                       : TaskGridX;
+        uint32_t taskGridX = meshLimits.maxTaskWorkGroupCount[0] != 0u
+                                 ? meshLimits.maxTaskWorkGroupCount[0]
+                                 : TaskGridX;
         uint32_t taskMaxY = meshLimits.maxTaskWorkGroupCount[1] != 0u
                                 ? meshLimits.maxTaskWorkGroupCount[1]
                                 : TaskGridX;
         if (meshLimits.maxTaskWorkGroupTotalCount != 0u) {
-            const uint32_t maxYByTotal = meshLimits.maxTaskWorkGroupTotalCount / taskGridX;
-            if (maxYByTotal != 0u && maxYByTotal < taskMaxY)
-                taskMaxY = maxYByTotal;
+            taskGridX = std::min(taskGridX, meshLimits.maxTaskWorkGroupTotalCount);
+            taskMaxY = std::min(taskMaxY, meshLimits.maxTaskWorkGroupTotalCount / taskGridX);
         }
-        next.indirect = {offsets, indirect, in.workCapacity, groupCapacity, taskGridX, taskMaxY};
+        next.indirect = {offsets, indirect, blocks, groupCapacity, taskGridX, taskMaxY};
         // vertexOptFlags (was reservedTemporal): bit 0 = rigid-transform
         // normalize elision, toggled by TOURMALINE_FAST_VERTEX for the A/B
         // measurement of the mesh-stage vertex cost.

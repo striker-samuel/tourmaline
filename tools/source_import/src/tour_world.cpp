@@ -86,7 +86,7 @@ std::unique_ptr<BuiltWorld> BuildWorldFromDoc(const tour::Doc& doc,
                 return nullptr;
             }
             std::string imErr;
-            if (smvk::assets::ImportTextureAssetToCluster(*cluster, hp, nullptr, imErr).empty()) {
+            if (smvk::assets::ImportTextureAssetToCluster(*cluster, hp, nullptr, imErr, false, nullptr, ta.path).empty()) {
                 err = "Tour textureAsset import failed: '" + ta.path + "': " + imErr;
                 tool::err() << err << "\n";
                 return nullptr;

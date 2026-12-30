@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #ifndef TOUR_VEGETATION_WIND
 #define TOUR_VEGETATION_WIND
+#include "vegetation_bounds.hlsli"
 
 // RGB8 metadata shares the static vertex stream. R is sqrt(height / 48 m),
 // G the branch weight and B the ecotope ramp. Alpha remains coverage.
@@ -39,7 +40,7 @@ float3 VegetationWind(float3 relative, float3 origin, float time, float2 weights
         const float3 skinned = lerp(trunk, branch, weights.y);
         offset = lerp(skinned, offset, smoothstep(25.0f * 25.0f, 48.0f * 48.0f, range2));
     }
-    const float limit = 0.25f * scale;
+    const float limit = VegetationWindLimit * scale;
     offset *= min(1.0f, limit * rsqrt(max(dot(offset, offset), 1e-10f)));
     return relative + offset * (1.0f - smoothstep(115.0f * 115.0f, 180.0f * 180.0f, range2));
 }

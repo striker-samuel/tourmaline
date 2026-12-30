@@ -27,7 +27,7 @@
 #define MESHPARTICLE_MAX_BINS 8
 #define MESHPARTICLE_MAX_EMITTERS 16
 
-// Must match C++ MeshParticleGpu (96 bytes, 16-aligned). posLife.w <= 0
+// Must match C++ MeshParticleGpu (144 bytes, 16-aligned). posLife.w <= 0
 // marks the slot dead (the sim pushes it back onto the free-list; the
 // cull mask keeps it out of the bins, so the draw never fetches it).
 // params: x = 1/lifeMax, y = meshId, z = sizeStart (m), w = sizeEnd (m)

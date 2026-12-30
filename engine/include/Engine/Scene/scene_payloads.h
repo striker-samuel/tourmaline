@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include <Engine/Scene/atmosphere_settings.h>
 #include <glm/glm.hpp>
 
 // Authored GI volume (editor GI volume node / tour createGiVolume):
@@ -325,7 +326,10 @@ struct SceneEnv {
     // zones cover a point, higher priority wins; ties go to the smallest
     // bounded volume (innermost). 0 = the default precedence.
     float zonePriority = 0.0f;
-    std::string skyboxUri; // stored (skybox sampling is TODO)
+    std::string skyboxUri;
+    // Runtime resolution travels with the look across page merges and
+    // active-environment selection. Only the URI is serialized.
+    std::optional<AtmosphereSettings> skyboxAtmosphere;
 };
 
 // Authored-environment binary record (see saveEnvFloats/loadEnvFloats

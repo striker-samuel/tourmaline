@@ -9,6 +9,10 @@
 // Hand-rolled runner (no test framework dependency): each check prints
 // PASS/FAIL, the process exits nonzero on any failure.
 
+#include "../editor/src/editor_animation.h"
+#include "../editor/src/editor_animation_cues.h"
+#include "../editor/src/editor_cue_edits.h"
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <iostream>
@@ -47,6 +51,183 @@ bool Near(float a, float b, float eps = 1e-3f) {
 // Text loader: the grammar in touranim.h's header comment (clips, tracks,
 // keys; rotate = unit quat xyzw, translate/scale = 3 floats).
 // ---------------------------------------------------------------------------
+void TestClipInspector() {
+    namespace fs = std::filesystem;
+    const auto temp =
+        fs::temp_directory_path() /
+        ("tour-cue-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (!fs::create_directory(temp)) {
+        Check(false, "cue.save.fixture");
+        return;
+    }
+    const auto path = temp / "actor.anim";
+    const std::string first = R"(clip -name "walk" -duration 1 -fps 30;
+cue 0 sound "keep";
+track -joint 1 -name "foot" -attr translate -interp linear;
+  0.000000001  1 2 3;
+)";
+    const std::string tail =
+        "// precision from DCC\ntrack -joint 2 -attr scale -interp step;\n 0.000000001 1 1 1;\n";
+    const auto source =
+        first + "clip -name \"walk\" -duration 2 -fps 30;\ncue 0 sound \"old\";\n" + tail;
+    const std::string windows =
+        "clip -name \"walk\" -duration 2 -fps 30;\r\ncue 1 sound \"step\";\r\n";
+    Check(editor::CueTag(tour::CueKind::Sound, "step") == "st_step" &&
+              editor::CueTag(tour::CueKind::Sound, " st_step ") == "st_step" &&
+              editor::CueTag(tour::CueKind::Effect, "st_step") == "et_step" &&
+              editor::CueTag(tour::CueKind::Sound, "st_").empty(),
+          "cue.tag.names");
+    editor::CueChanges edits;
+    const editor::CueChanges::Cues step{{.2, tour::CueKind::Sound, "st_step"}};
+    edits.update(0, {}, step);
+    edits.update(1, step, {});
+    Check(edits.takes.size() == 2 && edits.takes.at(0).changed(step.front()),
+          "cue.draft.two-takes");
+    edits.update(0, step, {});
+    Check(!edits.takes.contains(0) && edits.takes.contains(1), "cue.draft.net-zero");
+    Check(editor::ReplaceClipCues(windows, 0, {{1, tour::CueKind::Sound, "step"}}) == windows,
+          "cue.save.keepCRLF");
+    const std::string noFinalNewline = "clip -name \"idle\" -duration 1 -fps 30;";
+    Check(editor::ReplaceClipCues(noFinalNewline, 0, {}) == noFinalNewline,
+          "cue.save.noFinalNewline");
+    std::ofstream(path, std::ios::binary) << source;
+    const std::vector<tour::AnimationCue> tags = {{.5, tour::CueKind::Sound, "left \"boot\""},
+                                                  {.5, tour::CueKind::Effect, "dust // cloud"}};
+    {
+        editor::StagedClipCues staged;
+        Check(staged.stage(path, "staged").empty(), "cue.stage");
+        editor::StagedClipCues competing;
+        Check(!competing.stage(path, "clobber").empty(), "cue.stage.exclusive");
+        std::string replacement = source;
+        replacement[replacement.find("old")] = 'n';
+        std::ofstream(path, std::ios::binary) << replacement;
+        std::string actual;
+        Check(!staged.commit(path, source).empty() && editor::ReadCueSource(path, actual) &&
+                  actual == replacement,
+              "cue.stage.external");
+    }
+    Check(!fs::exists(path.string() + ".cues.tmp"), "cue.stage.discarded");
+    std::ofstream(path, std::ios::binary) << source;
+    Check(editor::SaveClipCues(path, source, 1, tags).empty(), "cue.save.duplicateName");
+    std::string bytes;
+    Check(editor::ReadCueSource(path, bytes) && bytes.starts_with(first) && bytes.ends_with(tail),
+          "cue.save.precision.unrelated");
+    tour::AnimDoc parsed;
+    std::string error;
+    Check(tour::LoadTourAnim(path.string(), parsed, error) && parsed.clips.size() == 2 &&
+              parsed.clips[1].cues.size() == 2 && parsed.clips[1].cues[0].tag == tags[0].tag &&
+              parsed.clips[1].cues[1].tag == tags[1].tag,
+          "cue.save.ties.escape");
+    std::string after;
+    Check(!editor::SaveClipCues(path, source, 1, {}).empty() &&
+              editor::ReadCueSource(path, after) && after == bytes,
+          "cue.save.stale");
+    Check(editor::SaveClipCues(path, bytes, 1, {}).empty() && editor::ReadCueSource(path, after) &&
+              after.find("dust") == std::string::npos && after.starts_with(first),
+          "cue.save.delete");
+    fs::remove(path);
+    fs::remove(temp);
+
+    tour::Clip clip;
+    clip.duration = 2;
+    clip.fps = 30;
+    editor::ClipTimeline clock;
+    clock.seek(clip, .5);
+    clock.step(clip, true);
+    Check(std::abs(clock.time - 16. / 30.) < 1.e-10, "clip.next");
+    clock.step(clip, false);
+    Check(clock.time == .5 && !clock.playing, "clip.previous");
+    clock.speed = 2;
+    clock.play(clip);
+    clock.advance(clip, 1.);
+    Check(clock.time == .5 && clock.playing, "clip.loop");
+    clock.loop = false;
+    clock.advance(clip, 1.);
+    Check(clock.time == 2 && !clock.playing, "clip.oneShot");
+    clock.play(clip);
+    Check(clock.time == 0 && clock.playing, "clip.restart");
+}
+
+void TestAnimationCues() {
+    const std::string source = R"(clip -name "run" -duration 1 -fps 30;
+cue 1 sound "end";
+cue 0 sound "start";
+cue 0.5 effect "dust // left";
+cue 0.5 sound "step";
+cue 0.3 unknown "bad";
+cue -1 effect "bad";
+cue 1.1 sound "late";
+cue 0 sound " ";
+track -joint 1 -attr translate -interp linear;
+  0.000000001  1 2 3;
+clip -name "idle" -duration 1 -fps 30;
+)";
+    tour::AnimDoc doc;
+    std::string err;
+    std::vector<std::string> warnings;
+    Check(tour::LoadTourAnimText(source, doc, err, &warnings), "cue.load");
+    Check(warnings.size() == 4, "cue.invalid");
+    if (doc.clips.size() != 2 || doc.clips[0].cues.size() != 4) {
+        Check(false, "cue.count");
+        return;
+    }
+    const auto& cues = doc.clips[0].cues;
+    Check(doc.clips[1].cues.empty() && doc.clips[0].tracks.size() == 1, "cue.scope");
+    Check(cues[1].tag == "dust // left" && cues[1].kind == tour::CueKind::Effect &&
+              cues[2].tag == "step",
+          "cue.stable");
+    std::ostringstream saved;
+    saved << "clip -name \"run\" -duration 1;\n";
+    tour::WriteAnimationCues(saved, cues);
+    tour::AnimDoc again;
+    Check(tour::LoadTourAnimText(saved.str(), again, err) && again.clips[0].cues.size() == 4 &&
+              again.clips[0].cues[1].tag == cues[1].tag,
+          "cue.roundtrip");
+    std::vector<tour::AnimationCue> hits;
+    tour::CollectAnimationCues(cues, 1, 0, 0, true, true, hits);
+    Check(hits.empty(), "cue.stationary");
+    tour::CollectAnimationCues(cues, 1, 0, 0.5, true, true, hits);
+    Check(hits.size() == 3 && hits[0].tag == "start", "cue.first");
+    hits.clear();
+    tour::CollectAnimationCues(cues, 1, 0.5, 0.5, true, false, hits);
+    Check(hits.size() == 2 && hits[0].tag == "end" && hits[1].tag == "start", "cue.wrap");
+    hits.clear();
+    tour::CollectAnimationCues(cues, 1, 0.5, 3, false, false, hits);
+    Check(hits.size() == 1 && hits[0].tag == "end", "cue.one-shot");
+    hits.clear();
+    tour::CollectAnimationCues(cues, 1, 0, 2.25, true, true, hits);
+    Check(hits.size() == 9, "cue.multi-wrap");
+    hits.clear();
+    tour::CollectAnimationCues(cues, 1, 0, 1e20, true, true, hits);
+    Check(hits.size() == 256, "cue.bounded");
+}
+
+void TestKeyFields() {
+    const std::string text = "clip -name \"keys\" -duration 2;\n"
+                             "track -joint 1 -attr translate;\n"
+                             "+0.0\t+1.25e+1 -2e-2 .5; // mixed notation\n"
+                             "0.1 1-2 3;\n"
+                             "0.2 nan 0 0;\n"
+                             "0.3 1e350 0 0;\n"
+                             "0.4 1 2 3 4 extra;\n"
+                             "0.5 +-1 2 3;\n"
+                             "1 0 0 0 +1 ;\r\n"
+                             "1.000000001 2 3 4;\n";
+    tour::AnimDoc doc;
+    std::string error;
+    std::vector<std::string> warnings;
+    Check(tour::LoadTourAnimText(text, doc, error, &warnings) && warnings.size() == 5,
+          "anim.keys.malformed");
+    if (doc.clips.empty() || doc.clips[0].tracks.empty()) {
+        Check(false, "anim.keys.track");
+        return;
+    }
+    const auto& keys = doc.clips[0].tracks[0].keys;
+    Check(keys.size() == 3 && keys[0].v == glm::vec4(12.5f, -.02f, .5f, 1) && keys[1].v.w == 1 &&
+              keys[2].t == 1.000000001,
+          "anim.keys.precision");
+}
+
 void TestLoadText() {
     const std::string text = "// .tourAnim 1 - unit test\n"
                              "source -p \"test.gltf\";\n"
@@ -132,11 +313,11 @@ track -joint 2 -attr scale -interp step;
     Check(Near(SampleBlendShape(clip.blendShapes[2], 1), 0.2f), "anim.morph.step");
     float palette[] = {0, 0.7f, 0};
     Check(SampleBlendShapePalette(clip, 12, 1, palette), "anim.morph.palette");
-    Check(Near(palette[0], 0.5f) && Near(palette[1], 0.7f) &&
-          Near(palette[2], 0.5f), "anim.morph.values");
+    Check(Near(palette[0], 0.5f) && Near(palette[1], 0.7f) && Near(palette[2], 0.5f),
+          "anim.morph.values");
     float small[] = {0.25f};
-    Check(!SampleBlendShapePalette(clip, 12, 1, small) &&
-          Near(small[0], 0.25f), "anim.morph.atomic");
+    Check(!SampleBlendShapePalette(clip, 12, 1, small) && Near(small[0], 0.25f),
+          "anim.morph.atomic");
     std::ostringstream out;
     out << "clip -name \"face\" -duration 2;\n";
     WriteBlendShapeTracks(out, clip);
@@ -252,6 +433,12 @@ void TestPoseDriver() {
     t.keys = {{0.0, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)},
               {1.0, glm::vec4(0.0f, 0.0f, 0.707107f, 0.707107f)}};
     clip.tracks.push_back(t);
+    Check(c->SampleAnimationAt(clip, 1.) && !c->HasAnimClip() &&
+              Near(c->m_hierarchy.localTransform[1][0].y, 1.f),
+          "anim.absolute.end");
+    Check(c->SampleAnimationAt(clip, 0.) && !c->HasAnimClip() &&
+              Near(c->m_hierarchy.localTransform[1][0].x, 1.f),
+          "anim.absolute.backwards");
     c->SetAnimClip(std::move(clip));
     std::cerr << "[touranim-tests] pose: clip attached\n";
     // Advance to t=0.5 (three 1/60 steps then one 0.45 hop): 45deg about Z.
@@ -295,6 +482,9 @@ int main() {
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
 #endif
     std::cerr << "[touranim-tests] begin\n";
+    TestClipInspector();
+    TestAnimationCues();
+    TestKeyFields();
     TestLoadText();
     std::cerr << "[touranim-tests] load ok\n";
     TestBlendShapes();

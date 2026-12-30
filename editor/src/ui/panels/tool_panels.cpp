@@ -8,15 +8,16 @@
 // coalesce into one command per gesture via m_pending.
 
 #include "editor_app.h"
-#include "ui/layout.h"
 #include "editor_asset_browser_nav.h" // collection folders belong at root
 #include "editor_asset_creation.h"
 #include "editor_asset_dcc.h"     // DCC source link + export build stage
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
+#include "editor_change_ui.h"
 #include "modal_bindings.h"
 #include "ui/dialogs/system_modal.h"
+#include "ui/layout.h"
 
 #include <algorithm>
 #include <cstring>
@@ -191,60 +192,59 @@ void EditorApp::DrawTexturePanel() {
 }
 
 void EditorApp::DrawConsolePanel() {
-    // Selectable log: readonly multiline text (mouse-drag selection +
-    // Ctrl+C) with Clear/Copy buttons and stick-to-bottom autoscroll.
-    const auto pos = ImGui::GetCursorScreenPos();
-    const auto avail = ImGui::GetContentRegionAvail();
-    const auto& style = ImGui::GetStyle();
-    const auto button = [&](const char* title, auto action) {
-        const float width = ImGui::CalcTextSize(title).x + 2 * style.FramePadding.x;
-        return ui::Widget({width, ui::Fill}, [=](ui::Rect r) {
-            ImGui::SetCursorScreenPos({r.x, r.y});
-            if (ImGui::SmallButton(title))
-                action();
-        });
-    };
-    bool copy = false;
-    ui::Rect logArea;
-    ui::Render({pos.x, pos.y, avail.x, avail.y},
-        ui::Column({}, uint16_t(style.ItemSpacing.y),
-            ui::Row({ui::Fill, ImGui::GetTextLineHeight()}, uint16_t(style.ItemSpacing.x),
-                button("Clear", [this] { m_consoleLines.clear(); }),
-                button("Copy all", [&] { copy = true; }),
-                ui::Widget({}, [this](ui::Rect r) {
-                    ImGui::SetCursorScreenPos({r.x, r.y});
-                    ImGui::TextDisabled("%zu lines (drag to select, Ctrl+C to copy)",
-                                        m_consoleLines.size());
-                })),
-            ui::Slot({}, logArea)));
-    std::string all;
-    {
-        size_t total = 0;
-        for (auto& l : m_consoleLines)
-            total += l.size() + 1;
-        all.reserve(total + 1);
-        for (auto& l : m_consoleLines) {
-            all += l;
-            all += '\n';
+    constexpr const char* labels[] = {"Errors", "Warnings", "Info", "Trace"};
+    int through = int(m_console.level);
+    ImGui::SetNextItemWidth(108);
+    if (ImGui::Combo("##verbosity", &through, labels, 4)) {
+        m_console.level = console::Level(through);
+        m_consoleSelecting = false;
+    }
+    ImGui::SetItemTooltip(
+        "Show this level and all more severe entries. Trace includes background activity.");
+    ImGui::SameLine();
+    if (ImGui::Button("Clear")) {
+        m_console.clear();
+        m_consoleSelecting = false;
+        m_consoleSnapshot.clear();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Copy"))
+        ImGui::SetClipboardText(m_consoleSelecting ? m_consoleSnapshot.c_str()
+                                                   : m_console.snapshot(m_console.level).c_str());
+    ImGui::SetItemTooltip("Copy all visible lines");
+    ImGui::SameLine();
+    if (ImGui::Button(m_consoleSelecting ? "Live" : "Select")) {
+        m_consoleSelecting = !m_consoleSelecting;
+        if (m_consoleSelecting)
+            m_consoleSnapshot = m_console.snapshot(m_console.level);
+    }
+    ImGui::SetItemTooltip("Freeze a selectable copy for Ctrl+C. Logging continues.");
+    if (m_consoleSelecting) {
+        ImGui::InputTextMultiline("##consoletext",
+                                  m_consoleSnapshot.data(),
+                                  m_consoleSnapshot.size() + 1,
+                                  ImVec2(-1, -1),
+                                  ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_NoUndoRedo);
+        return;
+    }
+    ImGui::BeginChild("##logscroll", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
+    const bool follow = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 8;
+    ImGuiListClipper clip;
+    clip.Begin(int(m_console.count(m_console.level)), ImGui::GetTextLineHeightWithSpacing());
+    while (clip.Step()) {
+        for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+            const auto& line = m_console.at(m_console.level, size_t(i));
+            const auto col = line.level == console::Level::Error ? ui::changeColors.conflict
+                             : line.level == console::Level::Warning
+                                 ? ui::feedbackColors.warning
+                                 : ImGui::GetStyleColorVec4(line.level == console::Level::Trace
+                                                                ? ImGuiCol_TextDisabled
+                                                                : ImGuiCol_Text);
+            ImGui::TextColored(col, "[%s] %s", console::name(line.level).data(), line.text.c_str());
         }
     }
-    if (copy)
-        ImGui::SetClipboardText(all.c_str());
-    ImGui::SetCursorScreenPos({logArea.x, logArea.y});
-    // ImGui needs a mutable char buffer for InputTextMultiline; the
-    // console caps at 400 lines so rebuilding each frame is cheap.
-    static std::vector<char> buf;
-    buf.assign(all.begin(), all.end());
-    buf.push_back('\0');
-    ImGui::BeginChild("##logscroll", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
-    ImGui::InputTextMultiline("##consoletext",
-                              buf.data(),
-                              buf.size(),
-                              ImVec2(-1, -1),
-                              ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_NoUndoRedo);
-    // Stick to bottom while new lines arrive (unless the user scrolled up).
-    if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 8.0f)
-        ImGui::SetScrollHereY(1.0f);
+    if (follow)
+        ImGui::SetScrollFromPosY(ImGui::GetCursorPosY(), 1.f);
     ImGui::EndChild();
 }
 
@@ -275,7 +275,7 @@ void EditorApp::DrawImagesTab() {
         ImGui::PushID(int(i));
         ImGui::Separator();
         if (m_imageFocus == i) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.65f, 0.25f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
             ImGui::TextUnformatted(">> outliner selection");
             ImGui::PopStyleColor();
             ImGui::SetScrollHereY(0.5f);
@@ -341,7 +341,8 @@ void EditorApp::DrawInsetTag() {
     if (SecondViewActive() && m_vpLayout == 0) {
         uint32_t stripX = 0;
         InsetStrip(m_vp, stripX);
-        ImGui::SetNextWindowPos(ImVec2(float(stripX) + 8, m_menuH + 8), ImGuiCond_Always);
+        ImGui::SetNextWindowViewport(StageHost()->ID);
+        ImGui::SetNextWindowPos(OverlayScreenPx(float(stripX) + 8, m_vp.y + 8), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(1.0f); // fully opaque UI
         if (ImGui::Begin("##insetlabel",
                          nullptr,
@@ -360,6 +361,10 @@ void EditorApp::DrawRecoverDialog() {
     // arms this modal at load; the user picks the document explicitly.
     if (!m_recoverArmed)
         return;
+    // Startup dock restoration can dismiss the popup after its first
+    // frame. Keep offering until a choice, without displacing other modals.
+    if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
+        ImGui::OpenPopup("Recover autosave");
     ui::PrepareSystemModal();
     if (!ImGui::BeginPopupModal(
             "Recover autosave", nullptr, ui::kSystemModalFlags | ImGuiWindowFlags_AlwaysAutoResize))
@@ -371,30 +376,17 @@ void EditorApp::DrawRecoverDialog() {
         ImGui::EndPopup();
         return;
     }
-    ImGui::Text("An autosave is newer than the tour file.");
+    ImGui::TextUnformatted("Recover unsaved scene edits?");
+    ImGui::PushTextWrapPos(
+        ImGui::GetCursorPosX() +
+        std::min(ImGui::GetFontSize() * 38.f, ImGui::GetMainViewport()->WorkSize.x * .8f));
     ImGui::TextDisabled("tour: %s", m_recoverTour.c_str());
     ImGui::TextDisabled("autosave (%s): %s",
                         m_recoverStamp.empty() ? "unknown time" : m_recoverStamp.c_str(),
                         m_recoverAutosave.c_str());
+    ImGui::PopTextWrapPos();
     if (ImGui::Button("Recover autosave")) {
-        tour::Doc doc;
-        std::string err;
-        std::vector<std::string> warns;
-        if (m_world && tour::LoadTour(m_recoverAutosave, doc, err, &warns)) {
-            for (auto& w : warns)
-                Log(w);
-            if (ReplayTourDoc(doc, m_gltfPath)) {
-                Log("Recovered from autosave: " + m_recoverAutosave);
-                // The content is live now (and the next edit
-                // re-autosaves): the stale file goes away.
-                std::error_code ec;
-                std::filesystem::remove(std::filesystem::path(m_recoverAutosave), ec);
-            } else {
-                Log("Autosave recovery failed (kept the tour file).");
-            }
-        } else {
-            Log("Autosave recovery failed: " + err);
-        }
+        m_recoverRequested = true;
         m_recoverArmed = false;
         ImGui::CloseCurrentPopup();
     }
@@ -505,6 +497,7 @@ void EditorApp::DrawCookWindow() {
     if (!m_showCookWindow)
         return;
     ImGui::SetNextWindowSize(ImVec2(470, 620), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Cook & bake");
     if (ImGui::Begin("Cook & bake", &m_showCookWindow))
         DrawCookPanel();
     ImGui::End();
@@ -530,25 +523,8 @@ void EditorApp::DrawLiveViewStage() {
     const int liveVp = LiveViewViewport();
     if (liveVp < 0)
         return;
-    // DETACHED STAGE: the Viewport window lives in a secondary OS
-    // window, so ComputeViewportRects collapsed the main-window
-    // rects to 1x1 (the editor passes cannot record there). Derive
-    // the capture from the RAW dock stage through the shared layout
-    // authority (StageViewportRect) so the drive keeps the true
-    // extent and aspect. Only the SIZE is consumed (the extent
-    // settle + the deadband); the desktop position is irrelevant
-    // because the main-swapchain compose is skipped (its detached
-    // guard in RecordLiveViewComposePass) - the detached window
-    // presents the scene through the ImGui image lane instead.
-    if (m_dockStageDetached) {
-        const ViewportRect stage = StageViewportRect(m_dockViewportRect, liveVp, m_vpLayout);
-        if (stage.w < 8.0f || stage.h < 8.0f)
-            return;
-        m_wysiwygLiveRectMin = ImVec2(stage.x, stage.y);
-        m_wysiwygLiveRectMax = ImVec2(stage.x + stage.w, stage.y + stage.h);
-        m_wysiwygLiveRectFresh = true;
-        return; // the detached lane draws the image in the panel
-    }
+    // Detached and docked stages use the same host-local layout,
+    // projections, picking rectangles and overlay positions.
     const ViewportRect& stage = m_viewports[liveVp].rect;
     if (stage.w < 8.0f || stage.h < 8.0f)
         return;
@@ -564,7 +540,7 @@ void EditorApp::DrawLiveViewStage() {
     // ViewportRect is SDL-window-local, while the ImGui compositor
     // uses desktop/global screen coordinates. Convert exactly once
     // before recording the live composite destination.
-    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+    const ImVec2 origin = StageHost()->Pos;
     m_wysiwygLiveRectMin = ImVec2(origin.x + stage.x, origin.y + stage.y);
     m_wysiwygLiveRectMax = ImVec2(origin.x + stage.x + stage.w, origin.y + stage.y + stage.h);
     m_wysiwygLiveRectFresh = true;
@@ -572,7 +548,7 @@ void EditorApp::DrawLiveViewStage() {
     // unavailable (attach failed / no scene): the composite paints
     // over the whole rect once it runs.
     if (!(m_wysiwyg && m_wysiwygValid)) {
-        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        ImDrawList* dl = ImGui::GetBackgroundDrawList(StageHost());
         dl->AddText(ImVec2(origin.x + stage.x + 14.0f, origin.y + stage.y + 14.0f),
                     IM_COL32(160, 160, 170, 255),
                     "Lit: %s",
@@ -594,13 +570,20 @@ void EditorApp::DrawLiveViewStage() {
 // Read-live like the overlays (the bake manifest + the .sggi
 // cache are queried per frame — the window can never disagree with
 // what the viewports draw). LIGHTING mode only: the overlays it
-// documents are LIGHTING-gated too.
+// documents also appear in Layout while this window is open.
 void EditorApp::DrawGiVizWindow() {
-    if (!m_showGiVizWindow || m_mode != EditorMode::Lighting)
+    if (!m_showGiVizWindow) {
+        if (m_tool == Tool::Probe)
+            ActivateTool(Tool::Select);
         return;
+    }
     ImGui::SetNextWindowSize(ImVec2(420, 560), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("GI probe viz", &m_showGiVizWindow))
+    m_panelWindows.prepare("GI probe viz");
+    if (!ImGui::Begin("GI probe viz", &m_showGiVizWindow)) {
+        ImGui::End();
         return;
+    }
+    DrawProbeTool();
     // A 12px color swatch before a text line (the legend rows):
     // drawlist rect + a dummy advance so the swatch rides IN the
     // layout flow instead of fighting SameLine offsets.
@@ -635,10 +618,7 @@ void EditorApp::DrawGiVizWindow() {
     ImGui::TextUnformatted("Cubemap probes (bake manifest)");
     std::vector<CubemapProbeRow> rows;
     CubemapProbeRowsFromFile(rows);
-    ImGui::Text("In level: %zu    in view: %u (cap 64)", rows.size(), m_probeDrawnLast);
-    if (m_world) {
-        ImGui::Text("Authored pins: %zu node(s)", m_world->m_hierarchy.tables.cubemaps.size());
-    }
+    ImGui::Text("Loaded: %zu    in view: %u", rows.size(), m_probeDrawnLast);
     legendSwatch(IM_COL32(80, 255, 120, 230));
     ImGui::TextUnformatted("camera inside influence (full weight)");
     legendSwatch(IM_COL32(255, 220, 80, 230));
@@ -693,16 +673,15 @@ void EditorApp::DrawCookPanel() {
         } else {
             ImGui::TextDisabled("No exportSettings node in this scene.");
             if (ImGui::Button("Create ExportSettings node"))
-                EnsureExportSettingsNode();
+                DraftCreateExportSettings();
         }
     }
 
     ImGui::Separator();
-    ImGui::Text("GI (probes) - baked ON DEMAND, never with the cook");
+    ImGui::TextUnformatted("GI probes");
     ImGui::TextDisabled("%u GI volume node(s) authored in this scene",
                         m_world ? uint32_t(m_world->m_hierarchy.tables.giVolumes.size()) : 0u);
-    ImGui::TextDisabled("Bake GI uses the authored scene volumes; "
-                        "no ExportSettings node or prior cook is required.");
+    ImGui::TextWrapped("Bake GI now or refresh it during a regular cook.");
     if (!m_giBakedHash.empty()) {
         const bool fresh = !m_cookDefHash.empty() && m_giBakedHash == m_cookDefHash;
         ImGui::TextDisabled("GI baked (%s)",
@@ -717,42 +696,11 @@ void EditorApp::DrawCookPanel() {
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Run GiBaker over the current definition tour.\n"
                           "Bake files land next to the cook's out pak; the live view\n"
-                          "rebinds itself on completion. Cooks stay GI-free.");
+                          "rebinds itself on completion.");
 
     ImGui::Separator();
     ImGui::Text("DDGI page bake (interactive, GPU)");
-    bool ddgiBake = m_wysiwyg ? m_wysiwyg->BakeEnabled() : false;
-    if (ImGui::Checkbox("Bake pages", &ddgiBake)) {
-        if (m_wysiwyg)
-            m_wysiwyg->SetBakeEnabled(ddgiBake);
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Bake DDGI probe pages on the GPU (needs ray queries),\n"
-                          "published as immutable baked fields loadable on non-RT\n"
-                          "devices. Any scene edit invalidates the bake.");
-    if (m_wysiwyg && m_wysiwyg->BakeEnabled()) {
-        if (ImGui::Button("Register scene pages")) {
-            if (m_world) {
-                const auto b = m_world->ComputeSceneBounds();
-                if (b.mn.x <= b.mx.x && b.mn.y <= b.mx.y && b.mn.z <= b.mx.z) {
-                    const float low[3] = {b.mn.x, b.mn.y, b.mn.z};
-                    const float high[3] = {b.mx.x, b.mx.y, b.mx.z};
-                    m_wysiwyg->SetupBakePages(low, high);
-                }
-            }
-        }
-        int bakeIters = int(m_wysiwyg->BakeIterations());
-        ImGui::SetNextItemWidth(120.0f);
-        if (ImGui::SliderInt("Iterations", &bakeIters, 1, 64)) {
-            m_wysiwyg->SetBakeIterations(uint32_t(bakeIters));
-        }
-        const uint32_t total = m_wysiwyg->BakePageCount();
-        const uint32_t pending = m_wysiwyg->BakePendingCount();
-        ImGui::TextDisabled("%u page(s), %u remaining%s",
-                            total,
-                            pending,
-                            m_wysiwyg->BakeBusy() ? " (baking...)" : "");
-    }
+    DrawPageBakeTool();
 
     ImGui::Separator();
     ImGui::Text("Octree precook (in-process overlay, no baker run)");
@@ -857,15 +805,15 @@ void EditorApp::DrawCookPanel() {
     DrawCubeFaceStrip();
 
     ImGui::Separator();
-    ImGui::TextDisabled("Cook = PRODUCT step: a .pak for the game/App "
-                        "(Run in App loads it). The editor is unaffected by cooks.");
+    ImGui::TextWrapped("Cook refreshes lighting and excludes notes. A review candidate includes "
+                       "saved notes and reuses existing lighting.");
     if (m_cookRunning) {
         ImGui::Text("Cooking... (detail in the task window)");
         ImGui::ProgressBar(-1.0f, ImVec2(-1, 0), "Cooking..."); // indeterminate
     } else {
         if (m_cookJustFinished) {
             ImGui::TextColored(
-                m_cookLastOk ? ImVec4(0.4f, 1.0f, 0.5f, 1.0f) : ImVec4(1.0f, 0.45f, 0.4f, 1.0f),
+                m_cookLastOk ? ui::feedbackColors.success : ui::changeColors.conflict,
                 "%s",
                 m_cookLastOk ? "Last cook finished OK." : "Last cook FAILED (see Console).");
         }
@@ -874,6 +822,13 @@ void EditorApp::DrawCookPanel() {
             CookToPak();
         }
         ImGui::SameLine();
+        if (ImGui::Button("Cook candidate")) {
+            m_cook.outPak = m_cookOutPakBuf;
+            CookToPak(false, false, true);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Include saved notes in review-candidates. Reuse existing lighting "
+                              "without rebaking.");
         if (ImGui::Button("Update bakes (no pak)")) {
             m_cook.outPak = m_cookOutPakBuf;
             CookToPak(true);

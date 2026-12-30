@@ -99,9 +99,17 @@ struct CommandBuffer final {
     // the mesh-shader gfx filter path gates on it and keeps the
     // compute+indexed CPU fallback otherwise.
     void DrawMeshTasks(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ);
-    // VK_EXT_mesh_shader: dispatch task/mesh workgroups from GPU-generated
-    // VkDrawMeshTasksIndirectCommandEXT (3 uint32 words, 12-byte stride).
-    // Caller must declare compute-write -> draw-indirect-read dependencies.
+    // VK_EXT_mesh_shader uses three uint32 group counts per command.
+    // Declare compute-write -> draw-indirect-read and any task shader
+    // reads of additional words in the same indirect stream.
+    // Counted draws require a nonzero CountedMeshIndirectLimit(). The
+    // count and commands can share a buffer at distinct aligned offsets.
+    void DrawMeshTasksIndirectCount(BufferHandle commands,
+                                    uint64_t offset,
+                                    BufferHandle count,
+                                    uint64_t countOffset,
+                                    uint32_t maxDrawCount,
+                                    uint32_t stride);
     void DrawMeshTasksIndirect(BufferHandle buffer,
                                uint64_t offset,
                                uint32_t drawCount,
@@ -154,6 +162,11 @@ struct CommandBuffer final {
     // producing writes before this read.
     void DispatchIndirect(BufferHandle buffer, uint64_t offset);
 
+    // Record a small inline transfer to a transfer-destination buffer, outside
+    // rendering. The source is copied during recording. Offsets and size must
+    // be four-byte aligned. The caller orders prior and subsequent consumers.
+    void UpdateBuffer(BufferHandle buffer, uint64_t offset, std::span<const std::byte> bytes);
+
     // Global compute -> graphics memory dependency: every write from
     // any prior stage becomes visible to every subsequent read/write.
     // The escape hatch for resources the graph's per-resource sync
@@ -171,6 +184,9 @@ struct CommandBuffer final {
     // to DRAW_INDIRECT. External graphics/transfer consumers still require
     // their own graph edges; this is not a replacement for those barriers.
     void EmitComputeMemoryBarrier(bool consumesIndirect = false);
+    // Make shader writes available to mapped host reads after this
+    // submission retires. The caller must still wait for flight reuse.
+    void PublishComputeToHost();
 
     void BindStaticVertexFmt();
 

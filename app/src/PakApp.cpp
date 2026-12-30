@@ -10,12 +10,13 @@
 // engine runtime, tour:: = the renderer layer.
 
 #include "AssetManager.h" // World-owned runtime asset service
+#include "BenchGpuFrames.h"
 #include "BistroLiveDetail.h"
 #include "BistroTerrain.h"
-#include "DeployCheck.h"
 #include "ForestDescent.h"
 #include "Host.h"
 #include "PackagedSettings.h"
+#include "PakLaunch.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
 #include "ProbeSweep.h"
@@ -26,8 +27,10 @@
 #include <imgui.h>
 
 #include <Engine/Asset/appmanifest.h>
+#include <Engine/Asset/candidate_notes.h>
 #include <Engine/Asset/cluster_serializer.h> // ListPakScenes (the discovery lane's entry pick)
 #include <Engine/Asset/pak_pager.h>
+#include <Engine/ImGui/WorldNotes.h>
 #include <Engine/Memory/memory.h>
 #include <Engine/Profile/profile.h>
 #include <Engine/WorldPartition/env_tile_pak.h>
@@ -57,35 +60,48 @@ namespace {
 // substitutes for the tail still in flight. No extra GPU waits.
 class BenchPassRecorder final : public tour::IAppElement {
   public:
-    explicit BenchPassRecorder(tour::App& host) : m_host(host) {}
+    BenchPassRecorder(tour::App& host, bool detailed)
+        : m_host(host), m_detailed(detailed), m_gpu(uint32_t(host.GetFrameBudget())) {}
     const char* ElementName() const override {
         return "BenchPassRecorder";
     }
     bool onAttach() override {
-        if (auto* swap = m_host.GetSwapchain())
-            swap->SetDetailedGpuPassTiming(true);
+        if (auto* swap = m_host.GetSwapchain(); swap && m_detailed)
+            m_previous = swap->SetDetailedGpuPassTiming(true);
         return true;
     }
     void onResize(smvk::Extent2D) override {
-        m_submitted.clear();
+        m_gpu.InvalidateFlights();
     }
     void onRender(tour::ElementFrame& frame) override {
         if (!m_host.BenchMeasuring())
             return;
         auto& swap = *frame.fb->swapchain;
-        const size_t slot = frame.fb->frameIndex;
-        if (slot >= m_submitted.size())
-            m_submitted.resize(slot + 1);
-        if (m_submitted[slot] && swap.HasGpuTiming()) {
+        const double ms = swap.GetRetiredGpuFrameMs();
+        const auto retired = m_gpu.Record(frame.fb->frameIndex, ms);
+        if (m_detailed && retired) {
             auto passes = swap.GetGpuPassTimings();
             if (!passes.empty())
-                m_frames.push_back({m_submitted[slot], swap.GetGpuFrameMs(), std::move(passes)});
+                m_frames.push_back({retired, ms, std::move(passes)});
         }
-        m_submitted[slot] = ++m_measured;
     }
     void onDetach() override {
-        if (auto* swap = m_host.GetSwapchain())
-            swap->SetDetailedGpuPassTiming(false);
+        if (auto* swap = m_host.GetSwapchain(); swap && m_detailed)
+            swap->SetDetailedGpuPassTiming(m_previous);
+        if (m_gpu.Measured() == uint32_t(m_host.GetFrameBudget())) {
+            const auto stats = m_gpu.Finish();
+            std::printf("[perf] gpu retired %zu/%u", stats.count, m_gpu.Measured());
+            if (stats.count)
+                std::printf(" ms mean %.6f p50 %.6f p95 %.6f p99 %.6f max %.6f",
+                            stats.mean,
+                            stats.p50,
+                            stats.p95,
+                            stats.p99,
+                            stats.maximum);
+            std::printf("\n");
+        }
+        if (!m_detailed)
+            return;
         // Keep formatting and stdout traffic outside the benchmark window.
         // Preserve repeated names (e.g. cascades), missing data and pass order.
         for (const auto& frame : m_frames) {
@@ -97,8 +113,9 @@ class BenchPassRecorder final : public tour::IAppElement {
                 {"frame", frame.number}, {"gpu_ms", frame.gpuMs}, {"passes", std::move(passes)}};
             std::printf("[gpu-passes] %s\n", row.dump().c_str());
         }
-        std::printf(
-            "[gpu-pass-coverage] %zu/%u measured frames retired\n", m_frames.size(), m_measured);
+        std::printf("[gpu-pass-coverage] %zu/%u measured frames retired\n",
+                    m_frames.size(),
+                    m_gpu.Measured());
     }
 
   private:
@@ -108,8 +125,9 @@ class BenchPassRecorder final : public tour::IAppElement {
         std::vector<smvk::GpuPassTiming> passes;
     };
     tour::App& m_host;
-    uint32_t m_measured = 0;
-    std::vector<uint32_t> m_submitted;
+    bool m_detailed = false;
+    bool m_previous = false;
+    BenchGpuFrames m_gpu;
     std::vector<Sample> m_frames;
 };
 
@@ -285,7 +303,12 @@ int RunPakApp(PakAppConfig cfg) {
     // Reserve linear-allocator virtual address space FIRST, before worker
     // threads, Vulkan, or asset loading (see Engine/Memory/memory.h). An
     // unsatisfiable reservation fails fast here with the OOM diagnostic.
+    cfg.run.geometryArenaMb = static_cast<uint32_t>(cfg.cli.geometryBudgetMb);
+    const auto geometry = cfg.run.Geometry();
     tour::InitMemory();
+    std::cerr << "[Geometry] source=" << geometry.SourceName() << " requestedMiB=" << geometry.mib
+              << " promotionBytes="
+              << geometry.PromotionBytes(tour::config::Runtime().GeometryBytes()) << "\n";
 
     // Node names are AUTHORING-ONLY (cluster_serializer.h's contract):
     // the runtime render lanes consume ZERO node names (the cooked
@@ -321,70 +344,27 @@ int RunPakApp(PakAppConfig cfg) {
     // Every pak this launch opens (both lanes) — the Stage-6 LOD
     // page source's pager set below.
     std::vector<std::string> launchPaks;
-    // THE SHARED CONTENT SESSION (the --project lane): one
-    // ProjectRuntime over the content registry — the manifest
-    // adopted, the loose discovery tree registered as an override,
-    // every preloaded backend adopted into the registry as the
-    // preloads resolve (LoadProjectWorld does the adoption). The
-    // world load's cross-pak resolver AND the game element's byte
-    // reads resolve through the SAME provider selection (the
-    // convergence contract — no per-layer package universes).
-    std::shared_ptr<app::ProjectRuntime> session;
+    const bool multiPak = cfg.cli.pakPaths.size() > 1 || !cfg.cli.sceneName.empty();
+    if (cfg.cli.project.empty()) {
+        if (cfg.cli.pakPaths.empty())
+            launchPaks.push_back(ResolvePakOpenPath(cfg.cli.pakPath));
+        else
+            for (const auto& pak : cfg.cli.pakPaths)
+                launchPaks.push_back(ResolvePakOpenPath(pak));
+    }
+    std::string sessionError;
+    auto session = OpenPakLaunch(cfg, launchPaks, sessionError);
+    if (!session) {
+        std::cerr << "[App] launch failed: " << sessionError << "\n";
+        return EXIT_FAILURE;
+    }
+    const auto providers = session->PakNames();
     if (!cfg.cli.project.empty()) {
-        smvk::AppManifest manifest;
-        std::string mErr;
-        if (!smvk::LoadAppManifest(cfg.cli.project, manifest, mErr)) {
-            std::cerr << "[App] appmanifest rejected: " << mErr << "\n";
-            return EXIT_FAILURE;
-        }
-        // THE SESSION: the manifest adopts into the registry (the
-        // base providers + the record table) before any graphics
-        // work — a manifest that does not adopt fails the launch
-        // loudly right here.
-        std::string sErr;
-        if (auto rt = app::ProjectRuntime::Load(cfg.cli.project, sErr)) {
-            session = std::make_shared<app::ProjectRuntime>(std::move(*rt));
-            // THE COMPILED-CATALOG GATE (fatal bootstrap
-            // validation): the game proves ITSELF against the
-            // deployed content BEFORE any preload, any Vulkan
-            // work — a mismatch is a REFUSED launch, never the
-            // old log-and-run-anyway.
-            if (cfg.compiledCatalogGate) {
-                std::string gErr;
-                if (!cfg.compiledCatalogGate(*session, gErr)) {
-                    std::cerr << "[App] the compiled catalog was"
-                                 " REJECTED: "
-                              << gErr << "\n";
-                    return EXIT_FAILURE;
-                }
-                std::cerr << "[App] compiled catalog attached +"
-                             " validated against the deployment\n";
-            }
-            // The loose discovery tree (the renderer's
-            // MountContentVfs equivalent) as a registry OVERRIDE:
-            // dev-override files win over the paks for BOTH the
-            // id form and the path form (the old split — the
-            // overlay saw loose files, the [ids] join did not —
-            // is the divergence this session exists to close).
-            // --no-vfs mutes the lane: the project's paks are
-            // then the ONLY providers.
-            if (!cfg.cli.noVfs) {
-                std::string oErr;
-                (void)session->AddLooseOverride("content", cfg.run.LooseContentRoot(), oErr);
-            }
-        } else {
-            std::cerr << "[App] the content session failed: " << sErr << "\n";
-            return EXIT_FAILURE;
-        }
-        namespace fs = std::filesystem;
-        const fs::path base = fs::path(cfg.cli.project).lexically_normal().parent_path();
+        const auto& manifest = session->Manifest();
         std::vector<std::string> pakPaths;
         bool entryFound = false;
         for (size_t i = 0; i < manifest.paks.size(); ++i) {
-            fs::path p(manifest.paks[i]);
-            if (p.is_relative())
-                p = base / p;
-            pakPaths.push_back(p.lexically_normal().generic_string());
+            pakPaths.push_back(session->PakPath(manifest.paks[i]));
             if (manifest.paks[i] == manifest.entryPak) {
                 entryPakIndex = i;
                 entryFound = true;
@@ -397,33 +377,11 @@ int RunPakApp(PakAppConfig cfg) {
         entrySceneName = manifest.entryScene;
         sceneId = StemOf(pakPaths[entryPakIndex]);
         launchPaks = pakPaths;
-        // THE DEPLOYMENT VALIDATION GATE (pre-graphics, see
-        // DeployCheck.h): every listed pak proves itself (exists +
-        // a valid image + the content-addressed NAME matching the
-        // actual bytes) and an engine shader source exists — a
-        // broken deployment is a loud, actionable failure, never
-        // a half-booted window. (The preload below re-opens the
-        // images anyway; this gate runs FIRST and checks the
-        // deployment CONTRACT the preload cannot see.)
-        for (const std::string& pak : pakPaths) {
-            std::string dErr;
-            if (!app::ValidatePakFile(pak, dErr)) {
-                std::cerr << "[App] deployment rejected: " << dErr << "\n";
-                return EXIT_FAILURE;
-            }
-        }
-        {
-            std::string dErr;
-            if (!app::ValidateEngineShaderSource(dErr)) {
-                std::cerr << "[App] deployment rejected: " << dErr << "\n";
-                return EXIT_FAILURE;
-            }
-        }
         auto futures = std::make_shared<std::vector<std::future<PakPreload>>>();
         for (size_t i = 0; i < pakPaths.size(); ++i) {
             const auto mode =
                 i == entryPakIndex ? PakPreloadMode::EntryScene : PakPreloadMode::DirectoryOnly;
-            futures->push_back(KickPakPreload(pakPaths[i], {}, {}, mode));
+            futures->push_back(PreloadProvider(*session, manifest.paks[i], mode));
         }
         projectFutures = std::move(futures);
         std::cerr << "[App] project '" << cfg.cli.project << "': " << manifest.paks.size()
@@ -448,49 +406,13 @@ int RunPakApp(PakAppConfig cfg) {
         // SAME LoadProjectWorld path (the backends adopt into the
         // session as the preloads resolve; the entry scene is
         // --scene's name or the first scene-bearing pak's).
-        const bool multiPak = cfg.cli.pakPaths.size() > 1 || !cfg.cli.sceneName.empty();
         if (multiPak) {
-            for (const std::string& pak : cfg.cli.pakPaths)
-                launchPaks.push_back(ResolvePakOpenPath(pak));
-            sceneId = cfg.cli.sceneId.empty() ? StemOf(cfg.cli.pakPaths.front()) : cfg.cli.sceneId;
-            // The content session over the discovered paks.
-            std::string dErr;
-            if (auto rt = app::ProjectRuntime::OpenDiscovered(launchPaks,
-                                                              dErr,
-                                                              /*requireIdentityBlob=*/false)) {
-                session = std::make_shared<app::ProjectRuntime>(std::move(*rt));
-                if (!cfg.cli.noVfs) {
-                    std::string oErr;
-                    (void)session->AddLooseOverride("content", cfg.run.LooseContentRoot(), oErr);
-                }
-            } else {
-                std::cerr << "[App] the content session failed: " << dErr << "\n";
-                return EXIT_FAILURE;
-            }
-            // The deployment gate (the --project contract): every
-            // named pak proves itself BEFORE any graphics work.
-            for (const std::string& pak : launchPaks) {
-                std::string pErr;
-                if (!app::ValidatePakFile(pak, pErr)) {
-                    std::cerr << "[App] deployment rejected: " << pErr << "\n";
-                    return EXIT_FAILURE;
-                }
-            }
-            {
-                std::string sErr;
-                if (!app::ValidateEngineShaderSource(sErr)) {
-                    std::cerr << "[App] deployment rejected: " << sErr << "\n";
-                    return EXIT_FAILURE;
-                }
-            }
+            sceneId = cfg.cli.sceneId.empty() ? StemOf(cfg.cli.pakPath) : cfg.cli.sceneId;
             auto futures = std::make_shared<std::vector<std::future<PakPreload>>>();
-            for (const std::string& pak : launchPaks)
-                futures->push_back(KickPakPreload(pak,
-                                                  {},
-                                                  {},
-                                                  launchPaks.size() == 1
-                                                      ? PakPreloadMode::EntryScene
-                                                      : PakPreloadMode::DirectoryOnly));
+            const auto mode =
+                providers.size() == 1 ? PakPreloadMode::EntryScene : PakPreloadMode::DirectoryOnly;
+            for (const auto& name : providers)
+                futures->push_back(PreloadProvider(*session, name, mode));
             projectFutures = std::move(futures);
             std::cerr << "[App] multi-pak discovery: " << launchPaks.size()
                       << " pak(s), entry scene "
@@ -499,32 +421,8 @@ int RunPakApp(PakAppConfig cfg) {
                       << " (session " << session->Registry().RecordCount() << " identity row(s))\n";
         } else {
             sceneId = cfg.cli.sceneId.empty() ? StemOf(cfg.cli.pakPath) : cfg.cli.sceneId;
-            // The RESOLVED pak path (the CLI arg may be relative —
-            // the preload ladder resolves it; the Stage-6 pager needs
-            // the same absolute path).
-            launchPaks.push_back(ResolvePakOpenPath(cfg.cli.pakPath));
-            // THE SINGLE-PAK LANE'S SESSION (lenient discovery over
-            // the one archive — a legacy pak joins as a path-serving
-            // provider, no identity rows) + the loose override:
-            // EVERY content read on this path (the anim-clip
-            // fallback inside PostLoadTail) resolves through the
-            // SAME provider selection as every other lane — the
-            // host overlay is no longer a content source anywhere.
-            std::string dErr;
-            if (auto rt = app::ProjectRuntime::OpenDiscovered(launchPaks,
-                                                              dErr,
-                                                              /*requireIdentityBlob=*/false)) {
-                session = std::make_shared<app::ProjectRuntime>(std::move(*rt));
-                if (!cfg.cli.noVfs) {
-                    std::string oErr;
-                    (void)session->AddLooseOverride("content", cfg.run.LooseContentRoot(), oErr);
-                }
-            } else {
-                std::cerr << "[App] the content session failed: " << dErr << "\n";
-                return EXIT_FAILURE;
-            }
             preloadFuture = std::make_shared<std::future<PakPreload>>(
-                KickPakPreload(launchPaks.back(), {}, {}, PakPreloadMode::EntryScene));
+                PreloadProvider(*session, providers.front(), PakPreloadMode::EntryScene));
             std::cerr << "Scene: pak '" << cfg.cli.pakPath << "' (id '" << sceneId << "', index "
                       << cfg.cli.sceneIndex << ")\n";
         }
@@ -617,9 +515,20 @@ int RunPakApp(PakAppConfig cfg) {
         element->SetSettingsRegistry(LoadSessionSettings(session->Registry(), cfg.cli.noVfs));
         tour::WorldRenderer& renderer = element->Renderer();
         renderer.SetSceneId(sceneId);
+        auto notes = std::make_shared<tour::notes::List>();
         renderer.SetSettingsUi(
-            [](tour::WorldRenderer& r, const tour::WorldRenderer::DebugUiFrame& frame) {
+            [notes, reading = tour::notes::Reading{}](
+                tour::WorldRenderer& r, const tour::WorldRenderer::DebugUiFrame& frame) mutable {
                 r.DrawAppDebugUi(frame);
+                if (!notes->empty()) {
+                    auto* vp = ImGui::GetMainViewport();
+                    const auto focus = r.UiModeHint() ? ImGui::GetMousePos() : vp->GetCenter();
+                    tour::notes::draw(*ImGui::GetBackgroundDrawList(),
+                                      {r.OverlayViewProjection(), vp->Pos, vp->Size},
+                                      *notes,
+                                      focus,
+                                      reading);
+                }
             });
         // Snapshot the COOKED launch identity, not the editor's live
         // world. The benchmark target consumes these same App flags.
@@ -702,6 +611,7 @@ int RunPakApp(PakAppConfig cfg) {
                 cfg.cli.benchFrames > 0 || cfg.cli.benchMoveSpeed > 0 || cfg.cli.benchTurnRate != 0,
                 cfg.cli.descent500);
         renderer.SetWorldSource([preloadFuture,
+                                 notes,
                                  descent,
                                  projectFutures,
                                  entryPakIndex,
@@ -710,6 +620,7 @@ int RunPakApp(PakAppConfig cfg) {
                                  discoveryScene,
                                  sceneIndex,
                                  nodeBudget = cfg.cli.sceneNodeBudget,
+                                 geometry,
                                  rendererRaw,
                                  placement = terrainPlacement.get(),
                                  placementShadows = cfg.run.bistroTerrainShadows,
@@ -731,10 +642,19 @@ int RunPakApp(PakAppConfig cfg) {
             std::shared_ptr<tour::PakBackend> envPageBackend;
             std::string envPakPath;
             std::string envSceneName;
-            auto captureShapePlacements = [&](const PakPreload& preload) {
+            auto captureSceneOverlays = [&](const PakPreload& preload) {
                 if (!preload.backend)
                     return true; // loader reports this failure
                 const auto& reader = preload.backend->Reader();
+                try {
+                    if (!tour::notes::readCandidateNotes(reader, *notes)) {
+                        std::cerr << "[Scene] invalid candidate notes\n";
+                        return false;
+                    }
+                } catch (const std::exception& ex) {
+                    std::cerr << "[Scene] candidate notes corrupt: " << ex.what() << "\n";
+                    return false;
+                }
                 const auto path = tour::HasIndependentWorlds(reader)
                                       ? tour::ScenePlacementPath(envSceneName)
                                       : std::string(tour::kShapePlacementsPakPath);
@@ -799,7 +719,7 @@ int RunPakApp(PakAppConfig cfg) {
                     }
                 }
                 envSceneName = entryName;
-                if (entryIdx >= preloads.size() || !captureShapePlacements(preloads[entryIdx]))
+                if (entryIdx >= preloads.size() || !captureSceneOverlays(preloads[entryIdx]))
                     return nullptr;
                 // Retain the selected pak pager independently of the
                 // preload vector, for asynchronous env subcell reads.
@@ -813,7 +733,8 @@ int RunPakApp(PakAppConfig cfg) {
                                          contentVfs,
                                          rendererRaw->GetTextureStreamer(),
                                          session.get(),
-                                         nodeBudget);
+                                         nodeBudget,
+                                         geometry);
             } else {
                 PakPreload entryPreload = preloadFuture->get();
 
@@ -824,7 +745,7 @@ int RunPakApp(PakAppConfig cfg) {
                     if (sceneIndex >= 0 && size_t(sceneIndex) < scenes.size())
                         envSceneName = scenes[size_t(sceneIndex)].name;
                 }
-                if (!captureShapePlacements(entryPreload))
+                if (!captureSceneOverlays(entryPreload))
                     return nullptr;
                 world = LoadPakWorld(std::move(entryPreload),
                                      sceneIndex,
@@ -832,7 +753,8 @@ int RunPakApp(PakAppConfig cfg) {
                                      contentVfs,
                                      rendererRaw->GetTextureStreamer(),
                                      *session,
-                                     nodeBudget);
+                                     nodeBudget,
+                                     geometry);
             }
             // Cooked static environment volumes: Pak owns the pages,
             // renderer owns GPU residency. The reader is held alive by
@@ -921,7 +843,7 @@ int RunPakApp(PakAppConfig cfg) {
             // its Scene + WorldPage resource pools are still alive.
             if (world && session) {
                 auto assets =
-                    std::make_shared<app::AssetManager>(*session, *world, &ctx, rendererRaw);
+                    std::make_unique<app::AssetManager>(*session, *world, &ctx, rendererRaw);
                 world->OwnGameAssets(std::move(assets));
             }
             if (world && descent)
@@ -1202,8 +1124,8 @@ int RunPakApp(PakAppConfig cfg) {
             app.AddElement(std::make_shared<app::ProbeSweep>(renderer, cfg.run.probeSweep));
         else if (descent)
             app.AddElement(descent);
-        if (cfg.cli.benchPasses)
-            app.AddElement(std::make_shared<BenchPassRecorder>(app));
+        if (benchFrames > 0)
+            app.AddElement(std::make_shared<BenchPassRecorder>(app, cfg.cli.benchPasses));
         // App owns the lab; reverse detach order protects the World.
         auto fixtureUi = std::make_shared<app::RuntimeProcedurals>(app, renderer, worldHandle);
         renderer.SetExtraUi([weak = std::weak_ptr<app::RuntimeProcedurals>(fixtureUi)]() {

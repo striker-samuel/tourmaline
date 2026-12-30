@@ -1,12 +1,30 @@
-# Heightfield and point-scatter brush presets
+# Sculpt, scatter and world-channel brushes
 
-Brush presets are small, inspectable `.brushpreset` text assets in
-`editor/brush_presets`. Create one with **Save brush preset** in the
-terrain inspector or Placement Graph, or edit the file directly.
-The editor discovers these assets on launch or when opening the combo.
-When launched from a build directory, the editor searches up for its
-source checkout. Custom presets written there can be checked into version
-control with the rest of the project.
+Select **Brush** and choose an operation in Tool Settings. Click a preset
+thumbnail or name. **Clay Buildup** deposits a broad plateau with a square
+alpha. **Dam Standard** cuts a narrow crease with raised banks. **Soft
+Round** builds up a feathered mound. All three are editable
+`.brushpreset` files in `editor/brush_presets`. Open **Pen and presets**
+to change the name and save a variation. The combo also lists the shipped
+copies staged beside the executable in `brush_defaults`. A local asset with
+the same name and kind wins.
+
+## Reading relief
+
+Press **Shift+F2** for terrain MatCap in the primary viewport. The toolbar
+view menu and **Sculpt > Terrain shading** offer Clay, Silver and Terracotta.
+Rotate **Light angle** to check slopes across a ridge. Increase **Relief**
+to amplify shallow changes. This only changes how the height samples are
+shaded. The mesh, picking, brush strength and saved heights stay the same.
+Silver makes changes in slope particularly apparent. The channel overlay
+takes priority while painting world channels. A viewport in F8 baked mode
+also takes priority for the single live renderer.
+
+**F2** shows terrain colors without lighting. Both editing modes allow
+50%, 75% or 100% viewport scale and optional procedural detail. **F1**
+returns to Lit. These controls are session settings. Use `--unlit` or
+`--matcap` at startup, optionally `--matcap=silver` or
+`--matcap=terracotta`.
 
 ## World channels
 
@@ -18,14 +36,25 @@ Density and coverage have their own targets and strengths.
 
 ## Terrain sculpting
 
-Select a terrain group or tile; in the inspector enable **Paint mode**.
-Pick a terrain preset, or adjust **Brush** (Raise/Lower/Flatten/Smooth/Rake),
-**Radius**, **Strength**, and **Stroke spacing**. Hold the mouse or pen
-in a 3D viewport to stamp along the terrain. Pen pressure can scale brush
-strength and radius independently. Spacing is a *fraction of the radius* (0.2
-gives closer stamps than 0.5). The world-space outline indicates the
-brush footprint. Each stamp uses the existing undoable `terrainPaint`
-command and the existing deterministic terrain replay.
+Choose **Raise**, **Lower**, **Flatten**, **Smooth** or **Rake**. An
+attached terrain asset is editable directly in 3D or from **World Map >
+Scene > Paint**. Selecting a procedural terrain group targets that group.
+**Spacing** is a fraction of brush radius. Pressure can control radius
+and strength independently. The terrain readout shows metres per sample
+and the smallest height increment. **Show affected samples** marks the
+individual changes predicted for a single dab on attached terrain. Gold
+dots rise and cyan dots sink. The markers disappear when the samples would
+overlap on screen or the radius exceeds 16 grid intervals. A smaller brush
+cannot invent samples between grid points.
+
+Use **Profile** to choose Smooth, Bell, Plateau, Crease or Linear. The
+force graph shows the radial response. Orange indicates reversed force on
+the banks of a crease. Only additive sculpt operations can reverse force.
+**Focal shift** adjusts the width of the response. **Depth mask** restricts
+the brush to a band around the ground at the center of each dab. **Half
+depth** sets its half-width in metres. Positive **Imbed** lowers the band.
+**Texture** repeats a second grayscale mask across world XZ. Adjust **Tile
+size** in metres and **Influence** separately from the tip's local alpha.
 
 ## Rake and alpha masks
 
@@ -35,26 +64,25 @@ across the brush and **Tooth width** sets the fraction of each track that
 cuts the surface. The pen eraser raises ridges. Use a larger radius or a
 denser terrain grid if the grooves are finer than the terrain samples.
 
-Choose **Import alpha** on a terrain, point-scatter or world-channel brush.
-A square grayscale PNG works well. The editor multiplies luminance by image
-opacity and resamples it to a 64 by 64 mask. White applies the full brush,
-gray attenuates it, and black protects the surface. The mask multiplies the
-existing radial falloff and pen pressure. The preview shows the tip before
-that falloff. Use **Invert alpha** to swap light and dark or **Clear alpha**
-to return to the unmasked brush.
+Open **Alpha** and choose a built-in shape or import an image. The editor
+combines luminance and opacity, then resamples the mask to 64 × 64. White
+applies full force and black protects the surface. The preview combines
+the local alpha, falloff and repeating texture. The world texture stays
+anchored as the brush moves. Rotation runs from world +X towards +Z.
+**Follow stroke** adds the drag direction to that rotation.
 
-**Rotation** is measured from world +X towards +Z. With **Follow stroke**
-on, the rotation is relative to the drag direction after the initial dab.
-Turn it off for a fixed stamp. Each terrain dab keeps its own direction
-and can be undone separately. The latest 300 commands are undoable.
-Older dabs still contribute to the saved terrain.
-
-Presets embed the mask. The optional `tip` field stores rotation, tooth
-count, width, invert, follow and the mask bytes in hexadecimal. A dash
-means no image. The terrain `-pattern` argument and scatter stamp records
-use the same format, with `=` reusing the last image in that sequence.
-Opening a scene or replaying a terrain cook needs no source image.
-World-channel painting writes the resulting pixels into the terrain masks.
+The `tip` field embeds the mask and texture. The v2 suffix holds the
+profile, focal shift, shape, depth, imbed and texture settings. A dash
+means no image. A stream of `terrainPaint -pattern` commands or scatter
+stamps can reuse the previous image in each slot with `=`. Replay needs
+no source image. On attached terrain a stroke records one sparse height
+patch in the scene. On procedural terrain, a drag is one undo step.
+Esc restores the samples touched by the whole drag and preserves any
+redo history. Flatten keeps the initial target height across tiles.
+The scene stores ordered `terrainPaint` stamps. A `-continue` flag on
+subsequent stamps restores the group on reopen. Each stamp still uses
+the same terrain `-ref` and cooks independently. Existing ungrouped
+stamps stay independent. World channels save into their own source tiles.
 
 ## Point-scatter density painting
 
@@ -67,22 +95,16 @@ not a post-filter of the editor's dots; the engine has both CPU and GPU
 evaluators for this operation. Painting only creates an authoring mask
 for this active graph.
 
-For a mesh-surface domain, the brush samples the viewport's reversed-Z
-depth attachment at the pointer and unprojects that pixel into world
-space. It does not CPU-pick triangles or edit mesh geometry. Heightfield
-domains use the heightfield ray hit; grid domains use their authored
-plane. Depth readback is asynchronous and the brush interpolates between
-resolved samples to keep stroke spacing consistent. Mouse or pen paints
-coverage; **Erase** removes it. **Radius**,
-**Opacity**, and **Spacing** control the stamp. Pen pressure can scale
-strength and radius independently. **Undo placement edit** undoes the
-last graph or brush change; one continuous brush stroke is one undo
-step. **Clear scatter mask** empties this graph's mask. Scatter stamps
-persist as `place.paint.<graph>.<index>` editor settings in the `.tour`,
-separate from mesh assets and from the graph topology.
-The brush mask is rebuilt deterministically on preview refresh, with
-256x256 samples per placement domain and bilinear sampling by the
-ecotope evaluator. The mask starts at zero (no instances) until painted.
+The viewport picks a mesh with the editor scene ray, a heightfield
+with a terrain hit and a grid with its authored plane. Erasing removes
+coverage. Each continuous stroke is one placement undo step. Missing a
+surface breaks interpolation without ending the gesture.
+
+Scene terrain paints into sparse 128 m cells, each with a 256 × 256
+mask. The editor previews at most 16 nearby painted cells. Moving to a
+different area changes the preview set. The document retains every stamp.
+The editor draws accepted placements as colored points over the viewport.
+Other domains use a mask over the placement domain.
 
 **Important:** The editor preview uses the shared mask evaluation path,
 but there is no separate GPU upload / runtime streaming asset pipeline
@@ -106,7 +128,7 @@ maxScale=1.2
 minDistance=0
 ```
 
-`kind` is `terrain` or `scatter`. Fields are validated before a
+`kind` is `terrain`, `scatter` or `world_channels`. See [typed interactions](editor_brush_interactions.md) for channel operations. Fields are validated before a
 preset applies. For terrain `operation` is 0 Raise, 1 Lower, 2 Flatten,
 3 Smooth and 4 Rake. For scatter, `density` controls the graph Density node,
 `minScale/maxScale` control the Transform node and `minDistance`

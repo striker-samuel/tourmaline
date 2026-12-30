@@ -3,11 +3,14 @@
 
 // CPU-only reflected-camera tests. No Vulkan device or shader compiler.
 #include "../engine/shaders/ocean_mirror.hlsl.h"
+#include <Engine/Renderer/planar_draw_bounds.h>
 #include <Engine/Rendergraph/planar_reflection.h>
 
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
+#include <numeric>
+#include <random>
 
 namespace {
 int checks = 0;
@@ -22,6 +25,154 @@ void Check(bool ok, const char* label) {
 bool Near(const glm::vec3& a, const glm::vec3& b, float epsilon = 1e-4f) {
     return glm::length(a - b) < epsilon;
 }
+void TestPlanarDrawBounds() {
+    tour::PlanarDrawBounds cache;
+    tour::PlanarDrawBounds::Key key{};
+    key.drawCount = 100;
+    Check(cache.Begin(key).empty() && cache.Begin(key).empty(), "small lists stay live");
+    key.drawCount = 8192;
+    Check(cache.Begin(key).empty(), "first capture is live");
+    auto rows = cache.Begin(key);
+    Check(rows.size() == key.drawCount, "stable scene admits the cache");
+    if (rows.empty())
+        return;
+    rows[0] = glm::vec4(3, 5, 7, 0);
+    Check(cache.Begin(key)[0] == glm::vec4(3, 5, 7, 0) && rows[1].w < 0.f,
+          "zero radius and untouched rows remain distinct");
+    for (auto rev : {&key.topology, &key.transforms, &key.bounds, &key.residency, &key.charts}) {
+        ++*rev;
+        Check(cache.Begin(key).empty(), "changed scene bypasses old bounds");
+        ++*rev;
+        Check(cache.Begin(key).empty(), "continuous edits never rebuild the table");
+        rows = cache.Begin(key);
+        Check(rows.size() == key.drawCount && rows.front().w < 0.f,
+              "even same-size edits clear old rejects");
+        if (!rows.empty())
+            rows[0] = glm::vec4(12, 3, 5, 2);
+    }
+    Check(key.CanCache(true) && !key.CanCache(false), "runtime dynamic draws stay live");
+    key.sourceRevision = 0;
+    Check(key.CanCache(false) && cache.Begin(key).empty(), "first source revision starts cold");
+    rows = cache.Begin(key);
+    if (!rows.empty())
+        rows.front() = glm::vec4(50, 0, 0, 1);
+    rows = cache.Begin(key);
+    Check(!rows.empty() && rows.front().x == 50, "unchanged source retains bounds");
+    ++key.transforms;
+    Check(cache.Begin(key).empty(), "in-progress transform edits discard source bounds");
+    rows = cache.Begin(key);
+    Check(!rows.empty() && rows.front().w < 0.f, "edited source recomputes bounds");
+    ++*key.sourceRevision;
+    Check(cache.Begin(key).empty(), "same-size source changes discard cached rows");
+    cache.Begin(key);
+    key.sourceRevision.reset();
+    Check(cache.Begin(key).empty() && !key.CanCache(false), "disable tracking before runtime use");
+    cache.Begin(key);
+    --key.drawCount;
+    Check(cache.Begin(key).empty(), "changed draw count invalidates the table");
+}
+
+void TestPlanarDistanceCandidates() {
+    tour::PlanarDrawBounds cache;
+    tour::PlanarDrawBounds::Key key{};
+    key.drawCount = 8192;
+    std::vector<uint32_t> ids(4096);
+    for (uint32_t i = 0; i < ids.size(); ++i)
+        ids[i] = i;
+    glm::vec4 planes[6]{};
+    const auto walk = [&](float x, float limit) {
+        cache.Begin(key);
+        return cache.Candidates(ids, {x, 0, 0}, limit, planes);
+    };
+    Check(walk(0, 80).size() == ids.size(), "first mirror walk stays live");
+    auto bounds = cache.Begin(key);
+    Check(cache.Candidates(ids, {}, 80, planes).size() == ids.size(), "warm unknown spheres");
+    for (auto& sphere : bounds)
+        sphere = {300, 0, 0, 1};
+    bounds[333] = {86, 0, 0, 1};
+    bounds[111] = {1, 0, 0, 1};
+    bounds[444] = {400, 0, 0, -1};
+    bounds[7777] = {0, 0, 0, 0};
+    const auto compact = walk(0, 80);
+    Check(compact.size() == 3 && compact[0] == 111 && compact[1] == 333 && compact[2] == 444,
+          "preserve order, guard band, uncached rows");
+    const auto edge = walk(5, 80);
+    Check(edge.size() == 3 && edge[1] == 333, "touching sphere survives camera translation");
+    ids[20] = 7777;
+    const auto changed = walk(5, 80);
+    Check(changed.size() == 4 && changed[0] == 7777, "same-size changed index list");
+    Check(walk(5, 310).size() == ids.size(), "extended range reveals distant rows");
+    Check(walk(0, 80).size() == 4 && walk(300, 80).size() == ids.size() - 3,
+          "crossing guard boundary rebuilds candidates");
+    planes[0] = glm::vec4(-1, 0, 0, 10);
+    Check(walk(0, 80).size() == 3, "distant plane rejects static rows only");
+    planes[0].w += 3;
+    Check(walk(0, 80).size() == 3, "clip translation inside the guard");
+    planes[0].w = 88;
+    Check(walk(0, 80).size() == 4, "moving clip plane reveals rejected sphere");
+    planes[0].w = 0;
+    planes[0].x = 1;
+    Check(walk(0, 80).size() == 4, "turn reveals original candidates");
+    ++key.transforms;
+    Check(walk(0, 80).size() == ids.size(), "transform edit clears distance candidates");
+}
+
+// Exercise cache hits, turns and rebuilds against the direct walk. The draw
+// cap makes order observable even if two walks otherwise find the same rows.
+void TestPlanarMovingView() {
+    tour::PlanarDrawBounds cache;
+    tour::PlanarDrawBounds::Key key{};
+    key.drawCount = 8192;
+    (void)cache.Begin(key);
+    const auto bounds = cache.Begin(key);
+    std::vector<uint32_t> ids(key.drawCount);
+    std::iota(ids.begin(), ids.end(), 0u);
+    std::mt19937 rng(228);
+    std::uniform_real_distribution<float> pos(-5000, 5000);
+    std::uniform_real_distribution<float> size(0, 150);
+    const glm::vec3 origin(-244, -1020, -9030);
+    for (auto& sphere : bounds)
+        sphere = {origin + glm::vec3(pos(rng), pos(rng), pos(rng)), size(rng)};
+    glm::vec4 planes[6]{};
+    bool match = true;
+    for (int step = 0; step < 128; ++step) {
+        cache.Begin(key);
+        const auto eye = origin + glm::vec3(16.f * step, .1f * step, -3.f * step);
+        const float angle = step * .021f;
+        const glm::vec3 forward(std::sin(angle), 0, std::cos(angle));
+        const glm::vec3 right(forward.z, 0, -forward.x);
+        const glm::vec3 up(0, 1, 0);
+        const glm::vec3 edges[] = {right, -right, up, -up};
+        for (size_t i = 0; i < 4; ++i) {
+            const auto normal = glm::normalize(forward + edges[i]);
+            planes[i] = {normal, -glm::dot(normal, eye)};
+        }
+        planes[4] = {0, 1, 0, 3.f * step};
+        const float distance = step < 74 ? 4500.f : 2700.f;
+        const auto select = [&](std::span<const uint32_t> rows) {
+            std::vector<uint32_t> selected;
+            for (auto id : rows) {
+                const auto sphere = bounds[id];
+                const glm::vec3 center(sphere);
+                const auto delta = eye - center;
+                const float reach = distance + sphere.w;
+                if (glm::dot(delta, delta) > reach * reach)
+                    continue;
+                bool outside = false;
+                for (auto p : planes)
+                    outside |= glm::dot(glm::vec3(p), center) + p.w < -sphere.w;
+                if (!outside)
+                    selected.push_back(id);
+                if (selected.size() >= (step % 3 ? 512u : 7u))
+                    break;
+            }
+            return selected;
+        };
+        match &= select(ids) == select(cache.Candidates(ids, eye, distance, planes));
+    }
+    Check(match, "moving mirror preserves exact visible order and draw caps");
+}
+
 void TestReflectionCamera() {
     const auto view = glm::lookAt(glm::vec3(2, 3, 5), glm::vec3(0, 0, 0), glm::vec3(0, 1, 0));
     const glm::mat4 projection(1.0f); // projection choice is irrelevant to reflection math
@@ -117,8 +268,7 @@ void TestWaterMirrorBudget() {
     Check(thin.height == 1, "thin mirror stays nonempty");
     Check(smvk::RoughWaterMirror(false, .8f, 0.f), "rough sea enters reduced mode");
     Check(smvk::RoughWaterMirror(false, 0.f, .9f), "heavy rain enters reduced mode");
-    Check(!smvk::RoughWaterMirror(false, .7f, 0.f) &&
-              smvk::RoughWaterMirror(true, .7f, 0.f),
+    Check(!smvk::RoughWaterMirror(false, .7f, 0.f) && smvk::RoughWaterMirror(true, .7f, 0.f),
           "weather hysteresis");
     Check(!smvk::RoughWaterMirror(true, .5f, .5f), "calm weather restores detail");
 }
@@ -164,6 +314,9 @@ void TestInvalidPlane() {
 } // namespace
 
 int main() {
+    TestPlanarDrawBounds();
+    TestPlanarDistanceCandidates();
+    TestPlanarMovingView();
     TestReflectionCamera();
     TestInvalidPlane();
     TestObliqueProjection();

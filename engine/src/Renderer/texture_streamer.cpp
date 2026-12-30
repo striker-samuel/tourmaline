@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include <Engine/App/world_page.h>
 #include <Engine/Profile/profile.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/texture_streamer.h>
 #include <Engine/Utils/ktx_error_texture.h>
+#include <Engine/smvk.h>
 
 #include <algorithm>
 #include <atomic>
@@ -17,6 +19,7 @@
 #include <thread>
 
 #include "ktx.h"
+#include "ktx_initial_tail.h"
 #include <Engine/Asset/ktx_decode.h> // IsKtx2Magic (fail-closed KTX2 magic gate)
 
 // Lives in tour (ENGINE-OWNED policy; the header carries the smvk
@@ -24,33 +27,13 @@
 // the old enclosing-smvk lookup does not exist from namespace tour.
 
 namespace tour {
-namespace {
-
-// Destroys the KTX object on scope exit (decode failures, upload throws).
-struct KtxGuard {
-    ktxTexture2* tex = nullptr;
-    explicit KtxGuard(ktxTexture2* t) : tex(t) {}
-    ~KtxGuard() {
-        if (tex)
-            ktxTexture2_Destroy(tex);
-    }
-    KtxGuard(const KtxGuard&) = delete;
-    KtxGuard& operator=(const KtxGuard&) = delete;
-};
-
-} // namespace
 
 // A Zstd KTX can cost tens of milliseconds to inflate, even for a tiny
 // mip tail. Each of two workers owns its decoded KTX through destruction.
 // Only the render thread touches the continuation and the GPU handles.
 struct TextureStreamer::Decodes {
-    struct FreeKtx {
-        void operator()(ktxTexture2* t) const {
-            ktxTexture2_Destroy(t);
-        }
-    };
     struct Result {
-        std::unique_ptr<ktxTexture2, FreeKtx> texture;
+        streaming::KtxImage texture;
         KTX_error_code status = KTX_SUCCESS;
         double decodeMs = 0;
     };
@@ -161,10 +144,76 @@ struct TextureStreamer::Decodes {
     }
 };
 
-TextureStreamer::TextureStreamer(smvk::ResourceManager& ctx, TextureStreamerConfig config)
-    : ctx_(ctx), config_(config), decodes_(std::make_unique<Decodes>()) {}
+// One registry per streamer. Pages borrow it weakly so a worker can discard
+// an unpublished page without a renderer pointer or a per-image callback.
+struct TextureStreamRegistry {
+    std::mutex mutex;
+    std::unordered_map<uint64_t, TextureStreamer::Entry> entries;
+    uint64_t slotMetaEpoch = 1;
+    // Mutations already hold mutex. The page cache samples these hints without
+    // waiting for an upload or scanning the texture table on the render thread.
+    std::atomic<uint64_t> resident{0};
+    std::atomic<uint64_t> reserve{0};
+    std::atomic<bool> allocationMiss{false};
 
-TextureStreamer::~TextureStreamer() = default;
+    void publish(TextureStreamer::Entry& e, uint32_t base) {
+        const auto oldBytes = e.tails.bytes[e.residentBase];
+        e.residentBase = base;
+        resident.fetch_add(e.tails.bytes[base] - oldBytes, std::memory_order_relaxed);
+    }
+    void add(uint64_t key, TextureStreamer::Entry&& e) {
+        const auto bytes = e.tails.bytes[e.residentBase];
+        if (entries.emplace(key, std::move(e)).second) {
+            resident.fetch_add(bytes, std::memory_order_relaxed);
+            ++slotMetaEpoch;
+        }
+    }
+    std::unique_ptr<TextureStreamer::Decodes> decodes =
+        std::make_unique<TextureStreamer::Decodes>();
+
+    // Caller holds mutex. Different generations may recycle the same slot.
+    void remove(smvk::TextureHandle handle, const void* source = nullptr) {
+        const auto it = entries.find(TextureStreamer::EntryKey(handle));
+        if (it == entries.end() || (source && source != it->second.payloadData))
+            return;
+        decodes->forget(it->first);
+        resident.fetch_sub(it->second.tails.bytes[it->second.residentBase],
+                           std::memory_order_relaxed);
+        entries.erase(it);
+        ++slotMetaEpoch;
+    }
+};
+
+TextureStreamer::TextureStreamer(smvk::ResourceManager& ctx, TextureStreamerConfig config)
+    : ctx_(ctx), config_(config), registry_(std::make_shared<TextureStreamRegistry>()) {}
+
+TextureStreamer::~TextureStreamer() {
+    // Join decoders while page teardown can still acquire the registry and
+    // wait on this lock. Waiting until the last strong reference is too late.
+    std::lock_guard lock(registry_->mutex);
+    registry_->decodes.reset();
+    registry_->entries.clear();
+}
+
+void TextureStreamer::TrackPage(WorldPage& page) {
+    if (auto old = page.textureStreams_.lock(); old && old != registry_)
+        throw std::logic_error("A page cannot borrow textures from two live streamers");
+    page.textureStreams_ = registry_;
+}
+
+void WorldPage::UnregisterStreamedTexture(smvk::TextureHandle handle) {
+    if (auto streams = textureStreams_.lock()) {
+        std::lock_guard lock(streams->mutex);
+        streams->remove(handle);
+    }
+}
+
+void WorldPage::UnregisterStreamedTextures(const void* source) {
+    if (auto streams = textureStreams_.lock()) {
+        std::lock_guard lock(streams->mutex);
+        textures.forEach([&](const auto& holder) { streams->remove(holder, source); });
+    }
+}
 
 uint64_t TextureStreamer::EstimateResidentBytes(uint32_t baseWidth,
                                                 uint32_t baseHeight,
@@ -298,7 +347,7 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
     size_t payloadSize,
     const std::string& debugName,
     const smvk::ImageCreateInfo& imageCI) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(registry_->mutex);
     if (payload == nullptr || payloadSize == 0) {
         std::cerr << "TextureStreamer: empty payload for " << debugName << std::endl;
         return {};
@@ -309,23 +358,35 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
                   << std::endl;
         return {};
     }
-    ktxTexture2* ktxTex = nullptr;
-    const KTX_error_code loadRes =
-        ktxTexture2_CreateFromMemory(static_cast<const ktx_uint8_t*>(payload),
-                                     static_cast<ktx_size_t>(payloadSize),
-                                     KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT,
-                                     &ktxTex);
-    if (loadRes != KTX_SUCCESS) {
-        std::cerr << "TextureStreamer: failed to decode " << debugName << " code " << loadRes
-                  << std::endl;
+    const auto decode = [&](ktxTextureCreateFlags flags) -> streaming::KtxImage {
+        ktxTexture2* image = nullptr;
+        const auto result = ktxTexture2_CreateFromMemory(
+            static_cast<const ktx_uint8_t*>(payload), payloadSize, flags, &image);
+        if (result != KTX_SUCCESS || !image) {
+            std::cerr << "TextureStreamer: failed to decode " << debugName << " code " << result
+                      << std::endl;
+            return {};
+        }
+        return streaming::KtxImage(image);
+    };
+    auto ktxTex = decode(KTX_TEXTURE_CREATE_NO_FLAGS);
+    if (!ktxTex)
         return {};
-    }
-    KtxGuard guard(ktxTex);
-
     const uint32_t fullMips = std::max(1u, ktxTex->numLevels);
     const uint32_t baseW = std::max(1u, ktxTex->baseWidth);
     const uint32_t baseH = std::max(1u, ktxTex->baseHeight);
     uint32_t base = initialBaseFor(fullMips, std::max(baseW, baseH));
+    auto tail = streaming::ReadInitialTail(*ktxTex, base);
+    const uint32_t uploadOrigin = tail ? base : 0;
+    if (!tail) {
+        // Full chain, unsupported layout or a failed partial read.
+        ktxTex = decode(KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT);
+        if (!ktxTex)
+            return {};
+    }
+    // The streamer always tracks full-chain mip numbers, even on a retry
+    // with fewer resident levels. Only the temporary upload is rebased.
+    auto& upload = tail ? *tail : *ktxTex;
 
     try {
         smvk::ImageCreateInfo ci = imageCI;
@@ -334,7 +395,7 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
         for (;;) {
             try {
                 holder = ctx_.CreateStreamingTexture(
-                    *ktxTex, base, fullMips - base, debugName.c_str(), ci);
+                    upload, base - uploadOrigin, fullMips - base, debugName.c_str(), ci);
                 break;
             } catch (const std::bad_alloc&) {
                 if (base >= maxBaseFor(fullMips))
@@ -342,8 +403,10 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
                 ++base;
             }
         }
-        if (!holder.valid())
+        if (!holder.valid()) {
+            smvk::OnResourceExhaustion("TextureStreamer::StreamTexture");
             return {};
+        }
 
         Entry e{};
         e.handle = holder;
@@ -358,8 +421,7 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
         e.demand.desiredBase = base;
         e.demand.lastRequestFrame = 0;
         e.lastChangeFrame = 0;
-        entries_.emplace(EntryKey(holder), std::move(e));
-        ++slotMetaEpoch_; // new slot content: gfx meta table re-upload
+        registry_->add(EntryKey(holder), std::move(e));
         return holder;
     } catch (const std::exception& ex) {
         std::cerr << "TextureStreamer: failed to upload " << debugName << " : " << ex.what()
@@ -369,10 +431,8 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
 }
 
 void TextureStreamer::Unregister(smvk::TextureHandle handle) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    decodes_->forget(EntryKey(handle));
-    entries_.erase(EntryKey(handle));
-    ++slotMetaEpoch_; // slot content gone: gfx meta table re-upload
+    std::lock_guard lock(registry_->mutex);
+    registry_->remove(handle);
 }
 
 bool TextureStreamer::RegisterExisting(smvk::TextureHandle handle,
@@ -390,8 +450,8 @@ bool TextureStreamer::RegisterExisting(smvk::TextureHandle handle,
         baseWidth == 0 || baseHeight == 0 || arrayLayers == 0 || residentBase >= fullMips ||
         fullMips >= MipTails{}.bytes.size())
         return false;
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (entries_.find(EntryKey(handle)) != entries_.end())
+    std::lock_guard<std::mutex> lock(registry_->mutex);
+    if (registry_->entries.find(EntryKey(handle)) != registry_->entries.end())
         return false;
     Entry e{};
     e.handle = handle;
@@ -414,17 +474,16 @@ bool TextureStreamer::RegisterExisting(smvk::TextureHandle handle,
     e.demand.desiredBase = residentBase;
     e.demand.lastRequestFrame = 0;
     e.lastChangeFrame = 0;
-    entries_.emplace(EntryKey(handle), std::move(e));
-    ++slotMetaEpoch_; // new slot content: gfx meta table re-upload
+    registry_->add(EntryKey(handle), std::move(e));
     return true;
 }
 
 void TextureStreamer::RequestMip(smvk::TextureHandle handle,
                                  uint32_t wantedFullMip,
                                  uint32_t frameIndex) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto it = entries_.find(EntryKey(handle));
-    if (it == entries_.end())
+    std::lock_guard<std::mutex> lock(registry_->mutex);
+    auto it = registry_->entries.find(EntryKey(handle));
+    if (it == registry_->entries.end())
         return;
     Entry& e = it->second;
     const uint32_t want = std::min(wantedFullMip, e.fullMips - 1);
@@ -443,9 +502,9 @@ uint32_t TextureStreamer::ResolveFullMip(uint32_t residentBase,
 void TextureStreamer::RequestMipFromLod(smvk::TextureHandle handle,
                                         uint32_t residentLod,
                                         uint32_t frameIndex) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto it = entries_.find(EntryKey(handle));
-    if (it == entries_.end())
+    std::lock_guard<std::mutex> lock(registry_->mutex);
+    auto it = registry_->entries.find(EntryKey(handle));
+    if (it == registry_->entries.end())
         return;
     Entry& e = it->second;
     const uint32_t want = ResolveFullMip(e.residentBase, e.fullMips, residentLod);
@@ -453,9 +512,9 @@ void TextureStreamer::RequestMipFromLod(smvk::TextureHandle handle,
 }
 
 std::vector<smvk::TextureHandle> TextureStreamer::BuildBindlessSlotMap() const {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(registry_->mutex);
     std::vector<smvk::TextureHandle> map;
-    for (const auto& [key, e] : entries_) {
+    for (const auto& [key, e] : registry_->entries) {
         (void)key;
         const uint32_t slot = ctx_.GetTextureBindlessIndex(e.handle);
         if (slot >= map.size())
@@ -466,9 +525,9 @@ std::vector<smvk::TextureHandle> TextureStreamer::BuildBindlessSlotMap() const {
 }
 
 std::vector<TextureStreamer::TextureSlotMeta> TextureStreamer::BuildSlotMeta() const {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(registry_->mutex);
     std::vector<TextureSlotMeta> meta;
-    for (const auto& [key, e] : entries_) {
+    for (const auto& [key, e] : registry_->entries) {
         (void)key;
         const uint32_t slot = ctx_.GetTextureBindlessIndex(e.handle);
         if (slot >= meta.size())
@@ -479,9 +538,9 @@ std::vector<TextureStreamer::TextureSlotMeta> TextureStreamer::BuildSlotMeta() c
     return meta;
 }
 void TextureStreamer::BuildSlotMeta(tour::FrameVector<TextureSlotMeta>& meta) const {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(registry_->mutex);
     meta.clear();
-    for (const auto& [key, e] : entries_) {
+    for (const auto& [key, e] : registry_->entries) {
         (void)key;
         const uint32_t slot = ctx_.GetTextureBindlessIndex(e.handle);
         if (slot >= meta.size())
@@ -492,8 +551,8 @@ void TextureStreamer::BuildSlotMeta(tour::FrameVector<TextureSlotMeta>& meta) co
 }
 
 uint64_t TextureStreamer::SlotMetaEpoch() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return slotMetaEpoch_;
+    std::lock_guard<std::mutex> lock(registry_->mutex);
+    return registry_->slotMetaEpoch;
 }
 
 void TextureStreamer::RequestMipsByDistance(
@@ -504,15 +563,15 @@ void TextureStreamer::RequestMipsByDistance(
     float approxWorldSize) {
     // Lock-wait split like Update: the render thread blocks here while
     // retargets (Update) or loads (StreamTexture) hold the mutex.
-    std::unique_lock<std::mutex> lock(mutex_, std::defer_lock);
+    std::unique_lock<std::mutex> lock(registry_->mutex, std::defer_lock);
     {
         SMVK_PROFILE_STREAM("TexStreamer_LockWait");
         lock.lock();
     }
     SMVK_PROFILE_STREAM("TexStreamer_RequestByDistance");
-    SMVK_PROFILE_TAG("entries", entries_.size());
+    SMVK_PROFILE_TAG("entries", registry_->entries.size());
     SMVK_PROFILE_TAG("slots", minDistBySlot.size());
-    for (auto& [key, e] : entries_) {
+    for (auto& [key, e] : registry_->entries) {
         (void)key;
         const uint32_t slot = ctx_.GetTextureBindlessIndex(e.handle);
         auto hit = minDistBySlot.find(slot);
@@ -537,15 +596,15 @@ void TextureStreamer::RequestMipsByDistance(
     float approxWorldSize) {
     // Lock-wait split like Update: the render thread blocks here while
     // retargets (Update) or loads (StreamTexture) hold the mutex.
-    std::unique_lock<std::mutex> lock(mutex_, std::defer_lock);
+    std::unique_lock<std::mutex> lock(registry_->mutex, std::defer_lock);
     {
         SMVK_PROFILE_STREAM("TexStreamer_LockWait");
         lock.lock();
     }
     SMVK_PROFILE_STREAM("TexStreamer_RequestByDistance");
-    SMVK_PROFILE_TAG("entries", entries_.size());
+    SMVK_PROFILE_TAG("entries", registry_->entries.size());
     SMVK_PROFILE_TAG("slots", minDistBySlot.size());
-    for (auto& [key, e] : entries_) {
+    for (auto& [key, e] : registry_->entries) {
         (void)key;
         const uint32_t slot = ctx_.GetTextureBindlessIndex(e.handle);
         auto hit = minDistBySlot.find(slot);
@@ -615,7 +674,7 @@ uint32_t TextureStreamer::WantedMipForDistance(uint32_t fullMips,
 bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) {
     if (newBase == e.residentBase)
         return true;
-    if (!decodes_->budget.limit)
+    if (!registry_->decodes->budget.limit)
         return false;
     // The physical pool includes pending frees and alignment. Don't repeat
     // expensive decodes every frame while waiting for old views to retire.
@@ -636,8 +695,8 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
     // target chosen by Update/WarmVisibleMips, never a stale mip request.
     Decodes::Job* job = nullptr;
     try {
-        job = decodes_->poll(e, frameIndex);
-        if (!job || !decodes_->budget.remaining)
+        job = registry_->decodes->poll(e, frameIndex);
+        if (!job || !registry_->decodes->budget.remaining)
             return false;
     } catch (const std::exception& ex) {
         // Worker creation can fail under resource pressure. Keep the
@@ -704,7 +763,7 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
                          e.name.c_str());
             return false;
         }
-        KtxGuard pinkGuard(pink);
+        streaming::KtxImage pinkGuard(pink);
         try {
             ctx_.RetargetStreamingTexture(
                 e.handle, *pink, newBase, e.fullMips - newBase, e.name.c_str());
@@ -717,34 +776,36 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
             return false;
         }
         e.errorPinned = true;
-        e.residentBase = newBase;
+        registry_->publish(e, newBase);
         e.lastChangeFrame = frameIndex;
         return true;
     }
 
     try {
         SMVK_PROFILE_STREAM("TexStreamer_RetargetUpload");
-        const auto before = decodes_->budget.remaining;
+        const auto before = registry_->decodes->budget.remaining;
         const bool complete = ctx_.StageStreamingTexture(e.handle,
                                                          *ktxTex,
                                                          newBase,
                                                          e.fullMips - newBase,
                                                          e.name.c_str(),
                                                          job->upload,
-                                                         decodes_->budget);
+                                                         registry_->decodes->budget);
         if (texTrace)
-            std::fprintf(stderr,
-                         "[TexStream] frame=%u bytes=%llu remaining=%llu publish=%d '%s'\n",
-                         frameIndex,
-                         static_cast<unsigned long long>(before - decodes_->budget.remaining),
-                         static_cast<unsigned long long>(decodes_->budget.remaining),
-                         int(complete),
-                         e.name.c_str());
+            std::fprintf(
+                stderr,
+                "[TexStream] frame=%u bytes=%llu remaining=%llu publish=%d '%s'\n",
+                frameIndex,
+                static_cast<unsigned long long>(before - registry_->decodes->budget.remaining),
+                static_cast<unsigned long long>(registry_->decodes->budget.remaining),
+                int(complete),
+                e.name.c_str());
         if (!complete) {
             retire.job = nullptr;
             return false;
         }
     } catch (const std::bad_alloc&) {
+        registry_->allocationMiss.store(true, std::memory_order_relaxed);
         e.allocationBlocked = true;
         e.allocationFailureFrame = frameIndex;
         return false;
@@ -771,7 +832,7 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
         std::fflush(stderr);
     }
 
-    e.residentBase = newBase;
+    registry_->publish(e, newBase);
     e.lastChangeFrame = frameIndex;
     return true;
 }
@@ -782,19 +843,19 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
     // TexStreamer_LockWait overlapping whoever holds the mutex (retarget
     // KTX decodes + uploads from the render thread, or StreamTexture
     // loads from workers).
-    std::unique_lock<std::mutex> lock(mutex_, std::defer_lock);
+    std::unique_lock<std::mutex> lock(registry_->mutex, std::defer_lock);
     {
         SMVK_PROFILE_STREAM("TexStreamer_LockWait");
         lock.lock();
     }
     SMVK_PROFILE_STREAM("TexStreamer_Update");
-    decodes_->beginFrame(frameIndex, config_.stagingBytesPerFrame);
-    decodes_->discardUnused(frameIndex);
-    SMVK_PROFILE_TAG("entries", entries_.size());
+    registry_->decodes->beginFrame(frameIndex, config_.stagingBytesPerFrame);
+    registry_->decodes->discardUnused(frameIndex);
+    SMVK_PROFILE_TAG("entries", registry_->entries.size());
     // 1. Decay demand for textures nobody asked for recently. Without this
     //    the first close-up would pin full res forever. Pinned (pink error)
     //    entries stay inert: their demand never moves again.
-    for (auto& [key, e] : entries_) {
+    for (auto& [key, e] : registry_->entries) {
         (void)key;
         if (e.errorPinned)
             continue;
@@ -811,7 +872,7 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
     // Update is render-thread-only, within the renderer's frame scratch lifetime.
     tour::FrameVector<Candidate> upgrades{
         tour::LinearAllocatorSTL<Candidate>{&tour::FrameAllocator()}};
-    for (auto& [key, e] : entries_) {
+    for (auto& [key, e] : registry_->entries) {
         (void)key;
         if (e.errorPinned)
             continue; // pink error entry: demand is final
@@ -828,9 +889,8 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
     // Make room before promoting. With strict admission a policy that
     // waits for oversubscription would never release stale mips at capacity.
     const auto bytes = [](const Entry& e, uint32_t base) { return e.tails.bytes[base]; };
-    uint64_t total = 0;
-    for (const auto& pair : entries_)
-        total += bytes(pair.second, pair.second.residentBase);
+    uint64_t total = registry_->resident.load(std::memory_order_relaxed);
+    registry_->allocationMiss.store(false, std::memory_order_relaxed);
     uint64_t reserve = 0;
     for (size_t i = 0; i < std::min<size_t>(upgrades.size(), config_.maxUpgradesPerFrame); ++i) {
         const Entry& e = *upgrades[i].e;
@@ -841,7 +901,7 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
     if (total > config_.budgetBytes - reserve) {
         SMVK_PROFILE_STREAM("TexStreamer_Downgrades");
         tour::FrameVector<Entry*> cands{tour::LinearAllocatorSTL<Entry*>{&tour::FrameAllocator()}};
-        for (auto& pair : entries_) {
+        for (auto& pair : registry_->entries) {
             auto& e = pair.second;
             if (!e.errorPinned && e.residentBase < maxBaseFor(e.fullMips) &&
                 e.demand.desiredBase > e.residentBase)
@@ -864,6 +924,7 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
         }
     }
 
+    const uint64_t beforeUpgrades = total;
     uint32_t upgradesDone = 0;
     {
         SMVK_PROFILE_STREAM("TexStreamer_Upgrades");
@@ -881,14 +942,19 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
         }
     }
 
+    // Published upgrades already count as resident. Only the remaining
+    // request can put pressure on standby. Never reserve for speculation.
+    registry_->reserve.store(reserve - std::min(reserve, total - beforeUpgrades),
+                             std::memory_order_relaxed);
+
     // Collection hints are disposable. Share the demand uploader and staging
     // ceiling, never raise desiredBase or trigger evictions for speculation.
     // A visible request always owns any in-progress upload of that texture.
     uint32_t prefetched = 0;
     if (!downgradesDone && upgrades.empty() && config_.maxUpgradesPerFrame) {
         for (auto handle : prefetch) {
-            auto it = entries_.find(EntryKey(handle));
-            if (it == entries_.end())
+            auto it = registry_->entries.find(EntryKey(handle));
+            if (it == registry_->entries.end())
                 continue;
             auto& e = it->second;
             // A speculative alpha change could stall on a complete masked
@@ -923,11 +989,11 @@ uint32_t TextureStreamer::WarmVisibleMips(const FrameMinDistanceMap& coveragePx,
     };
     if (coveragePx.empty() || !(budgetMs > 0) || !std::isfinite(budgetMs) || expired())
         return 0;
-    std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+    std::unique_lock<std::mutex> lock(registry_->mutex, std::try_to_lock);
     if (!lock || statsUpgrades_ >= config_.maxUpgradesPerFrame ||
         residentBytes >= config_.budgetBytes)
         return 0;
-    decodes_->beginFrame(frameIndex, config_.stagingBytesPerFrame);
+    registry_->decodes->beginFrame(frameIndex, config_.stagingBytesPerFrame);
 
     struct Candidate {
         Entry* entry;
@@ -937,7 +1003,7 @@ uint32_t TextureStreamer::WarmVisibleMips(const FrameMinDistanceMap& coveragePx,
     tour::FrameVector<Candidate> pending{
         tour::LinearAllocatorSTL<Candidate>{&tour::FrameAllocator()}};
     uint32_t scanned = 0;
-    for (auto& [key, e] : entries_) {
+    for (auto& [key, e] : registry_->entries) {
         (void)key;
         if ((++scanned & 63u) == 0 && expired())
             return 0;
@@ -974,15 +1040,34 @@ uint32_t TextureStreamer::WarmVisibleMips(const FrameMinDistanceMap& coveragePx,
     return done;
 }
 
+bool TextureStreamer::CoversPageImages(WorldPage& page) const {
+    if (page.textureStreams_.lock() != registry_)
+        return false;
+    bool covered = true;
+    std::lock_guard lock(registry_->mutex);
+    page.textures.forEach([&](const auto& holder) {
+        covered = covered && registry_->entries.contains(EntryKey(holder));
+    });
+    return covered;
+}
+
+bool TextureStreamer::PageCachePressure() const {
+    const auto budget = config_.budgetBytes;
+    const auto requested = registry_->reserve.load(std::memory_order_relaxed);
+    return registry_->allocationMiss.load(std::memory_order_relaxed) ||
+           registry_->resident.load(std::memory_order_relaxed) >
+               budget - std::min(requested, budget);
+}
+
 TextureStreamingStats TextureStreamer::GetStats() const {
     SMVK_PROFILE_STREAM("TexStreamer_GetStats");
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(registry_->mutex);
     TextureStreamingStats s{};
-    s.textureCount = static_cast<uint32_t>(entries_.size());
+    s.textureCount = static_cast<uint32_t>(registry_->entries.size());
     s.upgradesLastUpdate = statsUpgrades_;
     s.downgradesLastUpdate = statsDowngrades_;
-    s.stagedBytes = decodes_->budget.limit - decodes_->budget.remaining;
-    for (const auto& [key, e] : entries_) {
+    s.stagedBytes = registry_->decodes->budget.limit - registry_->decodes->budget.remaining;
+    for (const auto& [key, e] : registry_->entries) {
         (void)key;
         s.fullBytes += e.tails.bytes[0];
         s.residentBytes += e.tails.bytes[e.residentBase];
@@ -993,10 +1078,10 @@ TextureStreamingStats TextureStreamer::GetStats() const {
 }
 
 std::vector<TextureStreamEntryDebug> TextureStreamer::GetEntriesDebug() const {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(registry_->mutex);
     std::vector<TextureStreamEntryDebug> out;
-    out.reserve(entries_.size());
-    for (const auto& [key, e] : entries_) {
+    out.reserve(registry_->entries.size());
+    for (const auto& [key, e] : registry_->entries) {
         (void)key;
         TextureStreamEntryDebug d{};
         d.handleIndex = e.handle.index();

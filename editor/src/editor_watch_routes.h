@@ -23,6 +23,7 @@
 //                  CreateTextureAsset convention: x.png + x.texture in
 //                  the same dir): the LIVE texture refresh (the force
 //                  lane + the material-slot rewire, no scene reload)
+//   AnimationSource / GraphSource: publish a project invalidation
 //   Other          everything else: the log (kind-specific live
 //                  refresh remains a follow-up)
 //
@@ -43,6 +44,8 @@ enum class WatchRoute {
     GltfSource,
     TourDoc,
     TextureSource,
+    AnimationSource,
+    GraphSource,
     Other,
 };
 
@@ -53,6 +56,10 @@ enum class WatchRoute {
     for (char& c : ext)
         if (c >= 'A' && c <= 'Z')
             c = char(c - 'A' + 'a');
+    if (ext == ".anim" || ext == ".touranim")
+        return WatchRoute::AnimationSource;
+    if (ext == ".statemachine" || ext == ".tourfx")
+        return WatchRoute::GraphSource;
     if (ext == ".meta")
         return WatchRoute::MetaSidecar;
     if (smvk::assets::IsMeshSourceExtension(ext))

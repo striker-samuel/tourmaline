@@ -11,9 +11,8 @@
 //      view — the FROZEN view belongs to the filter legs' gfxdrawcull).
 //      A discarded draw still writes definitive 0 verdicts for every one
 //      of its candidate slots (no stale kept bits, no stale commands).
-//   2. per-cluster sphere vs the same planes + world-space normal-cone
-//      rejection (GfxConeCulled — the C++ CullCluster port; skipped for
-//      degenerate cones).
+//   2. per-cluster sphere vs the same planes + object-space normal-cone
+//      rejection (GfxConeCulled skips degenerate cones).
 //   3. temporal verdicts, all GPU-resident (zero CPU readbacks): the
 //      kept-bit parity ring holds the previous frame chain's FINAL
 //      verdicts (written smvk::limits::MaxFramesInFlight (2) frames ago —
@@ -158,7 +157,7 @@ void mainCS(uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID)
         else
             c = pcB.clusters.Get().cluster[me.clusterStart + ci];
 
-        // Sphere + world-space cone (the C++ CullCluster port, LIVE view).
+        // Sphere + object-space cone for the live view.
         // CONSERVATIVE for skinned clusters: the cone test is SKIPPED
         // unless skinConeEnabled (TOURMALINE_SKIN_CONE=1). The fit itself is
         // verified honest (the SkinDump CPU-reference cross-check agrees

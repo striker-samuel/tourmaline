@@ -101,40 +101,220 @@ uses; a recycled or legacy-owned slot emits no GPU work.
 
 ## 4. World streaming (partition → GPU scene)
 
-`ScenePageStreamer` (see `scene_page_streamer.h`) is a camera-driven page
-streamer over a partitioned-family world:
+`ScenePageStreamer` manages districts in a partitioned world. The entry
+scene stays pinned. A district enters when its bounding box touches the
+camera radius, with a bias against loading behind the viewer. It leaves
+the scene beyond 1.25 times that radius, regardless of view direction.
+The render thread removes its nodes and draw records immediately.
 
-- **Loads** pages whose world AABB is within the streaming radius of the
-  camera, and **unloads** pages beyond it (the entry scene is pinned).
-- Deserialization runs on dedicated **bin threads** (one pool shard each);
-  the render thread only folds completed pages.
-- Admission is bounded by **two budgets**:
-  - `maxLoadedMeshes_` — the mesh-count ceiling (`kMaxMeshes`), so streaming
-    never oversubscribes the GPU-driven mesh buffer.
-  - `maxLoadedVertices_` — the **resident geometry budget in vertices**
-    (configurable, default 85% of the static vertex arena).
+### Returning to a district
 
-### Heap-capacity admission
+The streamer keeps up to eight inactive pages in order of retirement.
+`SetStandbyLimit(0)` disables retention. The limit also bounds the
+number of extra CPU page objects. Each includes about 6.8 MiB of inline
+storage in x64 Release, plus its variable tables. Inactive pages still
+occupy their original vertex and index ranges, image slots and streamed
+texture working set. Pages owning even one image outside that accounting
+skip standby. They include pages with full unstreamed uploads and
+cross-package images loaded outside the streamer. Inactive pages hold
+no active scene slot. A return reuses
+the page before trimming the oldest entries, so a one-page cache handles
+a trip from A to B and back. A hit still pays for merging nodes and
+rebuilding the derived caches once per changed batch.
 
-The static **vertex** arena (not the mesh count) is the binding budget for
-dense partitioned worlds: the island's ~162k valid meshes fit under
-`kMaxMeshes`, but their vertices overflow the arena. The admission gate:
+The streamer reports `SceneStandby`, `StandbyCount`, `StandbyHits` and
+`StandbyEvictions`. Only a fully activated district can enter standby.
+A camera turn cancels unfinished work outside the current interest.
+`RequestReset()` also clears standby and cancels outstanding requests.
+Each request owns a slot until the worker acknowledges cancellation and
+any submitted prefix retires. A new request for the same scene has a
+separate slot, so an old completion cannot release its reservation.
+Pages pinned by a separate asset owner follow `World::ReleasePage`.
+This policy applies only to immutable districts. Direct Map instances
+use the [separate tile and fence protocol](map_streaming_integrator.md).
 
-```
-used + InFlightVertexEstimate() >= GeometryBudget()
-```
+### Admission and pressure
 
-- `GeometryBudget()` = the configured budget, or 85% of the arena capacity.
-- `InFlightVertexEstimate()` = the vertex cost of pages still queued/being
-  deserialized, estimated as `(dispatched mesh count) × (running per-mesh
-  vertex average observed from the arena)`. This reserves the **async carve
-  burst** — the bins carve ahead of the render-thread gate, so gating on
-  `Used()` alone would let the burst overflow the arena before the next tick.
+- Mesh and hierarchy slots must fit even on a hit. Streamed rows can
+  reuse vacated locations without moving the survivors. Each registration
+  receives a fresh GPU scene identity.
+- Cold loads use dedicated CPU decoders. They need no GPU pool shards.
+  The render thread tracks pending vertex counts and index bytes directly
+  from the manifest. Each gate combines arena usage with the matching
+  pending total. Geometry defaults to 85% of each arena. The host can
+  supply a vertex limit.
+- A cold request that needs the space takes priority over standby.
+  Pressure releases one oldest page per tick. Ordinary capacity trims
+  and an explicit reset can release several. Release still follows
+  GPU timeline retirement. The next admission uses actual arena usage.
+- The texture streamer counts resident mip bytes, reserves space for
+  demanded upgrades and reports physical allocation failures. A page
+  keeps its registrations in standby. Actual destruction unregisters
+  images and waits for decodes borrowing their source bytes before
+  dropping those bytes or image holders.
 
-When the gate trips, admission holds until far pages evict (eviction runs
-first each tick and frees their arena ranges via deferred retirement). Pages
-that were already in flight and still overflow fail **gracefully** — the
-deserialize returns null and the page is skipped, never aborting the world.
+`RetirementFuzzTests --bench-pages` adds an optional in-memory Vulkan
+benchmark. It alternates two 48,000-vertex districts with zero and one
+standby page, measuring request through upload completion. It reports
+the first request separately, including the enqueue tick, peak pending
+tick, publication and final upload drain. It checks the hit count. These are service
+latencies, independent of the renderer's frame time.
+
+### District uploads and frame submission
+
+The December 2026 overlap reproducer demonstrated that an all-producer
+flush could drain a district worker's unpublished copy. The district
+path now has one GPU owner. The synchronous entry loader remains separate.
+
+1. `DistrictIndex` builds an immutable XZ grid of 128 m cells over the
+   world manifest. Multiple cells can refer to one district. Queries
+   deduplicate candidates before testing the exact 3D bounds and view
+   direction. A district spanning over 256 cells goes in a separate list.
+   Very wide queries scan the rows directly. Eviction walks active pages.
+2. The render thread ranks by facing, closest AABB distance and scene ID.
+   A 2 by 2 cell region has a preferred decoder. A less busy worker takes
+   the request when that decoder is occupied. Each of four bins has three
+   bounded, single-producer/single-consumer slots, one in each direction
+   per outstanding request. Workers choose priority locally and sleep on
+   an atomic notification between requests.
+3. CPU workers parse scenes and materials, pack proxies, fetch dependency
+   bytes and decode KTX, including BC7 transcode. Geometry borrows spans
+   from the pinned package. A decoder yields after finishing the image
+   crossing 8 MiB of decoded data. Only the CPU image batch goes back to
+   the worker for another group. GPU handles remain with the owner.
+4. `Tick` reranks decoded work using current interest. The owner carves
+   heaps, records explicit ranges, creates images, resolves material slots
+   and publishes the district after its last submission. One 8 MiB allowance
+   covers all districts per tick. Geometry may split inside a row. A texture
+   that exceeds the budget runs alone on a fresh tick. Texture debits are
+   conservative before residency fitting. `LastUploadBytes()` reports the
+   budget consumed, capped at `SetUploadBudgetBytes()`, not physical bytes
+   on the bus. The allowance does not include subsequent mip upgrades.
+5. On cancellation the owner drops unsubmitted work and retains the private
+   page through both transfer and graphics acquire completion. Polling the
+   two timeline values does not stall the camera. Shutdown drains unfinished
+   transfers before releasing the pages.
+
+Run `RetirementFuzzTests --probe-page-overlap` for the worker pause, flush,
+reset, priority, compressed image continuation and GPU readback checks.
+`--bench-district-ranges` records 272 MiB as 34 separate 8 MiB slices
+and verifies every byte. These measure recording calls and flushes,
+independent of frame pacing.
+
+A single-scene package has no deferred districts. Terrain height pages,
+world masks, procedural coverage and texture mip streaming use separate
+paths. For example, `tools/island_population.py` emits the island as a
+single `-resident` reference. This keeps the exterior visible beyond the
+camera's district radius. The importer splits a source above 4,096 mesh
+definitions and groups all instances of each mesh together. An island
+with 200,000 placements can therefore still fit in one scene. Removing
+`-resident` from that source would move the entire island into one
+district. Local streaming would require grouping placements by world
+position while keeping shared prototypes and distant coverage available.
+
+### Bulk uploads
+
+Each producer has two independent, lazily allocated staging rings for
+device-local buffer tables. The compact ring takes a whole table up to
+and including 16 MiB. Align the start of each destination run to 16 bytes
+when sizing the table. The other ring has a 512 MiB default **limit**.
+By default its backing grows to fit in powers of two, clamped to the
+configured limit. A table four bytes over the boundary starts at 32 MiB.
+A second overlapping batch can double the backing if both allocations
+fit within the limit. This keeps the CPU copying while the GPU reads
+the earlier batch. Subsequent tables reuse that high-water allocation.
+Empty tables allocate nothing. Host-mappable targets use direct writes.
+
+If a compact table would wrap while the GPU is still reading the ring,
+the producer can put that whole table into unused space at the end of
+its existing large ring. The space must fit every aligned copy and have
+no outstanding reads or open batch. This never allocates or grows a
+large ring for a small request. When neither ring has space, normal
+range synchronization protects the compact bytes.
+
+The uploader reserves a contiguous range once per chunk. It gathers
+scattered source bytes directly into staging in table order. Adjacent
+destinations share a copy region, even for rows shorter than 16 bytes.
+A gap or a change of destination order starts a new region. Empty rows
+are skipped. Up to 64 regions fit in a command, with the same barrier
+and submit per chunk. Wrapping starts another chunk. A table using more
+than half the ring targets 64 MiB per submission to let the GPU release
+the prefix before the next wrap. A single row always stays intact. The
+producer never fills gaps between destinations or reads across source rows.
+
+Both allocations are staging memory. They are separate from the resident
+geometry and texture pools and from the 32 MiB frame and upload-ticket
+ring. The 16 and 512 MiB limits are per producer, so a busy producer can
+hold up to 528 MiB of bulk rings. Set `TOURMALINE_MEM_BULK_RING_MB` to
+change the large limit. A limit at or below 16 MiB uses just one ring of
+that size. Set `TOURMALINE_MEM_BULK_INITIAL_MB` to choose a minimum
+backing for the first large request. Matching it to the large limit
+selects a fixed large ring, still allocated lazily. Values above the
+large limit clamp to that limit. The compact tier remains independent.
+An individual copy larger than the limit can still require
+a temporary allocation outside the rings. Tables with many entries split
+at chunk boundaries.
+
+When growing, the producer tracks the last transfer reading each old
+backing. The next large request or explicit upload drain reclaims
+finished backings. Until then they count against the large limit. If the replacement would exceed
+that limit the producer waits for the oldest necessary read. A wrap
+only checks in-flight ranges from its own ring. The transfer timeline
+and graphics dependencies remain shared. Independent allocation does
+not imply independent execution on the GPU. Large texture replacements
+can borrow existing large staging space without forcing growth.
+
+`RetirementFuzzTests --bench-rings` measures CPU recording and total
+time through an explicit upload drain. Readback and byte comparison are
+outside both timers. It exercises split tables and single copies on each
+side of the boundary, then repeats 1, 64, 8 and 32 MiB copies ten times.
+Report first use and growth separately from warmed copies. The default
+test holds a transfer on a timeline semaphore on dedicated transfer
+queues with sufficient headroom. It verifies that the CPU can record
+both tiers and grow the large backing before releasing the semaphore.
+
+`RetirementFuzzTests --bench-tables` submits two 5,730-entry tables
+per iteration. It times recording and completion separately, then
+compares all returned bytes, including sentinel values in the gaps.
+The sources arrive in reverse order. The default test also exercises
+interleaved contiguous pairs and gaps across command boundaries.
+
+`RetirementFuzzTests --bench-bursts` measures back-to-back tables with
+one drain per burst. Compare the default with
+`TOURMALINE_MEM_BULK_INITIAL_MB=512` on the same build. The sequence
+alternates 32 and 1 MiB eight times, sends eight 64 MiB tables, then
+a single eight-entry 512 MiB table. It reports the active backing,
+time to record and time through completion. Each burst is read back
+in full outside the measurement. Set `TOURMALINE_TEXSTREAM_TRACE=1`
+in a separate diagnostic run to see per-producer ring allocations.
+
+#### Transfer measurements, 29 December 2026
+
+Ninja Release, RTX 5070 Ti, shared pipeline cache. Five launches of
+each policy alternated in the same executable. Each row gives the
+median time in ms from recording through the drain. Repeats use the
+median of the per-launch medians. These bursts run in order, so only
+the first row starts with both bulk rings empty.
+
+| Burst | Growing first / repeat | Fixed first / repeat | Growing large backing |
+| --- | ---: | ---: | ---: |
+| 8 × (32 + 1 MiB) | 22.20 / 11.00 | 52.35 / 11.02 | 64 MiB |
+| 8 × 64 MiB | 32.11 / 21.91 | 21.67 / 22.02 | 128 MiB |
+| 1 × 512 MiB | 60.64 / 22.10 | 21.89 / 22.03 | 512 MiB |
+
+Growth saves memory on smaller requests and shifts some initial cost
+to the first wider burst. A producer that immediately needs the whole
+ring may prefer a fixed backing. Compare on representative workloads
+before changing the default. These timings include a blocking wait
+for measurement and do not predict frame time.
+
+In a separate five-launch comparison of two 5,730-row tables, grouping
+packed positions reduced median CPU recording from 5.72 to 0.79 ms and
+time through completion from 9.96 to 0.99 ms. With gaps between the same
+positions, recording fell from 5.59 to 1.02 ms but completion still took
+9.02 ms, down from 9.81 ms. Each launch measured ten repeats after the
+first iteration. Keeping destination ranges contiguous matters even after
+the CPU work is batched.
 
 ---
 

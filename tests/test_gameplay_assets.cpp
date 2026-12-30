@@ -21,6 +21,7 @@ static void StateTests() {
     std::string err;
     const char* doc = R"(statemachine 1
 transition idle move speed > 0.1
+motion move 0123456789abcdef0123456789abcdef 2 once 1.25
 transition move idle speed <= 0.1
 transition * dead die fired
 entry idle
@@ -43,6 +44,18 @@ param die trigger
     auto change = a.Tick();
     Check(change && change->from == 0 && change->to == 1, "state.transition");
     Check(a.CurrentName() == "move" && b.CurrentName() == "idle", "state.independent");
+    Check(!b.CurrentMotion() && a.CurrentMotion() && a.CurrentMotion()->clip == 2 &&
+              !a.CurrentMotion()->loop && a.CurrentMotion()->speed == 1.25,
+          "state.motion");
+    for (const auto* invalid : {"motion idle bad 0 loop 1",
+                                "motion idle 0123456789abcdef0123456789abcdef -1 loop 1",
+                                "motion missing 0123456789abcdef0123456789abcdef 0 once 1",
+                                "motion move 0123456789abcdef0123456789abcdef 0 loop 1",
+                                "motion idle 0123456789abcdef0123456789abcdef 0 loop 0"}) {
+        tour::StateMachineAsset bad;
+        Check(!tour::ParseStateMachineText(std::string(doc) + invalid, bad, err),
+              "state.motion-invalid");
+    }
     Check(a.Fire("die"), "state.fire");
     change = a.Tick();
     Check(change && a.CurrentName() == "dead", "state.any");
@@ -59,6 +72,7 @@ param die trigger
     tour::StateMachineAsset restored;
     Check(!authored.empty() && tour::ParseStateMachineText(authored, restored, err) &&
               restored.states == graph.states && restored.entry == graph.entry &&
+              restored.motions == graph.motions &&
               restored.transitions.size() == graph.transitions.size() &&
               restored.parameters.size() == graph.parameters.size() &&
               restored.parameters[2].kind == tour::StateParamKind::Bool &&
@@ -73,8 +87,7 @@ param die trigger
     }
     // Layout is stored as comments, not a second asset format.
     restored = {};
-    Check(tour::ParseStateMachineText(
-              authored + "# editor-pos idle 12.5 -8\n", restored, err) &&
+    Check(tour::ParseStateMachineText(authored + "# editor-pos idle 12.5 -8\n", restored, err) &&
               restored.states.size() == 3,
           "state.editor-layout-comment");
 

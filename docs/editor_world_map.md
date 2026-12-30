@@ -34,6 +34,11 @@ actual frustum. The scale bar switches between metres and kilometres.
   Contours adapt to the sampled height range. This is an overview, so
   fine features may disappear at a distance. Zoom in for a closer look.
 
+Relief is lit from the northwest. Without overlays, low ground is dark teal,
+middle elevations green and high ground sandstone. On the ecotope overlay,
+teal indicates the base, gold heath and indigo wet ground. Mixed weights
+blend these colors. The display palette leaves authored channel values intact.
+
 ## Viewer
 
 In **Navigate**, click to relocate the camera without changing heading.
@@ -66,12 +71,22 @@ also selects the group. Gold tile borders use the actual shared height
 samples. The close grid uses the editor grid settings independently of
 the viewport ground-grid toggle. The regional grid uses metric divisions.
 
-**Sculpt** appears with editable terrain. Left-drag to raise, lower,
-flatten or smooth. Radius, strength and pen pressure settings are shared
-with the 3D terrain brush. Each stamp uses the regular `TerrainPaint`
-command for undo, redo and `.tour` persistence. Sculpting is limited to
-the selected procedural terrain group. Streamed atlas and placement data
-remain read-only.
+The **Scene** tab shows the attached terrain and lets you **Paint** it.
+Choose Raise, Lower, Flatten, Smooth, Rake, Scatter or Erase scatter.
+**Preset...** shares the [3D brush settings](brush_presets.md), including
+tip, pressure response and spacing. A selected procedural terrain group
+can also be sculpted. The **Ecotopes** tab edits
+[world-channel source data](world_channel_painting.md). Use Esc to cancel
+a stroke. Undo, redo and save follow the focused painting surface.
+
+## Live relief
+
+The map caches contour endpoints in world coordinates. Moving the window
+reprojects them. A local height edit updates the changed samples and a
+one-sample border for shading. The map recalculates the elevation range
+so removing the highest point also updates contour spacing. Paint that
+only changes color reuses the heights and contours. The map and the 3D
+renderer track their changes independently.
 
 ## Validation
 

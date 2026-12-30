@@ -16,6 +16,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -36,19 +37,23 @@
 #include "AssetManager.h"
 #include "AssetStore.h"
 #include "AudioRuntime.h"
+#include "BenchGpuFrames.h"
 #include "BistroValley.h"
-#include "DescentNodes.h"
-#include <Engine/Asset/tour.h>
-#include <Engine/Scene/node_schema.h>
-#include <Engine/Scene/atmosphere_profile.h>
 #include "DeployCheck.h"
+#include "DescentNodes.h"
 #include "Host.h"
 #include "MountainDescent.h"
+#include "PakLaunch.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
 #include "ProjectRuntime.h"
+#include "ProjectSceneResolver.h"
 #include "ProjectScenes.h"
 #include "Runtime.h"
+#include <Engine/Asset/tour.h>
+#include <Engine/Scene/atmosphere_profile.h>
+#include <Engine/Scene/node_schema.h>
+#include <Engine/Scene/scene.h>
 
 #include <Engine/Asset/asset_plan.h>
 
@@ -79,6 +84,31 @@ void Check(bool cond, const char* name) {
         ++g_failures;
         std::cout << "FAIL " << name << "\n";
     }
+}
+
+void TestBenchGpuFrames() {
+    app::BenchGpuFrames gaps(9);
+    Check(!gaps.Record(0, 100.) && !gaps.Record(1, 200.) && !gaps.Finish().count,
+          "bench.gpu.omit-warmup-and-tail");
+    Check(gaps.Record(1, 2.) == 2 && !gaps.Record(0, -1.) && gaps.Record(1, 7.) == 3,
+          "bench.gpu.retire-by-flight");
+    Check(!gaps.Record(0, std::numeric_limits<double>::quiet_NaN()) && gaps.Record(0, 3.) == 6,
+          "bench.gpu.missing-advances-slot");
+    gaps.InvalidateFlights();
+    Check(!gaps.Record(0, 9.) && !gaps.Record(1, 1.) && gaps.Measured() == 9,
+          "bench.gpu.resize-forgets-submissions");
+    const auto sample = gaps.Finish();
+    Check(sample.count == 3 && sample.mean == 4. && sample.p50 == 3. && sample.p95 == 7. &&
+              sample.p99 == 7. && sample.maximum == 7.,
+          "bench.gpu.valid-only");
+    app::BenchGpuFrames sorted(101);
+    sorted.Record(0, 9.);
+    for (int i = 100; i > 0; --i)
+        sorted.Record(0, double(i));
+    const auto full = sorted.Finish();
+    Check(full.count == 100 && full.mean == 50.5 && full.p50 == 50. && full.p95 == 95. &&
+              full.p99 == 99. && full.maximum == 100.,
+          "bench.gpu.nearest-rank");
 }
 
 // ---- CLI parsing (app::ParsePakAppArgs -> app::ViewerOptions) ----
@@ -179,15 +209,18 @@ editorSet -k "render.bloomIntensity" -v "0.1";
     }
     const auto map = app::bistro::ReadValley(scene);
     Check(map.basalt && map.navigation && map.navigation->world == UINT64_MAX &&
-              !map.navigation->debug, "ecotope.map-and-navigation");
+              !map.navigation->debug,
+          "ecotope.map-and-navigation");
     auto config = nlohmann::json::parse(R"({"atmosphereScale":{"distanceScale":5,
         "heightScale":2,"mie":1.5,"referenceY":29,"aerialPerspective":1}})");
     const auto air = tour::ReadAtmosphereScale(config);
     Check(air.distanceScale == 5 && air.heightScale == 2 && air.mie == 1.5f &&
               air.referenceY == 29 && air.rayleigh == 1 && air.aerialPerspective == 1,
           "atmosphere.map-parameters");
-    for (const auto* bad : {R"({"aerialPerspective":5})", R"({"mie":-1})",
-                            R"({"heightScale":0})", R"({"misprint":1})"}) {
+    for (const auto* bad : {R"({"aerialPerspective":5})",
+                            R"({"mie":-1})",
+                            R"({"heightScale":0})",
+                            R"({"misprint":1})"}) {
         config["atmosphereScale"] = nlohmann::json::parse(bad);
         bool rejected = false;
         try {
@@ -260,12 +293,13 @@ void TestDescentStress() {
     Check(!tour::LoadTourFromString("setSchema -ref 0 -at 46101 -t nan;", doc, error),
           "map.nonfinite");
     Check(tour::LoadTourFromString("setSchema -ref 2 -at 46101 -t 1;", doc, error) &&
-              !tour::ApplyTourToCluster(*page, doc, nullptr, &error), "map.dangling-ref");
+              !tour::ApplyTourToCluster(*page, doc, nullptr, &error),
+          "map.dangling-ref");
     std::ifstream in(root / "benchmarks/maps.nodeschema");
     std::vector<smvk::NodeSchema> layouts;
     tour::PakWriter writer;
-    if (!smvk::ParseNodeSchemaFile(std::string(std::istreambuf_iterator<char>(in), {}),
-                                   layouts, error) ||
+    if (!smvk::ParseNodeSchemaFile(
+            std::string(std::istreambuf_iterator<char>(in), {}), layouts, error) ||
         !tour::LoadTour((root / "tests/fixtures/descent.tour").string(), doc, error) ||
         !tour::ApplyTourToCluster(*page, doc, nullptr, &error) ||
         !smvk::SerializeCluster(*page, writer, nullptr, &error, layouts.data(), layouts.size())) {
@@ -275,8 +309,8 @@ void TestDescentStress() {
     }
     const auto image = writer.Finalize();
     const auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), error);
-    const auto* entry = reader ? reader->Find(tour::PakAssetKind::Scene, "<cluster-local>#scene")
-                               : nullptr;
+    const auto* entry =
+        reader ? reader->Find(tour::PakAssetKind::Scene, "<cluster-local>#scene") : nullptr;
     tour::TransformHierarchy scene;
     std::string name;
     if (!entry || !smvk::ParseSceneBlob(reader->Payload(*entry), scene, name, nullptr, error)) {
@@ -287,7 +321,8 @@ void TestDescentStress() {
     std::reverse(scene.tables.schemaAssocs.begin(), scene.tables.schemaAssocs.end());
     const auto data = app::bistro::ReadDescent(scene);
     Check(data.balls.size() == 3 && data.reflectionSubject == 1 &&
-              data.camera.shots.at(0).offset.y == 4 && data.camera.alternateShots.at(0).offset.y == 12,
+              data.camera.shots.at(0).offset.y == 4 &&
+              data.camera.alternateShots.at(0).offset.y == 12,
           "descent.cooked-camera-and-bodies");
     scene.tables.schemaAssocs.front().values.push_back(0);
     bool rejected = false;
@@ -326,6 +361,78 @@ void TestDescentStress() {
     pack.Step(ground, paint);
     Check(pack.bodies.size() == 500 && pack.subjects.back().center == initial,
           "descent.stress-restart");
+}
+
+void TestPageAdmission() {
+    struct Streamer {
+        uint32_t meshes = 0;
+        uint64_t vertices = 0;
+        void SetMaxLoadedMeshes(uint32_t n) {
+            meshes = n;
+        }
+        void SetMaxLoadedVertices(uint64_t n) {
+            vertices = n;
+        }
+    };
+    constexpr auto key = "TOURMALINE_GEOMETRY_BUDGET_MB";
+    const auto set = [](const char* name, const char* value) {
+#ifdef _WIN32
+        _putenv_s(name, value ? value : "");
+#else
+        if (value)
+            setenv(name, value, 1);
+        else
+            unsetenv(name);
+#endif
+    };
+    constexpr uint64_t cap = 512ull << 16;
+    constexpr uint64_t autoLimit = cap * 85 / 100;
+    struct Case {
+        const char* env;
+        uint64_t limit;
+        const char* source;
+    };
+    for (const Case& c : {Case{nullptr, autoLimit, "automatic"},
+                          {"0", autoLimit, "automatic"},
+                          {"1", 65536, "environment"},
+                          {"4096", cap, "environment"},
+                          {"4097", autoLimit, "automatic"},
+                          {"8192", autoLimit, "automatic"},
+                          {"23xyz", autoLimit, "automatic"}}) {
+        set(key, c.env);
+        set("TOURMALINE_COARSE_ONLY", nullptr);
+        auto run = tour::RunConfig::Parse();
+        // Mutating the environment after parse must not affect either path.
+        set(key, "3");
+        set("TOURMALINE_COARSE_ONLY", "1");
+        Streamer single, project;
+        std::ostringstream a, b;
+        const auto budget = run.Geometry();
+        app::ConfigurePageStreamer(single, budget, cap, 17, 1000, a);
+        app::ConfigurePageStreamer(project, budget, cap, 31, 1000, b);
+        Check(single.vertices == c.limit && project.vertices == c.limit && single.meshes == 1000 &&
+                  project.meshes == 1000 && a.str() == b.str() &&
+                  a.str().find(std::string("source=") + c.source + " ") != std::string::npos &&
+                  a.str().find("pageVertices=" + std::to_string(c.limit) + " ") !=
+                      std::string::npos,
+              "pakhost.geometry.same-limit-and-log");
+    }
+    app::ViewerOptions opts;
+    Check(ParseOk({"App", "--pak", "x.pak", "--geometry-budget-mb=6144"}, opts),
+          "pakhost.geometry.aggregate-cli");
+    auto run = tour::RunConfig::Parse();
+    run.geometryArenaMb = uint32_t(opts.geometryBudgetMb);
+    const auto budget = run.Geometry();
+    Streamer coarse;
+    std::ostringstream log;
+    constexpr uint64_t bigCap = 2048ull << 16;
+    app::ConfigurePageStreamer(coarse, budget, bigCap, 17, 1000, log);
+    Check(coarse.vertices == bigCap * 85 / 100 && coarse.meshes == 17 &&
+              log.str().find("source=cli requestedMiB=6144 ") != std::string::npos &&
+              budget.PromotionBytes(6144ull << 20) == (2048ull << 20),
+          "pakhost.geometry.cli-wins-coarse");
+    set(key, nullptr);
+    set("TOURMALINE_COARSE_ONLY", nullptr);
 }
 
 void TestCliParse() {
@@ -851,6 +958,10 @@ void TestDeployCheck() {
         std::string err;
         Check(app::ValidatePakFile(addressed.generic_string(), err),
               "deploycheck.addressed-pak-passes");
+        app::PakAppConfig cfg;
+        cfg.cli.noVfs = true;
+        Check(bool(app::OpenPakLaunch(cfg, {addressed.generic_string()}, err)),
+              "launch.single.valid-addressed-without-ids");
     }
     // The SAME bytes under a WRONG digest name: the deployment
     // contract fails (a stale/wrong pak under the expected name).
@@ -868,6 +979,20 @@ void TestDeployCheck() {
             std::cout << "  (wrong-digest: ok=" << ok << " err='" << err << "')\n";
         Check(!ok && err.find("content-address mismatch") != std::string::npos,
               "deploycheck.wrong-digest-fails");
+        app::PakAppConfig cfg;
+        cfg.cli.noVfs = true;
+        const auto rejected = [&] {
+            auto session = app::OpenPakLaunch(cfg, {badName.generic_string()}, err);
+            return !session && err.find("content-address mismatch") != std::string::npos;
+        };
+        Check(rejected(), "launch.single.reject-wrong-address");
+        cfg.cli.sceneName = "only";
+        Check(rejected(), "launch.named.reject-wrong-address");
+        cfg.cli.sceneName.clear();
+        Check(
+            !app::OpenPakLaunch(cfg, {addressed.generic_string(), badName.generic_string()}, err) &&
+                err.find("content-address mismatch") != std::string::npos,
+            "launch.multi.reject-wrong-address-on-second-provider");
     }
     // A PLAIN (legacy, non-addressed) name: passes on existence +
     // a valid image.
@@ -882,6 +1007,29 @@ void TestDeployCheck() {
         if (!ok)
             std::cout << "  (plain: err='" << err << "')\n";
         Check(ok, "deploycheck.plain-name-passes");
+        app::PakAppConfig cfg;
+        Check(bool(app::OpenPakLaunch(cfg, {plain.generic_string()}, err)),
+              "launch.single.plain-no-identity");
+        // Preserve the TOC and corrupt only a stored page. Discovery is
+        // intentionally lazy, but launch must reject this before preload.
+        const auto reader = tour::PakReader::Open(image, err);
+        if (reader && !reader->Entries().empty()) {
+            auto broken = image;
+            broken.at(size_t(reader->Entries().front().offset)) ^= 0x80;
+            const auto page = (tmp / "bad-page.pak").generic_string();
+            {
+                std::ofstream out(page, std::ios::binary);
+                out.write(reinterpret_cast<const char*>(broken.data()),
+                          std::streamsize(broken.size()));
+            }
+            Check(bool(app::ProjectRuntime::OpenDiscovered({page}, err, false)),
+                  "launch.single.toc-still-valid");
+            Check(!app::OpenPakLaunch(cfg, {page}, err) &&
+                      err.find("pak page corruption") != std::string::npos,
+                  "launch.single.reject-bad-page-before-preload");
+        } else {
+            Check(false, "launch.single.bad-page-fixture");
+        }
     }
     // Missing file: the actionable missing-deployment error.
     {
@@ -1252,6 +1400,10 @@ void TestProjectScenes() {
                                 lutPath, -1, -1, -1, -1, std::span<const uint8_t>(encodedPng))),
               "am.lut-packed-by-catalog-path");
         w.AddBlob(tour::PakAssetKind::Sound, wavPath, wav);
+        const std::string sky = R"({"skyIntensity":321,"atmosphereScale":{"mie":2.5}})";
+        w.AddBlob(tour::PakAssetKind::Skybox,
+                  "content/test.skybox",
+                  std::vector<uint8_t>(sky.begin(), sky.end()));
         // THE PER-PAK IDENTITY TABLE (the records the runtime reads —
         // the manifest's [ids] mirror is vestigial): the scene row
         // carries the cooked NAME (the id->scene join).
@@ -1333,6 +1485,78 @@ void TestProjectScenes() {
             {0x2002, smvk::kCatalogKindTexture, lutPath, ""},
             {0x4000, smvk::kCatalogKindSound, "content/audio/bells.wav", ""},
         };
+        // Exercise the same pre-graphics path used by RunPakApp.
+        {
+            app::PakAppConfig cfg;
+            cfg.cli.noVfs = true;
+            const auto one = (tmp / "one.pak").generic_string();
+            const auto two = (tmp / "two.pak").generic_string();
+            std::string why;
+            int calls = 0;
+            cfg.compiledCatalogGate = [&](app::ProjectRuntime& session, std::string& reason) {
+                ++calls;
+                return session.AttachCompiledCatalog(assets, 5, catalogFp, reason);
+            };
+            Check(!app::OpenPakLaunch(cfg, {one}, why) && calls == 1 &&
+                      why.find("compiled catalog rejected") != std::string::npos,
+                  "launch.single-refuses-partial-catalog");
+            cfg.cli.sceneName = "Church";
+            Check(!app::OpenPakLaunch(cfg, {one}, why) && calls == 2,
+                  "launch.named-scene-still-gated");
+            auto direct = app::OpenPakLaunch(cfg, {one, two}, why);
+            Check(direct && direct->CompiledCatalogAttached() && calls == 3,
+                  "launch.multi-validates-once");
+            cfg.cli.project = tapp.generic_string();
+            auto project = app::OpenPakLaunch(cfg, {}, why);
+            Check(project && project->CompiledCatalogAttached() && calls == 4,
+                  "launch.manifest-validates-once");
+            cfg.cli.project.clear();
+            cfg.compiledCatalogGate = {};
+            Check(bool(app::OpenPakLaunch(cfg, {one}, why)), "launch.viewer-no-gate");
+            const auto other = (tmp / "other" / "one.pak").generic_string();
+            Check(!app::OpenPakLaunch(cfg, {one, other}, why) &&
+                      why.find("duplicate pak provider") != std::string::npos &&
+                      why.find(other) != std::string::npos,
+                  "launch.reject-provider-collision");
+
+            for (const auto& session : {direct, project}) {
+                if (!session)
+                    continue;
+                auto pre =
+                    app::PreloadProvider(*session, "one.pak", app::PakPreloadMode::DirectoryOnly)
+                        .get();
+                Check(pre.backend && pre.scenePak == "one.pak" &&
+                          fs::path(pre.openPath) == fs::path(one) &&
+                          !session->AdoptPakBackend(one, pre.backend) &&
+                          session->AdoptPakBackend(pre.scenePak, pre.backend) &&
+                          session->OpenPak("one.pak", why) == pre.backend,
+                      "launch.provider-name-and-shared-image");
+            }
+            if (direct) {
+                using Payload = tour::worldpartition::DirectScenePayload;
+                int prepared = 0;
+                const auto backend = direct->Registry().BackendFor("one.pak");
+                auto resolve = app::MakeProjectSceneResolver(
+                    *direct,
+                    [&](const tour::ContentRecord& row,
+                        const tour::PakReader& reader,
+                        Payload& out,
+                        std::string&) {
+                        ++prepared;
+                        if (!backend || &reader != &backend->Reader() || row.sceneName != "Church")
+                            return false;
+                        out.scene = std::make_shared<tour::TransformHierarchy>();
+                        return true;
+                    });
+                direct.reset();
+                Payload result;
+                Check(!resolve(0x2000, result, why) && !resolve(0xFFFF, result, why) &&
+                          !resolve(0x1001, result, why) && prepared == 0,
+                      "map.reject-non-scene-unknown-or-unavailable");
+                Check(resolve(0x1000, result, why) && result.scene && prepared == 1,
+                      "map.resolve-from-snapshot-after-session-release");
+            }
+        }
         std::string aErr;
         Check(rt.AttachCompiledCatalog(assets, 5, catalogFp, aErr) && aErr.empty() &&
                   rt.CompiledCatalogAttached(),
@@ -1414,6 +1638,22 @@ void TestProjectScenes() {
         Check(wavBytes && *wavBytes == wav && sErr.empty(), "pscenes.facade-reads-sound-bytes");
     }
 
+    {
+        auto world = WorldWithOneCluster(true, false);
+        auto& scene = world->pages.front()->m_hierarchy;
+        scene.envAuthored = true;
+        scene.environment.skyboxUri = scene.defaultEnvironment.skyboxUri = "content/test.skybox";
+        app::PostLoadTail(*world, "one", rt);
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto& merged = world->m_hierarchy;
+            Check(!world->terrainSource.effects && merged.environment.skyIntensity == 321 &&
+                      merged.defaultEnvironment.skyIntensity == 321 &&
+                      merged.environment.skyboxAtmosphere &&
+                      merged.environment.skyboxAtmosphere->mie == 2.5f,
+                  "skybox.mesh-only-rebuild");
+            world->ResolveAndFixup_pages();
+        }
+    }
     // The host can issue imperative audio calls before the first element
     // update. Drive the actual lazy session and mixer without a device.
     {
@@ -1458,6 +1698,70 @@ void TestProjectScenes() {
             audio->onUpdate(0.0f);
             Check(audible(), "audio.autoplay-cached-clip");
             Check(app::ReleaseSound(0x4000), "audio.release-after-autoplay");
+
+            // The route belongs to A. B has a different mixer and a real emitter
+            // with the same node index. Neither the factory nor a foreign World
+            // may redirect imperative calls.
+            auto hostB = std::make_unique<tour::App>();
+            auto worldB = std::make_unique<tour::World>();
+            Check(hostB->m_audio.Init(cfg), "audio.offline-second-device");
+            def.playOnLoad = false;
+            const auto emitterB = worldB->SpawnAudioSource(glm::mat4(1.0f), UINT32_MAX, def);
+            const auto nodeB = worldB->AudioSourceNode(emitterB);
+            auto sessionB = app::ProjectRuntime::Load(tapp.generic_string(), audioErr);
+            auto sharedB = std::make_shared<app::ProjectRuntime>(std::move(*sessionB));
+            const auto makeB = [&] {
+                return app::MakeAudioRuntime(
+                    *hostB, sharedB, std::make_shared<tour::World*>(worldB.get()), nullptr);
+            };
+            auto refused = makeB();
+            Check(!refused, "audio.reject-second-host");
+            refused.reset();
+            Check(app::SetAudioSourceVolume(world, node, .75f) &&
+                      !app::SetAudioSourceVolume(*worldB, nodeB, .1f) &&
+                      !app::PlaySound(*worldB, nodeB, 0x4000).valid(),
+                  "audio.reject-foreign-world");
+            const auto queued = app::PlaySound(world, node, 0x4000);
+            Check(queued.valid(), "audio.rejection-keeps-original-route");
+
+            // The game thread detaches while only the mixer thread consumes
+            // queued commands. Drain once more after detach to cover both orders.
+            std::atomic<bool> running{false}, done{false};
+            std::thread mixer([&] {
+                do {
+                    host.m_audio.PumpOffline(samples.data(), 16);
+                    running = true;
+                } while (!done);
+            });
+            while (!running)
+                std::this_thread::yield();
+            audio->onDetach();
+            done = true;
+            mixer.join();
+            host.m_audio.PumpOffline(samples.data(), 16);
+            Check(!host.m_audio.IsVoicePlaying(queued) &&
+                      !app::SetAudioSourceVolume(world, node, .2f),
+                  "audio.detach-drains-queued-voice");
+            auto audioB = makeB();
+            Check(bool(audioB), "audio.admit-after-detach");
+            audio.reset(); // stale owner must not remove B
+            auto refusedA = app::MakeAudioRuntime(
+                host, tapp.generic_string(), std::make_shared<tour::World*>(&world), nullptr);
+            Check(!refusedA, "audio.reject-lazy-second-host");
+            const auto voiceB = app::PlaySound(*worldB, nodeB, 0x4000);
+            app::StopSound(voice);
+            Check(voiceB.valid() && voiceB.id != voice.id &&
+                      hostB->m_audio.PumpOffline(samples.data(), 16) &&
+                      hostB->m_audio.IsVoicePlaying(voiceB),
+                  "audio.stale-stop-cannot-touch-next-mixer");
+            audioB.reset();
+            refusedA.reset();
+            Check(!app::ReleaseSound(0x4000) && !app::PlaySound(world, node, 0x4000).valid(),
+                  "audio.no-route-after-destruction");
+            audio = app::MakeAudioRuntime(
+                host, tapp.generic_string(), std::make_shared<tour::World*>(&world), nullptr);
+            Check(audio && app::SetAudioSourceVolume(world, node, .5f),
+                  "audio.fresh-owner-after-destruction");
         } else {
             Check(false, "audio.offline-init");
         }
@@ -1910,7 +2214,7 @@ void TestAssetManager() {
     // PakApp's World-source setup and verify the World facade works.
     {
         auto gameWorld = std::make_unique<tour::World>();
-        auto service = std::make_shared<app::AssetManager>(*rtOpt, *gameWorld, nullptr, nullptr);
+        auto service = std::make_unique<app::AssetManager>(*rtOpt, *gameWorld, nullptr, nullptr);
         gameWorld->OwnGameAssets(std::move(service));
         Check(gameWorld->HasAssetService(), "am.world-internal-assets-installed");
         std::string unknownError;
@@ -1920,8 +2224,66 @@ void TestAssetManager() {
         // The service is destroyed first, while the World is alive.
         gameWorld.reset();
     }
+    // Two distinct resources can share one carrier. Park the page and
+    // release in both orders. The last reference alone may destroy it.
+    for (int order = 0; order < 3; ++order) {
+        auto host = std::make_unique<tour::World>();
+        auto carrier = MeshFamilyCluster(treeFamily + "#mesh.0/prim.0");
+        tour::StaticMesh extra{};
+        extra.geometry.vertexCount = 3;
+        extra.geometry.indexCount = 3;
+        extra.geometry.surfaces.push_back(tour::Surface{0, 3, 0});
+        const auto rockRow = carrier->staticMeshes.create(std::move(extra));
+        carrier->RegisterMeshUri(rockFamily + "#mesh.0/prim.0", rockRow);
+        auto* page = carrier.get();
+        host->RegisterPage(std::move(carrier));
+        host->ResolveAndFixup_pages();
+        auto manager = std::make_unique<app::AssetManager>(*rtOpt, *host, nullptr, nullptr);
+        auto& current = *manager;
+        host->OwnGameAssets(std::move(manager));
+        app::MeshLoadOptions transient;
+        transient.keepResident = false;
+        const auto a = current.LoadMesh(0x3000, err, transient);
+        const auto b = current.LoadMesh(0x3001, err, transient);
+        const bool shared =
+            a && b && a != b && page->assetRefs == 2 && current.Store().HeldClusterCount() == 1;
+        Check(shared, "am.shared-carrier-two-handles");
+        if (!shared)
+            continue;
+        if (order == 2) {
+            const auto node = host->AddNode();
+            Check((*host)[node].SetMesh(a), "am.replace-bound");
+            const auto oldLut = host->LoadLut(0x2002, err);
+            host->OwnGameAssets(
+                std::make_unique<app::AssetManager>(*rtOpt, *host, nullptr, nullptr));
+            Check(page->assetRefs == 0 && host->IsGameNode(node) &&
+                      !FindMesh(host->m_hierarchy, tour::NodeHandleSlot(node)),
+                  "am.replace-unbind-release");
+            const auto fresh = host->LoadMesh(0x3000, err);
+            const auto freshLut = host->LoadLut(0x2002, err);
+            Check(fresh && oldLut && freshLut && fresh != a && freshLut != oldLut &&
+                      !host->UnloadMesh(a) && !host->UnloadLut(oldLut),
+                  "am.replace-stale");
+            host->UnloadCluster(*page);
+            Check(host->retainedPages.size() == 1, "am.destroy-with-parked-page");
+            host.reset();
+            continue;
+        }
+        host->UnloadCluster(*page);
+        const auto first = order ? a : b;
+        const auto last = order ? b : a;
+        Check(host->retainedPages.size() == 1 && host->UnloadMesh(first) &&
+                  host->retainedPages.size() == 1 && page->assetRefs == 1 &&
+                  current.MeshValid(last) && !host->UnloadMesh(first),
+              "am.shared-first-release-preserves-page");
+        Check(host->UnloadMesh(last) && host->retainedPages.empty() && !host->UnloadMesh(last) &&
+                  current.Store().HeldClusterCount() == 0 && current.LoadedMeshCount() == 0,
+              "am.shared-final-release-drops-page");
+    }
     tour::World world;
-    app::AssetManager assets(*rtOpt, world, nullptr, nullptr);
+    auto service = std::make_unique<app::AssetManager>(*rtOpt, world, nullptr, nullptr);
+    auto& assets = *service;
+    world.OwnGameAssets(std::move(service));
     // ---- the GI lane ----
     {
         app::GiHandle day = assets.LoadGI(0x6000, err);
@@ -2295,6 +2657,11 @@ void TestAssetManager() {
             Check(!assets.LoadMeshByPlan(badPak, berr) &&
                       berr.find("version skew") != std::string::npos,
                   "planlane.bad-pak-index-refused");
+            Check(assets.LoadedMeshCount() == 1, "planlane.handle-counted");
+            assets.UnloadAllMeshes();
+            Check(!assets.MeshValid(byPlan) && !world.UnloadMesh(byPlan) &&
+                      assets.LoadedMeshCount() == 0 && assets.Store().HeldClusterCount() == 0,
+                  "planlane.bulk-unload-invalidates-slot");
         }
     }
     fs::remove_all(tmp, ec);
@@ -2370,6 +2737,7 @@ int main() {
     // CTest captures stdout through a pipe: flush each check so a Linux
     // crash identifies the last completed assertion in the job log.
     std::cout << std::unitbuf;
+    TestBenchGpuFrames();
     // The pscenes/scene tests load hand-built paks WITHOUT the cooked
     // static-cull BVH section; the strict fail-on-open gate (added for the
     // deployment/launch path) would abort them. Opt this test process into
@@ -2382,6 +2750,7 @@ int main() {
     TestParallelCrcFirstUse();
     TestDescentStress();
     TestCliParse();
+    TestPageAdmission();
     TestBistroValley();
     TestEcotopeLighting();
     TestRuntime();

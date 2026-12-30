@@ -570,3 +570,5 @@ project_plans.h
 
 # Editor bake/cook live log files in project roots.
 .tourmaline/logs/
+# Private Level workspaces include local service credentials.
+.tourmaline/workspaces/

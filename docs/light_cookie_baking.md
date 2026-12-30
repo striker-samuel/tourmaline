@@ -1,77 +1,87 @@
-# Fixture light cookie baking (design and record format)
+# Bake a spot fixture into a flat cookie
 
-The fixture workflow follows Pierre Yves Donzallaz, *Create High-Quality Light
-Fixtures in Unity* (2019), especially pp. 9–16 (capture sphere, point-emitter
-radius and selective self-shadowing) and pp. 19–24 (capture isolation and import).
+Open a project. Select the meshes that should imprint the fixture pattern,
+then Ctrl-click the spot light last so it becomes the primary selection.
+Open **Inspector → Cookie (spot gobo) → Bake fixture cookie**.
 
-## Current implementation
+- **Bake Selection** uses only explicitly selected mesh nodes. A group does
+  not include its descendants. Leave the bulb, arms and room geometry out
+  unless their silhouettes belong in the pattern.
+- **Resolution** sets the square output size from 16 to 4096 texels.
+  Start at 256. **Receiver (m)** is axial distance along the spot direction.
+  A blocker on or beyond this plane contributes no shadow.
+- **Softness (px)** sets the Gaussian filter radius from 0 to 32 output
+  texels. Zero gives a hard silhouette. Double the radius when doubling
+  resolution to keep the same apparent width.
+- **Rebake Saved Meshes** resolves the last successful selection by UUID
+  and uses the current controls and transforms. Inspect the thumbnail and
+  save the tour to retain the recipe and cookie binding.
 
-A `.tour` can retain the inputs of a fixture-cookie bake independently of
-the generated texture:
+The editor generates a linear, clamp-edge, mipmapped RGBA8 texture under
+`content/textures/fixture_<id>.texture` with a sibling PNG and metadata.
+White transmits the light and black blocks it. A rebake refreshes the same
+asset. Undoing a cookie assignment restores the previous binding. File
+writes and recipe updates stay in place. Old recipes with custom paths
+receive a new generated output on first bake to protect unrelated files.
+
+## Capture and resolve
+
+1. Resolve the spot and selected meshes from the live world. Transform
+   retained vertices once into the runtime `SpotConeUV` basis. Missing
+   inputs fail the whole bake. Opaque triangles are double-sided.
+2. On request only, record one indexed depth-only draw. The vertex shader
+   emits clip coordinates (x / tanOuter, y / tanOuter, near, z) with
+   positive forward z. Reversed D32 uses a zero clear and greater test.
+   The near plane is at most 0.1 mm. No fragment shader or BVH is needed.
+3. After the frame submits, read back D32 once. The CPU reconstructs axial
+   depth, normalizes by receiver distance and clamps to [0,1]. For nonzero
+   softness, form the first two moments of both exp(10(z−1)) and −exp(−10z).
+   Filter all four moments horizontally and vertically with clamped edges.
+   Evaluate both one-sided variance bounds at the receiver and take the
+   lower visibility. The hard mode compares depth directly.
+4. Save opaque grayscale RGBA. The existing spot cookie sampler consumes
+   the flat texture. Runtime lighting has no new passes or moment samples.
+
+This is a fixed projection. The blur cannot vary with the actual receiver
+or reproduce light transport through glass. Fine geometry below a pixel
+may vanish. The synchronous readback, filter and import can pause the editor,
+especially at 4096 where two float4 moment arrays alone use 512 MiB.
+Point and directional lights have no fixture bake controls.
+
+## Persistence
 
 ```tour
-lightCookieBake -light "spot-uuid" -output "content/textures/wall_lamp.texture" -resolution 512 -samples 128 -radius 0.025 -distance 3 -occluder "shade-uuid" -occluder "reflector-uuid";
+lightCookieBake -light "spot-uuid" -output "content/textures/fixture_0123456789abcdef0123456789abcdef.texture" -resolution 512 -softness 6 -distance 3 -occluder "shade-uuid" -occluder "reflector-uuid";
 ```
 
-The parsed `tour::LightCookieBake` records are retained by the editor's
-save/replay mirror. The output is a project-relative `.texture` asset. The
-standard `setLightAttr cookie` binding remains the separate reference to
-the actual baked texture (the recipe is not sampled by the renderer).
+One recipe per light. Legacy sample and radius fields round-trip for
+compatibility. Missing softness defaults to 4 pixels. The textureAsset
+record imports the descriptor using the project-relative key, and
+setLightAttr cookie binds that key independently of the recipe.
 
-Fields:
-- `light`: UUID of the source light, not its mutable node index.
-- `occluder`: repeatable UUIDs of **only** meshes participating in
-  self-occlusion. Excluding bulb mounts/large arms avoids projecting
-  irrelevant shadows back onto the fixture itself (guide p. 13).
-- `output`: project-relative `.texture` asset target.
-- `resolution`: power-of-two texture width/height (16–4096).
-- `samples`: rays per output texel (1–4096).
-- `radius`: source radius in meters; 0 gives hard shadows.
-- `distance`: reference capture radius in meters; affects penumbra width.
+## Validation criteria
 
-Malformed records are rejected on load. Existing tours without
-`lightCookieBake` lines are unaffected.
+Build Editor, CookieResolveTests, LightCookieTests and TourTests with
+Ninja and the project dependencies installed. Run the focused suite with
+`ctest --test-dir <build> -R '^(cookie_resolve|light_cookie|tour)_tests$' --output-on-failure`.
 
-## The geometric baker (implemented)
+On a Vulkan editor host, enable validation and check the following.
 
-`tour::BakeSpotLightCookie(World&, const LightCookieBake&,
-LightCookieBakeResult&, std::string&)` (Engine/GI/light_cookie_bake.*) turns
-a recipe into an opaque-coverage RGBA image, no GPU required:
-
-1. Resolve the light node by stable UUID, read its `SceneLight` (spot only)
-   and world frame (position = the node's global translation, aim =
-   `globalTransform * (0,0,-1)` via `GltfPunctualAimAxis`, matching the
-   renderer's spot build).
-2. Assemble world-space triangles from **only** the recipe's occluder UUIDs
-   (the source node transform is applied once, as in `AssembleTraceScene`),
-   and build an occluder-only `tour::TriangleBvh`.
-3. Cast `samples` rays per texel from jittered emitter positions (a uniform
-   disc of radius `radius`) through each cone-projected pixel to
-   `distance`, averaging the unoccluded fraction in linear space — an opaque
-   TinyBVH `AnyHit` pass. White = unoccluded, black = blocked. The cone basis
-   is the runtime `SpotConeUV` upRef/s/u branch, so the image V axis lines up
-   with the shader's gobo projection without a flip.
-4. A stale/missing light or occluder UUID, a non-spot light, or an empty
-   occluder set fails loudly (never a silently-partial cookie).
-
-The pixel payload is the CALLER's job: the `.texture` descriptor + its source
-image are written through the shared `smvk::assets` texture library (the
-editor / cook link source_import; the engine does not), then imported into the
-cluster pool so `FindTextureByUri(cookieUri)` resolves it — the same lookup
-the renderer performs for `setLightAttr cookie`. `tests/test_light_cookie.cpp`
-proves the chain end to end (recipe -> bake -> .texture -> pool -> uri).
-
-## Remaining before the in-editor workflow is complete
-
-1. In the spot-light inspector, capture multi-selected mesh UUIDs and offer
-   edit fields for the record plus a **Bake Cookie** action that writes the
-   `.texture`/source image and binds the cookie URI (the editor UI was
-   intentionally deferred; the underlying bake + asset pipeline is done).
-2. Re-baking, cancellation, progress, source-hash invalidation, undo/redo,
-   and deletion/rename behavior around the editor action.
-3. Point lights need a six-face cubemap cookie **renderer and shader** path:
-   Tourmaline's current cookie sampling is spot-only, so don't present point
-   light cookies as supported until that is implemented.
-4. The geometric baker handles opaque coverage; colored transmission,
-   reflections and caustics would require a material-aware transport
-   extension, beyond a binary TinyBVH `AnyHit` pass.
+1. Aim a 45° half-angle spot down −Z. Place a 0.8 m square centered 2 m
+   in front of it. Bake at 64, receiver 5 m, softness 0. Expect a black
+   12 × 12 center, white corners and opaque alpha. Move the square toward
+   +Y and confirm the imprint moves toward increasing V in the PNG and
+   matches the projected pattern. Reverse winding and expect identical pixels.
+2. Add an unselected blocker across the cone. The PNG must be unchanged.
+   Include it in Bake Selection and verify its imprint. Move the receiver
+   in front of both meshes and expect all white. Delete a saved mesh and
+   verify rebake reports an error without changing the existing asset.
+3. Compare softness 0, 4 and 12 on a wide edge. Expect binary coverage at
+   zero and increasing transition widths, with distant white and black
+   regions preserved. Repeat unchanged inputs and compare decoded pixels.
+4. Save and reopen both imported and editor-created spots, rebake without
+   reselecting meshes, then cook. Verify one recipe and texture import per
+   output, stable GUID, updated thumbnail and visible cookie in the cooked app.
+5. Inspect a frame capture. Expect one FixtureCookie draw on request,
+   no fixture draw while idle, no validation errors and no runtime shader
+   changes. Record first and repeat bake times separately at 256 and 1024.

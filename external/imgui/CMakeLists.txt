@@ -62,9 +62,24 @@ if(IMGUI_BACKEND_VULKAN)
          string(SUBSTRING "${_tail}" ${_close} -1 _tail)
          string(REPLACE "barrier.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;"
                         "barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;" _tail "${_tail}")
-         set(_backend "${CMAKE_CURRENT_BINARY_DIR}/imgui_impl_vulkan.cpp")
-         file(GENERATE OUTPUT "${_backend}" CONTENT "${_prefix}${_tail}")
+         set(_src "${_prefix}${_tail}")
      endif()
+     # The pinned backend continues into vkUpdateDescriptorSets even after
+     # an allocation failure. Return a null texture so the caller can draw
+     # its fallback. Apply this to the build copy only.
+     set(_alloc "VkResult err = vkAllocateDescriptorSets(v->Device, &alloc_info, &descriptor_set);")
+     string(FIND "${_src}" "${_alloc}" _alloc_pos)
+     if(_alloc_pos LESS 0)
+         message(FATAL_ERROR "Review the ImGui texture allocation guard for this backend version")
+     endif()
+     string(REPLACE "${_alloc}\n        check_vk_result(err);"
+                    "${_alloc}\n        check_vk_result(err);\n        if (err != VK_SUCCESS) return VK_NULL_HANDLE;"
+                    _guarded "${_src}")
+     if(_guarded STREQUAL _src)
+         message(FATAL_ERROR "ImGui allocation guard was not applied")
+     endif()
+     set(_backend "${CMAKE_CURRENT_BINARY_DIR}/imgui_impl_vulkan.cpp")
+     file(GENERATE OUTPUT "${_backend}" CONTENT "${_guarded}")
      target_sources(imgui_backend_vulkan INTERFACE "${_backend}")
      target_include_directories(imgui_backend_vulkan INTERFACE
          ${IMGUI_DIR} ${IMGUI_DIR}/backends

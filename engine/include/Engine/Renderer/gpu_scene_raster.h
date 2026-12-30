@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <type_traits>
 
@@ -109,6 +110,41 @@ struct RasterIndirectCommand {
 // native meshes after the meshlet boundary still need indexed draws.
 [[nodiscard]] constexpr bool NeedsIndexedRaster(bool taskActive, bool nativeSuffix) noexcept {
     return !taskActive || nativeSuffix;
+}
+
+// A task frame only builds indexed commands for the native suffix.
+// If only indexed motion is available, retain the full indexed stream
+// before raster work is partitioned. A suffix cannot cover meshlets.
+[[nodiscard]] constexpr bool NeedsFullIndexedMotion(bool requested,
+                                                    bool indexedReady,
+                                                    bool taskReady) noexcept {
+    return requested && indexedReady && !taskReady;
+}
+
+// A successfully prepared empty raster view owns its GPU sources too.
+// No motion shader runs for it. Failed admission, missing motion programs
+// with nonempty work and genuinely legacy items still need direct draws.
+[[nodiscard]] constexpr bool MotionOwnsGpuSources(bool taskMotion,
+                                                  bool indexedMotion,
+                                                  bool rasterActive,
+                                                  bool taskActive,
+                                                  uint32_t commandCapacity) noexcept {
+    return taskMotion || (!taskActive && (indexedMotion || (rasterActive && commandCapacity == 0)));
+}
+
+// Choose once at startup. Indexed meshlet selection takes precedence over
+// a task override. Placement requests its own backend independently.
+[[nodiscard]] constexpr bool WantsTaskMesh(bool indexedMeshlets,
+                                           std::optional<bool> taskOverride,
+                                           bool preferIndexed) noexcept {
+    return !indexedMeshlets && taskOverride.value_or(!preferIndexed);
+}
+
+// Only eight-bin indexed raster carries the ProjectLit family bit. An
+// explicit task request still runs the strict admission diagnostics.
+[[nodiscard]] constexpr bool NeedsIndexedProjectLit(uint32_t projectLitCount,
+                                                    bool forceTaskMesh) noexcept {
+    return projectLitCount != 0 && !forceTaskMesh;
 }
 
 // The compact kernel only emits the four StandardLit classes and cannot
@@ -237,10 +273,13 @@ struct RasterVsPush {
     // never fault).
     uint64_t skinDeformed = 0;
     uint32_t skinDeformedBase = 0;
-    uint32_t skinValid = 0; // Main packs ScenePaletteMode in bits 1..3.
+    // Bits above bit 0 carry ScenePaletteMode for Main or the number
+    // of deformed vertices for the directional shadow shader.
+    uint32_t skinValid = 0;
 };
 static_assert(sizeof(RasterViewData) == 96);
 static_assert(sizeof(RasterVsPush) == 48);
+static_assert(offsetof(RasterVsPush, skinDeformed) == 32);
 
 // Previous-frame instance transform for the batched motion-vector VS.
 // Indexed by PERSISTENT instance slot; generation matches the instance

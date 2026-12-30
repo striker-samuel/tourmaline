@@ -12,7 +12,7 @@
 namespace {
 
 #define TL_ASSERT_KEY(engineName, sdlName)                                                         \
-    static_assert(static_cast<uint16_t>(tour::Key::engineName) == SDL_SCANCODE_##sdlName,         \
+    static_assert(static_cast<uint16_t>(tour::Key::engineName) == SDL_SCANCODE_##sdlName,          \
                   "tour::Key::" #engineName " must match SDL_SCANCODE_" #sdlName)
 
 TL_ASSERT_KEY(A, A);
@@ -124,7 +124,7 @@ TL_ASSERT_KEY(RightSuper, RGUI);
 #undef TL_ASSERT_KEY
 
 #define TL_ASSERT_PAD_BUTTON(engineName, sdlName)                                                  \
-    static_assert(static_cast<int>(tour::GamepadButton::engineName) ==                            \
+    static_assert(static_cast<int>(tour::GamepadButton::engineName) ==                             \
                       SDL_GAMEPAD_BUTTON_##sdlName,                                                \
                   "tour::GamepadButton::" #engineName " must match SDL's layout")
 
@@ -158,7 +158,7 @@ TL_ASSERT_PAD_BUTTON(Misc6, MISC6);
 #undef TL_ASSERT_PAD_BUTTON
 
 #define TL_ASSERT_PAD_AXIS(engineName, sdlName)                                                    \
-    static_assert(static_cast<int>(tour::GamepadAxis::engineName) == SDL_GAMEPAD_AXIS_##sdlName,  \
+    static_assert(static_cast<int>(tour::GamepadAxis::engineName) == SDL_GAMEPAD_AXIS_##sdlName,   \
                   "tour::GamepadAxis::" #engineName " must match SDL's layout")
 
 TL_ASSERT_PAD_AXIS(LeftX, LEFTX);
@@ -203,6 +203,108 @@ smvk::SdlInputBackend::~SdlInputBackend() {
     gamepads_.clear();
 }
 
+bool smvk::SdlInputBackend::RouteWindowEvent(SDL_Event& e,
+                                             SDL_WindowID main,
+                                             const tour::Input& input) {
+    const auto scene = sceneWindow_ ? sceneWindow_ : main;
+    SDL_WindowID eventWindow = 0;
+    SDL_PenID pen = 0;
+    switch (e.type) {
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        return !e.window.windowID || e.window.windowID == main;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        return !e.window.windowID || e.window.windowID == main || e.window.windowID == scene;
+    case SDL_EVENT_PEN_PROXIMITY_IN:
+    case SDL_EVENT_PEN_PROXIMITY_OUT:
+        eventWindow = e.pproximity.windowID;
+        pen = e.pproximity.which;
+        break;
+    case SDL_EVENT_PEN_DOWN:
+    case SDL_EVENT_PEN_UP:
+        eventWindow = e.ptouch.windowID;
+        pen = e.ptouch.which;
+        break;
+    case SDL_EVENT_PEN_MOTION:
+        eventWindow = e.pmotion.windowID;
+        pen = e.pmotion.which;
+        break;
+    case SDL_EVENT_PEN_AXIS:
+        eventWindow = e.paxis.windowID;
+        pen = e.paxis.which;
+        break;
+    case SDL_EVENT_PEN_BUTTON_DOWN:
+    case SDL_EVENT_PEN_BUTTON_UP:
+        eventWindow = e.pbutton.windowID;
+        pen = e.pbutton.which;
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+        eventWindow = e.motion.windowID;
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+        const auto button = e.button.button;
+        const bool local = !e.button.windowID || e.button.windowID == scene;
+        if (button >= penMouse_.size())
+            return local;
+        auto& owned = penMouse_[button];
+        if (e.button.which != SDL_PEN_MOUSEID) {
+            if (local) {
+                owned = false;
+                return true;
+            }
+            // A release can be delivered to a different native window.
+            // End the drag at its last scene pixel, never at the unrelated
+            // panel's local position.
+            if (e.type != SDL_EVENT_MOUSE_BUTTON_UP || owned || !input.isMouseButtonHeld(button))
+                return false;
+            e.button.windowID = scene;
+            e.button.x = float(input.getMouseX());
+            e.button.y = float(input.getMouseY());
+            return true;
+        }
+        // SDL can echo the tip as a mouse button for ordinary selection.
+        // Release only an echo that began in this window. A pen gesture
+        // over a panel must never take ownership of a real mouse drag.
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            if (!local || input.isMouseButtonHeld(button))
+                return false;
+            owned = true;
+        } else {
+            if (!owned)
+                return false;
+            owned = false;
+            if (!input.isMouseButtonHeld(button))
+                return false;
+            if (!local) {
+                e.button.windowID = scene;
+                e.button.x = float(input.getMouseX());
+                e.button.y = float(input.getMouseY());
+            }
+        }
+        return true;
+    }
+    case SDL_EVENT_MOUSE_WHEEL:
+        eventWindow = e.wheel.windowID;
+        break;
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+        return !e.key.windowID || e.key.windowID == main || e.key.windowID == scene;
+    case SDL_EVENT_TEXT_INPUT:
+        return !e.text.windowID || e.text.windowID == main || e.text.windowID == scene;
+    default:
+        break;
+    }
+    if (!eventWindow || eventWindow == scene)
+        return true;
+    if (!pen || !input.pen().inProximity || input.pen().id != pen)
+        return false;
+    // End the scene gesture at its last local pixel, even if the driver
+    // sends the only tip-up to that other window.
+    e.pproximity = {SDL_EVENT_PEN_PROXIMITY_OUT, 0, e.common.timestamp, scene, pen, 0};
+    return true;
+}
+
 bool smvk::SdlInputBackend::Translate(const SDL_Event& src, tour::Event& out) {
     out = tour::Event{};
     switch (src.type) {
@@ -229,11 +331,11 @@ bool smvk::SdlInputBackend::Translate(const SDL_Event& src, tour::Event& out) {
             out.text = src.text.text;
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        out.type = tour::EventType::MouseButtonDown;
-        out.mouseButton = static_cast<tour::MouseButton>(src.button.button);
-        return true;
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        out.type = tour::EventType::MouseButtonUp;
+        out.type = src.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? tour::EventType::MouseButtonDown
+                                                           : tour::EventType::MouseButtonUp;
+        out.x = src.button.x;
+        out.y = src.button.y;
         out.mouseButton = static_cast<tour::MouseButton>(src.button.button);
         return true;
     case SDL_EVENT_MOUSE_MOTION:

@@ -25,7 +25,8 @@ enum tour_c_asset_kind {
     TOUR_C_KIND_SOUND = 100,
     TOUR_C_KIND_AUDIOGRAPH = 101,
     TOUR_C_KIND_STATEMACHINE = 121,
-    TOUR_C_KIND_NAVMESH = 122
+    TOUR_C_KIND_NAVMESH = 122,
+    TOUR_C_KIND_PARTICLEEFFECT = 123
 };
 
 // NUL-terminated strings are borrowed from the generated project_c.h.

@@ -1,6 +1,9 @@
 # Authoritative engine shader permutations. Format: source|suffix|DEFINE[|DEFINE...]
 # CMake and the runtime hot-reload table are both generated from this file.
 hzb_spd.cs.hlsl|.min|HZB_REDUCE_MAX=0
+placement_shadow.cs.hlsl|.batch|PLACEMENT_BATCH=1
+placement_surface.frag.hlsl|.planar|PLACEMENT_PLANAR=1
+placement_hf_tile.cs.hlsl|.canopy|PLACEMENT_CANOPY_MASK=1
 default_lit.frag.hlsl|.sg5|SG_LM_LOBE_COUNT=5
 default_lit.frag.hlsl|.sg6|SG_LM_LOBE_COUNT=6
 default_lit.frag.hlsl|.sg9|SG_LM_LOBE_COUNT=9
@@ -40,3 +43,9 @@ default_pbr_debug.frag.hlsl|.f0|PBR_MODE=5
 gpu_scene_raster_work_drawbuild.cs.hlsl|.sentinel|GS_RASTER_DEBUG_EMPTY_COMMAND_SENTINEL=1
 # Opt-in brute-force per-triangle backface culling (docs/gpu_scene_triangle_backface_proposal.md).
 gpu_scene_meshlet.mesh.hlsl|.bf|GPU_SCENE_TRIANGLE_BACKFACE=1
+# AO output locations must match the active HDR, SSR and diffuse GI attachments.
+# The base module writes all three.
+ssao_compose.frag.hlsl|.hdr|AO_OUTPUTS=1
+ssao_compose.frag.hlsl|.spec|AO_OUTPUTS=2
+cortao_compose.frag.hlsl|.hdr|AO_OUTPUTS=1
+cortao_compose.frag.hlsl|.spec|AO_OUTPUTS=2

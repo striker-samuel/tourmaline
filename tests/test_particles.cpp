@@ -315,11 +315,10 @@ void TestMeshParticleSourceCompilation() {
     graph.attrs[2].renderMode = kBillboardRender;
     result = Evaluate(graph, source);
     Check(result.ok && result.emitters.size() == 1 && result.meshEmitters.empty(),
-          "pt.mesh.billboard-backward-compatibility");
+          "pt.mesh.billboard-renderer");
     const std::string legacy =
         "v1 particle.emitter -1 -100 100 18 0.35 1.8 6 0.3 0.2 0.58 0.49 0.36";
-    Check(ParseAttributes(legacy, type, parsed) && parsed.renderMode == kBillboardRender,
-          "pt.mesh.legacy-v1-default");
+    Check(!ParseAttributes(legacy, type, parsed), "pt.mesh.reject-old-node-format");
     graph.attrs[2].renderMode = kMeshRender;
     graph.attrs[2].meshId = 1;
     const uint32_t secondSink = 4;
@@ -396,6 +395,16 @@ void TestParticleSourceTopologyRegressions() {
               graph.Connect(filterB, filterA, "points") == 0,
           "pt.source.reject-filter-cycle");
     Check(graph.Connect(filterA, filterA, "points") == 0, "pt.source.reject-filter-self-link");
+
+    auto clipped = graph;
+    Check(clipped.Connect(filterB, 2) != 0, "pt.source.empty-filter-connected");
+    clipped.attrs[filterA].minY = 100;
+    const auto sparse = Evaluate(clipped, provider);
+    Check(sparse.ok && sparse.emitters.size() == first.emitters.size(),
+          "pt.source.empty-filter-does-not-remove-other-streams");
+    const auto none = Evaluate(clipped, [](const auto&, int, auto&, auto&) { return true; });
+    Check(none.ok && none.emitters.empty() && none.meshEmitters.empty(),
+          "pt.source.empty-filter-chain-safe");
 
     auto missingAttr = graph;
     missingAttr.attrs.erase(custom);

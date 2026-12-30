@@ -722,6 +722,14 @@ bool ParseText(const std::string& text, ProjectRecipe& out, RecipeDiagnostic& er
             if (current.worlds.empty())
                 current.scene = world.scene;
             current.worlds.push_back(world);
+        } else if (directive == "ray-hulls") {
+            if (!inPak || current.worlds.empty() || !current.worlds.back().rayHulls.empty())
+                return Fail(lineNo, directive, "expected one ray-hulls after a world", err);
+            std::string value, why;
+            if (!Unquote(rest, lineNo, directive, value, err))
+                return false;
+            if (!ValidatePath(value, false, current.worlds.back().rayHulls, why))
+                return Fail(lineNo, directive, why, err);
         } else if (directive == "ddgi-pages") {
             if (!inPak || current.worlds.empty() || !current.worlds.back().ddgiPages.empty())
                 return Fail(lineNo, directive, "expected one ddgi-pages after a world", err);
@@ -861,8 +869,8 @@ bool ParseText(const std::string& text, ProjectRecipe& out, RecipeDiagnostic& er
                 if (it != sceneOwner.end())
                     return Fail(p.line,
                                 "scene",
-                                "scene '" + world.scene + "' is owned by both '" + it->second + "' and '" +
-                                    p.id + "' (a scene ships once)",
+                                "scene '" + world.scene + "' is owned by both '" + it->second +
+                                    "' and '" + p.id + "' (a scene ships once)",
                                 err);
                 sceneOwner[world.scene] = p.id;
             }

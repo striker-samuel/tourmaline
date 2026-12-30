@@ -18,7 +18,8 @@ namespace smvk::ddgi {
 // A path can reach a blocker on the sun ray from its last diffuse hit.
 // One cell covers probe relocation and the small per-hit ray offsets.
 inline constexpr float BakeInfluenceRadius(float maxDistance, uint32_t bounces, float spacing) {
-    return (2.0f + float(bounces)) * maxDistance + spacing;
+    // Include the 200 m minimum directional shadow ray from the final hit.
+    return (1.0f + float(bounces)) * maxDistance + std::max(maxDistance, 200.f) + spacing;
 }
 
 // CPU-side scheduling only. World-space keys remain stable as the camera
@@ -65,6 +66,12 @@ class BakePageQueue {
         slots_.clear();
     }
 
+    size_t ReservedCount() const {
+        return slots_.size();
+    }
+    bool Reserved(BakePageKey key) const {
+        return slots_.contains(key);
+    }
     // Total registered pages.
     uint32_t Size() const {
         return static_cast<uint32_t>(pages_.size());
@@ -126,7 +133,9 @@ class BakePageQueue {
 
     // Finish a partially baked page first. The renderer has just one working
     // volume and switching keys would erase the previous iterations.
-    std::optional<Job> Acquire(BakePageKey focus, uint32_t iterations) {
+    // Resolve the page before uploading climate and lighting uniforms.
+    // Looking ahead must never acquire work if the frame has no ray scene.
+    std::optional<Job> Peek(BakePageKey focus, uint32_t iterations) const {
         if (iterations == 0)
             return std::nullopt;
         auto best = pages_.end();
@@ -149,10 +158,17 @@ class BakePageQueue {
         }
         if (best == pages_.end())
             return std::nullopt;
-        auto& p = best->second;
-        p.inFlight = true;
-        p.flightRevision = p.revision;
-        return Job{best->first, p.revision, p.completed};
+        return Job{best->first, best->second.revision, best->second.completed};
+    }
+
+    std::optional<Job> Acquire(BakePageKey focus, uint32_t iterations) {
+        auto job = Peek(focus, iterations);
+        if (job) {
+            auto& p = pages_.find(job->key)->second;
+            p.inFlight = true;
+            p.flightRevision = p.revision;
+        }
+        return job;
     }
 
     // Intermediate iterations advance when recorded in queue order. Hold

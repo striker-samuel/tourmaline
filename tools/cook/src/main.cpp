@@ -98,6 +98,7 @@
 #include <volk.h> // VkFormat enums (the --cubemap KTX2 encode)
 
 #include "ktx.h"
+#include <Engine/Asset/ktx_write.h>
 
 #include <Engine/App/static_merge.h>
 #include <Engine/App/world_page.h>
@@ -118,6 +119,7 @@
 #include <Engine/Renderer/cubemap_prefilter.h>
 #include <Engine/Rendergraph/forwardplus.h>
 #include <Engine/Scene/day_night.h>
+#include <Engine/Scene/light_orientation.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/Utils/thread_pool.h>
 #include <Engine/Vfs/vfs.h>
@@ -132,6 +134,7 @@
 #include "lm_png.h"
 
 #include "cook_tool.h"
+#include <manifest_inspection.h>
 #include <tool_log.h>
 
 namespace cooktool {
@@ -342,6 +345,7 @@ struct Args {
     // the closure is an explicit opt-in for stack-less cooks.
     bool cubemapAmbientClosure = false;
     std::optional<bool> diffuseOnly;
+    bool streamRenderedCubemaps = false;
     std::optional<bool> cubemapSolar;
     std::optional<bool> cubemapNight; // unset preserves the existing capture set on rebake
     uint32_t cubemapOctreeBudget = 128;
@@ -447,7 +451,7 @@ bool EnsureWorldSun(tour::WorldPage& cluster, const BakeEnv& be) {
     const float ce = std::cos(el);
     const glm::vec3 toSun{std::sin(az) * ce, std::sin(el), std::cos(az) * ce};
     // Node frame: the aim reads G*(0,0,-1) in EVERY coordFix mode
-    // (GltfPunctualAimAxis; raw locals, the basis rides the chain top),
+    // (tour::PunctualAimAxis; raw locals, the basis rides the chain top),
     // so local -Z maps to the emission direction -toSun — local +Z =
     // toSun (orthonormal basis, det +1). Under the conjugated Sponza
     // root the plain +Z read flips (az/el inverted on the seed — the
@@ -654,7 +658,7 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<tour::WorldPage>>& sceneP
                 ++textured;
             }
         }
-        buildOpts.punctualAimAxis = GltfPunctualAimAxis(0);
+        buildOpts.punctualAimAxis = tour::PunctualAimAxis();
         buildOpts.env.sunAzimuthDeg = be.sunAzimuth;
         buildOpts.env.sunElevationDeg = be.sunElevation;
         buildOpts.env.sunIntensity = be.sunIntensity;
@@ -1173,7 +1177,7 @@ bool ParseArgs(int argc, char** argv, Args& out) {
                 return false;
             out.cubemapPngMips = (v == "on" || v == "1" || v == "true");
         } else if (a == "--cubemap-night" || a == "--cubemap-solar" ||
-                   a == "--cubemap-diffuse-only") {
+                   a == "--cubemap-diffuse-only" || a == "--cubemap-streamed") {
             std::string v;
             if (!need(v) || (v != "on" && v != "off")) {
                 tool::err() << a << " expects on or off\n";
@@ -1181,6 +1185,8 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             }
             if (a == "--cubemap-diffuse-only")
                 out.diffuseOnly = v == "on";
+            else if (a == "--cubemap-streamed")
+                out.streamRenderedCubemaps = v == "on";
             else if (a == "--cubemap-solar")
                 out.cubemapSolar = v == "on";
             else
@@ -1318,6 +1324,7 @@ void Usage() {
                 << "           --cubemap-octree-depth 4 --cubemap-octree-budget 128\n"
                 << "           --cubemap-diffuse-only on|off (SH9 only for automatic probes, "
                    "retain pinned reflections)\n"
+                << "           --cubemap-streamed on|off (spatially stream rendered captures)\n"
                 << "           --cubemap-solar on|off (adaptive sun elevations, implies night)\n"
                 << "           --cubemap-night on|off (bake a second GGX chain for time of day)\n"
                 << "           --cubemap-extra-pos x,y,z (repeatable, pinned)\n"
@@ -1392,814 +1399,6 @@ void Usage() {
                 << "IMPORT-ONLY, never a cook input; the editor's open/drop of a\n"
                 << ".gltf runs the MeshImporter and derives the artifacts beside\n"
                 << "the source) + identical pak out." << std::endl;
-}
-
-// Little-endian cursor over a MeshBlob payload for manifest printing. Mesh
-// blob layout is defined by cluster_serializer.cpp (see the MeshBlob block):
-//   str uri | u32 vertCount | u32 indexCount | u32 surfCount | surfaces |
-//   vec3 aabbMin | vec3 aabbMax | f32 sphere | u32 topology |
-//   LodInfo{groupId,lodIndex,candidateCount,f32 simplifyError,
-//           f32 screenThreshold,triCount,f32 acmr} | vertex/index payloads
-struct DumpCursor {
-    std::span<const uint8_t> img;
-    size_t off = 0;
-    bool ok = true;
-    uint32_t u32() {
-        uint32_t v = 0;
-        if (off + 4 > img.size())
-            ok = false;
-        else {
-            memcpy(&v, img.data() + off, 4);
-            off += 4;
-        }
-        return v;
-    }
-    int32_t i32() {
-        return static_cast<int32_t>(u32());
-    }
-    uint64_t u64() {
-        uint64_t v = 0;
-        if (off + 8 > img.size())
-            ok = false;
-        else {
-            memcpy(&v, img.data() + off, 8);
-            off += 8;
-        }
-        return v;
-    }
-    float f32() {
-        float v = 0.0f;
-        if (off + 4 > img.size())
-            ok = false;
-        else {
-            memcpy(&v, img.data() + off, 4);
-            off += 4;
-        }
-        return v;
-    }
-    std::string str() {
-        const uint32_t n = u32();
-        if (!ok || off + n > img.size()) {
-            ok = false;
-            return {};
-        }
-        std::string s(reinterpret_cast<const char*>(img.data() + off), n);
-        off += n;
-        return s;
-    }
-};
-
-// Prints meshes/materials/textures read back from the written pak (never
-// from the in-memory ::tour::WorldPage, so the dump reflects the actual bytes).
-void DumpManifestFromPak(const tour::PakReader& reader,
-                         const std::vector<uint32_t>& onlyNodes = {}) {
-    tool::out() << "  manifest (pak-sourced):\n";
-
-    // Meshes.
-    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Mesh)) {
-        DumpCursor c{reader.Payload(*e), 0};
-        const std::string uri = c.str();
-        const uint32_t vc = c.u32();
-        const uint32_t ic = c.u32();
-        const uint32_t sc = c.u32();
-        // Same sanity bounds as the runtime reader (DeserializeCluster):
-        // a stale (pre-lightmap-transform) or corrupt blob misaligns
-        // every field below into vertex payload bytes. Without this the
-        // uv-sweep audit walks garbage indices OOB and AVs instead of
-        // reporting the blob.
-        if (!c.ok || vc == 0 || vc > 16 * 1024 * 1024 || ic > 64 * 1024 * 1024 || sc > 4096) {
-            tool::out() << "    [truncated mesh blob: " << e->path << "]\n";
-            continue;
-        }
-        for (uint32_t s = 0; s < sc; ++s) {
-            (void)c.u32();
-            (void)c.u32();
-            (void)c.i32();
-        }
-        for (int k = 0; k < 6; ++k)
-            (void)c.f32(); // aabb min/max
-        (void)c.f32();     // sphere
-        (void)c.u32();     // topology
-        const uint32_t groupId = c.u32();
-        const uint32_t lodIndex = c.u32();
-        const uint32_t candidates = c.u32();
-        const float simplifyError = c.f32();
-        (void)c.f32(); // screenThreshold
-        const uint32_t tris = c.u32();
-        const float acmr = c.f32();
-        const uint32_t lmChunk = c.u32();
-        const uint32_t lmXforms = c.u32();
-        std::vector<float> lmXf;
-        if (c.ok && lmXforms <= 1024 * 1024 && c.off + (size_t)lmXforms * 16 <= c.img.size()) {
-            lmXf.resize((size_t)lmXforms * 4);
-            memcpy(lmXf.data(), c.img.data() + c.off, (size_t)lmXforms * 16);
-            c.off += (size_t)lmXforms * 16;
-        } else {
-            // Stale (pre-lightmap-transform) or corrupt blob: the count
-            // field is vertex payload, not a count. Mark truncated so the
-            // audit below is skipped instead of reading OOB (AV).
-            c.ok = false;
-        }
-        if (!c.ok) {
-            tool::out() << "    [truncated mesh blob: " << e->path << "]\n";
-            continue;
-        }
-        // ---- stream layout (packed-SoA; see cluster_serializer.cpp) ----
-        // Mesh blobs (marker 2): [u32 layout marker | u64 posOff |
-        // u64 shadeOff | u64 lmOff | u64 idxOff |
-        // ::tour::PackedVertexPosition[] | ::tour::PackedVertexShading[16B] |
-        // ::tour::PackedVertexLightmap[8B, optional] | u32[]]. Chart data rides
-        // the SEPARATE lightmap stream (lmOff = 0 = none); positions
-        // are float3 at pos, stride 12.
-        size_t posBase = 0, lmBase = 0, idxBase = 0;
-        {
-            const uint32_t layout = c.u32();
-            const uint64_t posOff = c.u64();
-            const uint64_t shadeOff = c.u64();
-            const uint64_t lmOff = c.u64();
-            const uint64_t idxOff = c.u64();
-            if (!c.ok || layout != 2u ||
-                (size_t)posOff + (size_t)vc * sizeof(tour::PackedVertexPosition) > c.img.size() ||
-                (size_t)shadeOff + (size_t)vc * sizeof(tour::PackedVertexShading) > c.img.size() ||
-                lmOff + size_t(lmOff != 0) * vc * sizeof(tour::PackedVertexLightmap) >
-                    c.img.size() ||
-                (size_t)idxOff + (size_t)ic * 4 > c.img.size()) {
-                tool::out() << "    [truncated mesh blob: " << e->path << "]\n";
-                continue;
-            }
-            posBase = (size_t)posOff;
-            lmBase = (size_t)lmOff;
-            idxBase = (size_t)idxOff;
-        }
-        // chart-local uv + chart id probe (the optional lightmap
-        // stream; lmBase 0 = the blob carries no chart data).
-        auto chartAt = [&](size_t v) -> std::tuple<float, float, uint32_t> {
-            if (lmBase == 0)
-                return {0.0f, 0.0f, 0xFFFFFFFFu};
-            const uint8_t* p = c.img.data() + lmBase + v * sizeof(tour::PackedVertexLightmap);
-            uint32_t cuv = 0, cid = 0;
-            memcpy(&cuv, p + 0, 4);
-            memcpy(&cid, p + 4, 4);
-            return {float(cuv & 0xFFFFu) / 65535.0f, float(cuv >> 16) / 65535.0f, cid};
-        };
-        // Vertex-attribute probe shared by the classic-index walk and
-        // the meshlet walk below: EVERY attribute must come from the
-        // SAME final vertex (the meshlet audit's whole point).
-        auto atlasAt = [&](size_t v) -> std::pair<float, float> {
-            const auto [cu, cv, cid] = chartAt(v);
-            if (cid != 0xFFFFFFFFu && (size_t)cid < lmXf.size() / 4) {
-                const float* xf = lmXf.data() + (size_t)cid * 4;
-                return {cu * xf[0] + xf[2], cv * xf[1] + xf[3]};
-            }
-            return {cu, cv};
-        };
-        // ---- atlas-uv sweep audit (lightmap seam detector) ----
-        // Atlas uvs resolve on the fly as chartUv * xform.scale +
-        // xform.offset (same math as the VS unpack). A triangle spanning
-        // distant atlas regions flags a stamping bug; within one chart
-        // rect a triangle spans at most 256/atlasW + 256/atlasH (charts
-        // are capped at 256x256 texels; tall/short atlases make that
-        // aspect-dependent, e.g. 2047x871 -> 0.42), so 0.45 flags only
-        // genuine cross-rect sweeps.
-        float maxUv2Span = 0.0f;
-        uint32_t bigUv2Tris = 0;
-        // Canonical (sorted) triangle key for set comparison.
-        auto triKey = [](uint32_t a, uint32_t b, uint32_t d) {
-            uint32_t mn = std::min({a, b, d});
-            uint32_t mx = std::max({a, b, d});
-            uint32_t mid = a + b + d - mn - mx;
-            return uint64_t(mn) * 4294967296ull + uint64_t(mid) * 65536ull + mx;
-        };
-        std::unordered_set<uint64_t> classicTris;
-        // ---- chart-id slice audit (stale-id detector) ----
-        // The runtime resolves xforms[chartOffset + chartId] with NO
-        // bounds check (gfxfilter.hlsli): a vertex whose chartId is
-        // neither 0xFFFFFFFF nor inside its own mesh's xform slice
-        // samples another mesh's transform (or OOB garbage) — isolated
-        // triangles in wrong rects + black regions, positions perfect.
-        // The atlasAt probe above bounds-checks and silently falls
-        // back, so this fault is invisible to the sweep/density
-        // audits: count it explicitly. chartidmax = max non-FFFFFFFF
-        // chartId over ALL vertices; oobslice = triangle corners with
-        // a stamped-looking id past the mesh's own xform count.
-        uint32_t chartIdMax = 0;
-        bool haveChartId = false;
-        uint32_t oobSlice = 0;
-        for (uint32_t v = 0; v < vc; ++v) {
-            const auto [cu0, cv0, cid] = chartAt(v);
-            (void)cu0;
-            (void)cv0;
-            if (cid != 0xFFFFFFFFu) {
-                haveChartId = true;
-                chartIdMax = std::max(chartIdMax, cid);
-            }
-        }
-        if (lmChunk != 0xFFFFFFFFu && idxBase + (size_t)ic * 4 <= c.img.size()) {
-            for (uint32_t t = 0; t * 3 + 3 <= ic; ++t) {
-                uint32_t ix[3] = {};
-                memcpy(ix, c.img.data() + idxBase + (size_t)t * 12, 12);
-                for (int k = 0; k < 3; ++k) {
-                    if (ix[k] >= vc)
-                        continue;
-                    const auto [cu1, cv1, cid] = chartAt(ix[k]);
-                    (void)cu1;
-                    (void)cv1;
-                    if (cid != 0xFFFFFFFFu && (size_t)cid >= lmXf.size() / 4)
-                        ++oobSlice;
-                }
-            }
-        }
-        // ---- texel-distance uniformity audit ----
-        // Per triangle: atlas-uv area / world area (geometric-mean
-        // scale, dimensionless per meter^2). Uniform charting gives one
-        // scale for every triangle of the scene; sparse charts whose
-        // footprint-shrink compresses distant geometry into a few
-        // texels, and clamped seam corners, show up as outliers. Each
-        // outlier triangle is attributed to its chart + whether any
-        // corner sits on the chart-local [0,1] clamp boundary (the
-        // shrink-rebuild clamp) so the mechanism reads directly:
-        // clamped outliers = footprint compression, non-clamped = a
-        // genuinely different-density chart (sliver inner region).
-        struct DensTri {
-            uint32_t chart;
-            float scale;
-            bool clamped;
-        };
-        std::vector<DensTri> densTris;
-        uint32_t densDegenerateUv = 0, densClampVerts = 0;
-        std::unordered_map<uint32_t, uint32_t> chartOut, chartDeg;
-        if (lmChunk != 0xFFFFFFFFu && idxBase + (size_t)ic * 4 <= c.img.size()) {
-            auto posAt = [&](size_t v) {
-                float p[3];
-                memcpy(p, c.img.data() + posBase + v * sizeof(tour::PackedVertexPosition), 12);
-                return glm::vec3(p[0], p[1], p[2]);
-            };
-            for (uint32_t t = 0; t * 3 + 3 <= ic; ++t) {
-                uint32_t ix[3] = {};
-                memcpy(ix, c.img.data() + idxBase + (size_t)t * 12, 12);
-                const glm::vec3 p0 = posAt(ix[0]);
-                const glm::vec3 p1 = posAt(ix[1]);
-                const glm::vec3 p2 = posAt(ix[2]);
-                const float worldA = 0.5f * glm::length(glm::cross(p1 - p0, p2 - p0));
-                uint32_t chart = 0xFFFFFFFFu;
-                bool clamped = false;
-                for (int k = 0; k < 3; ++k) {
-                    const auto [cu, cv, cid] = chartAt(ix[k]);
-                    if (cid != 0xFFFFFFFFu && chart == 0xFFFFFFFFu)
-                        chart = cid;
-                    if (cu <= 1e-4f || cu >= 1.0f - 1e-4f || cv <= 1e-4f || cv >= 1.0f - 1e-4f) {
-                        clamped = true;
-                        ++densClampVerts;
-                    }
-                }
-                const auto a0 = atlasAt(ix[0]);
-                const auto a1 = atlasAt(ix[1]);
-                const auto a2 = atlasAt(ix[2]);
-                const float uvA = 0.5f * std::abs((a1.first - a0.first) * (a2.second - a0.second) -
-                                                  (a2.first - a0.first) * (a1.second - a0.second));
-                if (worldA < 1e-12f)
-                    continue;
-                if (uvA <= 0.0f) {
-                    ++densDegenerateUv; // fully-clamped triangle:
-                    // zero atlas area on real
-                    // geometry
-                    if (chart != 0xFFFFFFFFu)
-                        ++chartDeg[chart];
-                    continue;
-                }
-                densTris.push_back({chart, std::sqrt(uvA / worldA), clamped});
-            }
-        }
-        float densMed = 0.0f, densP90 = 0.0f, densMax = 0.0f;
-        uint32_t densOut = 0, densOutClamped = 0;
-        uint32_t worstChart = 0xFFFFFFFFu, worstChartOut = 0;
-        if (!densTris.empty()) {
-            std::vector<float> densScales;
-            densScales.reserve(densTris.size());
-            for (const DensTri& d : densTris)
-                densScales.push_back(d.scale);
-            std::sort(densScales.begin(), densScales.end());
-            densMed = densScales[densScales.size() / 2];
-            densP90 = densScales[(densScales.size() * 9) / 10];
-            densMax = densScales.back();
-            std::unordered_map<uint32_t, uint32_t> chartOutAll;
-            for (const DensTri& d : densTris) {
-                if (d.scale > densMed * 8.0f || d.scale < densMed / 8.0f) {
-                    ++densOut;
-                    if (d.clamped)
-                        ++densOutClamped;
-                    if (d.chart != 0xFFFFFFFFu && ++chartOutAll[d.chart] > worstChartOut) {
-                        worstChartOut = chartOutAll[d.chart];
-                        worstChart = d.chart;
-                    }
-                }
-            }
-        }
-        if (lmChunk != 0xFFFFFFFFu && idxBase + (size_t)ic * 4 <= c.img.size()) {
-            for (uint32_t t = 0; t * 3 + 3 <= ic; ++t) {
-                uint32_t ix[3] = {};
-                memcpy(ix, c.img.data() + idxBase + (size_t)t * 12, 12);
-                const auto a = atlasAt(ix[0]);
-                const auto b = atlasAt(ix[1]);
-                const auto d = atlasAt(ix[2]);
-                const float duv0 = std::abs(a.first - b.first) + std::abs(a.second - b.second);
-                const float duv1 = std::abs(a.first - d.first) + std::abs(a.second - d.second);
-                const float duv2 = std::abs(b.first - d.first) + std::abs(b.second - d.second);
-                const float span = std::max({duv0, duv1, duv2});
-                if (span > maxUv2Span)
-                    maxUv2Span = span;
-                if (span > 0.45f)
-                    ++bigUv2Tris;
-                classicTris.insert(triKey(ix[0], ix[1], ix[2]));
-            }
-        }
-        // Payload skip to the meshlet trailer (recorded stream offsets).
-        c.off = idxBase + (size_t)ic * 4;
-        uint32_t meshlets = 0;
-        if (c.off < c.img.size()) {
-            if (c.off + 4 <= c.img.size())
-                meshlets = c.u32();
-            else
-                c.ok = false;
-        }
-        if (!c.ok) {
-            tool::out() << "    [truncated mesh blob: " << e->path << "]\n";
-            continue;
-        }
-        // ---- meshlet-walk audit: localIndex -> window -> global ----
-        // Reproduces the runtime indirection exactly (gpu_scene_static.cpp's
-        // AppendMeshlet + meshlet.h's BuildMeshletIndirectCommands):
-        //   local   = triangles[triangleOffset + k]
-        //   global  = vertices[vertexOffset + local]
-        // then EVERY attribute (uv1/chartId here) must come from that
-        // same global vertex. Verifies the serialized trailer against
-        // the vertex payload it ships with:
-        //   mlbadlocal: meshlet-local id >= vertexCount (corrupt tri)
-        //   mloob:      window id >= vertex count (STALE windows
-        //               referencing a pre-seam-dup vertex layout — the
-        //               "meshlets built before lightmap split" bug)
-        //   mlbigtris:  atlas-uv2 sweep over the meshlet topology
-        //               (>0.45 = a meshlet triangle sampling a distant
-        //               atlas region)
-        //   mlsetdiff:  symmetric triangle-set difference vs the
-        //               classic index buffer (healthy: only degenerate
-        //               classic tris dropped by the builder)
-        uint32_t mlBadLocal = 0, mlOob = 0, mlBigTris = 0, mlSetDiff = 0;
-        bool mlTruncated = false;
-        if (meshlets > 0) {
-            // Trailer layout mirrors the serializer: meshlet records
-            // (4 u32 + bound vec3+f + cone vec3+vec3+f = 60 B), then
-            // the u32 window, then the u8 triangle bytes.
-            struct MlRec {
-                uint32_t vertexOffset, vertexCount, triangleOffset, triangleCount;
-            };
-            std::vector<MlRec> recs(meshlets);
-            for (uint32_t m = 0; m < meshlets && c.ok; ++m) {
-                recs[m].vertexOffset = c.u32();
-                recs[m].vertexCount = c.u32();
-                recs[m].triangleOffset = c.u32();
-                recs[m].triangleCount = c.u32();
-                for (int f = 0; f < 3; ++f)
-                    (void)c.f32(); // center
-                (void)c.f32();     // radius
-                for (int f = 0; f < 3; ++f)
-                    (void)c.f32(); // apex
-                for (int f = 0; f < 3; ++f)
-                    (void)c.f32(); // axis
-                (void)c.f32();     // cutoff
-            }
-            std::vector<uint32_t> window;
-            std::vector<uint8_t> mlTris;
-            if (c.ok) {
-                const uint32_t wc = c.u32();
-                if (c.ok && wc <= 64 * 1024 * 1024 && c.off + (size_t)wc * 4 <= c.img.size()) {
-                    window.resize(wc);
-                    if (wc)
-                        memcpy(window.data(), c.img.data() + c.off, (size_t)wc * 4);
-                    c.off += (size_t)wc * 4;
-                } else {
-                    c.ok = false;
-                }
-            }
-            if (c.ok) {
-                const uint32_t tc = c.u32();
-                if (c.ok && tc <= 64 * 1024 * 1024 && c.off + tc <= c.img.size()) {
-                    mlTris.resize(tc);
-                    if (tc)
-                        memcpy(mlTris.data(), c.img.data() + c.off, tc);
-                    c.off += tc;
-                } else {
-                    c.ok = false;
-                }
-            }
-            if (!c.ok) {
-                mlTruncated = true;
-            } else {
-                std::unordered_set<uint64_t> mlTriSet;
-                for (const MlRec& m : recs) {
-                    for (uint32_t t = 0; t < m.triangleCount; ++t) {
-                        const size_t base = (size_t)m.triangleOffset + (size_t)t * 3;
-                        if (base + 3 > mlTris.size()) {
-                            ++mlBadLocal;
-                            continue;
-                        }
-                        uint32_t g[3];
-                        bool bad = false;
-                        for (int k = 0; k < 3; ++k) {
-                            const uint32_t local = mlTris[base + k];
-                            if (local >= m.vertexCount) {
-                                bad = true;
-                                break;
-                            }
-                            const size_t w = (size_t)m.vertexOffset + local;
-                            if (w >= window.size()) {
-                                bad = true;
-                                break;
-                            }
-                            g[k] = window[w];
-                            if (g[k] >= vc) {
-                                bad = true;
-                                ++mlOob; // window id past the vertex
-                                // payload: stale windows
-                                break;
-                            }
-                        }
-                        if (bad) {
-                            ++mlBadLocal;
-                            continue;
-                        }
-                        mlTriSet.insert(triKey(g[0], g[1], g[2]));
-                        if (lmChunk != 0xFFFFFFFFu) {
-                            const auto a = atlasAt(g[0]);
-                            const auto b = atlasAt(g[1]);
-                            const auto d = atlasAt(g[2]);
-                            const float duv0 =
-                                std::abs(a.first - b.first) + std::abs(a.second - b.second);
-                            const float duv1 =
-                                std::abs(a.first - d.first) + std::abs(a.second - d.second);
-                            const float duv2 =
-                                std::abs(b.first - d.first) + std::abs(b.second - d.second);
-                            if (std::max({duv0, duv1, duv2}) > 0.45f)
-                                ++mlBigTris;
-                        }
-                    }
-                }
-                // Symmetric set difference: classic-tris missing from
-                // the meshlet walk + meshlet tris absent classically.
-                if (lmChunk != 0xFFFFFFFFu) {
-                    for (uint64_t key : classicTris)
-                        if (mlTriSet.count(key) == 0)
-                            ++mlSetDiff;
-                    for (uint64_t key : mlTriSet)
-                        if (classicTris.count(key) == 0)
-                            ++mlSetDiff;
-                }
-            }
-        }
-        if (mlTruncated) {
-            tool::out() << "    [truncated meshlet trailer: " << e->path << "]\n";
-            continue;
-        }
-        tool::out() << "    mesh " << uri << " verts=" << vc << " idx=" << ic
-                    << " lod{g=" << groupId << " i=" << lodIndex << " n=" << candidates
-                    << " tris=" << tris << " err=" << simplifyError << " acmr=" << acmr << "}"
-                    << " meshlets=" << meshlets
-                    << " lmChunk=" << (lmChunk == 0xFFFFFFFFu ? -1 : int(lmChunk));
-        if (lmChunk != 0xFFFFFFFFu)
-            tool::out() << " charts=" << lmXforms << " uv2span=" << maxUv2Span
-                        << " bigtris=" << bigUv2Tris << " densmed=" << densMed
-                        << " densp90=" << densP90 << " densmax=" << densMax
-                        << " densout=" << densOut << " outclamp=" << densOutClamped
-                        << " degenuv=" << densDegenerateUv
-                        << " worstchart=" << (worstChart == 0xFFFFFFFFu ? -1 : int(worstChart))
-                        << "/" << worstChartOut
-                        << " chartidmax=" << (haveChartId ? int(chartIdMax) : -1)
-                        << " oobslice=" << oobSlice;
-        if (meshlets > 0)
-            tool::out() << " mlbigtris=" << mlBigTris << " mlsetdiff=" << mlSetDiff
-                        << " mlbadlocal=" << mlBadLocal << " mloob=" << mlOob;
-        tool::out() << "\n";
-    }
-
-    // Materials (blob: str uri | 128B ::tour::MaterialValues | u32 shading |
-    // u32 alpha | f32 cutoff | u32 doubleSided | 5x str texUris
-    // (baseColor, metallicRoughness, normal, occlusion, emissive) |
-    // u32 castsShadows).
-    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Material)) {
-        DumpCursor c{reader.Payload(*e), 0};
-        const std::string uri = c.str();
-        if (c.off + 128 > c.img.size()) {
-            tool::out() << "    mat  " << uri << " [truncated values]\n";
-            continue;
-        }
-        // Decode the texture-slot indices baked into ::tour::MaterialValues
-        // (textures ivec4 at byte 32, textures2 ivec4 at byte 48;
-        // see Engine/Renderer/mesh.h) alongside the URI strings the
-        // runtime remaps them through. Metallic/roughness ride params
-        // (byte 64: x=cutoff, y=metallic, z=roughness).
-        int32_t slots[5] = {-9, -9, -9, -9, -9};
-        for (int k = 0; k < 4; ++k) {
-            int32_t v = 0;
-            memcpy(&v, c.img.data() + c.off + 32 + k * 4, 4);
-            slots[k] = v;
-        }
-        {
-            int32_t v = 0;
-            memcpy(&v, c.img.data() + c.off + 48, 4);
-            slots[4] = v;
-        }
-        float metal = 0.0f, rough = 0.0f;
-        memcpy(&metal, c.img.data() + c.off + 68, 4);
-        memcpy(&rough, c.img.data() + c.off + 72, 4);
-        c.off += 128;
-        const uint32_t shading = c.u32();
-        const uint32_t alpha = c.u32();
-        const float cutoff = c.f32();
-        const uint32_t ds = c.u32();
-        std::string texUris[5];
-        for (int k = 0; k < 5; ++k)
-            texUris[k] = c.str();
-        const uint32_t cs = c.u32();
-        if (!c.ok) {
-            tool::out() << "    mat  " << uri << " [truncated blob]\n";
-            continue;
-        }
-        tool::out() << "    mat  " << uri << " shading=" << shading << " alpha=" << alpha
-                    << " cutoff=" << cutoff << " ds=" << ds << " cast=" << cs << " metal=" << metal
-                    << " rough=" << rough << "\n";
-        static const char* kNames[5] = {"bc", "mr", "n", "occ", "e"};
-        for (int k = 0; k < 5; ++k) {
-            tool::out() << "      " << kNames[k] << " slot=" << slots[k]
-                        << " uri=" << (texUris[k].empty() ? "<none>" : texUris[k]) << "\n";
-        }
-    }
-
-    // GI registry (named bake files: kind + stem).
-    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Gi)) {
-        std::vector<tour::GiBinding> bindings;
-        std::string gerr;
-        if (!smvk::ParseGiRegistryBlob(reader.Payload(*e), bindings, gerr)) {
-            tool::out() << "    [malformed gi registry blob: " << e->path << "]\n";
-            continue;
-        }
-        for (const auto& b : bindings) {
-            tool::out() << "    gi   "
-                        << (b.kind == tour::GiBinding::Kind::Lightmap ? "lightmap" : "probe")
-                        << " '" << b.name << "'\n";
-        }
-    }
-
-    // Textures (embedded .ktx2 byte sizes).
-    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Texture)) {
-        tour::PakTexturePayload p;
-        if (tour::ParseTexturePayload(reader.Payload(*e), p)) {
-            tool::out() << "    tex  " << p.uri << " (" << p.ktxBytes.size() << " B)\n";
-        } else {
-            tool::out() << "    [malformed texture blob: " << e->path << "]\n";
-        }
-    }
-
-    // Lights (blob: str uri | u32 type | vec3 color | f32 intensity |
-    // f32 range | f32 inner | f32 outer | str name).
-    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Light)) {
-        DumpCursor c{reader.Payload(*e), 0};
-        const std::string uri = c.str();
-        const uint32_t type = c.u32();
-        const float r = c.f32(), g = c.f32(), b = c.f32();
-        const float intensity = c.f32(), range = c.f32();
-        const float inner = c.f32(), outer = c.f32();
-        const std::string name = c.str();
-        if (!c.ok) {
-            tool::out() << "    [truncated light blob: " << e->path << "]\n";
-            continue;
-        }
-        const char* tname = type == 0 ? "dir" : (type == 2 ? "spot" : "point");
-        tool::out() << "    light " << uri << " '" << name << "' " << tname << " rgb=(" << r << ","
-                    << g << "," << b << ")"
-                    << " I=" << intensity << " range=" << range;
-        if (type == 2)
-            tool::out() << " inner=" << inner << " outer=" << outer;
-        tool::out() << "\n";
-    }
-
-    // Cameras (blob: str uri | u32 projection | f32 fovY | f32 orthoHalfH
-    // | f32 near | f32 far | str name | lens properties for projection 2).
-    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Camera)) {
-        DumpCursor c{reader.Payload(*e), 0};
-        const std::string uri = c.str();
-        const uint32_t proj = c.u32();
-        const float fovY = c.f32(), halfH = c.f32();
-        const float nearClip = c.f32(), farClip = c.f32();
-        const std::string name = c.str();
-        tour::PhysicalCamera lens;
-        if (proj == 2) {
-            lens.enabled = true;
-            for (const auto& p : tour::kLensProperties)
-                lens.*p.member = c.f32();
-        }
-        if (!c.ok || proj > 2 || !lens.valid()) {
-            tool::out() << "    [truncated camera blob: " << e->path << "]\n";
-            continue;
-        }
-        tool::out() << "    camera " << uri << " '" << name << "' "
-                    << (proj == 1      ? "ortho"
-                        : lens.enabled ? "physical"
-                                       : "persp")
-                    << " fovY=" << (lens.enabled ? lens.verticalFovDeg() : fovY)
-                    << " halfH=" << halfH << " near=" << nearClip << " far=" << farClip;
-        if (lens.enabled)
-            for (const auto& p : tour::kLensProperties)
-                tool::out() << " " << p.name << "=" << lens.*p.member;
-        tool::out() << "\n";
-    }
-
-    // Scene graph (names + parent links + mesh/material/light/camera pak
-    // ids + noLM). Layout mirrors cluster_serializer.cpp: u32 nodes |
-    // hierarchy (5xi32) | localTransforms (16xf32) | meshPairs | matPairs
-    // | namePairs | nodeNames | matNames | static section | noLM (v3) |
-    // light pairs (v4) | name (v5) | dither (v6) | visibility (v7) |
-    // camera pairs (v8; definitions are Camera blobs).
-    // Scene blobs iterate in TOC order; the index + name come from the
-    // discovery table so multi-scene paks read per scene.
-    std::unordered_map<std::string, std::pair<size_t, std::string>> sceneInfo;
-    {
-        std::string lerr;
-        auto infos = smvk::ListPakScenes(reader, &lerr);
-        for (size_t i = 0; i < infos.size(); ++i)
-            sceneInfo[infos[i].tocPath] = {i, infos[i].name};
-    }
-    size_t sceneIdx = 0;
-    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Scene)) {
-        DumpCursor c{reader.Payload(*e), 0};
-        const uint32_t nodeCount = c.u32();
-        if (!c.ok || nodeCount == 0 || nodeCount > 1024 * 1024) {
-            tool::out() << "    [bad scene blob]\n";
-            continue;
-        }
-        const auto infoIt = sceneInfo.find(e->path);
-        const size_t dispIdx = infoIt != sceneInfo.end() ? infoIt->second.first : sceneIdx;
-        const std::string dispName =
-            infoIt != sceneInfo.end() ? infoIt->second.second : std::string{};
-        ++sceneIdx;
-        tool::out() << "    scene[" << dispIdx << "] '" << dispName << "' (" << e->path << "):\n";
-        std::vector<int32_t> parent(nodeCount, -1);
-        for (uint32_t i = 0; i < nodeCount; ++i) {
-            parent[i] = c.i32();
-            (void)c.i32();
-            (void)c.i32();
-            (void)c.i32();
-            (void)c.i32();
-        }
-        // Local translations (pinpoint checks print them).
-        std::vector<float> localT(nodeCount * 3, 0.0f);
-        for (uint32_t i = 0; i < nodeCount; ++i) {
-            float m[16];
-            for (int k = 0; k < 16; ++k)
-                m[k] = c.f32();
-            localT[i * 3 + 0] = m[12];
-            localT[i * 3 + 1] = m[13];
-            localT[i * 3 + 2] = m[14];
-        }
-        std::unordered_map<uint32_t, uint32_t> meshMap, matMap, nameMap;
-        const uint32_t meshPairs = c.u32();
-        for (uint32_t i = 0; i < meshPairs; ++i) {
-            const uint32_t n = c.u32(), id = c.u32();
-            meshMap[n] = id;
-        }
-        const uint32_t matPairs = c.u32();
-        for (uint32_t i = 0; i < matPairs; ++i) {
-            const uint32_t n = c.u32(), id = c.u32();
-            matMap[n] = id;
-        }
-        const uint32_t namePairs = c.u32();
-        for (uint32_t i = 0; i < namePairs; ++i) {
-            const uint32_t n = c.u32(), id = c.u32();
-            nameMap[n] = id;
-        }
-        const uint32_t nameCount = c.u32();
-        std::vector<std::string> names;
-        for (uint32_t i = 0; i < nameCount; ++i)
-            names.push_back(c.str());
-        const uint32_t matNameCount = c.u32();
-        for (uint32_t i = 0; i < matNameCount; ++i)
-            (void)c.str();
-        std::vector<uint8_t> noLm, dither;
-        std::unordered_map<uint32_t, uint32_t> lightMap; // node -> light pak id
-        std::unordered_map<uint32_t, uint32_t> camMap;   // node -> camera pak id
-        if (c.off < c.img.size()) {
-            const uint32_t sc = c.u32();
-            if (c.ok && sc == nodeCount) {
-                // static section bytes (skip) ...
-                if (c.off + sc > c.img.size())
-                    c.ok = false;
-                else
-                    c.off += sc;
-                // ... then the v3 noLM section.
-                if (c.ok && c.off < c.img.size()) {
-                    const uint32_t lc = c.u32();
-                    if (c.ok && lc == nodeCount && c.off + lc <= c.img.size()) {
-                        noLm.assign(c.img.data() + c.off, c.img.data() + c.off + lc);
-                        c.off += lc;
-                    }
-                }
-                // ... then the v4 light pairs (node, lightPakId); the
-                // definitions are the Light blobs printed above.
-                if (c.ok && c.off < c.img.size()) {
-                    const uint32_t lightPairs = c.u32();
-                    if (!c.ok || lightPairs > 1024 * 1024)
-                        c.ok = false;
-                    else {
-                        for (uint32_t li = 0; li < lightPairs && c.ok; ++li) {
-                            const uint32_t n = c.u32(), id = c.u32();
-                            lightMap[n] = id;
-                        }
-                    }
-                }
-                // ... then the v5 name (skip) and the v6 dither section.
-                if (c.ok && c.off < c.img.size()) {
-                    (void)c.str();
-                    if (c.ok && c.off < c.img.size()) {
-                        const uint32_t dc = c.u32();
-                        if (c.ok && dc == nodeCount && c.off + dc <= c.img.size()) {
-                            dither.assign(c.img.data() + c.off, c.img.data() + c.off + dc);
-                            c.off += dc;
-                        }
-                    }
-                    // ... then the v7 visibility section (skip: u32 + bytes).
-                    if (c.ok && c.off < c.img.size()) {
-                        const uint32_t hc = c.u32();
-                        if (c.ok && hc == nodeCount && c.off + hc <= c.img.size())
-                            c.off += hc;
-                        else if (c.ok)
-                            c.ok = false;
-                    }
-                    // ... then the v8 camera pairs (node, camPakId).
-                    if (c.ok && c.off < c.img.size()) {
-                        const uint32_t camPairs = c.u32();
-                        if (!c.ok || camPairs > 1024 * 1024)
-                            c.ok = false;
-                        else {
-                            for (uint32_t ci = 0; ci < camPairs && c.ok; ++ci) {
-                                const uint32_t n = c.u32(), id = c.u32();
-                                camMap[n] = id;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (!c.ok) {
-            tool::out() << "    [truncated scene blob]\n";
-            continue;
-        }
-        tool::out() << "    scene nodes=" << nodeCount << " lightLinks=" << lightMap.size()
-                    << " camLinks=" << camMap.size() << ":\n";
-        // Print mesh-bearing nodes + renamed/noLM/interesting ones. Full
-        // 9k-node dumps drown the signal; the tour verify path greps this.
-        // --dump-node <id> (repeatable) restricts to pinpoint ids and adds
-        // the local translation.
-        const bool pinpoint = !onlyNodes.empty();
-        uint32_t shown = 0;
-        for (uint32_t i = 0; i < nodeCount; ++i) {
-            if (pinpoint && std::find(onlyNodes.begin(), onlyNodes.end(), i) == onlyNodes.end())
-                continue;
-            std::string nm;
-            auto nit = nameMap.find(i);
-            if (nit != nameMap.end() && nit->second < names.size())
-                nm = names[nit->second];
-            const bool hasMesh = meshMap.contains(i);
-            const bool noLmFlag = i < noLm.size() && noLm[i] != 0;
-            const bool ditherFlag = i < dither.size() && dither[i] != 0;
-            auto lit = lightMap.find(i);
-            const bool hasLight = lit != lightMap.end();
-            auto cit = camMap.find(i);
-            const bool hasCam = cit != camMap.end();
-            if (!pinpoint && !hasMesh && !noLmFlag && !hasLight && !hasCam && !ditherFlag)
-                continue;
-            tool::out() << "      node " << i << " '" << nm << "' parent=" << parent[i];
-            if (pinpoint)
-                tool::out() << " t=(" << localT[i * 3 + 0] << "," << localT[i * 3 + 1] << ","
-                            << localT[i * 3 + 2] << ")";
-            if (hasMesh)
-                tool::out() << " mesh=" << meshMap[i];
-            auto mit = matMap.find(i);
-            if (mit != matMap.end())
-                tool::out() << " mat=" << mit->second;
-            if (hasLight)
-                tool::out() << " light=" << lit->second;
-            if (hasCam)
-                tool::out() << " cam=" << cit->second;
-            if (noLmFlag)
-                tool::out() << " noLM=1";
-            if (ditherFlag)
-                tool::out() << " dither=1";
-            tool::out() << "\n";
-            if (!pinpoint && ++shown > 200) {
-                tool::out() << "      ... (truncated)\n";
-                break;
-            }
-        }
-    }
 }
 
 // (namespace cooktool stays open through Run below, so every helper
@@ -2770,16 +1969,7 @@ bool WriteCubemapKtx2ToMemory(const smvk::CubemapMipChains& chains,
             }
         }
     }
-    ktx_uint8_t* mem = nullptr;
-    ktx_size_t memLen = 0;
-    res = ktxTexture_WriteToMemory(ktxTexture(tex), &mem, &memLen);
-    if (res != KTX_SUCCESS || !mem || !memLen) {
-        err = std::string("ktxTexture_WriteToMemory: ") + ktxErrorString(res);
-        return false;
-    }
-    out.assign(mem, mem + memLen);
-    std::free(mem);
-    return true;
+    return tour::WriteKtx2Blob(*tex, out, &err);
 }
 
 // Emit each endpoint as soon as its workers finish. Retaining all the
@@ -2830,7 +2020,7 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         // coordFix 0 read punctual aims with the conjugated -Z axis. The
         // sun/sky record comes from the scene's env block (EnvForBake — ONE
         // authored sun/sky everywhere, matching every other bake stage).
-        buildOpts.punctualAimAxis = GltfPunctualAimAxis(0);
+        buildOpts.punctualAimAxis = tour::PunctualAimAxis();
         buildOpts.env.sunAzimuthDeg = be.sunAzimuth;
         buildOpts.env.sunElevationDeg = be.sunElevation;
         buildOpts.env.sunIntensity = be.sunIntensity;
@@ -2980,9 +2170,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         stride = sizeof(glm::vec4) + 6 * faceBytes * header[3];
         if ((header[3] != 1 && header[3] != tour::gi::SolarKeyCount) ||
             std::memcmp(header, "RCF2", 4) || header[1] != args.cubemapSize || !header[2] ||
-            header[2] > smvk::kForwardPlusMaxProbes ||
-            rendered.size() != sizeof(header) + stride * header[2] || !args.cubemapPos.empty() ||
-            !args.cubemapExtraPos.empty() || !cluster.m_hierarchy.tables.cubemaps.empty()) {
+            header[2] > rendered.size() / stride ||
+            rendered.size() != sizeof(header) + stride * header[2] || !args.cubemapPos.empty()) {
             tool::err() << "[CUBE] invalid or conflicting rendered probe set " << binding
                         << std::endl;
             return false;
@@ -3260,24 +2449,52 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
     // contains runtime-injected props (the chrome ball is an app-side
     // node), so a pin at the ball captures the ATRIUM AROUND it — exactly
     // what a mirror ball should reflect.
-    std::vector<char> pinned;
+    std::vector<char> pinned(positions.size(), !rendered.empty() && !args.streamRenderedCubemaps);
+    // A rendered row already owns six HDR faces per solar key. Bind a pin
+    // to that exact capture instead of appending a row without radiance.
+    // Reject missing or ambiguous matches before filtering any faces.
+    std::set<size_t> authored;
+    auto pin = [&](glm::vec3 p, float radius) {
+        const glm::vec2 reach(radius, radius * 0.5f);
+        if (!rendered.empty()) {
+            size_t match = positions.size();
+            for (size_t i = 0; i < positions.size(); ++i) {
+                if (glm::distance(p, positions[i]) > 0.01f)
+                    continue;
+                if (match != positions.size()) {
+                    tool::err() << "[CUBE] ambiguous rendered pin, check capture positions\n";
+                    return false;
+                }
+                match = i;
+            }
+            if (match == positions.size() || !authored.insert(match).second) {
+                tool::err() << "[CUBE] missing or duplicate rendered pin at " << p.x << "," << p.y
+                            << "," << p.z << ". Include it once in the GPU sweep.\n";
+                return false;
+            }
+            radii[match] = reach;
+            pinned[match] = 1;
+        } else {
+            if (radii.size() != positions.size())
+                radii.resize(positions.size(), glm::vec2(10.0f, 5.0f));
+            positions.push_back(p);
+            radii.push_back(reach);
+            pinned.push_back(1);
+        }
+        return true;
+    };
     for (const std::string& spec : args.cubemapExtraPos) {
         glm::vec3 p{};
         if (std::sscanf(spec.c_str(), "%f,%f,%f", &p.x, &p.y, &p.z) != 3) {
             tool::err() << "Bad --cubemap-extra-pos (want x,y,z): " << spec << "\n";
             return false;
         }
-        if (!positions.empty() && radii.size() != positions.size())
-            radii.resize(positions.size(), glm::vec2(10.0f, 5.0f));
-        positions.push_back(p);
-        radii.emplace_back(args.cubemapExtraRadius, args.cubemapExtraRadius * 0.5f);
-        pinned.push_back(1);
+        if (!pin(p, args.cubemapExtraRadius))
+            return false;
         tool::err() << "  [CUBE] pinned extra probe (" << p.x << "," << p.y << "," << p.z
                     << ") r=" << args.cubemapExtraRadius << "\n"
                     << std::flush;
     }
-    // Placement-derived rows come first and are never pinned.
-    pinned.insert(pinned.begin(), positions.size() - pinned.size(), !rendered.empty());
 
     // AUTHORED captures (tour createCubemap / editor cubemap nodes):
     // pinned probes harvested from the definition's cluster — position
@@ -3290,11 +2507,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         if (node >= cluster.m_hierarchy.globalTransform.size())
             continue;
         const glm::vec3 p(cluster.m_hierarchy.globalTransform[node][3]);
-        if (!positions.empty() && radii.size() != positions.size())
-            radii.resize(positions.size(), glm::vec2(10.0f, 5.0f));
-        positions.push_back(p);
-        radii.emplace_back(def.radius, def.radius * 0.5f);
-        pinned.push_back(1);
+        if (!pin(p, def.radius))
+            return false;
         tool::err() << "  [CUBE] authored pinned probe ('"
                     << ::tour::getNodeName(cluster.m_hierarchy, int(node)) << "' @" << p.x << ","
                     << p.y << "," << p.z << ") r=" << def.radius << "\n"
@@ -4043,6 +3257,7 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
 // stages (no --lightmap de-instance, no --collapse-static) for now.
 struct WriteBackStats {
     size_t artifacts = 0;
+    size_t geometryWrites = 0;
     size_t blobs = 0;
     size_t siblings = 0;
     size_t meshleted = 0;
@@ -4116,12 +3331,9 @@ bool WriteCookedArtifactsBack(const Args& args,
             byFile[smvk::AssetFilePart(uriV)].push_back(r);
         }
     }
-    // The MARKER is the whole point when nothing mutated the geometry: the
-    // pak's freshness contract needs <stem>.cooked + (artifact <= marker)
-    // — it proves THIS cook ran against the artifact set. The imported
-    // .geometry is canonical and stays untouched (the LOD/meshlet
-    // regeneration that used to reach this write-back is retired; only
-    // the lightmap flow still mutates blobs and passes writeGeometry).
+    // Pak checks the freshness of the .cooked marker for each artifact.
+    // Plain imports and generated terrain need only the marker. Lightmaps
+    // and scene-specific tour LODs can also rewrite imported geometry.
     auto writeMarker = [&](const std::string& file) {
         std::string stem = smvk::vfs::FileName(file);
         if (const size_t mdot = stem.rfind(".geometry"); mdot != std::string::npos)
@@ -4310,30 +3522,6 @@ bool WriteCookedArtifactsBack(const Args& args,
             err = "write-back save failed '" + file + "': " + serr;
             return false;
         }
-        // Manifest: existence + freshness is the pak contract (pak
-        // refuses artifacts newer than their manifest = re-DERIVED
-        // (import) or hand-touched after the cook).
-        std::string stem = smvk::vfs::FileName(file);
-        if (const size_t mdot = stem.rfind(".geometry"); mdot != std::string::npos)
-            stem = stem.substr(0, mdot);
-        else if (const size_t mld = stem.rfind(".mesh"); mld != std::string::npos)
-            stem = stem.substr(0, mld);
-        const std::filesystem::path manPath = hostPath.parent_path() / (stem + ".cooked");
-        // See writeMarker above: a generated asset's first marker may
-        // land in a directory that does not exist yet.
-        std::error_code dirEc2;
-        std::filesystem::create_directories(manPath.parent_path(), dirEc2);
-        std::ofstream man(manPath, std::ios::binary | std::ios::trunc);
-        if (!man) {
-            err = "cannot write manifest '" + manPath.generic_string() + "'";
-            return false;
-        }
-        man << "cook=1\nflags=" << CookFlagsFingerprint(args) << "\n";
-        man.close();
-        if (!man) {
-            err = "manifest write failed '" + manPath.generic_string() + "'";
-            return false;
-        }
         // Reload proof: the saved artifact parses with the same blob
         // count (catches truncation, not content — content is proven
         // by the pak verify downstream).
@@ -4343,7 +3531,9 @@ bool WriteCookedArtifactsBack(const Args& args,
             err = "write-back reload mismatch '" + file + "': " + aerr;
             return false;
         }
-        ++st.artifacts;
+        ++st.geometryWrites;
+        if (!writeMarker(file))
+            return false;
         tool::out() << "Cooked '" << file << "' (blobs=" << asset.geometry.size() << ")\n";
     }
     return true;
@@ -4441,6 +3631,7 @@ int Run(const CookArgs& c) {
     // bistro's --cubemap-ambient-closure on never reached the captures.)
     args.cubemapAmbientClosure = c.cubemapAmbientClosure;
     args.diffuseOnly = c.diffuseOnly;
+    args.streamRenderedCubemaps = c.streamRenderedCubemaps;
     args.cubemapSolar = c.cubemapSolar;
     args.cubemapNight = c.cubemapNight;
     args.cubemapOctreeBudget = c.cubemapOctreeBudget;
@@ -4516,7 +3707,8 @@ int Run(const CookArgs& c) {
                 tool::out() << "  scene[" << i << "] '" << scenes[i].name
                             << "' nodes=" << scenes[i].nodes << "\n";
         }
-        DumpManifestFromPak(*reader, args.dumpNodes);
+        tool::DumpManifestFromPak(
+            tool::out(), *reader, tool::NodeDetail::Translation, args.dumpNodes);
         return 0;
     }
 
@@ -4803,7 +3995,8 @@ int Run(const CookArgs& c) {
                     return 1;
                 }
                 std::string imErr;
-                if (smvk::assets::ImportTextureAssetToCluster(*cluster, hp, nullptr, imErr)
+                if (smvk::assets::ImportTextureAssetToCluster(
+                        *cluster, hp, nullptr, imErr, false, nullptr, ta.path)
                         .empty()) {
                     tool::err() << "Tour textureAsset import failed: '" << ta.path << "': " << imErr
                                 << "\n";
@@ -5363,7 +4556,6 @@ int Run(const CookArgs& c) {
         for (const ::tour::LightRow& row : scene.tables.lights)
             nodes.push_back(row.node);
         std::sort(nodes.begin(), nodes.end());
-        const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
         for (uint32_t node : nodes) {
             if (node >= scene.globalTransform.size())
                 continue;
@@ -5386,7 +4578,7 @@ int Run(const CookArgs& c) {
             // no-op - skip it, keep the authored env bits intact.
             if (sc->GetLightUri(handle) == "sun/world")
                 continue;
-            glm::vec3 emis = glm::vec3(scene.globalTransform[node] * glm::vec4(aimAxis, 0.0f));
+            glm::vec3 emis = tour::PunctualEmission(scene.globalTransform[node]);
             if (glm::length(emis) < 1e-6f)
                 continue;
             toSun = -glm::normalize(emis);
@@ -7360,22 +6552,6 @@ int Run(const CookArgs& c) {
                     << std::flush;
     }
 
-    // ---------------------------------------------------------------------------
-    // (RETIRED) Final LOD sibling pass. This block used to regenerate the
-    // LOD chains + their meshlets at cook time ("without lightmaps, it
-    // builds the normal LOD chain here rather than during import") and the
-    // write-back persisted them INTO the imported .geometry — a duplicate
-    // preprocessing stage that destructively rewrote canonical imported
-    // assets. The chain generation is IMPORT-owned now (DeriveConfig::
-    // lods + lodRatios/lodTargetError flow into the derivation; the
-    // .geometry ships chain-ready), the cook VALIDATES the requested
-    // representation instead (the imported-preprocessing gate above the
-    // bake stages), and the write-back below persists geometry only under
-    // the (deprecated) lightmap flow. The lightmap path keeps its OWN
-    // in-memory sibling generation for the frostbite UV transfer — a
-    // scene-specific derivation that never leaves that flow.
-    // ---------------------------------------------------------------------------
-
     // GI bake-file write-back + funnel registration (the giBlobs
     // verdict): the in-process GI volumes + re-read sglm collected above
     // have no other outlet (cook writes no pak) — without this they
@@ -7430,12 +6606,13 @@ int Run(const CookArgs& c) {
                         : (!args.tour.empty() ? " (tour definition)" : ""))
                 << " -> cooked artifacts\n"
                 << "  scenes=" << scenePages.size() << " artifacts=" << wb.artifacts
-                << (args.lightmap
-                        ? " blobs=" + std::to_string(wb.blobs) +
-                              " siblings=" + std::to_string(wb.siblings) +
-                              " meshleted=" + std::to_string(wb.meshleted) + "/" +
-                              std::to_string(wb.blobs) + " lmBound=" + std::to_string(wb.lmBound)
-                        : " (canonical .geometry untouched — markers only)")
+                << (wb.geometryWrites ? " geometryFiles=" + std::to_string(wb.geometryWrites) +
+                                            " blobs=" + std::to_string(wb.blobs) +
+                                            " siblings=" + std::to_string(wb.siblings) +
+                                            " meshleted=" + std::to_string(wb.meshleted) + "/" +
+                                            std::to_string(wb.blobs + wb.siblings) +
+                                            " lmBound=" + std::to_string(wb.lmBound)
+                                      : " (canonical .geometry untouched — markers only)")
                 << " in " << secs << "s\n";
     return 0;
 }
@@ -7581,6 +6758,7 @@ int main(int argc, char** argv) {
     c.cubemapPngMips = args.cubemapPngMips;
     c.cubemapAmbientClosure = args.cubemapAmbientClosure;
     c.diffuseOnly = args.diffuseOnly;
+    c.streamRenderedCubemaps = args.streamRenderedCubemaps;
     c.cubemapSolar = args.cubemapSolar;
     c.cubemapNight = args.cubemapNight;
     c.cubemapOctreeBudget = args.cubemapOctreeBudget;

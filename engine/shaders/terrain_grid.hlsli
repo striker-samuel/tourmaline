@@ -78,7 +78,7 @@ float3 TerrainDisplacement(TerrainPatch leaf, float3 world, float4 paint)
     float shore = world.y - pcT.waterLevel;
     float dry = smoothstep(.15f, 1.3f, shore);
     fade *= pcT.bankSlots != 0xffffffffu ? smoothstep(-.34f,-.08f,shore) : dry;
-    uint edges = leaf.grid >> 16u;
+    uint edges = (leaf.grid >> 16u) | (leaf.grid >> 20u);
     float2 g = (world.xz - leaf.region.xy) * (16.0f / leaf.region.z);
     if (edges & 1u) fade *= saturate(g.x);
     if (edges & 2u) fade *= saturate(16.0f - g.x);
@@ -251,8 +251,18 @@ float3 TerrainBedOffset(uint64_t tracks, float bumps, float3 world)
 }
 
 TerrainPoint DisplacedCorner(TerrainPatch leaf, TerrainPoint a, TerrainPoint b, TerrainPoint c,
-                             float2 uv, out float2 extraSlope)
+                             float2 uv, uint2 cell, bool upper, out float2 extraSlope)
 {
+    // At a refined-to-ordinary join the neighbour has only the parent
+    // endpoints. Snap the extra boundary vertices before evaluating any
+    // nonlinear height (bumps, tracks, relief). Interpolating height alone
+    // leaves raster T-junctions. Grass uses these same triangle corners.
+    uint boundary = (leaf.grid >> 20u) & 15u;
+    uint side = upper ? 15u : 0u;
+    if (uv.x == 0.f && cell.x == side && (boundary & (upper ? 2u : 1u)))
+        uv.y = step(.5f, uv.y);
+    if (uv.y == 0.f && cell.y == side && (boundary & (upper ? 8u : 4u)))
+        uv.x = step(.5f, uv.x);
     TerrainPoint p;
     precise float3 world = a.world * (1.0f - uv.x - uv.y) + b.world * uv.x + c.world * uv.y;
     p.paint = a.paint * (1.0f - uv.x - uv.y) + b.paint * uv.x + c.paint * uv.y;
@@ -270,40 +280,23 @@ TerrainPoint SubcellPoint(TerrainPatch leaf, uint2 cell, uint2 sub, out float2 e
     TerrainPoint a = PatchPoint(leaf, cell + (upper ? 1u : 0u));
     TerrainPoint b = PatchPoint(leaf, cell + uint2(!upper, upper));
     TerrainPoint c = PatchPoint(leaf, cell + uint2(upper, !upper));
-    return DisplacedCorner(leaf, a, b, c, uv, extraSlope);
+    return DisplacedCorner(leaf, a, b, c, uv, cell, upper, extraSlope);
 }
 
 #ifndef TERRAIN_GRASS
-// BuildBlockIndices(16) appends bottom, top, left and right skirt rings.
-uint2 GridPoint(uint vertex, out bool skirt)
-{
-    uint i = vertex % 17u;
-    uint j = vertex / 17u;
-    skirt = j >= 17u;
-    if (!skirt)
-        return uint2(i, j);
-    return j < 19u ? uint2(i, (j - 17u) * 16u) : uint2((j - 19u) * 16u, i);
-}
-
 VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 {
     uint id = instance;
     if (pcT.firstVisible != 0u)
         id = pcT.draws.Get().words[pcT.firstVisible + instance];
     TerrainPatch leaf = pcT.patches.Get().items[TerrainParentIndex(id)];
-    bool skirt;
-    uint2 grid = GridPoint(vertex, skirt);
+    uint2 grid = uint2(vertex % 17u, vertex / 17u);
     float2 extraSlope = 0;
     TerrainPoint p;
     [branch] if (leaf.grid & TERRAIN_REFINED)
     {
         uint2 cell = uint2(id & 15u, (id >> 4u) & 15u);
         p = SubcellPoint(leaf, cell, grid, extraSlope);
-        // Keep only the outer skirt of the parent. Internal walls would
-        // otherwise write depth below every cell boundary.
-        uint ring = vertex / 17u;
-        skirt = skirt && ((ring == 17u && cell.y == 0u) || (ring == 18u && cell.y == 15u)
-                       || (ring == 19u && cell.x == 0u) || (ring == 20u && cell.x == 15u));
     }
     else
         p = PatchPoint(leaf, grid);
@@ -322,8 +315,6 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         // The fragment stage samples the full-resolution groove slope.
         extraSlope += bumps.yz;
     }
-    if (skirt)
-        world.y -= 3.0f;
     VSOut OUT;
     OUT.pos = TerrainClipPosition(world, 0);
     OUT.worldPos = world;
@@ -339,7 +330,16 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     // terrain grid, leaving density and the shadow response per pixel.
     // Always include vertices on the unpainted side of a stand boundary.
     OUT.crownArea = 0.f;
-    [branch] if (pcT.surfaceMode > 1u)
+    // F5 exits before canopy shading, so its patch-constant index can
+    // share this varying. Refined leaves draw 16x16 children. Otherwise
+    // the span is 1, 2, 4 or 8 cells. A zero span draws a whole root.
+    [branch] if (((pcT.reliefSettings.x >> 8u) & 255u) == 6u)
+    {
+        uint span = (leaf.grid >> 8u) & 255u;
+        OUT.crownArea.x = (leaf.grid & TERRAIN_REFINED) ? 0.f
+                        : 1.f + float(firstbithigh(span ? span : 8u));
+    }
+    else if (pcT.surfaceMode > 1u)
     {
         float2 fallback = float2(pcT.surfaceMode & 65535u, pcT.surfaceMode >> 16u) / 256.f;
         OUT.crownArea = StandCrownArea(pcT.frameUniforms.Get().canopyGround, world.xz, fallback);

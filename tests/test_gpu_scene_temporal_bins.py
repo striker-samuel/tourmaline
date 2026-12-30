@@ -19,7 +19,9 @@ class IndexedTemporalBinContract(unittest.TestCase):
         self.assertEqual(maximum, capacity)
         self.assertEqual(block, 256)  # BlendScratch and the eight 32-bit rank masks.
         self.assertEqual(capacity % block, 0)
-        self.assertRegex(shader, r"gpu::Table<Draw,\s*MAX_BLEND\s*\+\s*1u>\s+Commands;")
+        self.assertRegex(
+            shader, r"struct\s+Commands\s*\{\s*Draw\s+rows\s*\[\s*MAX_BLEND\s*\+\s*1u\s*\]\s*;\s*\}"
+        )
         self.assertIn("rows[pc.count].indexCount = offset", shader)
 
     def test_visibility_scratch_reserved_for_all_flights_before_uploads(self):

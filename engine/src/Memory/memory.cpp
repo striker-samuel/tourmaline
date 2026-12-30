@@ -56,7 +56,8 @@ size_t EnvSize(const char* name, size_t unit, size_t fallback) {
 
 config::RuntimeConfig ParseRuntimeConfig() {
     using namespace config;
-    RuntimeConfig c;
+    const auto profile = g_memCliOverrides.gpuProfile;
+    RuntimeConfig c = ProfileDefaults(profile);
     c.appArenaBlock = EnvSize("TOURMALINE_MEM_APP_ARENA_MB", kMiB, c.appArenaBlock);
     c.frameArenaBlock = EnvSize("TOURMALINE_MEM_FRAME_ARENA_MB", kMiB, c.frameArenaBlock);
     c.processReserve = EnvSize("TOURMALINE_MEM_PROCESS_MB", kMiB, c.processReserve);
@@ -67,6 +68,9 @@ config::RuntimeConfig ParseRuntimeConfig() {
     c.stagingRingPerThread =
         EnvSize("TOURMALINE_MEM_STAGING_RING_MB", kMiB, c.stagingRingPerThread);
     c.bulkRingCapacity = EnvSize("TOURMALINE_MEM_BULK_RING_MB", kMiB, c.bulkRingCapacity);
+    c.bulkRingInitial = EnvSize("TOURMALINE_MEM_BULK_INITIAL_MB", kMiB, c.bulkRingInitial);
+    if (c.bulkRingInitial > c.bulkRingCapacity)
+        c.bulkRingInitial = c.bulkRingCapacity;
     c.uploadFlushThreshold = EnvSize("TOURMALINE_MEM_FLUSH_MB", kMiB, c.uploadFlushThreshold);
     c.readbackStagingMin = EnvSize("TOURMALINE_MEM_READBACK_MIN_KB", kKiB, c.readbackStagingMin);
     c.readbackStagingMax = EnvSize("TOURMALINE_MEM_READBACK_MAX_MB", kMiB, c.readbackStagingMax);
@@ -157,8 +161,9 @@ config::RuntimeConfig ParseRuntimeConfig() {
     if (g_memCliOverrides.textureBudgetMb && g_memCliOverrides.textureBudgetMb <= kMaxTextureMb)
         c.textureHeap = g_memCliOverrides.textureBudgetMb * kMiB;
     std::fprintf(stderr,
-                 "[Memory] geometry=%zu MiB (vertex pair %.1f + index %.1f), "
+                 "[Memory] profile=%s geometry=%zu MiB (vertex pair %.1f + index %.1f), "
                  "streamed images=%zu MiB (working set %.1f)\n",
+                 profile == GpuMemoryProfile::Editor ? "editor" : "runtime",
                  c.GeometryBytes() / kMiB,
                  2.0 * c.staticVertexHeap / kMiB,
                  double(c.staticIndexHeap) / kMiB,

@@ -29,7 +29,7 @@ struct TerrainGrassBatches {
     uint plantGrid; // plant grid | road atlas << 16
     uint64_t tracks;
     uint plantMargins[16]; // left, right, top inset in 1/256 units per atlas tile
-    uint4 batches[1024];
+    uint4 batches[12288]; // terrain_surfaces::GrassCapacity
 };
 #endif
 
@@ -40,6 +40,9 @@ struct TerrainPushBlock
     // WaterHeader at bytes 8..15. Swash reads draws only in the vertex stage.
     float mirrorLevel;
     uint mirrorWeightAndOcean;
+#elif defined(TERRAIN_SCATTER_MESH)
+    // Scatter has no terrain draw list. Reuse bytes 8..15 for dispatch bounds.
+    uint siteCount, vertexCount;
 #else
     GPU_PTR_READ(TerrainDraws) draws;
 #endif

@@ -101,6 +101,8 @@ class Swapchain {
     // GPU frame time (ms) of the last retired frame, for the CPU/GPU
     // split overlay. False until a full frame has retired.
     double GetGpuFrameMs() const;
+    // Fresh measurement for this acquisition, or -1. No pass list copy.
+    double GetRetiredGpuFrameMs() const;
     // Last retired frame's individually timestamped rendergraph passes,
     // in execution/Optick-scope order. Async work may overlap.
     std::vector<GpuPassTiming> GetGpuPassTimings() const;

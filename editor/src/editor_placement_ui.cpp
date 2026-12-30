@@ -24,6 +24,19 @@ constexpr float kNodeW = 190.0f;
 constexpr float kHeaderH = 26.0f;
 constexpr float kRowH = 20.0f;
 
+const char* DisplayName(NodeKind kind) {
+    switch (kind) {
+    case NodeKind::RayWorld:
+        return "RT world";
+    case NodeKind::Canopy:
+        return "World canopy";
+    case NodeKind::Clouds:
+        return "Instance clouds";
+    default:
+        return NodeKindName(kind);
+    }
+}
+
 ImU32 PinColor(PinType t) {
     switch (t) {
     case PinType::Domain:
@@ -36,6 +49,8 @@ ImU32 PinColor(PinType t) {
         return IM_COL32(110, 200, 240, 255);
     case PinType::Spacing:
         return IM_COL32(200, 140, 240, 255);
+    case PinType::Instances:
+        return IM_COL32(120, 209, 195, 255);
     default:
         return IM_COL32(255, 255, 255, 255);
     }
@@ -48,7 +63,9 @@ ImU32 KindHeaderColor(NodeKind k) {
         return IM_COL32(46, 110, 58, 255); // Field
     if (cat[0] == 'F')
         return IM_COL32(150, 110, 40, 255); // Flow
-    return IM_COL32(150, 52, 52, 255);      // Output
+    if (cat[0] == 'R')
+        return IM_COL32(41, 98, 96, 255); // Offline RT
+    return IM_COL32(150, 52, 52, 255);    // Output
 }
 
 float NodeHeight(const PNode& n) {
@@ -58,8 +75,6 @@ float NodeHeight(const PNode& n) {
 
 // Pin screen position (canvas space -> caller adds origin+pan).
 ImVec2 PinPos(const PNode& n, bool input, size_t idx) {
-    const size_t rows = std::max(NodeInputs(n.kind).size(), NodeOutputs(n.kind).size());
-    (void)rows;
     const float y = n.pos[1] + kHeaderH + 5.0f + float(idx) * kRowH + kRowH * 0.5f;
     return input ? ImVec2(n.pos[0], y) : ImVec2(n.pos[0] + kNodeW, y);
 }
@@ -106,6 +121,8 @@ bool DrawKnob(const dg::KnobDef& knob, KnobValue& value) {
                           hint);
     case dg::KnobType::Vec3:
         return attr::Vec3Compact(label, std::get<placement::Float3>(value).data(), knob.step, hint);
+    case dg::KnobType::Integer:
+        return attr::Int(label, &std::get<int>(value), int(knob.min), int(knob.max), hint);
     case dg::KnobType::IVec2: {
         attr::LabelCell(label, hint);
         ImGui::SetNextItemWidth(-1.0f);
@@ -126,63 +143,145 @@ bool DrawKnob(const dg::KnobDef& knob, KnobValue& value) {
 } // namespace
 
 // ---- selected-node params -------------------------------------------------------
-void EditorApp::PushPlacementUndo() {
-    m_placement.pushUndo();
-    AutosaveTour(); // graphs ride the tour doc (img.*/place.* settings)
-}
-void EditorApp::DirtyPlacementOnEdit() {
-    if (ImGui::IsItemEdited() || ImGui::IsItemDeactivatedAfterEdit()) {
-        MarkPlacementDirty();
-        if (ImGui::IsItemDeactivatedAfterEdit())
-            AutosaveTour(); // once per finished edit, not per tick
-    }
-}
-
-void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
-    // A graph node's parameters keep their own state regardless of selection.
-    const attr::ScopedID graphNodeId{int(n.id)};
-    ImGui::Text("%s  (#%u)", NodeKindName(n.kind), n.id);
+void EditorApp::DrawPlacementParams(GraphDoc&, PNode& target) {
+    const attr::ScopedID graphNodeId{int(target.id)};
+    ImGui::Text("%s  (#%u)", DisplayName(target.kind), target.id);
     ImGui::Separator();
-    const auto* type = PlacementType(n.kind);
+    if (target.kind == NodeKind::Canopy || target.kind == NodeKind::Clouds) {
+        ImGui::TextWrapped(
+            target.kind == NodeKind::Canopy
+                ? "Uses scene terrain and ecotope canopy rules, including off-screen tiles."
+                : "Reads the scene's imported placement clouds. Prototype rows are local to each "
+                  "cloud.");
+        ImGui::TextWrapped("Connect instances to an RT world output.");
+        return;
+    }
+
+    // Observe the widget that just ran. The first accepted delta owns
+    // the undo boundary, even if it arrives after the activation frame.
+    auto control = [&](const char* name, bool edited, auto apply) {
+        const auto key = ImGui::GetID(name);
+        auto* storage = ImGui::GetStateStorage();
+        bool changed = !ImGui::IsItemActivated() && storage->GetBool(key);
+        if (edited && apply(!changed)) {
+            changed = true;
+            storage->SetBool(key, true);
+        }
+        if (changed && !ImGui::IsItemActive()) {
+            storage->SetBool(key, false);
+            AutosaveTour();
+        }
+    };
+    if (target.kind == NodeKind::Terrain) {
+        const int source = target.terrainSource();
+        auto choice = [&](const char* label, int id) {
+            ImGui::BeginDisabled(!PlacementSourceAvailable(id));
+            if (ImGui::RadioButton(label, source == id) &&
+                m_placement.bindTerrain(target.id, id) == KnobEdit::Changed)
+                AutosaveTour();
+            ImGui::EndDisabled();
+        };
+        choice("Scene terrain", kSceneTerrain);
+        choice("Analytic hills", -1);
+        if (source >= 0 && source != kSceneTerrain)
+            ImGui::Text("Terrain group #%d", source);
+        const auto group = TerrainGroupOf(m_selected);
+        if (group < uint32_t(kSceneTerrain))
+            choice("Selected terrain group", int(group));
+        if (!PlacementSourceAvailable(source))
+            ImGui::TextWrapped("The bound terrain is missing. Choose another source.");
+        else if (source >= 0)
+            ImGui::TextWrapped("Scatter samples the painted heights.");
+        if (target.terrainSource() >= 0 || target.terrainSource() != source)
+            return;
+    }
+    const auto* type = PlacementType(target.kind);
     if (type && !type->knobs.empty()) {
         for (const auto& knob : type->knobs) {
             const attr::ScopedID knobId{knob.name};
-            auto value = ReadKnob(n, knob.name);
+            auto value = ReadKnob(target, knob.name);
             if (!value) {
                 attr::Readonly(knob.label, "Invalid value");
                 continue;
             }
-            const bool edited = DrawKnob(knob, *value);
-            const bool finished = ImGui::IsItemDeactivatedAfterEdit();
-            if (ImGui::IsItemActivated())
-                PushPlacementUndo();
-            if (edited && WriteKnob(n, knob.name, *value))
-                MarkPlacementDirty();
-            if (finished)
-                AutosaveTour();
+            if (target.kind == NodeKind::RayWorld) {
+                const auto shape = ReadKnobAs<int>(target, "representation");
+                const std::string_view name(knob.name);
+                if (name == "representation" || name == "band") {
+                    if (name == "band" && shape == int(RayShape::Off))
+                        continue;
+                    const char* labels = name == "representation" ? "Off\0Bounds\0Isosurface\0"
+                                                                  : "Lower\0Upper canopy\0";
+                    if (attr::Enum(knob.label, &std::get<int>(*value), labels, knob.hint) &&
+                        m_placement.editKnob(target.id, knob.name, *value) == KnobEdit::Changed)
+                        AutosaveTour();
+                    continue;
+                }
+                if (shape == int(RayShape::Off) ||
+                    (name == "trim" && shape != int(RayShape::Bounds)))
+                    continue;
+            }
+            control("changed", DrawKnob(knob, *value), [&](bool first) {
+                return m_placement.editKnob(target.id, knob.name, *value, first) ==
+                       KnobEdit::Changed;
+            });
         }
-        return;
+        if (target.kind == NodeKind::RayWorld) {
+            if (ReadKnobAs<int>(target, "representation") == int(RayShape::Isosurface)) {
+                char bundle[65];
+                std::snprintf(bundle, sizeof(bundle), "%s", GetAttrS(target, "bundle").c_str());
+                attr::LabelCell("Samples",
+                                "Project bundle stem. Use letters, digits and underscores.");
+                ImGui::SetNextItemWidth(-1.f);
+                const bool apply = ImGui::InputText(
+                    "##bundle", bundle, sizeof(bundle), ImGuiInputTextFlags_EnterReturnsTrue);
+                if (!ValidRayBundle(bundle))
+                    ImGui::TextWrapped("Use letters, digits and underscores.");
+                else {
+                    if ((apply || ImGui::IsItemDeactivatedAfterEdit()) &&
+                        m_placement.editRayBundle(target.id, bundle) == KnobEdit::Changed)
+                        AutosaveTour();
+                    ImGui::TextWrapped("bakes/%s.crowns", bundle);
+                }
+            }
+            ImGui::TextWrapped("Rebuild hulls in Ray scene to publish these settings.");
+        }
+        if (target.kind != NodeKind::Layer && target.kind != NodeKind::Terrain)
+            return;
     }
 
-    // Specialized and unmigrated nodes retain their custom controls.
+    // Specialized controls work on a copy. Inspecting a short record
+    // must not write defaults to the graph or consume redo history.
+    PNode n = target;
     auto& F = n.f;
+    auto commit = [&](bool first) {
+        if (n == target || m_placement.painting())
+            return false;
+        if (first)
+            m_placement.pushUndo();
+        target = n;
+        MarkPlacementDirty();
+        return true;
+    };
+    auto item = [&](const char* name) { control(name, ImGui::IsItemEdited(), commit); };
+    auto clicked = [&]() {
+        if (commit(true))
+            AutosaveTour();
+    };
     switch (n.kind) {
     case NodeKind::Mesh: {
         if (n.i.empty())
             n.i = {-1};
         int node = n.i[0];
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
         if (attr::IntBox("Scene node",
                          &node,
                          "The scene node whose glTF primitive is extracted at "
                          "compile"))
             n.i[0] = node;
-        DirtyPlacementOnEdit();
+        item("meshEdit");
         if (ImGui::Button("Use selected")) {
-            m_placement.pushUndo();
             n.i[0] = (m_selected == UINT32_MAX) ? -1 : (int)m_selected;
-            MarkPlacementDirty();
+            clicked();
         }
         {
             char selb[32];
@@ -203,10 +302,9 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         if (attr::IntBox("Stroke index",
                          &source,
                          "-1 uses all legacy painted samples; 0+ chooses one stroke")) {
-            m_placement.pushUndo();
             n.i[0] = std::max(-1, source);
-            MarkPlacementDirty();
         }
+        item("strokeEdit");
         ImGui::TextDisabled("Sources: %zu painted strokes. -1 = all.", m_surfaceStrokes.size());
         ImGui::TextWrapped("Each painted point becomes one instancing candidate. "
                            "Connect this domain to Layer; density, prototype and "
@@ -214,266 +312,86 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         break;
     }
     case NodeKind::Terrain: {
-        if (F.size() < 6)
-            F = {0, 0, 64, 64, 8, 0.02f};
-        if (n.i.empty())
-            n.i = {1};
-        float o[2] = {F[0], F[1]};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        if (attr::Vec2(
-                "Origin XZ", o, 0.5f, 0.0f, 0.0f, "%.1f", "The terrain's world X/Z origin (m)")) {
-            F[0] = o[0];
-            F[1] = o[1];
-        }
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float("Size", &F[2], 0.5f, 1.0f, 1024.0f, "%.1f", "The terrain extent (m)");
-        DirtyPlacementOnEdit();
-        float res = F[3];
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        if (attr::Float("Resolution", &res, 1.0f, 8.0f, 256.0f, "%.0f", "Samples per axis"))
-            F[3] = std::floor(res);
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float(
-            "Hill height", &F[4], 0.1f, 0.0f, 128.0f, "%.1f", "The analytic hill amplitude (m)");
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float(
-            "Hill frequency", &F[5], 0.002f, 0.0005f, 1.0f, "%.4f", "The analytic hill frequency");
-        DirtyPlacementOnEdit();
-        int seed = n.i[0];
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        if (attr::IntBox("Noise seed", &seed, "The value-noise seed (analytic hills)"))
-            n.i[0] = seed;
-        DirtyPlacementOnEdit();
-        // Live terrain binding: scatter over a CREATED (painted) terrain
-        // group instead of the analytic hills.
-        if (n.i.size() < 2)
-            n.i.resize(2, -1);
-        ImGui::Separator();
-        if (n.i[1] >= 0 && m_terrainGroups.contains((uint32_t)n.i[1])) {
-            ImGui::Text("Bound to live terrain group #%u", (uint32_t)n.i[1]);
-            ImGui::Text("Previews and scatter sample the PAINTED heights; "
-                        "painting marks this preview dirty.");
-            if (ImGui::Button("Unbind (analytic)")) {
-                PushPlacementUndo();
-                n.i[1] = -1;
-                MarkPlacementDirty();
-            }
-        } else {
-            ImGui::Text("Unbound: analytic hills (two value-noise "
-                        "octaves, no scene geometry).");
-            if (ImGui::Button("Use selected (bind live terrain)")) {
-                const uint32_t group = TerrainGroupOf(m_selected);
-                if (group != UINT32_MAX) {
-                    PushPlacementUndo();
-                    n.i[1] = int(group);
-                    MarkPlacementDirty();
-                } else {
-                }
-            }
-        }
-        break;
-    }
-    case NodeKind::Slope: {
-        if (F.size() < 2)
-            F = {0, 40};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float("Flat deg", &F[0], 0.5f, 0.0f, 90.0f, "%.0f", "Slope below this passes fully");
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float(
-            "Steep deg", &F[1], 0.5f, 0.0f, 90.0f, "%.0f", "Slope above this rejects fully");
-        DirtyPlacementOnEdit();
-        break;
-    }
-    case NodeKind::Altitude: {
-        if (F.size() < 4)
-            F = {0, 5, 15, 25};
-        const char* labels[4] = {"Lo in", "Lo full", "Hi full", "Hi out"};
-        for (int k = 0; k < 4; ++k) {
-            if (ImGui::IsItemActivated())
-                PushPlacementUndo();
-            attr::Float(labels[k], &F[k], 0.5f, 0.0f, 0.0f, "%.1f", "The altitude band edge (m)");
-            DirtyPlacementOnEdit();
-        }
-        break;
-    }
-    case NodeKind::Remap: {
-        if (F.size() < 4)
-            F = {0, 1, 0, 1};
-        const char* labels[4] = {"In min", "In max", "Out min", "Out max"};
-        for (int k = 0; k < 4; ++k) {
-            if (ImGui::IsItemActivated())
-                PushPlacementUndo();
-            attr::Float(labels[k], &F[k], 0.05f, 0.0f, 0.0f, "%.3f", "The remap range edge");
-            DirtyPlacementOnEdit();
-        }
-        break;
-    }
-    case NodeKind::Smoothstep: {
-        if (F.size() < 2)
-            F = {0, 1};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Vec2("Edges", &F[0], 0.05f, 0.0f, 0.0f, "%.3f", "The smoothstep edge0/edge1 pair");
-        DirtyPlacementOnEdit();
-        break;
-    }
-    case NodeKind::Power: {
-        if (F.empty())
-            F = {2};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float("Exponent", &F[0], 0.05f, 0.01f, 8.0f, "%.2f", "The power curve exponent");
-        DirtyPlacementOnEdit();
-        break;
-    }
-    case NodeKind::Accept: {
-        if (F.empty())
-            F = {1.0f};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Slider("Scale",
-                     &F[0],
-                     0.0f,
-                     2.0f,
-                     "%.2f",
-                     "Stochastic accept: raising density reveals new stable "
-                     "instances");
-        DirtyPlacementOnEdit();
+        int seed = n.i.empty() ? 1 : n.i.front();
+        if (attr::IntBox("Noise seed", &seed, "Seed for analytic hills"))
+            SetAttrI(n, "seed32", std::max(0, seed));
+        item("hillSeedEdit");
         break;
     }
     case NodeKind::Prototypes: {
         if (F.size() < 2)
             F = {0, 35};
         bool rock = F[0] != 0.0f;
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
         if (attr::Check("Slope to rock", &rock, "Flip to the rock prototype above this slope"))
             F[0] = rock ? 1.0f : 0.0f;
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
+        item("slopeEdit");
         attr::Float("Rock over deg", &F[1], 0.5f, 0.0f, 90.0f, "%.0f", "The slope threshold (deg)");
-        DirtyPlacementOnEdit();
+        item("thresholdEdit");
         const size_t rows = n.s.size();
         for (size_t r = 0; r < rows; ++r) {
             ImGui::PushID((int)r);
             char uri[256];
             std::snprintf(uri, sizeof(uri), "%s", n.s[r].c_str());
-            if (ImGui::IsItemActivated())
-                PushPlacementUndo();
             if (attr::Text("URI",
                            uri,
                            sizeof(uri),
                            "Resolves to a scene mesh at runtime (first cluster "
                            "match wins)"))
                 n.s[r] = uri;
-            DirtyPlacementOnEdit();
-            if (F.size() < 2 + 2 * (r + 1))
-                F.resize(2 + 2 * (r + 1), 0.5f);
-            if (ImGui::IsItemActivated())
-                PushPlacementUndo();
-            attr::Float(
-                "Weight", &F[2 + 2 * r], 0.05f, 0.0f, 100.0f, "%.2f", "The prototype's pick share");
-            DirtyPlacementOnEdit();
-            if (ImGui::IsItemActivated())
-                PushPlacementUndo();
-            attr::Float("Radius",
-                        &F[2 + 2 * r + 1],
-                        0.05f,
-                        0.05f,
-                        32.0f,
-                        "%.2f",
-                        "The prototype's spacing radius (m)");
-            DirtyPlacementOnEdit();
-            if (ImGui::Button("Remove row") && rows > 1) {
-                m_placement.pushUndo();
-                n.s.erase(n.s.begin() + r);
-                F.erase(F.begin() + 2 + 2 * r, F.begin() + 2 + 2 * r + 2);
-                MarkPlacementDirty();
+            item("uriEdit");
+            if (F.size() < 2 + 2 * (r + 1)) {
+                ImGui::TextDisabled("Missing prototype parameters");
                 ImGui::PopID();
-                break;
+                continue;
             }
+            auto values = Float2{F[2 + 2 * r], F[3 + 2 * r]};
+            auto apply = [&](bool first) {
+                return m_placement.editPrototype(
+                           target.id, PrototypeAction::Set, r, values, first) == KnobEdit::Changed;
+            };
+            control("weightEdit",
+                    attr::Float("Weight",
+                                &values[0],
+                                .05f,
+                                0,
+                                100,
+                                "%.2f",
+                                "Relative probability of this prototype"),
+                    apply);
+            control(
+                "radiusEdit",
+                attr::Float(
+                    "Radius", &values[1], .05f, .05f, 32, "%.2f", "Prototype spacing radius (m)"),
+                apply);
+            ImGui::BeginDisabled(rows <= 1);
+            const bool remove = ImGui::Button("Remove row");
+            ImGui::EndDisabled();
             ImGui::Separator();
             ImGui::PopID();
+            if (remove && m_placement.editPrototype(target.id, PrototypeAction::Remove, r) ==
+                              KnobEdit::Changed) {
+                AutosaveTour();
+                break;
+            }
         }
-        if (rows < 8 && ImGui::Button("Add prototype")) {
-            m_placement.pushUndo();
-            n.s.push_back("Proto" + std::to_string(rows));
-            n.f.push_back(1.0f);
-            n.f.push_back(0.5f);
-            MarkPlacementDirty();
-        }
-        {
-            char rowsb[48];
-            std::snprintf(rowsb, sizeof(rowsb), "%u (GPU kernel limit: 8)", (unsigned)n.s.size());
-            attr::Readonly("Rows", rowsb);
-        }
-        break;
-    }
-    case NodeKind::Transform: {
-        if (F.size() < 2)
-            F = {0.8f, 1.2f};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float(
-            "Min scale", &F[0], 0.02f, 0.01f, 32.0f, "%.2f", "The instance scale range floor");
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float(
-            "Max scale", &F[1], 0.02f, 0.01f, 32.0f, "%.2f", "The instance scale range ceiling");
-        DirtyPlacementOnEdit();
-        break;
-    }
-    case NodeKind::Spacing: {
-        if (F.empty())
-            F = {0.0f};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float("Min spacing",
-                    &F[0],
-                    0.1f,
-                    0.0f,
-                    64.0f,
-                    "%.1f",
-                    "The spacing solver radius (m; 0 = off)");
-        DirtyPlacementOnEdit();
+        if (rows < kPrototypeRows && ImGui::Button("Add prototype") &&
+            m_placement.editPrototype(target.id, PrototypeAction::Add) == KnobEdit::Changed)
+            AutosaveTour();
+        ImGui::TextDisabled("%zu of %zu prototypes", target.s.size(), kPrototypeRows);
         break;
     }
     case NodeKind::Layer: {
-        if (F.empty())
-            F = {4096};
-        int cands = (int)F[0];
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        if (attr::Int("Candidates", &cands, 64, 65536, "The per-tile candidate cap"))
-            F[0] = (float)cands;
-        DirtyPlacementOnEdit();
         if (n.s.empty())
             n.s = {"1234"};
         char seed[64];
         std::snprintf(seed, sizeof(seed), "%s", n.s[0].c_str());
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
         if (attr::Text("Seed",
                        seed,
                        sizeof(seed),
                        "Stable IDs derive from seed+tile+index: streaming order "
                        "never reshuffles"))
             n.s[0] = seed;
-        DirtyPlacementOnEdit();
+        item("layerSeedEdit");
         break;
     }
     default:
@@ -486,6 +404,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
 void EditorApp::DrawPlacementGraph() {
     GraphDoc* doc = m_placement.current();
     ImGui::SetNextWindowSize(ImVec2(1100, 720), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Placement Graph");
     if (!ImGui::Begin("Placement Graph", &m_placement.showGraph)) {
         ImGui::End();
         return;
@@ -496,6 +415,18 @@ void EditorApp::DrawPlacementGraph() {
     m_imguiFocusInPlacementGraph = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     // Toolbar: graph select/add/delete, undo/redo, badges, preview controls.
     {
+        const float width = ImGui::GetContentRegionAvail().x;
+        const float right = ImGui::GetCursorScreenPos().x + width;
+        const auto& style = ImGui::GetStyle();
+        const auto beside = [&](const char* label, bool check = false) {
+            const float pad = check ? ImGui::GetFrameHeight() + style.ItemInnerSpacing.x
+                                    : 2 * style.FramePadding.x;
+            if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + ImGui::CalcTextSize(label).x +
+                    pad <=
+                right)
+                ImGui::SameLine();
+        };
+        ImGui::SetNextItemWidth(std::clamp(.24f * width, 90.f, 260.f));
         if (ImGui::BeginCombo("Graph", doc ? doc->name.c_str() : "-")) {
             for (const auto& [gid, g] : m_placement.graphs) {
                 const bool sel = gid == m_placement.active;
@@ -509,61 +440,69 @@ void EditorApp::DrawPlacementGraph() {
             }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
+        beside("New");
         if (ImGui::Button("New")) {
             m_placement.pushUndo();
             m_placement.addGraph("");
             MarkPlacementDirty();
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Undo") && m_placement.undo()) {
-            MarkPlacementDirty();
-            AutosaveTour();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Redo") && m_placement.redo()) {
-            MarkPlacementDirty();
-            AutosaveTour();
-        }
-        ImGui::SameLine();
+        beside("Undo");
+        if (ImGui::Button("Undo"))
+            ToolHistory(false, Tool::Scatter);
+        beside("Redo");
+        if (ImGui::Button("Redo"))
+            ToolHistory(true, Tool::Scatter);
+        beside("Refresh");
         if (ImGui::Button("Refresh"))
             MarkPlacementDirty();
-        ImGui::SameLine();
+        beside("Overlay", true);
         ImGui::Checkbox("Overlay", &m_placement.showOverlay);
-        ImGui::SameLine();
-        ImGui::Checkbox("Rejected", &m_placement.showRejected);
-        DrawBrushPresetControls(true);
-        if (doc) {
+        beside("Rejected", true);
+        if (ImGui::Checkbox("Rejected", &m_placement.showRejected))
+            MarkPlacementDirty();
+
+        // History and graph switching can replace the entire node table.
+        doc = m_placement.current();
+        if (doc && std::any_of(doc->nodes.begin(), doc->nodes.end(), [](const auto& entry) {
+                return entry.second.kind == NodeKind::Layer;
+            })) {
             bool paint = m_tool == Tool::Scatter;
-            if (ImGui::Checkbox("Paint GPU instancer density", &paint))
+            if (ImGui::Checkbox("Paint", &paint))
                 ActivateTool(paint ? Tool::Scatter : Tool::Select);
-            ImGui::SameLine();
+            ImGui::SetItemTooltip("Paint scatter density in the viewport or World Map.");
+            beside("Erase", true);
             ImGui::Checkbox("Erase", &m_eraseScatter);
-            ImGui::DragFloat(
-                "Brush radius##scatter", &m_scatterBrushRadius, 0.25f, 0.5f, 256.0f, "%.1f m");
-            ImGui::SameLine();
-            ImGui::DragFloat(
-                "Opacity##scatter", &m_scatterBrushStrength, 0.01f, 0.0f, 1.0f, "%.2f");
-            ImGui::SameLine();
-            ImGui::DragFloat(
-                "Spacing##scatter", &m_scatterBrushSpacing, 0.01f, 0.05f, 2.0f, "%.2f radius");
-            ImGui::Checkbox("Pen pressure to strength##scatter", &m_penPressureToStrength);
-            ImGui::SameLine();
-            ImGui::Checkbox("Pen pressure to radius##scatter", &m_penPressureToRadius);
-            if (ImGui::Button("Undo placement edit") && m_placement.undo()) {
-                MarkPlacementDirty();
-                AutosaveTour();
+            beside("Brush...");
+            if (ImGui::Button("Brush..."))
+                ImGui::OpenPopup("Scatter brush");
+            ImGui::SetNextWindowSizeConstraints({320, 0},
+                                                {360, ImGui::GetMainViewport()->WorkSize.y * .84f});
+            if (ImGui::BeginPopup("Scatter brush")) {
+                DrawBrushPresetControls(true);
+                ImGui::PushItemWidth(-ImGui::CalcTextSize("Strength").x - 16.f);
+                constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
+                ImGui::DragFloat(
+                    "Radius", &m_scatterBrushRadius, .25f, .5f, 256.f, "%.1f m", clamp);
+                ImGui::DragFloat(
+                    "Strength", &m_scatterBrushStrength, .01f, .01f, 1.f, "%.2f", clamp);
+                ImGui::DragFloat(
+                    "Spacing", &m_scatterBrushSpacing, .01f, .05f, 2.f, "%.2f radius", clamp);
+                ImGui::PopItemWidth();
+                ImGui::EndPopup();
             }
-            ImGui::SameLine();
-            auto& strokes = m_placement.paintStamps[m_placement.active];
-            if (ImGui::Button("Clear scatter mask") && !strokes.empty()) {
+            const auto it = m_placement.paintStamps.find(m_placement.active);
+            const size_t count = it == m_placement.paintStamps.end() ? 0 : it->second.size();
+            beside("Clear mask");
+            ImGui::BeginDisabled(count == 0);
+            if (ImGui::Button("Clear mask")) {
                 m_placement.pushUndo();
-                strokes.clear();
+                it->second.clear();
                 MarkPlacementDirty();
                 AutosaveTour();
             }
-            ImGui::SameLine();
-            ImGui::TextDisabled("%zu stamps | mouse or pen in viewport", strokes.size());
+            ImGui::EndDisabled();
+            beside("000000 stamps");
+            ImGui::TextDisabled("%zu stamps", count);
         }
         if (!doc) {
             ImGui::TextDisabled("No graph: create one to start scattering.");
@@ -575,23 +514,24 @@ void EditorApp::DrawPlacementGraph() {
     if (m_placement.preview.dirty)
         RefreshPlacementPreview();
     PreviewCache& pv = m_placement.preview;
-    // Status line: compile + GPU badge + stats.
-    {
-        if (pv.ok) {
-            ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.55f, 1), "Compiled OK");
-            ImGui::SameLine();
-            ImGui::TextDisabled("| GPU runtime: OK");
-            ImGui::SameLine();
-            ImGui::TextDisabled("| %s", pv.stats.c_str());
-        } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "Error: %s", pv.error.c_str());
-        }
-        if (!pv.compiled.warning.empty())
-            ImGui::TextDisabled("Note: %s", pv.compiled.warning.c_str());
+    if (pv.ok) {
+        if (pv.compiled.hasLayer && m_tool == Tool::Scatter && !pv.compiled.usesPaintMask)
+            ImGui::TextWrapped("Connect the ecotope mask to paint density.");
+        else
+            ImGui::TextDisabled("%s", pv.stats.c_str());
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, .45f, .4f, 1.f));
+        ImGui::TextWrapped("%s", pv.error.c_str());
+        ImGui::PopStyleColor();
     }
-    // Canvas + side panel split.
-    const float panelW = 340.0f;
-    ImVec2 canvasSz(-panelW - 8.0f, -230.0f);
+    if (!pv.compiled.warning.empty())
+        ImGui::TextWrapped("%s", pv.compiled.warning.c_str());
+
+    // Leave space for graph editing in a short dock or with large UI fonts.
+    const auto room = ImGui::GetContentRegionAvail();
+    const float panelW = std::min(340.f, .38f * room.x);
+    const float traceH = std::clamp(.36f * room.y, 82.f, 230.f);
+    ImVec2 canvasSz(-panelW - ImGui::GetStyle().ItemSpacing.x, -traceH);
     ImGui::BeginChild("##pcanvas",
                       canvasSz,
                       true,
@@ -607,6 +547,10 @@ void EditorApp::DrawPlacementGraph() {
         if (ImGui::IsWindowHovered() && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
             m_placement.pan[0] += ImGui::GetIO().MouseDelta.x;
             m_placement.pan[1] += ImGui::GetIO().MouseDelta.y;
+        }
+        if (ImGui::IsWindowHovered()) {
+            m_placement.pan[0] += ImGui::GetIO().MouseWheelH * 40.f;
+            m_placement.pan[1] += ImGui::GetIO().MouseWheel * 40.f;
         }
         // Grid dots.
         {
@@ -666,15 +610,16 @@ void EditorApp::DrawPlacementGraph() {
                                   PinColor(outs[k].type),
                                   2.0f);
             }
-            if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
-                m_placement.linkFrom = -1; // dropped on empty space
         }
         // Nodes.
         for (auto& [nid, n] : doc->nodes) {
             const float h = NodeHeight(n);
             ImVec2 ns = toScreen(ImVec2(n.pos[0], n.pos[1]));
-            ImGui::SetCursorScreenPos(ns);
-            ImGui::InvisibleButton(("##node" + std::to_string(nid)).c_str(), ImVec2(kNodeW, h));
+            // Reserve the edge strips for plugs. A full-size InvisibleButton
+            // would consume presses on the inner half of each plug.
+            ImGui::SetCursorScreenPos({ns.x + 8.f, ns.y});
+            ImGui::InvisibleButton(("##node" + std::to_string(nid)).c_str(),
+                                   ImVec2(kNodeW - 16.f, h));
             const bool hovered = ImGui::IsItemHovered();
             const bool active = ImGui::IsItemActive();
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
@@ -683,11 +628,18 @@ void EditorApp::DrawPlacementGraph() {
             }
             if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left) &&
                 m_placement.linkFrom < 0) {
-                if (ImGui::IsItemActivated())
-                    m_placement.pushUndo();
-                n.pos[0] += ImGui::GetIO().MouseDelta.x;
-                n.pos[1] += ImGui::GetIO().MouseDelta.y;
-                MarkPlacementDirty(); // positions only: cheap, keeps overlay live
+                auto* storage = ImGui::GetStateStorage();
+                const auto delta = ImGui::GetIO().MouseDelta;
+                const bool first = !storage->GetBool(ImGui::GetItemID());
+                if (m_placement.moveNode(nid, {n.pos[0] + delta.x, n.pos[1] + delta.y}, first) &&
+                    first)
+                    storage->SetBool(ImGui::GetItemID(), true);
+            }
+            // Canvas layout never changes the placement program or its tiles.
+            if (ImGui::IsItemDeactivated() &&
+                ImGui::GetStateStorage()->GetBool(ImGui::GetItemID())) {
+                ImGui::GetStateStorage()->SetBool(ImGui::GetItemID(), false);
+                AutosaveTour();
             }
             if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
                 m_placement.selected = (int)nid;
@@ -709,7 +661,7 @@ void EditorApp::DrawPlacementGraph() {
                         sel ? 2.0f : 1.0f);
             dl->AddText(ImVec2(ns.x + 8.0f, ns.y + 5.0f),
                         IM_COL32(255, 255, 255, 255),
-                        NodeKindName(n.kind));
+                        DisplayName(n.kind));
             char idbuf[16];
             std::snprintf(idbuf, sizeof(idbuf), "#%u", nid);
             dl->AddText(ImVec2(ns.x + kNodeW - 8.0f - ImGui::CalcTextSize(idbuf).x, ns.y + 5.0f),
@@ -727,27 +679,25 @@ void EditorApp::DrawPlacementGraph() {
                 ImGui::InvisibleButton(
                     ("##pin" + std::to_string(nid) + "i" + std::to_string(k)).c_str(),
                     ImVec2(16, 16));
-                if (ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
-                    m_placement.linkFrom >= 0) {
-                    // Complete the link drag.
-                    const PNode* src = doc->find((uint32_t)m_placement.linkFrom);
-                    uint32_t lid = 0;
-                    if (src) {
-                        // Replace existing wire on this input (single-wire).
-                        if (const PLink* old = doc->inputLink(nid, ins[k].name)) {
-                            m_placement.pushUndo();
-                            doc->removeLink(old->id);
-                        }
-                        m_placement.pushUndo();
-                        lid = doc->addLink((uint32_t)m_placement.linkFrom,
-                                           m_placement.linkFromPin,
-                                           nid,
-                                           ins[k].name);
-                        MarkPlacementDirty();
+                // The source owns the active ImGui ID until release. Test a
+                // clipped drop target independently of that ID and draw order.
+                if (m_placement.linkFrom >= 0 &&
+                    ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                    ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax())) {
+                    dl->AddCircle(pc, 8.f, IM_COL32_WHITE, 12, 1.5f);
+                    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                        const auto result = m_placement.wire(nid,
+                                                             ins[k].name,
+                                                             uint32_t(m_placement.linkFrom),
+                                                             m_placement.linkFromPin);
+                        if (result == WireEdit::Changed)
+                            AutosaveTour();
+                        else if (result == WireEdit::InvalidPin)
+                            Log("Placement pins are incompatible.");
+                        else if (result == WireEdit::InvalidGraph)
+                            Log("Placement connection would create a cycle or invalid graph.");
+                        m_placement.linkFrom = -1;
                     }
-                    if (!lid)
-                        Log("placement: pins are incompatible (types must match).");
-                    m_placement.linkFrom = -1;
                 }
             }
             for (size_t k = 0; k < outs.size(); ++k) {
@@ -761,8 +711,7 @@ void EditorApp::DrawPlacementGraph() {
                 ImGui::InvisibleButton(
                     ("##pin" + std::to_string(nid) + "o" + std::to_string(k)).c_str(),
                     ImVec2(16, 16));
-                if (ImGui::IsItemActivated() &&
-                    ImGui::IsMouseDragging(ImGuiMouseButton_Left, 4.0f)) {
+                if (ImGui::IsItemActivated()) {
                     m_placement.linkFrom = (int)nid;
                     m_placement.linkFromPin = outs[k].name;
                 }
@@ -784,10 +733,16 @@ void EditorApp::DrawPlacementGraph() {
                     doc->removeNode(nid);
                     m_placement.selected = -1;
                     MarkPlacementDirty();
+                    ImGui::EndPopup();
+                    break; // removing nid invalidates the range iterator
                 }
                 ImGui::EndPopup();
             }
         }
+        // An empty release cancels only after every input got a chance to take it.
+        if (m_placement.linkFrom >= 0 &&
+            (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsKeyPressed(ImGuiKey_Escape)))
+            m_placement.linkFrom = -1;
         // Background context menu (add nodes).
         if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup) &&
             ImGui::IsMouseClicked(ImGuiMouseButton_Right) && m_placement.linkFrom < 0) {
@@ -819,7 +774,7 @@ void EditorApp::DrawPlacementGraph() {
                 char addLabel[64];
                 // ## suffix: the visible name stays clean while the ID can
                 // never collide even if two kinds ever share a name.
-                std::snprintf(addLabel, sizeof(addLabel), "%s##addnode%d", NodeKindName(kind), k);
+                std::snprintf(addLabel, sizeof(addLabel), "%s##addnode%d", DisplayName(kind), k);
                 if (ImGui::MenuItem(addLabel)) {
                     m_placement.pushUndo();
                     const uint32_t nid =
@@ -828,6 +783,7 @@ void EditorApp::DrawPlacementGraph() {
                                      mouse.y - origin.y - m_placement.pan[1] - 20.0f);
                     m_placement.selected = (int)nid;
                     MarkPlacementDirty();
+                    AutosaveTour();
                 }
             }
             ImGui::EndPopup();
@@ -841,15 +797,17 @@ void EditorApp::DrawPlacementGraph() {
             !ImGui::IsAnyItemActive() &&
             (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
             if (m_placement.selectedLink >= 0) {
-                m_placement.pushUndo();
-                doc->removeLink((uint32_t)m_placement.selectedLink);
+                const auto it = doc->links.find(uint32_t(m_placement.selectedLink));
+                if (it != doc->links.end() &&
+                    m_placement.wire(it->second.to, it->second.toPin) == WireEdit::Changed)
+                    AutosaveTour();
                 m_placement.selectedLink = -1;
-                MarkPlacementDirty();
             } else if (m_placement.selected >= 0) {
                 m_placement.pushUndo();
                 doc->removeNode((uint32_t)m_placement.selected);
                 m_placement.selected = -1;
                 MarkPlacementDirty();
+                AutosaveTour();
             }
         }
         ImGui::SetCursorScreenPos(ImVec2(origin.x + 8.0f, origin.y + 8.0f));
@@ -858,7 +816,7 @@ void EditorApp::DrawPlacementGraph() {
     ImGui::EndChild();
     ImGui::SameLine();
     // Side panel: params + trace.
-    ImGui::BeginChild("##ppanel", ImVec2(-1, -230.0f), true);
+    ImGui::BeginChild("##ppanel", ImVec2(-1, -traceH), true);
     {
         if (m_placement.selected >= 0) {
             if (PNode* n = doc->find((uint32_t)m_placement.selected))
@@ -866,8 +824,8 @@ void EditorApp::DrawPlacementGraph() {
             else
                 m_placement.selected = -1;
         } else {
-            ImGui::TextDisabled("Select a node to edit its parameters.");
-            ImGui::TextDisabled("Select a wire to delete it.");
+            ImGui::TextWrapped("Select a node to edit its parameters.");
+            ImGui::TextWrapped("Select a wire to delete it.");
         }
     }
     ImGui::EndChild();
@@ -876,22 +834,36 @@ void EditorApp::DrawPlacementGraph() {
     {
         if (!pv.ok) {
             ImGui::TextDisabled("Fix the graph error to preview and trace instances.");
+        } else if (!pv.compiled.hasLayer) {
+            ImGui::TextWrapped(
+                "Offline only. View > Ray scene combines outputs from every placement graph.");
+            for (const auto& out : pv.compiled.rayOutputs)
+                ImGui::Text("#%u  %s  %s  %.1f%%",
+                            out.node,
+                            DisplayName(out.source),
+                            out.shape == RayShape::Isosurface ? "Isosurface" : "Bounds",
+                            100.f * out.density);
         } else {
-            ImGui::Text("Accepted: %u   Rejected shown: %u",
-                        (unsigned)pv.accepted.size(),
-                        (unsigned)pv.rejected.size());
-            ImGui::SameLine();
-            static int traceIdx = 0;
+            ImGui::Text(
+                "%zu accepted   %zu rejected shown", pv.accepted.size(), pv.rejected.size());
+            if (ImGui::GetContentRegionAvail().x >
+                ImGui::GetItemRectSize().x + 150.f + ImGui::CalcTextSize("Trace #   Clear trace").x)
+                ImGui::SameLine();
+            int traceIdx = pv.picked;
             ImGui::SetNextItemWidth(120.0f);
-            ImGui::InputInt("Trace #", &traceIdx, 1, 10);
-            if (traceIdx < 0)
-                traceIdx = 0;
-            if (traceIdx >= 0 && (size_t)traceIdx < pv.accepted.size())
-                pv.picked = traceIdx;
-            else if ((size_t)traceIdx >= pv.accepted.size())
-                pv.picked = -1;
-            if (pv.picked >= 0 && (size_t)pv.picked < pv.accepted.size()) {
-                const PreviewPoint& pp = pv.accepted[(size_t)pv.picked];
+            if (ImGui::InputInt("Trace #", &traceIdx, 1, 10)) {
+                if (traceIdx < 0)
+                    pv.clearTrace();
+                else
+                    pv.pin(traceIdx);
+            }
+            if (pv.traceId) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Clear trace"))
+                    pv.clearTrace();
+            }
+            if (const auto* point = pv.traced()) {
+                const auto& pp = *point;
                 char idb[96];
                 std::snprintf(idb,
                               sizeof(idb),
@@ -900,22 +872,14 @@ void EditorApp::DrawPlacementGraph() {
                               pp.id.w[1],
                               pp.id.w[2],
                               pp.id.w[3]);
-                ImGui::Text("pos (%.2f, %.2f, %.2f)  proto %u  stable %s",
-                            pp.p.x,
-                            pp.p.y,
-                            pp.p.z,
-                            pp.proto,
-                            idb);
+                ImGui::TextWrapped("pos (%.2f, %.2f, %.2f)  proto %u  stable %s",
+                                   pp.p.x,
+                                   pp.p.y,
+                                   pp.p.z,
+                                   pp.proto,
+                                   idb);
                 // Re-evaluate the field program at this point: per-node values.
-                ::tour::DomainSample s =
-                    (pv.domainKind == ::tour::DomainKind::Grid)
-                        ? pv.grid.sample(pp.id, pp.candidate)
-                        : (pv.domainKind == ::tour::DomainKind::Heightfield
-                               ? pv.terrainDom.sample(pp.id)
-                               : (pv.domainKind == ::tour::DomainKind::PointCloud
-                                      ? pv.pointCloud.sample(pp.candidate)
-                                      : ::tour::SampleMeshSurface(pv.mesh, pp.id)));
-                std::vector<float> values = ::tour::EvaluateProgram(pv.compiled.program, s);
+                const auto values = pv.traceValues();
                 if (ImGui::BeginTable("##ptracevals",
                                       2,
                                       ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
@@ -948,7 +912,9 @@ void EditorApp::DrawPlacementGraph() {
                     ImGui::EndTable();
                 }
             } else {
-                ImGui::TextDisabled("Enter an accepted-point index to trace it through the graph.");
+                ImGui::TextDisabled(pv.traceId
+                                        ? "Pinned placement is unavailable in this preview."
+                                        : "Shift-click a Scatter dot or enter a Trace index.");
             }
         }
     }
@@ -957,17 +923,22 @@ void EditorApp::DrawPlacementGraph() {
 }
 
 // ---- viewport overlay -----------------------------------------------------------
-void EditorApp::DrawPlacementOverlay() {
+void EditorApp::DrawPlacementOverlay(ImDrawList* dl) {
     PreviewCache& pv = m_placement.preview;
     if (!m_placement.showOverlay)
         return;
     CheckSurfaceBrushPlacementChanges();
+    if (pv.useScatterCells && pv.scatter.limited && !m_placement.painting()) {
+        const auto& eye = ActiveCam().target;
+        const auto center = m_placement.scatterCenter({eye.x, eye.z});
+        if (pv.scatter.focus != SceneScatterPreview::key(center))
+            pv.dirty = true;
+    }
     if (pv.dirty)
         RefreshPlacementPreview();
     if (!pv.ok)
         return;
-    const auto origin = ImGui::GetMainViewport()->Pos;
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const auto origin = StageHost()->Pos;
     const auto protoColor = [](uint32_t proto, int alpha) {
         const float hue = std::fmod(float(proto) * 0.23f + 0.33f, 1.0f);
         ImColor c = ImColor::HSV(hue, 0.75f, 1.0f);
@@ -980,46 +951,49 @@ void EditorApp::DrawPlacementOverlay() {
             continue;
         const glm::mat4 vpm = vp.viewProj;
         const auto project = [&](const glm::vec3& w, ImVec2& out) {
-            const glm::vec4 c = vpm * glm::vec4(w, 1.0f);
-            if (c.w <= 1e-6f)
+            const auto uv = ProjectMarker(vpm, w);
+            if (!uv)
                 return false;
-            // The projection's near plane (reversed-Z ZO: ndc z = 1) and
-            // the far side (z = 0): markers between the eye and near used
-            // to draw over the view through the eye-plane-only test.
-            if (c.z < 0.0f || c.z > c.w)
-                return false;
-            out.x = origin.x + vp.rect.x + (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = origin.y + vp.rect.y + (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = origin.x + vp.rect.x + uv->x * float(vp.rect.w);
+            out.y = origin.y + vp.rect.y + uv->y * float(vp.rect.h);
             return true;
         };
         dl->PushClipRect(ImVec2(origin.x + vp.rect.x, origin.y + vp.rect.y),
                          ImVec2(origin.x + vp.rect.x + vp.rect.w, origin.y + vp.rect.y + vp.rect.h),
                          true);
-        // Rejected first (under), then accepted.
-        if (m_placement.showRejected) {
-            size_t step = pv.rejected.size() > 1000 ? pv.rejected.size() / 1000 : 1;
-            for (size_t k = 0; k < pv.rejected.size(); k += step) {
-                ImVec2 s;
-                if (!project(pv.rejected[k].p, s))
+        // Rejected first (under), then accepted. Keep partially clipped
+        // markers but avoid emitting quads entirely outside the viewport.
+        auto dots = [&](const std::vector<PreviewPoint>& points,
+                        uint32_t budget,
+                        float radius,
+                        auto color) {
+            const MarkerSample sample{points.size(), budget};
+            for (const auto& point : points) {
+                if (!sample.includes(point.id))
                     continue;
-                dl->AddRectFilled(
-                    ImVec2(s.x - 1, s.y - 1), ImVec2(s.x + 1, s.y + 1), IM_COL32(255, 70, 60, 140));
-            }
-        }
-        {
-            size_t step = pv.accepted.size() > 4000 ? pv.accepted.size() / 4000 : 1;
-            for (size_t k = 0; k < pv.accepted.size(); k += step) {
                 ImVec2 s;
-                if (!project(pv.accepted[k].p, s))
+                if (!project(point.p, s) || s.x + radius <= origin.x + vp.rect.x ||
+                    s.y + radius <= origin.y + vp.rect.y ||
+                    s.x - radius >= origin.x + vp.rect.x + vp.rect.w ||
+                    s.y - radius >= origin.y + vp.rect.y + vp.rect.h)
                     continue;
-                const ImU32 col = protoColor(pv.accepted[k].proto, 235);
-                dl->AddRectFilled(
-                    ImVec2(s.x - 1.5f, s.y - 1.5f), ImVec2(s.x + 1.5f, s.y + 1.5f), col);
+                dl->AddRectFilled(ImVec2(s.x - radius, s.y - radius),
+                                  ImVec2(s.x + radius, s.y + radius),
+                                  color(point));
             }
-        }
-        // Scatter-rect bounds (ground rect + label): grid tile or terrain field.
+        };
+        if (m_placement.showRejected)
+            dots(pv.rejected, MarkerSample::Rejected, 1.f, [](const PreviewPoint&) {
+                return IM_COL32(255, 70, 60, 140);
+            });
+        dots(pv.accepted, MarkerSample::Accepted, 1.5f, [&](const PreviewPoint& p) {
+            return protoColor(p.proto, 235);
+        });
+        // Scene paint follows the landscape. A flat box around one cached
+        // preview cell would incorrectly imply a boundary for the brush.
         if (pv.domainKind == ::tour::DomainKind::Grid ||
-            pv.domainKind == ::tour::DomainKind::Heightfield) {
+            (pv.domainKind == ::tour::DomainKind::Heightfield &&
+             pv.compiled.terrainBind != placement::kSceneTerrain)) {
             float x0, z0, x1, z1, y;
             if (pv.domainKind == ::tour::DomainKind::Grid) {
                 const ::tour::GridDomain& g = pv.grid;
@@ -1058,9 +1032,9 @@ void EditorApp::DrawPlacementOverlay() {
             }
         }
         // Picked point cross.
-        if (pv.picked >= 0 && (size_t)pv.picked < pv.accepted.size()) {
+        if (const auto* point = pv.traced()) {
             ImVec2 s;
-            if (project(pv.accepted[(size_t)pv.picked].p, s)) {
+            if (project(point->p, s)) {
                 dl->AddLine(
                     ImVec2(s.x - 7, s.y), ImVec2(s.x + 7, s.y), IM_COL32(255, 255, 255, 255), 2.0f);
                 dl->AddLine(

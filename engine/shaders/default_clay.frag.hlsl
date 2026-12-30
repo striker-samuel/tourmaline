@@ -101,7 +101,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     const float3 sunLight = env.sunColor.rgb * max(env.sunColor.w, 0.0f) * ndl;
     const float3 sky = EvaluateIrradiance(n, env);
 
-    float3 color = clay * (sunLight + sky);
+    float3 color = clay * (sunLight / 3.14159265f + sky);
 
     OUT.outColor = float4(SanitizeHdr(color), 1.0f);
     return OUT;

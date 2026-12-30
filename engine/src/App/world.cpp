@@ -22,9 +22,11 @@
 #include <Engine/Asset/pak.h>
 #include <Engine/Graph/world_effects.h>
 #include <Engine/Placement/baked_placement_pak.h>
+#include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/mesh.h>
+#include <Engine/Renderer/ray_ground_asset.h>
 #include <Engine/Renderer/renderview.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_meta.h>
@@ -40,6 +42,67 @@ namespace tour {
 // (migration compat) the impl still spells the RHI/engine smvk
 // types unqualified; qualify as call sites migrate, then drop this.
 using namespace ::smvk;
+
+void World::OwnGameAssets(std::unique_ptr<WorldAssetService> service) {
+    if (gameAssets_) {
+        ClearGameMeshBindings();
+        gameAssets_.reset();
+    }
+    gameAssets_ = std::move(service);
+}
+
+app::MeshHandle World::LoadMesh(uint64_t catalogKey, std::string& error) {
+    if (!gameAssets_) {
+        error = "World has no attached AssetManager";
+        return {};
+    }
+    return gameAssets_->LoadMesh(catalogKey, error);
+}
+
+bool World::UnloadMesh(app::MeshHandle mesh) {
+    return gameAssets_ && gameAssets_->UnloadMesh(mesh);
+}
+
+app::LutHandle World::LoadLut(uint64_t catalogKey, std::string& error) {
+    if (!gameAssets_) {
+        error = "World has no attached catalog asset service";
+        return {};
+    }
+    return gameAssets_->LoadLut(catalogKey, error);
+}
+
+bool World::SetLut(app::LutHandle lut) {
+    return gameAssets_ && gameAssets_->SetLut(lut);
+}
+
+bool World::UnloadLut(app::LutHandle lut) {
+    return gameAssets_ && gameAssets_->UnloadLut(lut);
+}
+
+bool World::NodeRef::SetMesh(app::MeshHandle mesh) const {
+    // Validate the generation and loaded resource before touching the
+    // existing binding. A missing or parked mesh leaves it untouched.
+    if (!owner_.IsGameNode(handle_) || !owner_.gameAssets_ || !owner_.gameAssets_->MeshValid(mesh))
+        return false;
+    const uint32_t worldMesh = owner_.gameAssets_->MeshWorldIndex(mesh);
+    if (worldMesh == UINT32_MAX)
+        return false;
+    if (!tour::SetMesh(owner_.m_hierarchy, ::tour::NodeHandleSlot(handle_), worldMesh))
+        return false;
+    owner_.gameMeshBindings_[handle_] = mesh.value;
+    owner_.RefreshRuntimeSceneCaches();
+    return true;
+}
+
+bool World::NodeRef::RemoveMesh() const {
+    if (!owner_.IsGameNode(handle_))
+        return false;
+    const bool removed = tour::RemoveMesh(owner_.m_hierarchy, ::tour::NodeHandleSlot(handle_));
+    owner_.gameMeshBindings_.erase(handle_);
+    if (removed)
+        owner_.RefreshRuntimeSceneCaches();
+    return removed;
+}
 
 // WorldPage ctor lives here so the App module owns the WorldPage lifecycle
 // (its Scene + resource pools). The mesh upload/destroy methods and the
@@ -123,6 +186,58 @@ void World::LoadBakedPlacements(const PakReader& reader) {
     }
 }
 
+void WorldEffects::BindTerrain(smvk::terrain::TerrainMeta& meta,
+                               worldchannels::WorldChannels& channels) {
+    ecotopes.ApplyMaterials(meta.palette);
+    if (wind && !worldchannels::WindChannel::Install(
+                    channels, meta.originX, meta.originZ, meta.worldSize, std::move(*wind)))
+        throw std::runtime_error("invalid world wind channel");
+    if (cloud && !worldchannels::CloudCoverChannel::Install(
+                     channels, meta.originX, meta.originZ, meta.worldSize, std::move(*cloud)))
+        throw std::runtime_error("invalid world cloud channel");
+    if (weather && !channels.Register(std::make_unique<worldchannels::WeatherChannel>(
+                       channels.World(),
+                       meta.worldSize,
+                       smvk::terrain::BlocksPerAxis(meta) * smvk::terrain::kMaskTileRes,
+                       *weather)))
+        throw std::runtime_error("invalid world weather channel");
+    // The installed channels now own the decoded grids.
+    wind.reset();
+    cloud.reset();
+}
+
+bool InspectCanopyPoint(const TerrainSource& source, glm::vec2 point, CanopyInspection& out) {
+    out = {};
+    const auto& field = source.hfield;
+    const auto& meta = field.meta;
+    const auto& collections = source.ecotopeCollections;
+    const float size = CanopyConfig::TileSize(meta);
+    const glm::vec2 origin(meta.originX, meta.originZ);
+    if (!collections || collections->canopy.empty() || !field.valid() || !(size > 0) ||
+        !glm::all(glm::greaterThanEqual(point, origin)) ||
+        !glm::all(glm::lessThan(point, origin + float(meta.worldSize))))
+        return false;
+    const auto tile = glm::ivec2(glm::floor(point / size));
+    const WorldMaskGrid masks{&source.masks,
+                              smvk::terrain::BlocksPerAxis(meta),
+                              smvk::terrain::kMaskTileRes,
+                              source.maskPages,
+                              meta.resolution,
+                              collections};
+    WorldTileData data;
+    const auto halo = WorldTileHaloMeters(0, meta.hTileSize / float(meta.hRes));
+    if (!BuildWorldTileDomain(
+            field, masks, size, tile.x, tile.y, halo, data, CanopyConfig::Stride(meta)))
+        return false;
+    constexpr auto side = CanopyConfig::Side;
+    const auto uv = (point - data.domain.extentMin) / size;
+    const auto cell = glm::uvec2(glm::clamp(uv * float(side), 0.f, float(side - 1)));
+    out.tile = {tile.x, 0, tile.y};
+    out.cell = cell.y * side + cell.x;
+    out.speciesCount = uint32_t(collections->canopy.size());
+    return InspectCanopyCell(data, out.tile, out.speciesCount, out.cell, out.candidate);
+}
+
 std::optional<glm::vec4> TerrainSource::SamplePalette(worldchannels::PaletteBank bank,
                                                       float x,
                                                       float z) const {
@@ -195,7 +310,9 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
     if (palette) {
         try {
             terrainSource.ecotopes = terrainSource.ecotopePaint.Load(
-                reader.Payload(*palette), nS, terrain::kMaskTileRes,
+                reader.Payload(*palette),
+                nS,
+                terrain::kMaskTileRes,
                 imagePin && imagePin->data() == reader.ImageData() ? imagePin : nullptr);
         } catch (const std::exception& e) {
             err = std::string("terrain/ecotopes: ") + e.what();
@@ -239,32 +356,35 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
         try {
             auto fx =
                 std::make_shared<WorldEffects>(WorldEffects::Decode(reader.Payload(*effects)));
-            fx->ecotopes.ApplyMaterials(meta.palette);
             if (!channels)
                 channels = std::make_unique<worldchannels::WorldChannels>(1);
-            if (fx->wind &&
-                !worldchannels::WindChannel::Install(
-                    *channels, meta.originX, meta.originZ, meta.worldSize, std::move(*fx->wind)))
-                throw std::runtime_error("invalid world wind channel");
-            if (fx->cloud &&
-                !worldchannels::CloudCoverChannel::Install(
-                    *channels, meta.originX, meta.originZ, meta.worldSize, std::move(*fx->cloud)))
-                throw std::runtime_error("invalid world cloud channel");
-            if (fx->weather && !channels->Register(std::make_unique<worldchannels::WeatherChannel>(
-                                   channels->World(), meta.worldSize, nS * 256u, *fx->weather)))
-                throw std::runtime_error("invalid world weather channel");
-            // The installed channels now own the decoded grids.
-            fx->wind.reset();
-            fx->cloud.reset();
+            fx->BindTerrain(meta, *channels);
             terrainSource.effects = std::move(fx);
         } catch (const std::exception& e) {
             err = std::string("world.effects: ") + e.what();
             return false;
         }
     }
-    const size_t legacy = (effects ? 1 : 0) + 1 + size_t(nH) * nH + size_t(nS) * nS +
-                          (surfaces ? 1 : 0) + (rivers ? 1 : 0) + (spline ? 1 : 0) +
-                          (palette ? 1 : 0) + (collections ? 1 : 0);
+    const auto* groundPage = reader.Find(PakAssetKind::Terrain, ray_hulls::GroundPath);
+    if (groundPage) {
+        if (groundPage->flags || groundPage->size > ray_hulls::MaxGroundBytes) {
+            err = "invalid terrain/rt/ground page";
+            return false;
+        }
+        auto& page = terrainSource.rayGround;
+        if (imagePin && imagePin->data() == reader.ImageData())
+            page = ray_hulls::GroundPage::Open(reader.Payload(*groundPage), imagePin);
+        else
+            page = ray_hulls::GroundPage::Own(reader.PayloadCopyUncached(*groundPage));
+        if (!page || page->mesh().header.quads !=
+                         std::min(nS * terrain::kBlockLods[2], ray_hulls::GroundHeader::Limit)) {
+            err = "terrain/rt/ground mismatch";
+            return false;
+        }
+    }
+    const size_t legacy = (groundPage ? 1 : 0) + (effects ? 1 : 0) + 1 + size_t(nH) * nH +
+                          size_t(nS) * nS + (surfaces ? 1 : 0) + (rivers ? 1 : 0) +
+                          (spline ? 1 : 0) + (palette ? 1 : 0) + (collections ? 1 : 0);
     const size_t occlusion = size_t(nH) * nH + 1;
     if (blobs.size() != legacy && blobs.size() != legacy + occlusion) {
         err = "Terrain blob count mismatch (expected legacy or occlusion layout)";
@@ -780,10 +900,7 @@ bool World::SetMaterialUserData(uint32_t materialIndex, uint32_t userData) {
     if (materialUserData[materialIndex] == userData)
         return true; // unchanged: no GPU-scene re-publication
     materialUserData[materialIndex] = userData;
-    // The GPU-scene Instance rows carry the RESOLVED userData. Re-run the
-    // topology reconciliation so every instance of this material republishes
-    // its per-instance userData (a no-op for instances that already match).
-    ++gpuSceneTopologyRevision;
+    MarkUserDataChanged(materialIndex);
     return true;
 }
 
@@ -831,7 +948,7 @@ bool World::DestroyMaterialInstance(MaterialInstanceHandle handle) {
     // fall back to the base default — no dangling state.
     inst.alive = false;
     if (inst.overridesUserData)
-        ++gpuSceneTopologyRevision;
+        MarkUserDataChanged(handle.value);
     inst.baseOwner = nullptr;
     inst.base = {};
     inst.userData = 0;
@@ -876,8 +993,7 @@ bool World::SetMaterialInstanceUserData(MaterialInstanceHandle instance, uint32_
         return true; // unchanged
     inst.userData = userData;
     inst.overridesUserData = true;
-    // See SetMaterialUserData: republish resolved per-instance userData.
-    ++gpuSceneTopologyRevision;
+    MarkUserDataChanged(instance.value);
     return true;
 }
 
@@ -889,7 +1005,7 @@ bool World::ClearMaterialInstanceUserDataOverride(MaterialInstanceHandle instanc
         return true; // already inheriting
     inst.overridesUserData = false;
     inst.userData = 0;
-    ++gpuSceneTopologyRevision;
+    MarkUserDataChanged(instance.value);
     return true;
 }
 
@@ -912,10 +1028,14 @@ uint32_t World::ResolvedItemUserData(const RenderItem& item) const {
 bool World::SetMaterialShaderFamily(uint32_t materialIndex, tour::MaterialShaderFamily family) {
     if (materialIndex >= materialLocations.size())
         return false;
+    if (ShaderFamilyOf(materialIndex) == family)
+        return true;
     if (materialShaderFamily.size() < materialLocations.size())
-        materialShaderFamily.assign(materialLocations.size(),
+        materialShaderFamily.resize(materialLocations.size(),
                                     uint8_t(tour::MaterialShaderFamily::StandardLit));
     materialShaderFamily[materialIndex] = uint8_t(family);
+    // Unlike the pulse value, a family change moves work between raster bins.
+    ++gpuSceneTopologyRevision;
     return true;
 }
 
@@ -1359,7 +1479,7 @@ uint64_t World::InstantiateSceneHierarchy(const ::tour::TransformHierarchy& sour
                 itemFlags.push_back(item.flags);
         } else {
             // Inside a transaction: defer the sort + O(total) rebuilds to
-            // EndSceneTransaction (the whole tile flushes once).
+            // EndSceneTransaction (one flush for the ready batch).
             sceneDerivedDirty_ = true;
         }
     }
@@ -1369,7 +1489,7 @@ uint64_t World::InstantiateSceneHierarchy(const ::tour::TransformHierarchy& sour
     // work selector and the CPU LOD picker both index lodChains, and a stale
     // empty chain leaves streamed geometry with no expandable submesh work.
     // Inside a scene transaction these O(total) rebuilds defer to
-    // EndSceneTransaction (one flush per tile, not per placement).
+    // EndSceneTransaction (once per publication batch).
     if (sceneMutationDepth_ == 0) {
         RebuildLodChains();
         InvalidateStaticBvh();
@@ -1442,7 +1562,14 @@ void World::EndSceneTransaction() {
             return a.psoClass < b.psoClass;
         return a.material < b.material;
     };
-    std::stable_sort(drawItems.begin(), drawItems.end(), byPso);
+    // Retirement preserves order. Streaming appends a short suffix to a
+    // potentially large resident list. Find the first inversion instead
+    // of trusting an old size across nested transactions and rollbacks.
+    const auto suffix = std::is_sorted_until(drawItems.begin(), drawItems.end(), byPso);
+    if (suffix != drawItems.end()) {
+        std::stable_sort(suffix, drawItems.end(), byPso);
+        std::inplace_merge(drawItems.begin(), suffix, drawItems.end(), byPso);
+    }
     RebuildPsoBinOffsets();
     itemFlags.clear();
     itemFlags.reserve(drawItems.size());
@@ -1625,6 +1752,7 @@ void World::ResolveAndFixup_pages() {
         m_hierarchy.ResetForResolve();
     else
         m_hierarchy = ::tour::TransformHierarchy{};
+    streamSlots_ = {};
     meshLocations.clear();
     materialLocations.clear();
     ++materialTopologyRevision;
@@ -1666,6 +1794,21 @@ void World::ResolveAndFixup_pages() {
     RebuildDerivedCaches();
 }
 
+// Only holes from retired streaming districts participate. A normal unload
+// leaves its tombstones intact. Surviving world indices never move.
+template <class T>
+static uint32_t PlaceLocation(std::vector<T>& rows, std::vector<uint32_t>& free, T row) {
+    if (free.empty()) {
+        rows.push_back(row);
+        return static_cast<uint32_t>(rows.size() - 1);
+    }
+    const auto i = free.back();
+    free.pop_back();
+    assert(i < rows.size() && !rows[i].cluster);
+    rows[i] = row;
+    return i;
+}
+
 void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdentityPrimary) {
     {
         ::tour::TransformHierarchy& cs = cluster.m_hierarchy;
@@ -1698,7 +1841,10 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
             for (uint32_t s = 0; s < clusterSlotCount; ++s) {
                 if (!::tour::IsLiveSlot(cs, s))
                     continue;
-                const int dst = addNode(m_hierarchy, -1, cs.hierarchy[s].level);
+                const int dst = addNode(m_hierarchy,
+                                        -1,
+                                        cs.hierarchy[s].level,
+                                        /*autoName=*/!cluster.streamedDistrict);
                 assert(dst >= 0);
                 nodeMap[s] = static_cast<::tour::NodeId>(dst);
                 m_hierarchy.localTransform[size_t(dst)] = cs.localTransform[s];
@@ -1802,12 +1948,39 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // (world_entity_tests: resolve/schemafold name-at-row-node).
         if (!isIdentityPrimary) {
             const uint32_t clusterNameOffset = static_cast<uint32_t>(m_hierarchy.nodeNames.size());
-            m_hierarchy.nodeNames.insert(
-                m_hierarchy.nodeNames.end(), cs.nodeNames.begin(), cs.nodeNames.end());
+            if (!cluster.streamedDistrict) {
+                m_hierarchy.nodeNames.insert(
+                    m_hierarchy.nodeNames.end(), cs.nodeNames.begin(), cs.nodeNames.end());
+            } else {
+                // Appending every source string (plus an auto-name) on every
+                // visit leaks space even though node slots recycle. A private
+                // row per destination slot keeps other nodes' indices stable.
+                auto& names = m_hierarchy.nodeNames;
+                auto& rows = streamSlots_.nameRows;
+                rows.resize(m_hierarchy.hierarchy.size(), UINT32_MAX);
+                for (uint32_t s = 0; s < clusterSlotCount; ++s) {
+                    const auto dst = nodeMap[s];
+                    if (dst == UINT32_MAX)
+                        continue;
+                    const auto src = GetNodeNameIndex(cs, s);
+                    if (src >= cs.nodeNames.size() && m_hierarchy.namesStripped)
+                        continue;
+                    auto& row = rows[dst];
+                    if (row == UINT32_MAX) {
+                        row = static_cast<uint32_t>(names.size());
+                        names.emplace_back();
+                    }
+                    if (src < cs.nodeNames.size())
+                        names[row] = cs.nodeNames[src];
+                    else
+                        names[row] = "node" + std::to_string(dst);
+                    SetNodeNameIndex(m_hierarchy, dst, row);
+                }
+            }
             for (uint32_t s = 0; s < clusterSlotCount; ++s) {
                 if (nodeMap[s] == UINT32_MAX || s >= cs.metadata.size())
                     continue;
-                if (cs.metadata[s].name != 0xFFFFFFFFu)
+                if (!cluster.streamedDistrict && cs.metadata[s].name != 0xFFFFFFFFu)
                     SetNodeNameIndex(
                         m_hierarchy, nodeMap[s], cs.metadata[s].name + clusterNameOffset);
                 SetNodeUuidRaw(m_hierarchy, nodeMap[s], cs.metadata[s].uuid);
@@ -1823,11 +1996,12 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
             if (row.node >= nodeMap.size() || nodeMap[row.node] == UINT32_MAX)
                 continue;
             const uint32_t worldNode = nodeMap[row.node];
-            const uint32_t worldMeshIdx = static_cast<uint32_t>(meshLocations.size());
-
             WorldPageStaticMeshHandle handle = cluster.staticMeshes.getHandle(row.mesh);
 
-            meshLocations.push_back(MeshLocation{.cluster = &cluster, .handle = handle});
+            const uint32_t worldMeshIdx =
+                PlaceLocation(meshLocations,
+                              streamSlots_.meshes,
+                              MeshLocation{.cluster = &cluster, .handle = handle});
             // Cook-time LOD marker (LOD0; siblings resolve via SelectLodIndex).
             LodInfo lod;
             lod.groupId = row.mesh;
@@ -1837,7 +2011,9 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
             }
             if (const StaticMesh* m = cluster.staticMeshes.get(handle))
                 lod.triCount = m->geometry.indexCount / 3;
-            meshLodInfos.push_back(lod);
+            if (worldMeshIdx >= meshLodInfos.size())
+                meshLodInfos.resize(worldMeshIdx + 1);
+            meshLodInfos[worldMeshIdx] = lod;
             SetMesh(m_hierarchy, worldNode, worldMeshIdx);
         }
 
@@ -1862,12 +2038,13 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
                 SetMaterial(m_hierarchy, worldNode, matHit->second);
                 continue;
             }
-            const uint32_t worldMatIdx = static_cast<uint32_t>(materialLocations.size());
-
             WorldPageMaterialHandle handle = cluster.materials.getHandle(row.material);
 
             ++materialTopologyRevision;
-            materialLocations.push_back(MaterialLocation{.cluster = &cluster, .handle = handle});
+            const uint32_t worldMatIdx =
+                PlaceLocation(materialLocations,
+                              streamSlots_.materials,
+                              MaterialLocation{.cluster = &cluster, .handle = handle});
             worldMatByClusterMat_[matKey] = worldMatIdx;
             SetMaterial(m_hierarchy, worldNode, worldMatIdx);
         }
@@ -1880,11 +2057,12 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
             if (row.node >= nodeMap.size() || nodeMap[row.node] == UINT32_MAX)
                 continue;
             const uint32_t worldNode = nodeMap[row.node];
-            const uint32_t worldLightIdx = static_cast<uint32_t>(lightLocations.size());
-
             WorldPageLightHandle handle = cluster.lights.getHandle(row.light);
 
-            lightLocations.push_back(LightLocation{.cluster = &cluster, .handle = handle});
+            const uint32_t worldLightIdx =
+                PlaceLocation(lightLocations,
+                              streamSlots_.lights,
+                              LightLocation{.cluster = &cluster, .handle = handle});
             SetLight(m_hierarchy, worldNode, worldLightIdx);
         }
 
@@ -1896,11 +2074,12 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
             if (row.node >= nodeMap.size() || nodeMap[row.node] == UINT32_MAX)
                 continue;
             const uint32_t worldNode = nodeMap[row.node];
-            const uint32_t worldCamIdx = static_cast<uint32_t>(cameraLocations.size());
-
             WorldPageCameraHandle handle = cluster.cameras.getHandle(row.camera);
 
-            cameraLocations.push_back(CameraLocation{.cluster = &cluster, .handle = handle});
+            const uint32_t worldCamIdx =
+                PlaceLocation(cameraLocations,
+                              streamSlots_.cameras,
+                              CameraLocation{.cluster = &cluster, .handle = handle});
             SetCamera(m_hierarchy, worldNode, worldCamIdx);
         }
 
@@ -1912,11 +2091,12 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
             if (row.node >= nodeMap.size() || nodeMap[row.node] == UINT32_MAX)
                 continue;
             const uint32_t worldNode = nodeMap[row.node];
-            const uint32_t worldDecalIdx = static_cast<uint32_t>(decalLocations.size());
-
             WorldPageDecalHandle handle = cluster.decals.getHandle(row.decal);
 
-            decalLocations.push_back(DecalLocation{.cluster = &cluster, .handle = handle});
+            const uint32_t worldDecalIdx =
+                PlaceLocation(decalLocations,
+                              streamSlots_.decals,
+                              DecalLocation{.cluster = &cluster, .handle = handle});
             SetDecal(m_hierarchy, worldNode, worldDecalIdx);
         }
 
@@ -2030,11 +2210,19 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
 }
 
 void World::UnmergePage(WorldPage& page) {
+    UnmergePageImpl(page, false);
+}
+
+std::unique_ptr<WorldPage> World::DetachStreamedPage(WorldPage& page) {
+    return UnmergePageImpl(page, true);
+}
+
+std::unique_ptr<WorldPage> World::UnmergePageImpl(WorldPage& page, bool streaming) {
     if (worldSceneInstances.Count() != 0)
         throw std::logic_error("cannot unmerge WorldPage during direct World instance lifetime");
     // The dynamic cluster is runtime-created state, never streamed out.
     if (page.isDynamic)
-        return;
+        return {};
     for (auto it = pages.begin(); it != pages.end(); ++it) {
         if (it->get() != &page)
             continue;
@@ -2046,16 +2234,34 @@ void World::UnmergePage(WorldPage& page) {
         //    charts, static BVH) all skip null-cluster entries, and no
         //    live node references them after the retire below. Entries
         //    are NOT compacted — surviving world indices stay stable.
-        auto dropOwned = [&page](auto& locs) {
-            for (auto& loc : locs)
-                if (loc.cluster == &page)
-                    loc.cluster = nullptr;
+        if (streaming) {
+            // Game nodes live outside the retiring subtree. Do not leave one
+            // pointing into a mesh slot that a different page can inherit.
+            for (auto handle : gameNodes_) {
+                const auto node = ::tour::NodeHandleSlot(handle);
+                const auto* row = FindMesh(m_hierarchy, node);
+                if (row && row->mesh < meshLocations.size() &&
+                    meshLocations[row->mesh].cluster == &page) {
+                    tour::RemoveMesh(m_hierarchy, node);
+                    gameMeshBindings_.erase(handle);
+                }
+            }
+        }
+        auto dropOwned = [&](auto& locs, auto& free) {
+            for (size_t i = locs.size(); i-- > 0;) {
+                if (locs[i].cluster != &page)
+                    continue;
+                if (streaming)
+                    free.push_back(static_cast<uint32_t>(i));
+                locs[i].cluster = nullptr;
+            }
         };
-        dropOwned(meshLocations);
-        dropOwned(materialLocations);
-        dropOwned(lightLocations);
-        dropOwned(cameraLocations);
-        dropOwned(decalLocations);
+        dropOwned(meshLocations, streamSlots_.meshes);
+        dropOwned(materialLocations, streamSlots_.materials);
+        dropOwned(lightLocations, streamSlots_.lights);
+        dropOwned(cameraLocations, streamSlots_.cameras);
+        dropOwned(decalLocations, streamSlots_.decals);
+        ++materialTopologyRevision;
 
         // 2. Retire the page's merged nodes. ::tour::deleteSceneNodes does the
         //    full discipline: collect the page's subtrees, unlink doomed
@@ -2104,11 +2310,15 @@ void World::UnmergePage(WorldPage& page) {
         if (page.assetRefs > 0) {
             retainedPages.push_back(std::move(*it));
             pages.erase(it);
-            return;
+            return {};
         }
+        auto detached = std::move(*it);
         pages.erase(it);
-        return;
+        detached->world = nullptr;
+        detached->pageOrdinal = UINT32_MAX;
+        return detached;
     }
+    return {};
 }
 
 void World::RebuildDerivedCaches(bool incremental) {
@@ -2138,6 +2348,11 @@ void World::RebuildDerivedCaches(bool incremental) {
             Material* mat = cluster->materials.get(handle);
             if (!mat || mat->values.layerMaterials.w == 0)
                 return;
+            if (cluster->streamedDistrict) {
+                const auto source = cluster->districtLayerSources.try_emplace(
+                    handle.index(), mat->values.layerMaterials);
+                mat->values.layerMaterials = source.first->second;
+            }
             for (int layer = 0; layer < 3; ++layer) {
                 const int32_t localIdx = mat->values.layerMaterials[layer];
                 if (localIdx < 0)
@@ -2153,10 +2368,11 @@ void World::RebuildDerivedCaches(bool incremental) {
                         cluster->materials.getHandle(static_cast<uint32_t>(localIdx));
                     if (layerHandle.empty())
                         continue;
-                    worldMatIdx = static_cast<uint32_t>(materialLocations.size());
                     ++materialTopologyRevision;
-                    materialLocations.push_back(
-                        MaterialLocation{.cluster = cluster, .handle = layerHandle});
+                    worldMatIdx =
+                        PlaceLocation(materialLocations,
+                                      streamSlots_.materials,
+                                      MaterialLocation{.cluster = cluster, .handle = layerHandle});
                     worldMatByClusterMat_[matKey] = worldMatIdx;
                 }
                 mat->values.layerMaterials[layer] = static_cast<int32_t>(worldMatIdx);
@@ -2699,6 +2915,9 @@ void World::RebuildPsoBinOffsets() {
 }
 
 void World::RebuildDrawOrder() {
+    // Direct editor mesh edits can remove and restore the same number
+    // of rows and reorder pick candidates without a full scene resolve.
+    InvalidateMeshBounds();
     for (RenderItem& item : drawItems)
         item.psoClass = PsoClassFor(item);
     std::stable_sort(
@@ -2810,6 +3029,7 @@ const LodInfo* World::GetLodInfo(uint32_t meshIndex) const {
 void World::RebuildLodChains() {
     lodChains.clear();
     lodChains.resize(meshLocations.size());
+    lodChainStats = {};
     InvalidateLodCache();
     // A corrupt/missing AABB must not be advertised to GPU instance
     // culling as complete conservative bounds.
@@ -2886,6 +3106,10 @@ void World::RebuildLodChains() {
                 resident.boundsKnown = validBounds(resident.boundsMin, resident.boundsMax);
             }
             chain.levels.push_back(resident);
+        }
+        if (chain.levels.size() > 1) {
+            ++lodChainStats.meshes;
+            lodChainStats.siblings += uint32_t(chain.levels.size() - 1);
         }
     }
 }
@@ -3073,6 +3297,11 @@ float World::LodDistanceForNode(::tour::NodeId node,
 static void EnsureLodChainsCached(const World& w) {
     if (w.lodChains.size() != w.meshLocations.size())
         const_cast<World&>(w).RebuildLodChains();
+}
+
+World::LodChainStats World::CookedLodStats() const {
+    EnsureLodChainsCached(*this);
+    return lodChainStats;
 }
 
 uint32_t World::LodChainLength(uint32_t meshIndex) const {
@@ -3444,6 +3673,9 @@ std::optional<World::MaterialLocation> World::ResolveMaterialAcrossClusters(Stri
 void World::InvalidateStaticBvh() {
     staticBvhValid_ = false;
     sceneBoundsCacheValid_ = false;
+    liveBoundsKey_ = {};
+    liveBounds_ = Aabb::empty();
+    subtreeMemo_ = {};
     staticBvhAdopted_ = false;
     staticBvh_.nodes.clear();
     staticBvh_.primIndices.clear();
@@ -3453,29 +3685,11 @@ void World::InvalidateStaticBvh() {
 }
 
 namespace {
-// World-space AABB of a mesh under `model` (8-corner transform so
-// rotation/scale stay conservative).
 ::tour::Aabb WorldAabbForMesh(const StaticMesh* mesh, const glm::mat4& model) {
-    ::tour::Aabb out = ::tour::Aabb::empty();
     if (!mesh)
-        return out;
-    const glm::vec3 localMin = mesh->geometry.aabbMin;
-    const glm::vec3 localMax = mesh->geometry.aabbMax;
-    const glm::vec3 corners[8] = {
-        {localMin.x, localMin.y, localMin.z},
-        {localMin.x, localMin.y, localMax.z},
-        {localMin.x, localMax.y, localMin.z},
-        {localMin.x, localMax.y, localMax.z},
-        {localMax.x, localMin.y, localMin.z},
-        {localMax.x, localMin.y, localMax.z},
-        {localMax.x, localMax.y, localMin.z},
-        {localMax.x, localMax.y, localMax.z},
-    };
-    for (const auto& c : corners) {
-        glm::vec4 wp4 = model * glm::vec4(c, 1.0f);
-        out.expand(glm::vec3(wp4));
-    }
-    return out;
+        return ::tour::Aabb::empty();
+    const auto& g = mesh->geometry;
+    return ::tour::Aabb{g.aabbMin, g.aabbMax}.transformed(model);
 }
 } // namespace
 
@@ -3484,6 +3698,10 @@ void World::RebuildStaticBvh() {
     // it on the first MergePage that grows the world, then rebuild every
     // page's subtree (a one-time transition cost on the streaming path).
     if (staticBvhAdopted_ && pages.size() > 1)
+        InvalidateStaticBvh();
+    // A district can re-enter many times. Bound orphaned subtrees without
+    // rebuilding the survivor forest at every boundary crossing.
+    if (staticBvhPrims_.size() > 2 * m_hierarchy.tables.meshes.size() + 4096)
         InvalidateStaticBvh();
     EnsureLodChainsCached(*this);
 
@@ -3719,9 +3937,61 @@ bool World::AdoptCookedStaticBvh() {
     return true;
 }
 
+World::SubtreeBounds World::ComputeSubtreeBounds(uint32_t root) const {
+    const auto& scene = m_hierarchy;
+    const auto& links = scene.hierarchy;
+    if (!IsLiveSlot(scene, root) || root >= scene.globalTransform.size())
+        return {};
+    auto& memo = subtreeMemo_;
+    const auto key = CurrentBoundsKey();
+    if (memo.root == root && memo.key == key)
+        return memo.bounds;
+    memo = {{}, key, root};
+
+    const auto& frame = scene.globalTransform[root];
+    const float det = glm::determinant(frame);
+    const bool invertible = std::isfinite(det) && std::abs(det) > 1e-9f;
+    const auto inverse = invertible ? glm::inverse(frame) : glm::mat4(1.f);
+    // One dense row lookup per descendant. No scene-wide membership table
+    // and no vector proportional to the number of siblings in a selection.
+    uint32_t n = root;
+    for (size_t visited = 0; n < links.size() && visited < links.size(); ++visited) {
+        const auto* row = FindMesh(scene, n);
+        const auto* mesh = row ? GetMesh(row->mesh) : nullptr;
+        if (mesh && n < scene.globalTransform.size()) {
+            const auto& g = mesh->geometry;
+            const Aabb box{g.aabbMin, g.aabbMax};
+            const auto& model = scene.globalTransform[n];
+            memo.bounds.world.expand(box.transformed(model));
+            if (invertible)
+                memo.bounds.local.expand(box.transformed(inverse * model));
+        }
+        if (links[n].firstChild >= 0) {
+            n = links[n].firstChild;
+            continue;
+        }
+        while (n < links.size() && n != root && links[n].nextSibling < 0)
+            n = links[n].parent;
+        if (n >= links.size() || n == root)
+            break;
+        n = links[n].nextSibling;
+    }
+    return memo.bounds;
+}
+
 ::tour::Aabb World::ComputeSceneBounds() const {
     if (sceneBoundsCacheValid_ && sceneBoundsRevision_ == gpuSceneTopologyRevision)
         return sceneBoundsCache_;
+    sceneBoundsCache_ = ComputeLiveSceneBounds();
+    sceneBoundsCacheValid_ = true;
+    sceneBoundsRevision_ = gpuSceneTopologyRevision;
+    return sceneBoundsCache_;
+}
+
+::tour::Aabb World::ComputeLiveSceneBounds() const {
+    const auto key = CurrentBoundsKey();
+    if (key == liveBoundsKey_)
+        return liveBounds_;
     ::tour::Aabb out = ::tour::Aabb::empty();
     for (const ::tour::MeshRow& row : m_hierarchy.tables.meshes) {
         if (row.mesh >= meshLocations.size())
@@ -3736,9 +4006,8 @@ bool World::AdoptCookedStaticBvh() {
             continue;
         out.expand(WorldAabbForMesh(base, m_hierarchy.globalTransform[row.node]));
     }
-    sceneBoundsCache_ = out;
-    sceneBoundsCacheValid_ = true;
-    sceneBoundsRevision_ = gpuSceneTopologyRevision;
+    liveBounds_ = out;
+    liveBoundsKey_ = key;
     return out;
 }
 
@@ -3786,13 +4055,17 @@ std::vector<uint8_t> World::StaticVisibilityMask(const glm::vec4* planes, int pl
 // SIMD flag-list cooking (see world.h flagLists).
 // ---------------------------------------------------------------------------
 
-const std::vector<uint32_t>& World::ItemIndicesFor(IteratorFlags requiredFlags) const {
-    if (auto it = flagLists.find(requiredFlags); it != flagLists.end())
+const std::vector<uint32_t>& World::ItemIndicesFor(IteratorFlags requiredFlags,
+                                                   IteratorFlags excludedFlags) const {
+    const uint64_t key = (uint64_t{excludedFlags} << 32) | requiredFlags;
+    if (auto it = flagLists.find(key); it != flagLists.end())
         return it->second;
 
     std::vector<uint32_t> indices;
     simd::SelectIndices(itemFlags, requiredFlags, indices);
-    return flagLists.emplace(requiredFlags, std::move(indices)).first->second;
+    if (excludedFlags)
+        std::erase_if(indices, [&](uint32_t i) { return (itemFlags[i] & excludedFlags) != 0; });
+    return flagLists.emplace(key, std::move(indices)).first->second;
 }
 
 } // namespace tour

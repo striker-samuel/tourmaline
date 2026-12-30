@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include "editor_group_stroke.h"
 #include "scene_terrain.h"
 #include <Engine/Placement/brush_tip.h>
 // Editor CRUD command stack (Maya-style): every scene edit is a command
@@ -14,6 +15,8 @@
 // save/load boundary only.
 
 #include <cstdint>
+#include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -22,6 +25,7 @@
 
 // ::tour::SceneAudioSource (the ::tour::AudioSourceRow inline payload — the Delete
 // capture + the duplication source need the full authored value here).
+#include <Engine/Asset/tour.h>
 #include <Engine/Camera/physical_camera.h>
 #include <Engine/Scene/scene_payloads.h>
 
@@ -29,6 +33,7 @@ namespace editor {
 
 enum class EditVerb : uint8_t {
     Rename,
+    TransformGesture, // one history step, expanded into ordinary TRS verbs on save
     Translate,
     Rotate, // degrees XYZ (inspector convention)
     Scale,
@@ -57,11 +62,8 @@ enum class EditVerb : uint8_t {
                               // material idx; afterVec = local position (group origin
                               // corner); afterText = name. Post-creation edits address
                               // it via tour kCreateTerrainRefBase (CreatedTerrainIndex).
-    TerrainPaint,             // one height brush stamp on a created terrain group.
-                              // c.node = group world id; terrainOp = "raise"|"lower"|
-                              // "flatten"|"smooth"|"rake"; vec4 = (worldX, worldZ, radius,
-                              // flattenTarget); number = strength. Exact undo rides
-                              // the captured before-patch (terrainBefore + box).
+    TerrainPaint,             // One drag on a procedural group (groupStroke)
+                              // or the bound scene (landscapePatch).
     SetLightAttr,             // light property edit; c.node = light node (world),
                               // lightAttr selects the channel (see below)
     Delete,                   // remove an editor node from the LIVE scene (Maya
@@ -196,7 +198,94 @@ enum class EditVerb : uint8_t {
                           // the ::tour::SceneExportSettings field (see below); value
                           // rides number (scalars) / afterFlag (bools) /
                           // afterText (strings).
+    SetVertexColors,      // beforeText and afterText hold topology-keyed RGBA8 streams.
+    Count
 };
+
+// Shared by every authoring frontend. Expanded edits require other document
+// operations. Only explicit Transient entries may disappear unconditionally.
+enum class EditPersistence : uint8_t { Required, Expanded, Transient, Invalid };
+
+struct EditDescription {
+    EditVerb verb;
+    const char* label;
+    EditPersistence persistence = EditPersistence::Invalid;
+    bool createsNode = false;
+};
+
+inline constexpr EditDescription editDescriptions[] = {
+    {EditVerb::Rename, "rename", EditPersistence::Required},
+    {EditVerb::TransformGesture, "transform selection", EditPersistence::Expanded},
+    {EditVerb::Translate, "move", EditPersistence::Required},
+    {EditVerb::Rotate, "rotate", EditPersistence::Required},
+    {EditVerb::Scale, "scale", EditPersistence::Required},
+    {EditVerb::AssignMaterial, "assign material", EditPersistence::Required},
+    {EditVerb::SetMatAttr, "material edit", EditPersistence::Required},
+    {EditVerb::SetNoLightmap, "lightmap exclusion", EditPersistence::Required},
+    {EditVerb::SetLightmap, "lightmap baking", EditPersistence::Required},
+    {EditVerb::SetDitherCloseup, "dither flag", EditPersistence::Required},
+    {EditVerb::SetVisibility, "visibility", EditPersistence::Required},
+    {EditVerb::SetCastsVolumetricShadow, "volumetric caster mark", EditPersistence::Required},
+    {EditVerb::SetIgnoreSdfBake, "SDF baking", EditPersistence::Required},
+    {EditVerb::SetStatic, "static mark", EditPersistence::Required},
+    {EditVerb::Parent, "reparent", EditPersistence::Required},
+    {EditVerb::CreateLight, "create light", EditPersistence::Required, true},
+    {EditVerb::CreateTerrain, "create terrain", EditPersistence::Required, true},
+    {EditVerb::TerrainPaint, "terrain paint", EditPersistence::Required},
+    {EditVerb::SetLightAttr, "light edit", EditPersistence::Required},
+    {EditVerb::Delete, "delete", EditPersistence::Required},
+    {EditVerb::CreateTransform, "create transform", EditPersistence::Required, true},
+    {EditVerb::CreateGiVolume, "create GI volume", EditPersistence::Required, true},
+    {EditVerb::AttachTriggerVolume, "enable trigger volume", EditPersistence::Required},
+    {EditVerb::RemoveTriggerVolumeVerb, "disable trigger volume", EditPersistence::Required},
+    {EditVerb::SetTriggerVolumeAttr, "trigger volume edit", EditPersistence::Required},
+    {EditVerb::AttachPhysicsBody, "enable physics body", EditPersistence::Required},
+    {EditVerb::RemovePhysicsBodyVerb, "disable physics body", EditPersistence::Required},
+    {EditVerb::SetPhysicsBodyAttr, "physics body edit", EditPersistence::Required},
+    {EditVerb::AttachGiVolume, "enable GI volume", EditPersistence::Required},
+    {EditVerb::RemoveGiVolumeVerb, "disable GI volume", EditPersistence::Required},
+    {EditVerb::SetGiVolumeAttr, "GI volume edit", EditPersistence::Required},
+    {EditVerb::CreateCubemap, "create cubemap", EditPersistence::Required, true},
+    {EditVerb::SetCubemapAttr, "cubemap edit", EditPersistence::Required},
+    {EditVerb::CreateCamera, "create camera", EditPersistence::Required, true},
+    {EditVerb::SetCamAttr, "camera edit", EditPersistence::Required},
+    {EditVerb::CreateAudioSource, "create audio source", EditPersistence::Required, true},
+    {EditVerb::SetAudioAttr, "audio edit", EditPersistence::Required},
+    {EditVerb::AddAudioSound, "add sound", EditPersistence::Required},
+    {EditVerb::RemoveAudioSound, "remove sound", EditPersistence::Required},
+    {EditVerb::CreateAudioRoom, "create audio room", EditPersistence::Required, true},
+    {EditVerb::AttachAudioRoom, "enable audio room", EditPersistence::Required},
+    {EditVerb::RemoveAudioRoomVerb, "disable audio room", EditPersistence::Required},
+    {EditVerb::SetAudioRoomAttr, "audio room edit", EditPersistence::Required},
+    {EditVerb::CreateExportSettings, "create exportSettings", EditPersistence::Required, true},
+    {EditVerb::SetExportAttr, "export setting", EditPersistence::Required},
+    {EditVerb::SetVertexColors, "paint vertex colours", EditPersistence::Required},
+};
+static_assert(
+    [] {
+        if (std::size(editDescriptions) != static_cast<size_t>(EditVerb::Count))
+            return false;
+        for (size_t i = 0; i < std::size(editDescriptions); ++i) {
+            const auto& d = editDescriptions[i];
+            if (static_cast<size_t>(d.verb) != i || !d.label[0] ||
+                d.persistence == EditPersistence::Invalid)
+                return false;
+        }
+        return true;
+    }(),
+    "Give every edit verb a label and an explicit persistence policy, in enum order");
+
+constexpr EditDescription DescribeEdit(EditVerb verb) {
+    return verb < EditVerb::Count ? editDescriptions[static_cast<size_t>(verb)]
+                                  : EditDescription{verb, "unknown edit", EditPersistence::Invalid};
+}
+
+struct TransformChange {
+    uint32_t node;
+    glm::mat4 before, after;
+};
+
+struct HierarchyGesture;
 
 struct EditCmd {
     EditVerb verb = EditVerb::Rename;
@@ -215,6 +304,66 @@ struct EditCmd {
     // CreateTransform local rotation (degrees) + scale. Also reused by
     // ... nothing else: dedicated so transform creates stay exact.
     glm::vec3 svec{1.0f, 1.0f, 1.0f};
+    // A transform owns its components across undo/redo and node renumbering.
+    bool transformRoot = false;
+    std::vector<tour::Command> transformComponents;
+    void ReadTransformCreate(const tour::Command& create, uint32_t parent) {
+        verb = EditVerb::CreateTransform;
+        node = UINT32_MAX;
+        transformRoot = create.flag;
+        node2 = parent;
+        afterText = create.text;
+        afterVec = create.vec;
+        vec4 = create.vec4;
+        svec = create.svec;
+    }
+    int TransformParent(uint32_t fallback, size_t count) const {
+        if (transformRoot)
+            return -1;
+        const auto parent = node2 < count ? node2 : fallback;
+        return parent == UINT32_MAX ? -1 : int(parent);
+    }
+    static void WriteTransformParent(tour::Command& out,
+                                     int liveParent,
+                                     uint32_t clusterParent,
+                                     const std::string& ref) {
+        out.verb = tour::Verb::CreateTransform;
+        out.flag = liveParent < 0;
+        out.node = out.flag ? 0 : clusterParent;
+        out.parentRef = out.flag ? "" : ref;
+    }
+    void EmitTransformComponents(tour::Doc& doc,
+                                 uint32_t ordinal,
+                                 const tour::TransformHierarchy* scene = nullptr) const {
+        for (auto component : transformComponents) {
+            if (scene && component.verb == tour::Verb::SetEnvVolume) {
+                const auto* volume = FindEnvVolume(*scene, node);
+                const auto* row = FindEnv(*scene, node);
+                if (!volume || !row)
+                    continue;
+                const auto& env = row->environment;
+                auto& fields = component.schemaFields;
+                const bool full = fields.size() == 14;
+                fields = {
+                    volume->volume.priority, volume->volume.blendRadius, env.volumetricDensity};
+                if (full)
+                    fields.insert(fields.end(),
+                                  {env.skyColor.r,
+                                   env.skyColor.g,
+                                   env.skyColor.b,
+                                   env.skyIntensity,
+                                   env.fogColor.r,
+                                   env.fogColor.g,
+                                   env.fogColor.b,
+                                   env.fogDensity,
+                                   env.volumetrics,
+                                   env.volumetricHeightBase,
+                                   env.volumetricHeightFalloff});
+            }
+            component.node = tour::kCreateTransformRefBase | ordinal;
+            doc.commands.push_back(std::move(component));
+        }
+    }
     // Before-state (exact inverse):
     std::string beforeText;
     glm::mat4 beforeMat{1.0f}; // transforms: full local matrix
@@ -227,6 +376,7 @@ struct EditCmd {
     // CreateLight payload (live-world domain: type 1 = point, 2 = spot;
     // cone angles in DEGREES, editor convention; position in afterVec;
     // name in afterText; parent in node2):
+    std::string lightUuid; // identity for fixture recipes on created lights
     uint32_t lightType = 0;
     glm::vec3 lightColor{1.0f, 1.0f, 1.0f};
     float lightIntensity = 0.0f;
@@ -350,17 +500,11 @@ struct EditCmd {
     // (strings); before-state rides beforeNum / beforeFlag /
     // beforeText.
     std::string exportAttr;
-    // TerrainPaint payload: op name above; before-patch = the pre-stamp
-    // sample box (row-major, x-major within rows), captured at first
-    // forward execution and reused by undo. Box coords are inclusive
-    // global-grid sample indices.
+    // Scene assets keep sparse height changes. Created terrain groups
+    // keep the ordered procedural stamps for the next scene save.
     std::vector<TerrainChange> landscapePatch;
-    std::string terrainOp;
-    tour::brush::Tip terrainTip;
-    std::vector<float> terrainBefore;
+    brush::GroupStroke groupStroke;
     bool undoExpired = false;
-    uint32_t terrainBoxX0 = 0, terrainBoxZ0 = 0;
-    uint32_t terrainBoxW = 0, terrainBoxH = 0;
     // Delete payload: per-node scene-map links captured at first forward
     // execution — (node, hasMesh, mesh, hasMat, mat) quintuples (hasMesh/
     // hasMat 0/1; erased links read 0). Restored exactly by undo.
@@ -378,6 +522,9 @@ struct EditCmd {
     // (position, node, mesh, material, flags) — recorded at first
     // forward execution, reused by redos, restored exactly by undo.
     std::vector<uint32_t> delDrawItems;
+    std::shared_ptr<HierarchyGesture> hierarchy;
+    std::vector<TransformChange> transforms;
+    EditVerb transformVerb = EditVerb::Translate;
 };
 
 // This log also defines the next .tour save. Evicting its first entry
@@ -388,7 +535,8 @@ inline void ExpireUndo(EditCmd* history, size_t count) {
     if (count > kUndoLimit) {
         auto& old = history[count - kUndoLimit - 1];
         old.undoExpired = true;
-        std::vector<float>().swap(old.terrainBefore);
+        old.groupStroke.before.clear();
+        std::vector<TerrainChange>().swap(old.landscapePatch);
     }
 }
 inline size_t UndoableCount(const EditCmd* history, size_t cursor) {

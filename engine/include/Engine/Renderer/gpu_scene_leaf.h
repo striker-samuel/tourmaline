@@ -7,15 +7,16 @@
 // No view-frustum test or GPU culling is performed in this phase.
 #include <Engine/Memory/arena.h>
 #include <Engine/Renderer/gpu_scene_upload.h>
+#include <Engine/Utils/parallel.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <compare>
 #include <cstdint>
 #include <limits>
 #include <map>
 #include <memory>
-#include <set>
 #include <span>
 #include <utility>
 #include <vector>
@@ -59,70 +60,107 @@ class LeafRegistry {
             return;
         }
         const LeafCell next = chunk ? LeafCell{0, 0, chunk} : CellFor(*instance);
-        const uint64_t key = Pack(id);
-        if (auto it = membership_.find(key); it != membership_.end()) {
-            if (it->second == next) {
-                dirty_.insert(next); // bounds may have moved inside cell
+        if (id.slot >= membership_.size())
+            membership_.resize(size_t(id.slot) + 1);
+        auto& member = membership_[id.slot];
+        if (member.index != InvalidIndex) {
+            if (member.generation == id.generation && states_[member.index].cell == next) {
+                MarkDirty(member.index); // bounds may have moved inside cell
                 return;
             }
-            EraseFromCell(it->second, id);
-            membership_.erase(it);
+            EraseFromCell(member);
         }
-        LeafState& state = leaves_[next];
-        auto pos = std::lower_bound(state.members.begin(), state.members.end(), id, Less);
-        if (pos == state.members.end() || *pos != id)
-            state.members.insert(pos, id);
-        membership_.emplace(key, next);
-        dirty_.insert(next);
+
+        const auto index = StateFor(next);
+        auto& state = states_[index];
+        member = {index, uint32_t(state.members.size()), id.generation};
+        state.reorder |= !state.members.empty() && Less(id, state.members.back());
+        state.members.push_back(id);
+        MarkDirty(member.index);
     }
 
     void RefitChunk(uint32_t chunk) {
-        dirty_.insert({0, 0, chunk});
+        if (auto it = leaves_.find({0, 0, chunk}); it != leaves_.end())
+            MarkDirty(it->second);
     }
 
     void Remove(InstanceId id) {
-        const auto it = membership_.find(Pack(id));
-        if (it == membership_.end())
+        if (id.slot >= membership_.size())
             return;
-        EraseFromCell(it->second, id);
-        membership_.erase(it);
+        auto& member = membership_[id.slot];
+        if (member.index != InvalidIndex && member.generation == id.generation) {
+            EraseFromCell(member);
+            member = {};
+        }
     }
 
     // A geometry residency/LOD metadata change can change whether a leaf
     // is cull-safe; mesh metadata does NOT have to move its instances.
     void RefreshSafety() {
-        for (const auto& [cell, state] : leaves_)
-            dirty_.insert(cell);
+        for (const auto& entry : leaves_)
+            MarkDirty(entry.second);
     }
 
-    // This runs after WorldSynchronizer's changed-instance journal and
-    // before the standard per-flight Uploader. Failed allocations leave
-    // their dirty leaf scheduled for retry on the next call.
+    // Publish in cell order as before, independent of edit order. A failure
+    // leaves this cell and all following ones queued for the next attempt.
     [[nodiscard]] bool Flush(RenderDatabase& db) {
+        if (dirty_.empty())
+            return true;
+        std::sort(dirty_.begin(), dirty_.end(), [this](uint32_t a, uint32_t b) {
+            return states_[a].cell > states_[b].cell;
+        });
+        // Each slot belongs to at most one cell, so workers can
+        // sort and repair offsets without sharing a membership row. Join
+        // before any table writes or state recycling. Small edits stay inline.
+        constexpr size_t batchLimit = 8192; // at most 512 KiB of frame scratch
+        constexpr size_t cellsPerPart = 512, maxParts = 8;
+        const size_t capacity = std::min(dirty_.size(), batchLimit);
+        const size_t parts = parallel::partCount(std::min(maxParts, capacity / cellsPerPart));
+        Leaf* scratch = nullptr;
+        if (parts > 1)
+            scratch = static_cast<Leaf*>(
+                smvk::FrameArena().Allocate(capacity * sizeof(Leaf), alignof(Leaf)));
         while (!dirty_.empty()) {
-            const LeafCell cell = *dirty_.begin();
-            auto it = leaves_.find(cell);
-            if (it == leaves_.end()) {
-                dirty_.erase(dirty_.begin());
-                continue;
+            const size_t count = std::min(dirty_.size(), batchLimit);
+            const size_t end = dirty_.size();
+            const size_t jobs = std::min(parts, count / cellsPerPart);
+            if (jobs > 1) {
+                parallel::runParts(jobs, [&](size_t p) {
+                    const size_t last = count * (p + 1) / jobs;
+                    for (size_t i = count * p / jobs; i < last; ++i)
+                        std::construct_at(scratch + i,
+                                          PrepareCell(states_[dirty_[end - 1 - i]], db));
+                });
             }
-            if (!PublishCell(cell, it->second, db))
-                return false;
-            if (it->second.members.empty())
-                leaves_.erase(it);
-            dirty_.erase(dirty_.begin());
+            for (size_t i = 0; i < count; ++i) {
+                const uint32_t index = dirty_.back();
+                auto& state = states_[index];
+                if (!PublishCell(state, db, jobs > 1 ? scratch[i] : PrepareCell(state, db)))
+                    return false;
+                state.dirty = false;
+                if (state.members.empty()) {
+                    leaves_.erase(state.cell);
+                    state = {};
+                    free_.push_back(index);
+                }
+                dirty_.pop_back();
+            }
         }
         return true;
     }
 
     void Clear(RenderDatabase& db) {
-        for (auto& [cell, state] : leaves_) {
+        for (const auto& state : states_) {
             for (auto member : state.memberRows)
                 (void)db.leafMembers.Erase(member);
             if (state.leaf)
                 (void)db.leaves.Erase(state.leaf);
         }
+        ticketDatabase_ = nullptr;
+        tickets_.clear();
         leaves_.clear();
+        states_.clear();
+        free_.clear();
         membership_.clear();
         dirty_.clear();
     }
@@ -134,11 +172,12 @@ class LeafRegistry {
     // no published leaf membership). The returned Handle<Leaf>.slot is the
     // dense Database.leaves slot; generation validates the row on the GPU.
     [[nodiscard]] Handle<Leaf> LeafForInstance(InstanceId id) const {
-        const auto it = membership_.find(Pack(id));
-        if (it == membership_.end())
+        if (id.slot >= membership_.size())
             return {};
-        const auto li = leaves_.find(it->second);
-        return li == leaves_.end() ? Handle<Leaf>{} : li->second.leaf;
+        const auto& member = membership_[id.slot];
+        if (member.index == InvalidIndex || member.generation != id.generation)
+            return {};
+        return states_[member.index].leaf;
     }
     [[nodiscard]] size_t PendingLeafCount() const noexcept {
         return dirty_.size();
@@ -146,38 +185,33 @@ class LeafRegistry {
     [[nodiscard]] std::vector<LeafTicket> Tickets(const RenderDatabase& db) const {
         std::vector<LeafTicket> result;
         result.reserve(leaves_.size());
-        for (const auto& [cell, state] : leaves_) {
-            const Leaf* row = db.leaves.Get(state.leaf);
-            if (!row || row->range.y == 0)
-                continue;
-            result.push_back({cell,
-                              state.leaf,
-                              row->range.x,
-                              row->range.y,
-                              (row->range.z & LeafFlagBoundsComplete) != 0});
-        }
+        ForEachTicket(db, [&](LeafTicket ticket) { result.push_back(ticket); });
         return result;
     }
 
-    // Production coarse selection: frame-lifetime tickets with no heap
-    // vector. The returned span is invalid after ResetFrameArena.
+    // Borrow after Flush, until the next publication or Clear. Tickets
+    // describe membership only. Each view still tests current leaf bounds.
+    [[nodiscard]] std::span<const LeafTicket> PublishedTickets(const RenderDatabase& db) {
+        if (ticketDatabase_ != &db || ticketRevision_ != db.leaves.Revision()) {
+            tickets_.clear();
+            tickets_.reserve(leaves_.size());
+            ForEachTicket(db, [&](LeafTicket ticket) { tickets_.push_back(ticket); });
+            ticketDatabase_ = &db;
+            ticketRevision_ = db.leaves.Revision();
+        }
+        return tickets_;
+    }
+
+    // Independent snapshot for callers that retain tickets across edits
+    // within a frame. The returned span is invalid after ResetFrameArena.
     [[nodiscard]] std::span<const LeafTicket> TicketsFrame(const RenderDatabase& db) const {
         if (leaves_.empty())
             return {};
         auto* storage = static_cast<LeafTicket*>(
             smvk::FrameArena().Allocate(leaves_.size() * sizeof(LeafTicket), alignof(LeafTicket)));
         size_t written = 0;
-        for (const auto& [cell, state] : leaves_) {
-            const Leaf* row = db.leaves.Get(state.leaf);
-            if (!row || row->range.y == 0)
-                continue;
-            std::construct_at(storage + written++,
-                              LeafTicket{cell,
-                                         state.leaf,
-                                         row->range.x,
-                                         row->range.y,
-                                         (row->range.z & LeafFlagBoundsComplete) != 0});
-        }
+        ForEachTicket(db,
+                      [&](LeafTicket ticket) { std::construct_at(storage + written++, ticket); });
         return {storage, written};
     }
 
@@ -197,27 +231,69 @@ class LeafRegistry {
 
   private:
     struct LeafState {
+        LeafCell cell{};
         Handle<Leaf> leaf{};
-        std::vector<InstanceId> members; // sorted by (slot,generation)
+        std::vector<InstanceId> members; // sorted by (slot,generation) on publication
         std::vector<Handle<LeafMember>> memberRows;
+        bool dirty = false;
+        bool reorder = false;
     };
 
-    static uint64_t Pack(InstanceId id) {
-        return (uint64_t(id.slot) << 32) | id.generation;
-    }
+    // Instance slots index a dense GPU table. Never accept a recycled slot
+    // without matching its generation. Indices survive state vector growth.
+    struct Membership {
+        uint32_t index = InvalidIndex;
+        uint32_t offset = 0;
+        uint32_t generation = 0;
+    };
+
     static bool Less(InstanceId a, InstanceId b) {
-        return Pack(a) < Pack(b);
+        return a.slot != b.slot ? a.slot < b.slot : a.generation < b.generation;
     }
-    void EraseFromCell(LeafCell cell, InstanceId id) {
-        auto it = leaves_.find(cell);
-        if (it == leaves_.end())
-            return;
-        auto& members = it->second.members;
-        auto pos = std::lower_bound(members.begin(), members.end(), id, Less);
-        if (pos != members.end() && *pos == id) {
-            members.erase(pos);
-            dirty_.insert(cell);
+
+    uint32_t StateFor(const LeafCell& next) {
+        // Nearby instances often enter the same destination cell. This is
+        // only a hint into states_: compare the full signed cell key and
+        // reject empty slots, including indices recycled since the last hit.
+        const auto bucket = uint64_t(next.x) * 73u + uint64_t(next.z) + next.chunk;
+        auto& recent = recent_[bucket % recent_.size()];
+        if (recent < states_.size() && !states_[recent].members.empty() &&
+            states_[recent].cell == next)
+            return recent;
+        auto [it, created] = leaves_.try_emplace(next);
+        if (created) {
+            if (free_.empty()) {
+                it->second = uint32_t(states_.size());
+                states_.emplace_back();
+            } else {
+                it->second = free_.back();
+                free_.pop_back();
+            }
+            states_[it->second].cell = next;
         }
+        recent = it->second;
+        return recent;
+    }
+
+    void MarkDirty(uint32_t index) {
+        if (!states_[index].dirty) {
+            dirty_.push_back(index);
+            states_[index].dirty = true;
+        }
+    }
+
+    // Keep removals constant-time even if every tree leaves the same cell.
+    // Rebuild sorted order once per affected cell before publishing its rows.
+    void EraseFromCell(const Membership& member) {
+        auto& state = states_[member.index];
+        auto& ids = state.members;
+        if (member.offset + 1 != ids.size()) {
+            ids[member.offset] = ids.back();
+            membership_[ids.back().slot].offset = member.offset;
+            state.reorder = true;
+        }
+        ids.pop_back();
+        MarkDirty(member.index);
     }
 
     // Conservative transform of a local sphere. Frobenius norm bounds
@@ -233,55 +309,16 @@ class LeafRegistry {
                std::isfinite(radius) && radius >= 0.0;
     }
 
-    [[nodiscard]] bool PublishCell(LeafCell cell, LeafState& state, RenderDatabase& db) {
-        if (state.members.empty()) {
-            for (auto row : state.memberRows)
-                (void)db.leafMembers.Erase(row);
-            state.memberRows.clear();
-            if (state.leaf)
-                (void)db.leaves.Erase(state.leaf);
-            state.leaf = {};
-            return true;
+    [[nodiscard]] Leaf PrepareCell(LeafState& state, const RenderDatabase& db) {
+        if (state.members.empty())
+            return {};
+        const auto cell = state.cell;
+        if (state.reorder) {
+            std::sort(state.members.begin(), state.members.end(), Less);
+            for (size_t i = 0; i < state.members.size(); ++i)
+                membership_[state.members[i].slot].offset = uint32_t(i);
+            state.reorder = false;
         }
-        if (state.members.size() > UINT32_MAX)
-            return false;
-        const size_t count = state.members.size();
-        // Always allocate NEW member rows before releasing an old range.
-        // This preserves the old snapshot if allocation ever fails.
-        if (state.memberRows.size() != count) {
-            // Only the handles survive publication. Borrow scratch for
-            // the payloads and construct the next persistent range in place.
-            std::vector<Handle<LeafMember>> fresh(count);
-            if (count == 1) {
-                // A singleton never needs the contiguous free-list search.
-                const InstanceId id = state.members.front();
-                fresh[0] = db.leafMembers.Insert({glm::uvec4(id.slot, id.generation, 0u, 0u)});
-                if (!fresh[0])
-                    return false;
-            } else {
-                auto* values = static_cast<LeafMember*>(
-                    smvk::FrameArena().Allocate(count * sizeof(LeafMember), alignof(LeafMember)));
-                for (size_t i = 0; i < count; ++i) {
-                    const InstanceId id = state.members[i];
-                    std::construct_at(values + i,
-                                      LeafMember{glm::uvec4(id.slot, id.generation, 0u, 0u)});
-                }
-                if (!db.leafMembers.InsertContiguous(values, count, fresh.data()))
-                    return false;
-            }
-            for (auto old : state.memberRows)
-                (void)db.leafMembers.Erase(old);
-            state.memberRows = std::move(fresh);
-        } else {
-            for (size_t i = 0; i < count; ++i) {
-                const InstanceId id = state.members[i];
-                LeafMember value{glm::uvec4(id.slot, id.generation, 0u, 0u)};
-                const LeafMember* existing = db.leafMembers.Get(state.memberRows[i]);
-                if (!existing || existing->ref.x != value.ref.x || existing->ref.y != value.ref.y)
-                    (void)db.leafMembers.Update(state.memberRows[i], value);
-            }
-        }
-
         // Incomplete source mesh bounds MUST disable future whole-leaf
         // frustum rejection. A false negative here would drop every member.
         bool complete = cell.x != INT64_MIN; // sentinel must never be culled
@@ -343,10 +380,61 @@ class LeafRegistry {
                                                   0.0,
                                                   (double(cell.z) + 0.5) * kLeafCellMeters));
         }
-        record.range = glm::uvec4(state.memberRows.front().slot,
-                                  uint32_t(count),
-                                  complete ? LeafFlagBoundsComplete : 0u,
-                                  0u);
+        record.range.y = uint32_t(state.members.size());
+        record.range.z = complete ? LeafFlagBoundsComplete : 0u;
+        return record;
+    }
+
+    [[nodiscard]] bool PublishCell(LeafState& state, RenderDatabase& db, Leaf record) {
+        if (state.members.empty()) {
+            for (auto row : state.memberRows)
+                (void)db.leafMembers.Erase(row);
+            state.memberRows.clear();
+            if (state.leaf)
+                (void)db.leaves.Erase(state.leaf);
+            state.leaf = {};
+            return true;
+        }
+        if (state.members.size() > UINT32_MAX)
+            return false;
+        const size_t count = state.members.size();
+        // Always allocate NEW member rows before releasing an old range.
+        // This preserves the old snapshot if allocation ever fails.
+        if (state.memberRows.size() != count) {
+            // Only the handles survive publication. Borrow scratch for
+            // the payloads and construct the next persistent range in place.
+            std::vector<Handle<LeafMember>> fresh(count);
+            if (count == 1) {
+                // A singleton never needs the contiguous free-list search.
+                const InstanceId id = state.members.front();
+                fresh[0] = db.leafMembers.Insert({glm::uvec4(id.slot, id.generation, 0u, 0u)});
+                if (!fresh[0])
+                    return false;
+            } else {
+                auto* values = static_cast<LeafMember*>(
+                    smvk::FrameArena().Allocate(count * sizeof(LeafMember), alignof(LeafMember)));
+                for (size_t i = 0; i < count; ++i) {
+                    const InstanceId id = state.members[i];
+                    std::construct_at(values + i,
+                                      LeafMember{glm::uvec4(id.slot, id.generation, 0u, 0u)});
+                }
+                if (!db.leafMembers.InsertContiguous(values, count, fresh.data()))
+                    return false;
+            }
+            for (auto old : state.memberRows)
+                (void)db.leafMembers.Erase(old);
+            state.memberRows = std::move(fresh);
+        } else {
+            for (size_t i = 0; i < count; ++i) {
+                const InstanceId id = state.members[i];
+                LeafMember value{glm::uvec4(id.slot, id.generation, 0u, 0u)};
+                const LeafMember* existing = db.leafMembers.Get(state.memberRows[i]);
+                if (!existing || existing->ref.x != value.ref.x || existing->ref.y != value.ref.y)
+                    (void)db.leafMembers.Update(state.memberRows[i], value);
+            }
+        }
+
+        record.range.x = state.memberRows.front().slot;
         if (!state.leaf) {
             state.leaf = db.leaves.Insert(record);
             return bool(state.leaf);
@@ -367,9 +455,28 @@ class LeafRegistry {
         return true;
     }
 
-    std::map<LeafCell, LeafState> leaves_;
-    std::map<uint64_t, LeafCell> membership_;
-    std::set<LeafCell> dirty_;
+    template <class Emit> void ForEachTicket(const RenderDatabase& db, Emit emit) const {
+        for (const auto& [cell, index] : leaves_) {
+            const auto leaf = states_[index].leaf;
+            const Leaf* row = db.leaves.Get(leaf);
+            if (row && row->range.y)
+                emit(LeafTicket{cell,
+                                leaf,
+                                row->range.x,
+                                row->range.y,
+                                (row->range.z & LeafFlagBoundsComplete) != 0});
+        }
+    }
+
+    const RenderDatabase* ticketDatabase_ = nullptr;
+    uint64_t ticketRevision_ = 0;
+    std::vector<LeafTicket> tickets_;
+    std::map<LeafCell, uint32_t> leaves_;
+    std::vector<LeafState> states_;
+    std::array<uint32_t, 1024> recent_{};
+    std::vector<uint32_t> free_;
+    std::vector<Membership> membership_;
+    std::vector<uint32_t> dirty_;
 };
 
 // Dense leaf view for the flat GPU classifier (#372,

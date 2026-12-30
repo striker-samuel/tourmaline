@@ -18,6 +18,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include "../editor/src/editor_commands.h"
+#include "../editor/src/editor_layer_paint.h"
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/tour.h>
 #include <Engine/Renderer/gpu_scene_hlod_fusion.h>
@@ -294,6 +296,8 @@ void TestRoundTrip() {
 // create properties, -type on values — and the whole thing re-parses.
 void TestTourFormat() {
     tour::Doc doc;
+    doc.fileInfo.emplace_back("note", "ending;");
+    doc.fileInfo.emplace_back("separator", ";");
     doc.source = "content/models/Bistro/bistro.gltf";
     tour::ReferenceCmd r{};
     r.parent = 0;
@@ -357,7 +361,15 @@ void TestTourFormat() {
     std::vector<std::string> warns;
     Check(tour::LoadTour(TempTour(), back, err, &warns), "format reload");
     Check(back.references.size() == 1 && back.references[0].name == "chair", "format ref reload");
-    Check(back.fileInfo.size() >= 3, "format fileinfo reload");
+    const auto metadata = [&](const char* key, const char* value) {
+        return std::find(back.fileInfo.begin(),
+                         back.fileInfo.end(),
+                         std::make_pair(std::string(key), std::string(value))) !=
+               back.fileInfo.end();
+    };
+    Check(metadata("application", "tourmaline-tour") && metadata("product", "Tourmaline") &&
+              metadata("note", "ending;") && metadata("separator", ";"),
+          "fileInfo preserves quoted values without the statement terminator");
     Check(back.commands.size() == 4, "format command count");
     if (back.commands.size() == 4) {
         Check(back.commands[0].verb == tour::Verb::SetVisibility && back.commands[0].flag,
@@ -423,7 +435,86 @@ void TestReparent() {
     // Root guard.
     tour::TourReparent(s, 0, uint32_t(b));
     Check(s.hierarchy[0].parent == -1, "reparent root guard");
-    (void)a;
+    tour::TourReparent(s, b, kid);
+    Check(s.hierarchy[b].parent == root, "non-root cycle guard");
+
+    // The tail of root's child list lives on a, even when a has its own children.
+    const int x = addNode(s, a, 2);
+    const int y = addNode(s, a, 2);
+    const int z = addNode(s, b, 2);
+    const int leaf = addNode(s, kid, 3);
+    tour::TourReparent(s, kid, a);
+    const int moreA = addNode(s, a, 2);
+    const int moreB = addNode(s, b, 2);
+    const int moreRoot = addNode(s, root, 1);
+    auto chain = [&](int parent, std::initializer_list<int> children) {
+        int child = s.hierarchy[parent].firstChild;
+        int tail = -1;
+        for (int expected : children) {
+            if (child != expected || s.hierarchy[child].parent != parent)
+                return false;
+            tail = child;
+            child = s.hierarchy[child].nextSibling;
+        }
+        return child == -1 &&
+               (tail < 0 || s.hierarchy[s.hierarchy[parent].firstChild].lastSibling == tail);
+    };
+    Check(chain(root, {a, b, moreRoot}) && chain(a, {x, y, kid, moreA}) && chain(b, {z, moreB}),
+          "move first child then append to both parents and their parent");
+    tour::TourReparent(s, moreA, leaf);
+    tour::TourReparent(s, kid, root);
+    Check(chain(a, {x, y}) && chain(root, {a, b, moreRoot, kid}) && chain(leaf, {moreA}) &&
+              s.hierarchy[moreA].level == 3,
+          "move tail and update subtree levels");
+    tour::UnlinkNodeFromParent(s, moreB);
+    tour::RetireNodeSlot(s, moreB);
+    tour::TourReparent(s, z, moreB);
+    tour::TourReparent(s, moreB, a);
+    Check(chain(b, {z}) && chain(a, {x, y}) && !tour::IsLiveSlot(s, moreB),
+          "reject retired source and destination slots");
+}
+
+void TestAffineParent() {
+    auto page = std::make_unique<tour::WorldPage>(nullptr);
+    page->SetOfflineMode(true);
+    auto& s = page->m_hierarchy;
+    addNode(s, -1, 0);
+    addNode(s, 0, 1);
+    addNode(s, 0, 1);
+    s.localTransform[1][3].x = 10;
+    tour::Doc doc, back;
+    std::string err;
+    Check(tour::LoadTourFromString("setAttr -n 2 -at translate -t 90 90 90;\n"
+                                   "parent -n 2 -name \"node2\" -p 1 -type \"affine\" -t -1 .25 0 "
+                                   "0 2 0 0 0 1 8000.0000001234 5 6;\n",
+                                   doc,
+                                   err) &&
+              tour::SaveTour(TempTour(), doc, err) && tour::LoadTour(TempTour(), back, err),
+          "affine parent roundtrip");
+    Check(back.commands.size() == 2 && back.commands[1].parentLocal &&
+              (*back.commands[1].parentLocal)[3].x == 8000.0000001234,
+          "affine parent keeps sub-float position");
+    Check(tour::ApplyTourToCluster(*page, back, nullptr, &err) && s.hierarchy[2].parent == 1 &&
+              s.localTransform[2][0] == glm::vec4(-1, .25f, 0, 0) &&
+              s.localTransformDouble[2][3].x == 8000.0000001234 &&
+              s.globalTransform[2][3].x == 8010.f,
+          "affine parent keeps shear and overrides earlier translation");
+    tour::Command after{};
+    after.verb = tour::Verb::SetTranslate;
+    after.node = 2;
+    after.vec = {2, 3, 4};
+    back.commands.push_back(after);
+    Check(tour::ApplyTourToCluster(*page, back, nullptr, &err) &&
+              s.localTransform[2][3] == glm::vec4(2, 3, 4, 1) && s.localTransform[2][0].y == .25f,
+          "subsequent component edit follows affine parent");
+    for (auto line : {"parent -n 2 -p 1 -type affine -t 1 0 0;",
+                      "parent -n 2 -p 1 -type affine -t 1 0 0 0 1 0 0 0 1 nan 0 0;",
+                      "parent -n 2 -p 1 -type affine -t 1 0 0 0 1 0 0 0 1 1e99 0 0;"}) {
+        tour::Doc invalid;
+        Check(!tour::LoadTourFromString(line, invalid, err), "invalid affine parent rejected");
+    }
+    std::error_code ec;
+    std::filesystem::remove(TempTour(), ec);
 }
 
 void TestReplay() {
@@ -437,6 +528,10 @@ void TestReplay() {
     const int g1 = addNode(cluster->m_hierarchy, root, 1);
     ::tour::setNodeName(cluster->m_hierarchy, g0, "Wall");
     ::tour::setNodeName(cluster->m_hierarchy, g1, "Floor");
+    // A translated imported node may have shear and mirrored axes.
+    glm::mat4 floorLocal(1.f);
+    floorLocal[0] = {-2.f, .125f, 0.f, 0.f};
+    cluster->m_hierarchy.localTransform[size_t(g1)] = floorLocal;
     tour::MaterialCreateInfo ci{};
     ci.baseColorFactor = glm::vec4(1.0f);
     tour::WorldPageMaterialHandle m0 = cluster->CreateMaterial(ci);
@@ -514,7 +609,9 @@ void TestReplay() {
     Check(cluster->m_hierarchy.noLightmap.size() == cluster->m_hierarchy.hierarchy.size() &&
               cluster->m_hierarchy.noLightmap[size_t(g1)] == 1,
           "replay noLM");
-    Check(cluster->m_hierarchy.localTransform[size_t(g1)][3].x == 1.0f, "replay TRS");
+    floorLocal[3] = {1.f, 2.f, 3.f, 1.f};
+    Check(cluster->m_hierarchy.localTransform[size_t(g1)] == floorLocal,
+          "translation replay preserves the entire local basis");
     Check(cluster->m_hierarchy.hierarchy[size_t(g0)].parent == g1, "replay parent");
     // Visibility: local hides g0; the wide ".*" rule skipped it (local
     // wins) and hit g1 instead; the later "Flo.*" rule re-showed g1.
@@ -917,6 +1014,103 @@ void TestNestedModernTourRoot() {
         Check(total > 0 && withUri == total,
               "shared-asset occurrences all reverse to their mesh uri");
     }
+    // A variant overrides only specified fields. Use the actual standalone
+    // slot (the synthetic root is zero). No name fallback on the base UUID.
+    if (ph.size() == 2 && ph[0] >= 0) {
+        const auto local =
+            uint32_t(::tour::findNodeByName(cluster->m_hierarchy, "cell:Modern") - ph[0]);
+        const std::string uuid = "11112222333344445555666677778888";
+        auto command = [&](tour::Verb verb, glm::vec3 value) {
+            tour::Command c;
+            c.verb = verb;
+            c.node = local;
+            c.uuid = uuid;
+            c.vec = value;
+            return c;
+        };
+        auto save = [&](const std::string& path,
+                        const std::string& source,
+                        std::vector<tour::Command> rows) {
+            tour::Doc d;
+            tour::ReferenceCmd base;
+            base.source = source;
+            base.name = "Base";
+            base.root = true;
+            d.references.push_back(base);
+            d.commands = std::move(rows);
+            std::string err;
+            Check(tour::SaveTour((dir / path).string(), d, err), "save prefab layer");
+        };
+        save("cell.tour",
+             "modern.geometry",
+             {command(tour::Verb::SetUuid, {}), command(tour::Verb::SetTranslate, {0, 4, 0})});
+        save("tall.tour", "cell.tour", {command(tour::Verb::SetScale, {1, 2, 1})});
+        save("raised.tour", "tall.tour", {command(tour::Verb::SetTranslate, {0, 9, 0})});
+        auto bind = [&](const tour::Doc& definition, tour::ReferenceLayout& layout) {
+            auto page = std::make_unique<tour::WorldPage>(nullptr);
+            page->SetOfflineMode(true);
+            addNode(page->m_hierarchy, -1, 0);
+            issues.clear();
+            ph.clear();
+            ApplySceneReferences(*page,
+                                 definition,
+                                 dir.string(),
+                                 nullptr,
+                                 nullptr,
+                                 nullptr,
+                                 {},
+                                 {},
+                                 0,
+                                 &ph,
+                                 &issues,
+                                 nullptr,
+                                 true,
+                                 nullptr,
+                                 nullptr,
+                                 nullptr,
+                                 nullptr,
+                                 {},
+                                 nullptr,
+                                 nullptr,
+                                 &layout);
+            return page;
+        };
+        tour::ReferenceLayout layout;
+        doc.references[1].source = "raised.tour";
+        auto layered = bind(doc, layout);
+        Check(issues.empty() && layout.prefabs.size() == 2 && layout.prefab(1) &&
+                  layout.prefab(1)->layers.size() == 3,
+              "flatten variant base chain once per occurrence");
+        if (ph.size() == 2 && ph[0] >= 0 && ph[1] >= 0 && layout.prefab(1)) {
+            const auto& scene = layered->m_hierarchy;
+            const auto a = uint32_t(ph[0]) + local, b = uint32_t(ph[1]) + local;
+            const auto scoped = tour::PrefabNodeUuid(layout.prefab(1)->scope, uuid);
+            Check(GetNodeUuid(scene, a) != GetNodeUuid(scene, b) && GetNodeUuid(scene, b) == scoped,
+                  "source UUIDs are scoped per occurrence");
+            Check(scene.localTransform[a][3].y == 4 && scene.localTransform[a][1].y == 1 &&
+                      scene.localTransform[b][3].y == 9 && scene.localTransform[b][1].y == 2,
+                  "variant inherits scale and overrides translation without writing to sibling");
+            layout.unloaded.insert(0);
+            auto partial = bind(doc, layout);
+            Check(issues.empty() && ph.size() == 2 && ph[1] >= 0 &&
+                      GetNodeUuid(partial->m_hierarchy, uint32_t(ph[1]) + local) == scoped,
+                  "unloading a sibling preserves identity");
+        }
+        layout.unloaded.clear();
+        tour::Doc own;
+        own.references.push_back(doc.references[1]);
+        own.references[0].root = true;
+        auto standalone = bind(own, layout);
+        Check(issues.empty() && GetNodeUuid(standalone->m_hierarchy, local) == uuid &&
+                  standalone->m_hierarchy.localTransform[local][3].y == 9,
+              "root variant preserves source UUID and local slot");
+        save("bad.tour", "bad.tour", {});
+        doc.references[1].source = "bad.tour";
+        auto cyclic = bind(doc, layout);
+        Check(!issues.empty() && issues.front().find("cycle") != std::string::npos &&
+                  !layout.prefab(1) && layout.prefab(0),
+              "reject inheritance cycle without dropping sibling");
+    }
     fs::remove_all(dir, ec);
 }
 
@@ -1304,6 +1498,81 @@ void TestTourReferences() {
           "tourref nested placeholder");
     Check(::tour::findNodeByName(cluster->m_hierarchy, "sub:gear:Gear") >= 0,
           "tourref nested namespaced chain");
+    {
+        auto pair = doc;
+        pair.references.push_back(r);
+        pair.references[1].name = "other";
+        pair.references[0].hasTranslate = true;
+        pair.references[0].translate.x = 7.f;
+        tour::ReferenceLayout layout;
+        std::vector<std::string> paths, issues;
+        std::vector<int> anchors;
+        auto bind = [&](const tour::Doc& definition, size_t count) {
+            auto page = freshCluster();
+            paths.clear();
+            issues.clear();
+            anchors.clear();
+            const auto imported = ApplySceneReferences(*page,
+                                                       definition,
+                                                       dir.generic_string(),
+                                                       nullptr,
+                                                       nullptr,
+                                                       nullptr,
+                                                       {},
+                                                       {},
+                                                       0,
+                                                       &anchors,
+                                                       &issues,
+                                                       &paths,
+                                                       false,
+                                                       nullptr,
+                                                       nullptr,
+                                                       nullptr,
+                                                       nullptr,
+                                                       {},
+                                                       nullptr,
+                                                       nullptr,
+                                                       &layout);
+            Check(imported == count && issues.empty(), "working set imports only loaded sources");
+            return page;
+        };
+        auto full = bind(pair, 4);
+        const auto sibling = ::tour::findNodeByName(full->m_hierarchy, "other:BoxRenamed");
+        const auto nested = ::tour::findNodeByName(full->m_hierarchy, "other:gear:Gear");
+        Check(anchors.size() == 2 && sibling > 4 && nested > sibling, "two nested occurrences");
+        const auto beforeCount = full->m_hierarchy.hierarchy.size();
+        const auto materialCount = full->materials.numObjects();
+        layout.unloaded.insert(0);
+        auto missing = pair;
+        missing.references[0].source = "not-on-disk.tour";
+        auto compact = bind(missing, 2);
+        Check(anchors == std::vector<int>{1, 2} && paths.size() == 2 && paths[0].empty() &&
+                  !paths[1].empty(),
+              "unloaded occurrence keeps index without resolution");
+        Check(compact->m_hierarchy.hierarchy.size() < beforeCount &&
+                  compact->m_hierarchy.localTransform[1][3].x == 7.f &&
+                  compact->m_hierarchy.hierarchy[1].firstChild < 0,
+              "unloaded placeholder retains authored placement only");
+        Check(layout.liveNode(1) == 1 && layout.missingNode(2) && layout.liveNode(sibling) == 3 &&
+                  layout.documentNode(3) == uint32_t(sibling) &&
+                  layout.liveNode(nested) ==
+                      uint32_t(::tour::findNodeByName(compact->m_hierarchy, "other:gear:Gear")),
+              "stable document slots through compaction");
+        Check(compact->materials.numObjects() == materialCount && layout.documentMaterial(0) == 0 &&
+                  layout.liveMaterial(0) == 0,
+              "remaining occurrence owns the shared materials");
+        layout.unloaded.insert(1);
+        auto empty = bind(missing, 0);
+        Check(empty->m_hierarchy.hierarchy.size() == 3 && empty->materials.numObjects() == 0 &&
+                  layout.missingNode(sibling) && layout.liveNode(0) == 0 &&
+                  layout.documentNode(3) == beforeCount,
+              "only anchors, no imported assets");
+        layout.unloaded.clear();
+        auto restored = bind(pair, 4);
+        Check(restored->m_hierarchy.hierarchy.size() == beforeCount &&
+                  layout.liveNode(sibling) == uint32_t(sibling) && !layout.partial(),
+              "reloading both occurrences restores full layout");
+    }
 
     // Multiple instances of the SAME .tour source must remain distinct:
     // each has an independent namespace and a different placement frame.
@@ -1507,6 +1776,47 @@ void TestLightVerbs() {
 // system types (material/file/image) parse, validate, and skip
 // at replay; legacy createLight/createTerrain/createTransform lines
 // load unchanged.
+void TestTransformPrecisionRoundTrip() {
+    tour::Doc doc;
+    tour::Command root{};
+    root.verb = tour::Verb::CreateTransform;
+    root.node = 0;
+    root.text = "Forest";
+    root.vec = {-2678.21973f, 1488.94568f, -5574.02734f};
+    root.vec4 = {0.003113479f, -26.0709801f, 179.999969f, 0.f};
+    root.svec = {96.7299347f, 108.292313f, 0.99999988f};
+    doc.commands.push_back(root);
+    root.verb = tour::Verb::CreateNode;
+    root.nodeType = "transform";
+    root.text = "Grove";
+    doc.commands.push_back(root);
+    for (auto verb : {tour::Verb::SetTranslate, tour::Verb::SetRotate, tour::Verb::SetScale}) {
+        tour::Command edit{};
+        edit.verb = verb;
+        edit.node = 56;
+        edit.vec = verb == tour::Verb::SetTranslate ? root.vec
+                   : verb == tour::Verb::SetRotate  ? glm::vec3(root.vec4)
+                                                    : root.svec;
+        doc.commands.push_back(edit);
+    }
+    std::string err;
+    tour::Doc loaded;
+    Check(tour::SaveTour(TempTour(), doc, err), "transform save");
+    Check(tour::LoadTour(TempTour(), loaded, err), "transform reload");
+    if (loaded.commands.size() != doc.commands.size()) {
+        Check(false, "transform command count");
+        return;
+    }
+    for (size_t i = 0; i < doc.commands.size(); ++i) {
+        const auto& before = doc.commands[i];
+        const auto& after = loaded.commands[i];
+        Check(before.vec == after.vec, "transform vector round trips exactly");
+        if (i < 2)
+            Check(glm::vec3(before.vec4) == glm::vec3(after.vec4) && before.svec == after.svec,
+                  "creation preserves rotation and scale");
+    }
+}
+
 void TestGiVolumePrecisionRoundTrip() {
     // A first-time bake hashes the in-memory OBB transform, while Pak
     // replays SaveTour output. All float components must be bit-identical
@@ -1774,6 +2084,76 @@ void TestGiVolumeVerbs() {
 // (legacy tolerance), a garbage node fails with an honest node error
 // (never the terrain-ref misattribution), and a REAL out-of-range
 // terrain ref still reports the terrain error.
+void TestEditorMapOwnership() {
+    tour::Doc input;
+    std::string err;
+    Check(tour::LoadTourFromString(
+              "createTransform -root -name First -t 1 2 3 0 0 0 -s 4 5 6;\n"
+              "createTransform -root -name Second -t 12 3 4 0 39 0 -s 8 9 10;\n"
+              "setEnvVolume -ref 0 -t 10 5 0.1;\nsetSchema -ref 0 -at 46106 -t 0;\n"
+              "setEnvVolume -ref 1 -t 20 9 0.2;\nsetSchema -ref 1 -at 46106 -t 2;\n",
+              input,
+              err),
+          "map.parse");
+    std::vector<editor::EditCmd> creates;
+    for (const auto& tc : input.commands) {
+        if (tc.verb == tour::Verb::CreateTransform)
+            creates.emplace_back().ReadTransformCreate(tc, UINT32_MAX);
+        else
+            creates.at(tc.node & ~tour::kCreateTransformRefBase).transformComponents.push_back(tc);
+    }
+    Check(creates.size() == 2, "map.creates");
+    if (creates.size() != 2)
+        return;
+    for (size_t first : {0u, 1u}) {
+        tour::Doc saved;
+        tour::TransformHierarchy live;
+        addNode(live, -1, 0);
+        uint32_t ordinal = 0;
+        for (size_t i = first; i < creates.size(); ++i) {
+            auto& edit = creates[i];
+            auto& out = saved.commands.emplace_back();
+            const auto parent = edit.TransformParent(0, 1);
+            Check(parent == -1, "map.editor-independent-root");
+            editor::EditCmd::WriteTransformParent(out, parent, 0, "shell");
+            out.text = edit.afterText;
+            out.vec = edit.afterVec;
+            out.vec4 = edit.vec4;
+            out.svec = edit.svec;
+            edit.node = uint32_t(addNode(live, parent, 0));
+            for (const auto& component : edit.transformComponents)
+                Check(tour::ApplyTransformComponent(live, edit.node, component),
+                      "map.live-component");
+            edit.EmitTransformComponents(saved, ordinal++, &live);
+        }
+        tour::Doc roundTrip;
+        Check(tour::SaveTour(TempTour(), saved, err) && tour::LoadTour(TempTour(), roundTrip, err),
+              "map.save-reload");
+        auto page = std::make_unique<tour::WorldPage>(nullptr);
+        page->SetOfflineMode(true);
+        auto& scene = page->m_hierarchy;
+        const auto shell = addNode(scene, -1, 0);
+        scene.localTransform[shell] = glm::scale(glm::mat4(1), glm::vec3(3));
+        std::vector<uint32_t> owners;
+        Check(tour::ApplyTourToCluster(*page, roundTrip, nullptr, &err, true, nullptr, &owners) &&
+                  owners.size() == 2 - first,
+              "map.cook-after-delete");
+        if (owners.empty())
+            continue;
+        const auto n = owners.back();
+        const auto* schema = FindSchemaAssoc(scene, n);
+        const auto* volume = FindEnvVolume(scene, n);
+        float index = 0;
+        if (schema && schema->values.size() >= sizeof(float))
+            std::memcpy(&index, schema->values.data(), sizeof(float));
+        Check(scene.hierarchy[n].parent < 0 && scene.localTransform[n][3].x == 12 && schema &&
+                  schema->schemaId == 46106 && index == 2 && volume &&
+                  volume->volume.priority == 20 && volume->volume.blendRadius == 9 &&
+                  scene.tables.envVolumes.size() == owners.size(),
+              "map.surviving-pose-and-components");
+    }
+}
+
 void TestCreateParentSentinel() {
     auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
@@ -2080,8 +2460,12 @@ void TestTerrainVerbs() {
     c.terrainTip.alpha = image;
     doc.commands.push_back(c);
     c.terrainTip.angle = 45;
+    c.flag = true;
+    c.vec4.x = 18.123456f;
+    c.number = 0.12345678;
     doc.commands.push_back(c);
-    const std::string scatterStamp = "0 0 1 1 0 45 7 0.55 0 1 " + std::string(8192, 'f');
+    const std::string scatterStamp =
+        "0 0 1 1 0 45 7 0.55 0 1 " + std::string(8192, 'f') + "|-1 0~1 2 4 .5 -135|1.5 2";
     doc.editorSettings.emplace_back("place.paint.1.0", scatterStamp);
     Check(tour::SaveTour(TempTour(), doc, err), "terrain tour save");
     tour::Doc back;
@@ -2090,6 +2474,13 @@ void TestTerrainVerbs() {
     Check(back.commands.size() == 5, "terrain tour command count");
     if (back.commands.size() != 5)
         return;
+    Check(back.commands[4].flag && !back.commands[3].flag && back.commands[4].vec4 == c.vec4 &&
+              back.commands[4].number == c.number,
+          "terrain stroke grouping and sub-metre stamp precision survive save");
+    tour::Doc invalid;
+    Check(!tour::LoadTourFromString(
+              "terrainPaint -continue -ref 0 -at raise -t 1 1 2 0 -v 1;\n", invalid, err),
+          "orphan terrain continuation rejected");
     const auto& tip = back.commands[4].terrainTip;
     Check(back.commands[3].text == "rake" && tip.teeth == 7 && tip.angle == 45 && tip.alpha &&
               tip.alpha == back.commands[3].terrainTip.alpha && tip.alpha->pixels == image->pixels,
@@ -2463,6 +2854,95 @@ void TestDeleteAddressing() {
 // disambiguator — the Delete discipline generalized, so node verbs
 // survive re-imports that shift cluster ids.
 // ---------------------------------------------------------------------------
+
+void TestVertexColors() {
+    using namespace tour::vertex_colors;
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
+    cluster->SetOfflineMode(true);
+    int node = addNode(cluster->m_hierarchy, -1, 0);
+    tour::MeshData mesh;
+    mesh.vertices.resize(3);
+    for (auto& v : mesh.vertices) {
+        v.pos = {};
+        v.normal = {0, 0, 1};
+        v.texCoord = {};
+        v.color = {1, 0, 0, 0};
+    }
+    mesh.vertices[1].pos.x = 1;
+    mesh.vertices[2].pos.y = 1;
+    mesh.indices = {0, 1, 2};
+    const auto handle = cluster->UploadMesh(mesh);
+    SetMesh(cluster->m_hierarchy, uint32_t(node), handle.index());
+    auto sibling = mesh;
+    std::swap(sibling.vertices[0], sibling.vertices[2]);
+    const auto lod = cluster->UploadMesh(sibling);
+    cluster->RegisterMeshUri("wall", handle);
+    cluster->RegisterMeshUri("wall/lod1", lod);
+    smvk::LodInfo level{};
+    level.lodIndex = 1;
+    cluster->RegisterMeshLod("wall/lod1", level);
+    auto original = encode(mesh);
+    auto& v = mesh.vertices.front();
+    for (unsigned count = 2; count <= 4; ++count) {
+        for (unsigned layer = 0; layer < count; ++layer) {
+            auto packed = editor::layer_paint::mix(glm::vec4(1), count, layer, .31f);
+            unsigned value = 0;
+            for (unsigned k = 0; k < 4; ++k) {
+                const auto x = (packed >> (k * 8)) & 255;
+                value += x;
+                if (k >= count)
+                    Check(!x, "inactive weight remains zero");
+            }
+            Check(value == 255, "packed layer weights sum to 255");
+        }
+    }
+    Check(editor::layer_paint::influence(.25f, 1, .6f) == .3f &&
+              editor::layer_paint::influence(1, 1, 1) == 0,
+          "smooth footprint");
+    v.color = glm::unpackUnorm4x8(editor::layer_paint::mix(v.color, 4, 3, .75f));
+    auto paint = encode(mesh);
+    Check(paint != original && matches(mesh, paint), "colour changes leave identity intact");
+    auto bad = paint;
+    bad.back() = '?';
+    Check(!tour::vertex_colors::apply(mesh, bad) &&
+              !tour::vertex_colors::apply(mesh, paint.substr(8)) && encode(mesh) == paint,
+          "atomic malformed rejection");
+    tour::Doc doc, back;
+    auto& command = doc.commands.emplace_back();
+    command.verb = tour::Verb::SetVertexColors;
+    command.node = uint32_t(node);
+    command.text = paint;
+    std::string err;
+    Check(tour::SaveTour(TempTour(), doc, err) && tour::LoadTour(TempTour(), back, err) &&
+              back.commands.size() == 1 && back.commands[0].text == paint,
+          "vertex colour document round trip");
+    Check(tour::ApplyTourToCluster(*cluster, back, nullptr, &err) &&
+              encode(*cluster->GetRetainedUpload(handle)) == paint &&
+              cluster->TakeShadingEdits().empty(),
+          "offline cook sees painted stream without a GPU");
+    Check(pack(cluster->GetRetainedUpload(lod)->vertices[2].color) == pack(v.color) &&
+              pack(cluster->GetRetainedUpload(lod)->vertices[0].color) == 255,
+          "paint follows remapped vertices across raster LODs");
+    level.lodIndex = 2;
+    cluster->RegisterMeshLod("wall/lod2", level);
+    Check(!cluster->SetVertexColors(handle, original) &&
+              encode(*cluster->GetRetainedUpload(handle)) == paint,
+          "missing raster LOD refuses partial paint");
+    level.shadowOnly = true;
+    cluster->RegisterMeshLod("wall/lod2", level);
+    Check(cluster->SetVertexColors(handle, original) &&
+              encode(*cluster->GetRetainedUpload(handle)) == original &&
+              cluster->SetVertexColors(handle, paint),
+          "unrelated shadow proxy is skipped");
+    std::swap(mesh.indices[1], mesh.indices[2]);
+    command.text = encode(mesh);
+    Check(!tour::ApplyTourToCluster(*cluster, doc, nullptr, &err) &&
+              encode(*cluster->GetRetainedUpload(handle)) == paint,
+          "same-size topology mismatch rejected");
+    mesh.indices = {0, 1, 2};
+    mesh.skin.resize(3);
+    Check(!tour::vertex_colors::apply(mesh, paint), "skinned mesh rejected");
+}
 
 void TestLogicalNodeTargets() {
     auto freshCluster = []() {
@@ -4882,8 +5362,63 @@ void TestTerrainAsset() {
               restored.terrainWidth == 4096 && restored.terrainHeights == doc.terrainHeights &&
               restored.terrainHeights.size() == 2,
           "terrain asset round trip with R16 extremes");
+    doc.terrainHeights.clear();
+    for (uint32_t i = 0; i < 4096; ++i)
+        doc.terrainHeights.emplace_back(i * 4097, uint16_t(i * 17));
+    Check(SaveTour(path, doc, err) && LoadTour(path, restored, err) &&
+              restored.terrainHeights == doc.terrainHeights,
+          "multi-buffer sculpt recovery preserves all indices and values");
+    doc.terrainHeights = {{0, 0}, {1, 65535}, {3, 5}};
+    for (uint32_t i = 0; i < 32769; ++i)
+        doc.terrainHeights.emplace_back(i + 8, uint16_t(i * 5));
+    const auto contents = [&] {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    Check(
+        SaveTour(path, doc, err, HeightEncoding::Runs) &&
+            contents().find("terrainHeight -n 0 -run 2 0000ffff ;\nterrainHeight -n 3 -v 5 ;\n") !=
+                std::string::npos &&
+            LoadTour(path, restored, err) && restored.terrainHeights == doc.terrainHeights,
+        "recovery runs preserve gaps, singleton tails and multiple buffers");
+    Check(SaveTour(path, restored, err) && contents().find(" -run ") == std::string::npos &&
+              LoadTour(path, restored, err) && restored.terrainHeights == doc.terrainHeights,
+          "explicit saves return recovered terrain to individual decimal records");
+    Check(LoadTourFromString(
+              source + " terrainHeight -n 16777214 -run 2 FE00000a; // final\r\n", restored, err) &&
+              restored.terrainHeights.size() == 2 && restored.terrainHeights[0].second == 0xfe00 &&
+              restored.terrainHeights[1].first == 16777215 &&
+              restored.terrainHeights[1].second == 10,
+          "human-edited run at the end of the heightfield");
     std::remove(path.c_str());
+    Check(LoadTourFromString(source + "terrainHeight -n 1 -v 30 ;\r\n"
+                                      " terrainHeight -n 2 -v 42; // hand edit\n"
+                                      "terrainHeight -n 3 -v 65535 ;",
+                             restored,
+                             err) &&
+              restored.terrainHeights.size() == 3 && restored.terrainHeights[1].second == 42 &&
+              restored.terrainHeights[2].second == 65535,
+          "mixed canonical and edited heights, CRLF and final line without newline");
+    Check(!LoadTourFromString(
+              source + "terrainHeight -n 4 -v 9 ;\nterrainHeight -n 3 -v 7 ;", restored, err) &&
+              err.find("line 3:") != std::string::npos,
+          "canonical heights preserve ordering and line diagnostics");
     for (const char* bad : {"terrainAsset -guid ../escape -width 1;",
+                            "terrainHeight -n 16777216 -v 1 ;",
+                            "terrainHeight -n 1 -v 65536 ;",
+                            "terrainHeight -n 4294967296 -v 1 ;",
+                            "terrainHeight -n 1 -v 5 extra ;",
+                            "terrainHeight -n 1 -run 1 0000 ;",
+                            "terrainHeight -n 1 -run 2 0000 ;",
+                            "terrainHeight -n 1 -run 2 000000000 ;",
+                            "terrainHeight -n 1 -run 2 0000000G ;",
+                            "terrainHeight -n 1 -run 2 FFFF0000 extra ;",
+                            "terrainHeight -n 4294967295 -run 2 FFFF0000 ;",
+                            "terrainHeight -n 1 -run 4294967295 00000000 ;",
+                            "terrainHeight -n 16777215 -run 2 123400ff ;",
+                            "terrainHeight -n 1 -run 2 0000ffff ;\nterrainHeight -n 2 -v 1 ;",
+                            "terrainHeight -n 1 -v 2 ;\nterrainHeight -n 1 -run 2 00000000 ;",
+                            "terrainHeight -n 1 -v 3 ;\nterrainHeight -n 1 -v 4 ;",
                             "terrainHeight -n 16777216 -v 1;",
                             "terrainHeight -n 0 -v 65536;",
                             "terrainHeight -n 4294967296 -v 1;",
@@ -4946,20 +5481,33 @@ void TestLightCookieBakeRecords() {
     bake.output = "content/textures/fixture_cookie.texture";
     bake.resolution = 512;
     bake.samples = 128;
+    bake.softnessPixels = 7.5f;
     bake.emitterRadius = 0.025f;
     bake.captureDistance = 3.0f;
     authored.lightCookieBakes.push_back(bake);
+    Command spot{};
+    spot.verb = Verb::CreateNode;
+    spot.nodeType = "spotLight";
+    spot.node = 0;
+    spot.text = "Fixture";
+    spot.uuid = bake.lightUuid;
+    spot.vec4 = glm::vec4(2, 100, 10, 15);
+    spot.number = 30;
+    authored.commands.push_back(spot);
     std::string err;
     const std::string path = TempTour();
     Check(SaveTour(path, authored, err), "save light cookie bake recipe");
     Doc loaded;
     Check(LoadTour(path, loaded, err), "load light cookie bake recipe");
+    Check(loaded.commands.size() == 1 && loaded.commands.front().uuid == bake.lightUuid,
+          "created spot keeps recipe identity");
     Check(loaded.lightCookieBakes.size() == 1, "light cookie bake survives roundtrip");
     if (loaded.lightCookieBakes.size() == 1) {
         const auto& actual = loaded.lightCookieBakes.front();
         Check(actual.lightUuid == bake.lightUuid && actual.occluderUuids == bake.occluderUuids &&
                   actual.output == bake.output && actual.resolution == bake.resolution &&
                   actual.samples == bake.samples && actual.emitterRadius == bake.emitterRadius &&
+                  actual.softnessPixels == bake.softnessPixels &&
                   actual.captureDistance == bake.captureDistance,
               "light cookie bake payload survives roundtrip");
     }
@@ -4973,6 +5521,17 @@ void TestLightCookieBakeRecords() {
                               loaded,
                               err),
           "light cookie bake rejects zero samples");
+    Check(!LoadTourFromString("lightCookieBake -light spot -output cookie.texture "
+                              "-occluder mesh -softness 33;\n",
+                              loaded,
+                              err),
+          "light cookie bake rejects oversized filter");
+    Check(LoadTourFromString("lightCookieBake -light spot -output cookie.texture "
+                             "-occluder mesh;\n",
+                             loaded,
+                             err) &&
+              loaded.lightCookieBakes.size() == 1 && loaded.lightCookieBakes[0].softnessPixels == 4,
+          "legacy cookie recipe defaults");
     Check(!LoadTourFromString("lightCookieBake -light \"spot\" -output \"cookie.texture\" "
                               "-occluder \"mesh\" -resolution 300;\n",
                               loaded,
@@ -5104,8 +5663,10 @@ int main() {
     TestTourFormat();
     TestUnknownVerbSkipped();
     TestReparent();
+    TestAffineParent();
     TestDelete();
     TestDeleteAddressing();
+    TestVertexColors();
     TestLogicalNodeTargets();
     TestIdentityLayers();
     TestReplay();
@@ -5116,9 +5677,11 @@ int main() {
     TestTourReferences();
     TestLightVerbs();
     TestTerrainVerbs();
+    TestTransformPrecisionRoundTrip();
     TestGiVolumePrecisionRoundTrip();
     TestGiVolumeVerbs();
     TestCubemapVerbs();
+    TestEditorMapOwnership();
     TestCreateParentSentinel();
     TestRootReference();
     TestReferenceGuid();

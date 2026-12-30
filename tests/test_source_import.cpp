@@ -117,6 +117,49 @@ void TestCanopyIndices() {
     const auto ranges = read(mesh.indices);
     Check(ranges.permanent == 9 && ranges.sheltered == 15 && ranges.winter == 18,
           "canopy.unaligned-prefix-lengths");
+    smvk::CookedMeshlets cooked;
+    smvk::MeshletStats stats;
+    smvk::MeshletConfig config;
+    config.enabled = true;
+    Check(smvk::BuildMeshletsForUpload(mesh, config, &cooked, &stats) &&
+              stats.totalTriangles == 7 && stats.meshletCount == cooked.meshlets.size(),
+          "canopy.cook-all-layers");
+    const auto tiers = tour::canopy::ReadRanges(mesh, &cooked);
+    Check(tiers.meshletEnds[0] && tiers.meshletEnds[0] < tiers.meshletEnds[1] &&
+              tiers.meshletEnds[1] < tiers.meshletEnds[2] &&
+              tiers.meshletEnds[2] < cooked.meshlets.size(),
+          "canopy.disjoint-cluster-windows");
+    if (cooked.meshlets.size() > 1) {
+        std::swap(cooked.meshlets.front(), cooked.meshlets.back());
+        const auto mixedTiers = tour::canopy::ReadRanges(mesh, &cooked);
+        Check(!mixedTiers.meshletEnds[0] && mixedTiers.permanent == 9,
+              "canopy.mixed-clusters-keep-indexed-prefix");
+        std::swap(cooked.meshlets.front(), cooked.meshlets.back());
+    }
+    // The same pair of opposing faces should stay together only for a
+    // verified seasonal canopy. Ordinary geometry still gets facing repair.
+    auto pair = mesh;
+    pair.surfaces.clear();
+    pair.indices = {6, 7, 8, 8, 7, 6, 9, 10, 11};
+    smvk::CookedMeshlets leaf;
+    smvk::MeshletStats leafStats;
+    Check(smvk::BuildMeshletsForUpload(pair, config, &leaf, &leafStats) &&
+              leafStats.splitMeshlets == 0 && leaf.meshlets.size() == 2 &&
+              leaf.meshlets.front().triangleCount == 2 && leafStats.degenerateCones == 1 &&
+              tour::canopy::ReadRanges(pair, &leaf).meshletEnds[0] == 1,
+          "canopy.paired-faces-stay-local");
+    bool enclosed = !leaf.meshlets.empty();
+    for (const auto& cluster : leaf.meshlets)
+        for (uint32_t j = 0; j < cluster.vertexCount; ++j) {
+            const auto v = leaf.vertices[cluster.vertexOffset + j];
+            enclosed &= glm::distance(pair.vertices[v].pos, cluster.boundCenter) <=
+                        cluster.boundRadius + 1e-5f;
+        }
+    Check(enclosed, "canopy.paired-faces-bounds");
+    pair.indices.resize(6);
+    Check(smvk::BuildMeshletsForUpload(pair, config, &leaf, &leafStats) &&
+              leafStats.splitMeshlets != 0 && leafStats.totalTriangles == 2,
+          "canopy.ordinary-mesh-keeps-cone-repair");
     Check(!read(original).permanent, "canopy.unsorted-falls-back");
     auto bad = mesh.indices;
     bad[1] = UINT32_MAX;
@@ -152,7 +195,10 @@ void TestCanopyIndices() {
     auto absolute = src;
     absolute.shadeSrc += 300;
     absolute.idxSrc += 300;
+    page->staticMeshes.get(h)->meshlets = cooked;
     page->RegisterCanopyRanges(h, absolute, bytes, 300);
+    Check(page->CanopyRanges(h).meshletEnds == tiers.meshletEnds,
+          "canopy.register-cluster-windows");
     Check(page->CanopyRanges(h).permanent == 9, "canopy.absolute-entry");
     page->DestroyMesh(h);
     const auto fresh = page->UploadMesh(mesh);
@@ -160,6 +206,8 @@ void TestCanopyIndices() {
               !page->CanopyRanges(fresh).permanent && !page->CanopyRanges(h).permanent,
           "canopy.no-leak-on-slot-reuse");
     page->RegisterCanopyRanges(fresh, src, bytes);
+    page->RegisterCanopyRanges(h, mesh);
+    Check(!page->CanopyRanges(fresh).meshletEnds[0], "canopy.no-clusters-on-recycled-handle");
     Check(page->CanopyRanges(fresh).winter == 18 && !page->CanopyRanges(h).permanent,
           "canopy.rebased-promotion");
     page->RegisterCanopyRanges(fresh, src, std::span(bytes).first(bytes.size() - 1));
@@ -201,6 +249,46 @@ void TestCanopyIndices() {
                p->CanopyRanges(h).sheltered == (plant ? 15u : 0u);
     };
     Check(loose(true) && loose(false), "canopy.loose-gltf-material-gate");
+
+    // Same four vertices and two triangles. Only a tagged plant gets a
+    // placement cluster below the ordinary GPU-driven triangle floor.
+    const auto looseCard = [](bool plant, bool enable) {
+        auto p = std::make_unique<tour::WorldPage>(nullptr);
+        p->SetOfflineMode(true);
+        tour::addNode(p->m_hierarchy, -1, 0);
+        smvk::source::Scene scene;
+        scene.nodes.emplace_back().mesh = 0;
+        scene.roots = {0};
+        auto& m = scene.materials.emplace_back();
+        m.vegetation = plant;
+        m.alphaMode = smvk::source::AlphaMode::Mask;
+        auto& prim = scene.meshes.emplace_back().primitives.emplace_back();
+        prim.material = 0;
+        prim.hasColors = prim.hasUv0 = prim.hasTangents = prim.hasNormals = true;
+        prim.indices = {0, 1, 2, 1, 3, 2};
+        for (int i = 0; i < 4; ++i) {
+            auto& v = prim.vertices.emplace_back();
+            v.position = glm::vec3(float(i & 1), float(i >> 1), 0.f);
+            v.color = glm::vec4(1.f);
+            v.uv0 = glm::vec2(v.position) * 2.f - 1.f;
+        }
+        SourceSceneImporter importer(*p, scene, "card.gltf");
+        importer.setModelUriBase("card.gltf");
+        smvk::MeshletConfig cfg{};
+        cfg.enabled = enable;
+        importer.setMeshletConfig(cfg);
+        importer.import(0);
+        if (p->staticMeshes.numObjects() != 1)
+            return false;
+        const auto& clusters = p->staticMeshes.get(p->staticMeshes.getHandle(0))->meshlets;
+        if (!plant || !enable)
+            return !clusters || clusters->empty();
+        return clusters && clusters->meshlets.size() == 1 &&
+               clusters->meshlets[0].triangleCount == 2 && clusters->meshlets[0].vertexCount == 4;
+    };
+    Check(looseCard(true, true), "canopy.small-prototype-has-placement-cluster");
+    Check(looseCard(true, false), "canopy.small-prototype-opt-out");
+    Check(looseCard(false, true), "canopy.small-prop-keeps-ordinary-floor");
 
     smvk::assets::MeshAsset asset;
     asset.nodes = {{-1, 0}, {0, 1}};

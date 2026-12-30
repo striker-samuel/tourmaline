@@ -282,7 +282,7 @@ If you already have a suitable KTX 4.4.2 installation, omit its clone/build step
 
 **Source and third-party license:** The demo is derived from [Khronos's Sponza glTF](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Sponza). The maintainer performed the KTX texture conversion. The upstream model is marked **CRYENGINE Limited License Agreement**, and its redistribution rights are under [unresolved discussion](https://github.com/KhronosGroup/glTF-Sample-Assets/issues/172). **Attribution does not establish redistribution permission**. Read [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) before redistributing or recooking the demo.
 
-The `demo_content` scripts look for `sponza_10.tapp`, its matching `sponza_10-*.pak`, `knight.pak` (Animated Knight), and `SHA256SUMS.txt` in the [rolling release](https://github.com/striker-samuel/tourmaline/releases/tag/demo-content). The Linux script requires both demos. The Sponza pak filename changes with each recook, so launch Sponza through the stable manifest.
+The `demo_content` scripts look for `sponza_10.tapp`, its matching `sponza_10-*.pak`, the two grid stress paks (`sponza_grid-*.pak` + `sponza_grid32-*.pak`), `knight.pak` (Animated Knight), and `SHA256SUMS.txt` in the [rolling release](https://github.com/striker-samuel/tourmaline/releases/tag/demo-content). The Linux script requires both demos. The Sponza pak filenames change with each recook, so launch Sponza through the stable manifest.
 
 ```text
 # From inside your configured build directory, after building App:
@@ -294,7 +294,7 @@ The `demo_content` scripts look for `sponza_10.tapp`, its matching `sponza_10-*.
 ./App --project content/paks/sponza_10.tapp
 ```
 
-The target runs `tools/fetch_demo_content.ps1` on Windows or `tools/fetch_demo_content.sh` on Linux. Both scripts check downloads against the checksum file and remove stale `sponza_10-*.pak` files. For a manual Sponza install, download the manifest and matching pak into `<build-dir>/content/paks/` and verify both against `SHA256SUMS.txt`. To run Animated Knight, download and verify `knight.pak` and use `--pak content/paks/knight.pak`.
+The target runs `tools/fetch_demo_content.ps1` on Windows or `tools/fetch_demo_content.sh` on Linux. Both scripts check downloads against the checksum file and remove stale content-addressed `sponza_10-*.pak` / `sponza_grid-*.pak` / `sponza_grid32-*.pak` files. For a manual Sponza install, download the manifest and its matching paks into `<build-dir>/content/paks/` and verify them against `SHA256SUMS.txt`. To run Animated Knight, download and verify `knight.pak` and use `--pak content/paks/knight.pak`.
 
 #### Runtime GPU trace
 
@@ -324,6 +324,8 @@ cmake --build out/build/linux-Release --target GameProject_paks
 cmake --build out/build/linux-Release --target GameProject
 ```
 
+Standalone development builds can [reload GameCode during play](docs/game_hot_reload.md) with `-DTOURMALINE_HOT_RELOAD=ON`. The default sample links gameplay statically.
+
 Then launch `GameProject.exe` (Windows) or `./GameProject` (Linux) **from its build directory**. Cooking is intentionally explicit (`GameProject_paks`), not a side effect of compiling `GameProject`. The viewer can also launch other cooked content with `App --pak <file.pak>` or `App --project <file.tapp>`.
 
 **Run a repeatable renderer benchmark (optional):** build the standalone `Benchmark` target from the same configured build directory. It needs a cooked pak or `.tapp` and a GPU-capable environment; it does not run an interactive sample/game loop. From the repository root:
@@ -337,6 +339,22 @@ python tools/perf_harness.py bench --scenario bistro-ssr-stress --exe out/build/
 The example scenario requires `content/paks/bistro.pak` in that build directory; the Sponza demo download does **not** supply Bistro. For a different scene, launch `App`, navigate to a representative view, press **TAB** (and **I** for UI cursor control if needed), then use **Benchmark scenarios → Export for benchmark**. Review and commit `benchmarks/scenarios.json`. See [benchmark scenarios](benchmarks/README.md) and the [agent performance harness](docs/perf_harness.md) for Linux paths, Nsight profiling, and reproducibility limits.
 
 **Build the editor and tools (optional):** from the repository root, run `cmake --build <build-dir> --target Editor EditorLauncher Project`, then start `EditorLauncher` from the build directory (or `Editor --project <project-dir>`). The editor **requires** `--project` when launched directly; the launcher handles project selection. Editor rendering/authoring is experimental. [Optional statically linked game callbacks](docs/editor_game_entry.md) do not automatically create a full game simulation viewport.
+
+**GPU memory profiles**
+
+| Profile | Static geometry | Streamed textures | Estimated total |
+| --- | ---: | ---: | ---: |
+| App (runtime) | 1.5 GiB | 1 GiB | 6.5 GiB |
+| Editor | 3 GiB | 3 GiB | 10 GiB |
+
+Both estimates include 4 GiB for other rendering and driver allocations. Actual usage varies by scene.
+The editor defaults to the larger profile without detecting GPU capacity. On an 8 GiB card, set
+`TOURMALINE_EDITOR_GPU_PROFILE=runtime` before starting EditorLauncher or Editor to use the smaller heaps.
+Unset it or select `editor` to restore the larger defaults. The App ignores this variable.
+`TOURMALINE_MEM_GEOMETRY_MB` and `TOURMALINE_MEM_TEXTURE_MB` override the selected defaults in MiB at startup.
+Open **Window → GPU Memory** or press **Ctrl+M** to see those effective limits alongside
+device usage and the streamed texture working set. The texture target is part of the texture pool.
+The live usage figure also includes other allocations and can change with the view.
 
 **Inspect published content without launching Vulkan:** the current headless inspection CLI is `tools/tourinfo.py`, which supports SMPA `.pak` archives and appmanifest v2 `.tapp` files. Metadata queries and deep stored-CRC validation do not require Vulkan or Qt; decoding compressed LZ4 payloads additionally requires Python `lz4`:
 
@@ -384,6 +402,8 @@ The primary game-facing interface remains C++20. A prototype **C11 asset-access 
 A separate native C++ game repository can embed Tourmaline using `add_subdirectory` and opt into the application host and content tools via `TOURMALINE_ENABLE_GAME_HOST`. The editor and repository samples remain top-level-only; see [`templates/native_game`](templates/native_game).
 
 ## Content and authoring formats
+
+Use the [terrain bridge](docs/terrain_bridge.md) to edit heightfields and masks in Gaea, Houdini or a bitmap editor and reimport the changed tiles.
 
 | Format | Purpose |
 |---|---|

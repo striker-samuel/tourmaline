@@ -107,7 +107,8 @@ void Stop();
 // Recompile ONE .hlsl NOW (the watcher's exact path; also the tests'
 // + hosts' explicit entry). `spvRelName` is the output file name
 // (usually "<source stem>.spv"). False + out.diagnostic on failure —
-// the existing .spv is never touched.
+// the failing output retains its previous bytes. The base and each
+// variant publish independently, so earlier successful writes remain.
 [[nodiscard]] bool Recompile(const std::string& hlslAbsPath,
                              const std::string& spvRelName,
                              Change& out);

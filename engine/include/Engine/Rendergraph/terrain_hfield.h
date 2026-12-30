@@ -83,7 +83,8 @@ struct TerrainHField {
 // Normalized height at world XZ: GLOBAL bilinear over texel centers,
 // world-edge clamped. Sampling across tile boundaries is continuous and
 // agrees with the GPU atlas and the placement-world harvest.
-[[nodiscard]] inline float SampleH01(const TerrainHField& f, float x, float z) {
+template <class Fetch>
+[[nodiscard]] inline float SampleH01With(const TerrainHField& f, float x, float z, Fetch fetch) {
     const float texel = f.meta.hTileSize / float(f.meta.hRes);
     // Float tile coords; clamp the sample point into the world first.
     float lx = std::clamp(x - f.meta.originX, 0.0f, f.meta.worldSize - 1e-4f);
@@ -95,13 +96,17 @@ struct TerrainHField {
     int32_t y0 = static_cast<int32_t>(floorf(v));
     const float fx = u - float(x0);
     const float fz = v - float(y0);
-    const float h00 = GlobalH01At(f, x0, y0);
-    const float h10 = GlobalH01At(f, x0 + 1, y0);
-    const float h01 = GlobalH01At(f, x0, y0 + 1);
-    const float h11 = GlobalH01At(f, x0 + 1, y0 + 1);
+    const float h00 = fetch(f, x0, y0);
+    const float h10 = fetch(f, x0 + 1, y0);
+    const float h01 = fetch(f, x0, y0 + 1);
+    const float h11 = fetch(f, x0 + 1, y0 + 1);
     const float hx0 = h00 + (h10 - h00) * fx;
     const float hx1 = h01 + (h11 - h01) * fx;
     return hx0 + (hx1 - hx0) * fz;
+}
+
+[[nodiscard]] inline float SampleH01(const TerrainHField& f, float x, float z) {
+    return SampleH01With(f, x, z, GlobalH01At);
 }
 
 [[nodiscard]] inline float SampleHeight(const TerrainHField& f, float x, float z) {

@@ -44,7 +44,7 @@ struct AppFrameContext : public smvk::FrameContext {
     // cull + Main passes like fpLights).
     smvk::LogicalBufferHandle decals{};
     uint32_t decalCount = 0;
-    // Terrain or a geometry seed already wrote the 1x depth. Load depth
+    // Terrain, an opaque seed or the CPU prepass wrote the 1x depth. Load depth
     // without assuming that either G-buffer attachment has been initialized.
     bool seedDepthPrimed = false;
     // Canonical GPU raster owner for Main and prepass only. Empty when the
@@ -57,6 +57,12 @@ struct AppFrameContext : public smvk::FrameContext {
     // The terrain pair can be live before the first mesh draw. This must
     // never claim GPU Scene depth ownership or suppress its mesh prepass.
     bool terrainGbufferPrimed = false;
+    // Only producers of the current frame's primary depth may set these
+    // bits. The isolated Hi-Z occluder target never primes Main.
+    [[nodiscard]] smvk::AttachmentLoadOp DepthLoad() const {
+        return seedDepthPrimed || gpuSceneDepthPrimed ? smvk::AttachmentLoadOp::Load
+                                                      : smvk::AttachmentLoadOp::Clear;
+    }
     [[nodiscard]] bool GbufferPrimed() const {
         return terrainGbufferPrimed || gpuSceneDepthPrimed;
     }

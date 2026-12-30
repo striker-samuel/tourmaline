@@ -87,9 +87,16 @@ including the height atlas, stay resident. Height sculpting still rebuilds
 the terrain on release.
 
 **Save source** or **Ctrl+S** with the channel brush active writes the
-modified terrain mask PNGs. All scenes referencing that terrain share the
-changes. Recook the terrain to publish them to the game. The height sculpt
-tool stores its edits separately in the scene.
+modified mask PNGs, ecotope table and terrain settings as one edit. The
+editor verifies staged files, checks for external edits and keeps each
+original until the last replacement succeeds. If a replacement fails,
+the editor rolls back earlier replacements and keeps the edits dirty for
+retry. This does not guarantee recovery from power loss. If rollback
+itself fails, inspect the remaining `.painting.bak` originals before
+retrying. A previous `.painting` file also blocks replacement of that file.
+
+All scenes referencing the terrain share these changes. Recook the terrain
+to publish them to the game. Height sculpting stores its edits in the scene.
 
 ## Adding commands
 

@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "../editor/src/editor_brush_path.h"
+#include "../editor/src/editor_sculpt.h"
 #include "../editor/src/scene_terrain.h"
 #include "../engine/src/Renderer/CloudNoise.h"
 #include "../tools/pak_cooker/terrain_channels.h"
@@ -20,6 +22,7 @@
 #include <Engine/Asset/pak.h>
 #include <Engine/Graph/world_effects.h>
 #include <Engine/Placement/placement_terrain.h>
+#include <Engine/Placement/terrain_bed.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
@@ -72,6 +75,52 @@ smvk::terrain::TerrainHField MakeField(float fillH01) {
 } // namespace
 
 int main() {
+    {
+        auto f = MakeField(0);
+        f.meta.baseY = 0;
+        f.meta.range = 64;
+        f.meta.gBlock = 2048; // 16 m grid, 32 m field texels
+        const tour::TerrainBed bed{};
+        const glm::vec2 p(f.meta.originX + 16, f.meta.originZ + 16);
+        const auto upper = p + 12.f;
+        Check(bed.Sample(f, upper).height == 0, "bed starts flat");
+        f.tiles[0][4 * 33] = f.tiles[0][4 * 33 + 1] = 255;
+        Check(Near(bed.Sample(f, p + 4.f).height, 0) && Near(bed.Sample(f, p + 8.f).height, 0) &&
+                  Near(smvk::terrain::SampleHeight(f, p.x + 8, p.y + 8), 4),
+              "bed follows the lower triangle and diagonal");
+        const auto raised = bed.Sample(f, upper);
+        Check(Near(raised.height, 8) && Near(raised.slope.x, 1) && Near(raised.slope.y, 1),
+              "bed reacts to a sculpt on the upper triangle");
+        f.tiles.back()[4 * 1023] = f.tiles.back()[4 * 1023 + 1] = 255;
+        Check(Near(bed.Sample(f, {2048, 2048}).height, 64), "bed includes last map corner");
+        const auto dry = tour::TerrainBed{.48f, {}}.Sample(f, upper);
+        const auto wet = tour::TerrainBed{.48f, 8.f}.Sample(f, upper);
+        Check(Near(dry.height, 8 + tour::SurfaceBumps{48}.At(upper * .25f).height) &&
+                  dry.height > 8 && wet.height == 8 && wet.slope == raised.slope,
+              "bed fades permanent bumps at the waterline");
+        const tour::TerrainBed shore{.48f, 7.25f};
+        tour::TerrainBed::Triangle triangle;
+        for (const auto offset : {glm::vec2(4, 4),
+                                  glm::vec2(5, 6),
+                                  glm::vec2(12, 12),
+                                  glm::vec2(11, 13),
+                                  glm::vec2(16, 16),
+                                  glm::vec2(3, 56),
+                                  glm::vec2(5, 6)}) {
+            const auto sample = shore.Sample(f, p + offset, triangle);
+            const auto reference = shore.Sample(f, p + offset);
+            Check(sample.height == reference.height && sample.slope == reference.slope,
+                  "bed triangle reuse preserves height and slope across cells and the diagonal");
+        }
+        const auto gradient = shore.Sample(f, upper).slope;
+        for (auto step : {glm::vec2(.015625f, 0), glm::vec2(0, .015625f)})
+            Check(
+                Near(glm::dot(gradient, step) * 64.f,
+                     (shore.Sample(f, upper + step).height - shore.Sample(f, upper - step).height) *
+                         32.f,
+                     .002f),
+                "bed normal includes shore fade and bump slope");
+    }
     {
         const auto volume = tour::clouds::ShapeVolume();
         constexpr auto side = tour::clouds::Side;
@@ -137,6 +186,50 @@ int main() {
               "foreground mesh limits terrain picking");
         Check(!SceneTerrain::intersect(field, {-3000, 50, 0}, {0, -1, 0}, 1000, hit),
               "outside pick misses rather than clamping to edge");
+        const glm::vec3 eye(-900, 200, 0);
+        const glm::vec2 start(-500, 0), end(1500, 0);
+        Check(!SceneTerrain::crossesRidge(field, eye, start, end, 12),
+              "fast brush movement on visible ground stays continuous");
+        auto ridge = field;
+        for (int z = 62; z <= 66; ++z)
+            SceneTerrain::set(ridge, z * 128 + 52, 65535);
+        Check(SceneTerrain::crossesRidge(ridge, eye, start, end, 12) &&
+                  !SceneTerrain::crossesRidge(ridge, eye, start, end, 1100),
+              "landscape brushes break across a hidden valley unless footprints overlap");
+        SceneTerrain stroke;
+        stroke.width = 128;
+        for (int z = 62; z <= 66; ++z)
+            stroke.before.emplace(z * 128 + 52, 0);
+        const auto direction = glm::normalize(glm::vec3(720, -240, 0));
+        glm::vec3 pristine{}, live{}, anchored{};
+        Check(SceneTerrain::intersect(field, eye, direction, 1000, pristine) &&
+                  SceneTerrain::intersect(ridge, eye, direction, 1000, live) &&
+                  SceneTerrain::intersect(ridge, eye, direction, 1000, anchored, &stroke) &&
+                  glm::distance(pristine, live) > 5 && anchored == pristine &&
+                  !SceneTerrain::crossesRidge(ridge, eye, start, end, 12, &stroke),
+              "sculpt ray and hidden ridge test ignore self-displacement across a tile seam");
+        // An onion skin compares with the initial sample, so a return to
+        // the starting height disappears even if the dab touched it twice.
+        stroke.before.emplace(62 * 128 + 53, 400);
+        stroke.before.emplace(62 * 128 + 54, 0);
+        int up = 0, down = 0;
+        auto inspectStroke = [&](glm::vec3 now, float old, int steps) {
+            up += steps > 0;
+            down += steps < 0;
+            Check((now.y > old) == (steps > 0) && (now.y < old) == (steps < 0),
+                  "onion direction agrees with the original height");
+            Check(Near(now.y, smvk::terrain::SampleHeight(ridge, now.x, now.z)),
+                  "onion centered on the current heightfield texel");
+        };
+        stroke.visitStrokeChanges(ridge, inspectStroke);
+        Check(up == 5 && down == 1, "onion ignores unchanged samples across a seam");
+        stroke.before.clear();
+        stroke.visitStrokeChanges(ridge, inspectStroke);
+        Check(up == 5 && down == 1, "onion disappears as soon as the stroke ends");
+        Check(SceneTerrain::intersect(ridge, eye, direction, 1000, anchored, &stroke) &&
+                  anchored == live &&
+                  SceneTerrain::crossesRidge(ridge, eye, start, end, 12, &stroke),
+              "the next stroke sees the committed ridge");
         const auto old = SceneTerrain::set(field, 32, 65535);
         Check(old == 0 && Near(smvk::terrain::GlobalH01At(field, 32, 0), 1) &&
                   Near(smvk::terrain::GlobalH01At(field, 31, 0), 0),
@@ -144,6 +237,153 @@ int main() {
         Check(SceneTerrain::set(field, 32, old) == 65535 &&
                   Near(smvk::terrain::GlobalH01At(field, 32, 0), 0),
               "restoring a terrain stroke is exact");
+        // Cursor and writer share one non-mutating footprint. The edge
+        // samples here span four distinct R16 pages.
+        using editor::brush::SculptDab;
+        SculptDab dab{{0, -40, 0}, 32.f, 1.f, 0, false, 0, {}};
+        std::vector<SculptDab::Change> changes;
+        auto inspect = [&](const auto& source) {
+            changes.clear();
+            dab.visit(source, [&](auto change) { changes.push_back(change); });
+            return changes.size();
+        };
+        Check(inspect(field) == 4 && changes.front().index == 63 * 128 + 63 &&
+                  changes.back().index == 64 * 128 + 64 && changes.front().position.x == -16 &&
+                  changes.back().position.z == 16 &&
+                  changes.front().after > changes.front().before &&
+                  Near(smvk::terrain::GlobalH01At(field, 63, 63), 0),
+              "sculpt cursor predicts four raised samples without writing");
+        dab.strength = .001f;
+        Check(inspect(field) == 0, "sub-quantum pressure never advertises a change");
+        dab.strength = 1.f;
+        dab.eraser = true;
+        Check(inspect(field) == 0, "eraser saturates at the terrain floor");
+        dab.eraser = false;
+        dab.tip.depth = 1.f;
+        dab.tip.imbed = 1.1f;
+        Check(inspect(field) == 0, "depth mask excludes protected samples from cursor");
+        auto plateau = field;
+        for (int j = 60; j < 69; ++j)
+            for (int i = 60; i < 69; ++i)
+                SceneTerrain::set(plateau, j * 128 + i, 32768);
+        dab.hit = {16, 170, 16};
+        dab.radius = 64;
+        dab.operation = 1;
+        dab.tip = {};
+        dab.tip.profile = tour::brush::Profile::Crease;
+        inspect(plateau);
+        bool raised = false, lowered = false;
+        for (const auto& c : changes) {
+            raised |= c.after > c.before;
+            lowered |= c.after < c.before;
+        }
+        Check(raised && lowered, "crease preview distinguishes banks from the cut");
+        // On a coarse island, just reaching the closest sample can still
+        // round a useful additive stroke all the way down to zero.
+        using editor::brush::SculptGrid;
+        plateau.meta.range = 5120;
+        dab = {{0, 0, 0}, 3.f, .12f, 0, false, 0, {}};
+        auto fit = [&](bool enabled) {
+            const SculptGrid grid(plateau.meta, 3.f, dab.tip, dab.operation, enabled);
+            dab.radius = grid.radius;
+            return grid;
+        };
+        Check(Near(fit(false).radius, 25.6f) && !inspect(plateau),
+              "legacy footprint loses all four taps at a grid corner");
+        const auto grid = fit(true);
+        Check(Near(grid.radius, std::sqrt(2.f) * 32.f) && inspect(plateau) == 4 &&
+                  Near(grid.quantum, 5120.f / 65535.f),
+              "grid fit reaches the half-force core across four tiles");
+        Check(Near(SculptGrid(plateau.meta, 91.f, dab.tip, 0, true).radius, 91.f),
+              "grid fit preserves larger brushes");
+        dab.tip.alpha = std::make_shared<tour::brush::Alpha>();
+        Check(!inspect(plateau), "fit never bypasses a black alpha");
+        dab.tip.alpha.reset();
+        dab.strength = .01f;
+        Check(!inspect(plateau), "fit never boosts weak pressure");
+        dab.strength = .12f;
+        dab.tip.profile = tour::brush::Profile::Crease;
+        dab.tip.focus = .1f;
+        dab.operation = 1;
+        Check(fit(true).radius > grid.radius && inspect(plateau) == 4 &&
+                  changes[0].before > changes[0].after,
+              "narrow crease still cuts at cell corners");
+        dab.tip = {};
+        dab.operation = 4;
+        dab.tip.width = .65f;
+        Check(!fit(true).limited && dab.radius > grid.radius && inspect(plateau),
+              "rake fits the tooth width");
+        dab.tip.teeth = 24;
+        Check(fit(true).limited && dab.radius == 256, "grid fit limits extreme rake expansion");
+        const auto jump = editor::StampSegment::spacing(930, .5f, 64);
+        const auto shortDrag = editor::StampSegment::spacing(2.6f, .5f, 64);
+        Check(jump.count == 64 && Near(jump.count * jump.step, 930) && shortDrag.count == 5 &&
+                  Near(shortDrag.step, .5f),
+              "bounded stroke reaches the cursor and short drags retain their remainder");
+        // Brush dabs straddling four tiles must update a contiguous R16
+        // region (including its unmodified interior) and nothing outside.
+        auto dst = field;
+        SceneTerrain scene;
+        scene.width = 128;
+        {
+            // Include a zero override (different from no override), replace
+            // existing samples and insert new ones at the ends and in a gap.
+            scene.edited = {{5, 0}, {10, 300}, {11, 42}, {16, 16}};
+            const auto prior = scene.edited;
+            Check(scene.hasOverride(5) && !scene.hasOverride(4) && !scene.hasOverride(99),
+                  "sparse height membership");
+            const editor::TerrainChange patch[] = {{0, 100, 5, false},
+                                                   {5, 0, 7, true},
+                                                   {9, 300, 65535, false},
+                                                   {11, 42, 0, true},
+                                                   {25, 100, 11, false}};
+            scene.applyOverrides(patch, true);
+            const auto current = scene.edited;
+            Check(current ==
+                      std::vector<SceneTerrain::Sample>{
+                          {0, 5}, {5, 7}, {9, 65535}, {10, 300}, {11, 0}, {16, 16}, {25, 11}},
+                  "merge sorted height overrides");
+            scene.applyOverrides(patch, false);
+            Check(scene.edited == prior, "restore replaced heights and erase new ones on undo");
+            scene.applyOverrides(patch, true);
+            Check(scene.edited == current, "redo retains exact sparse height ordering");
+        }
+        std::vector<uint16_t> upload;
+        using tour::terrain_lod::CopyHeightEdit;
+        using tour::terrain_lod::HeightEdit;
+        scene.paint(field, 31 * 128 + 31, 0);
+        Check(scene.dirtyHeights.empty(), "unchanged samples do not publish");
+        for (unsigned z = 31; z <= 32; ++z)
+            for (unsigned x = 31; x <= 33; ++x)
+                if (x != 32 || z != 31)
+                    scene.paint(field, z * 128 + x, uint16_t(1000 + z * 128 + x));
+        SceneTerrain::set(field, 32 * 128 + 34, 65535);
+        const auto dirty = scene.dirtyHeights;
+        Check(dirty.x0 == 31 && dirty.z0 == 31 && dirty.x1 == 34 && dirty.z1 == 33 &&
+                  CopyHeightEdit(field, dst, dirty, upload) &&
+                  upload == std::vector<uint16_t>({4999, 0, 5001, 5127, 5128, 5129}) &&
+                  Near(smvk::terrain::GlobalH01At(dst, 34, 32), 0),
+              "odd-width height update crosses tile corners and preserves neighboring samples");
+        scene.dirtyHeights = {};
+        scene.paint(field, 32 * 128 + 33, 0);
+        Check(CopyHeightEdit(field, dst, scene.dirtyHeights, upload) &&
+                  upload == std::vector<uint16_t>{0} &&
+                  Near(smvk::terrain::GlobalH01At(dst, 33, 32), 0) &&
+                  smvk::terrain::GlobalH01At(dst, 31, 31) > 0,
+              "single-sample undo publishes without erasing prior updates");
+        Check(!CopyHeightEdit(field, dst, {}, upload) &&
+                  !CopyHeightEdit(field, dst, {127, 0, 129, 1}, upload),
+              "empty or out-of-range updates are refused");
+        dst.meta.range *= 2.f;
+        Check(!CopyHeightEdit(field, dst, dirty, upload),
+              "changed height mapping requires rebuild");
+        const HeightEdit corner{102, 102, 103, 103};
+        Check(corner.touches(0, 0, 102.4f, 2) && corner.touches(1, 0, 102.4f, 2) &&
+                  corner.touches(0, 1, 102.4f, 2) && corner.touches(1, 1, 102.4f, 2) &&
+                  !corner.touches(2, 1, 102.4f, 2) &&
+                  HeightEdit{105, 50, 106, 51}.touches(0, 0, 102.4f, 2) &&
+                  !HeightEdit{106, 50, 107, 51}.touches(0, 0, 102.4f, 2),
+              "fractional block boundaries include the complete bilinear halo");
     }
     using namespace smvk::terrain;
 
@@ -176,6 +416,36 @@ int main() {
                     const auto size = 2 * pixels(e) + pixels(d) + pixels(a);
                     const auto payload = terraincook::CookMasks(src, side, p);
                     Check(layout.Bytes() == size && payload.size() == size, "mask.exact-bytes");
+                    // Independent address and reduction oracle. Include nonconstant
+                    // texels, density exclusions, holes and complementary overshoot.
+                    auto varied = src;
+                    for (size_t i = 0; i < varied.size(); ++i)
+                        varied[i] = uint8_t((i * 97 + i / 7) % 256);
+                    varied[5] = varied[11] = 0;
+                    std::vector<uint8_t> expected(size);
+                    const unsigned steps[]{unsigned(e), unsigned(d), unsigned(e), unsigned(a)};
+                    for (unsigned c = 0; c < 4; ++c) {
+                        const auto step = steps[c];
+                        for (unsigned z = 0; z < side; z += step)
+                            for (unsigned x = 0; x < side; x += step) {
+                                unsigned total = 0, minimum = 255;
+                                for (unsigned j = z; j < z + step; ++j)
+                                    for (unsigned i = x; i < x + step; ++i) {
+                                        const unsigned v = varied[(j * side + i) * 4 + c];
+                                        total += v;
+                                        minimum = std::min(minimum, v);
+                                    }
+                                const auto offset = p.MaskOffsets(x, z, side);
+                                auto value = (total + step * step / 2) / (step * step);
+                                if (c == 3 || (c == 1 && !minimum))
+                                    value = minimum;
+                                if (c == 2 && step > 1)
+                                    value = std::min(value, 255u - expected[offset[0]]);
+                                expected[offset[c]] = uint8_t(value);
+                            }
+                    }
+                    Check(terraincook::CookMasks(varied, side, p) == expected,
+                          "mask.packed-reduction-bytes");
                     Check(layout.count == (e == d && d == a ? 1
                                            : d == a         ? 2
                                                             : 3) &&
@@ -1098,9 +1368,34 @@ int main() {
                   "scatter.stable-site-after-color-and-size-edits");
             renderer.erase("mesh");
             renderer["values"]["siteSeed"] = 0;
+            renderer["values"]["meadowPockets"] = .8f;
+            renderer["values"]["cardDensity"] = 6.f;
             const auto cards =
                 tour::ProceduralProgram::Compile(tour::ProceduralGraph::Read(recolored));
             Check(cards.Evaluate({}).outputs[0].siteSeed == 0, "scatter.zero-is-an-explicit-seed");
+            tour::ProceduralFrame turf;
+            Check(turf.Append(cards, {}, {}, {}, 2), "scatter.meadow-pockets-on-cards");
+            const auto& grass = turf.surfaces.meshes[0].layer;
+            Check(grass.channels.w == 2048.f * 12 + 2 && grass.ShoreBoost() == 0 &&
+                      grass.CandidatesPerBatch() == 1 && grass.tint.w == 0,
+                  "scatter.grass-understory-preserves-slot-and-draw-budget");
+            auto& field = turf.surfaces.meshes[0];
+            Check(field.cardDensity == 6.f && turf.surfaces.Valid(),
+                  "scatter.graph-drives-card-density");
+            auto upload = grass;
+            upload.weights = glm::vec4(3.25f, .22f, 0, 0);
+            Check(field.PrepareGrassCards(upload) == 64 && upload.weights.x == 19.5f &&
+                      upload.weights.w == 0 && upload.channels == grass.channels,
+                  "scatter.full-rate-cards-stay-inside-batch-and-preserve-masks");
+            field.cardDensity = 1;
+            upload.weights = glm::vec4(1.f);
+            Check(field.PrepareGrassCards(upload) == 11 && upload.weights.x == 1.f,
+                  "scatter.default-card-budget");
+            field.cardDensity = 4;
+            Check(field.PrepareGrassCards(upload) == 43 && upload.weights.x == 4.f,
+                  "scatter.four-times-card-budget");
+            field.cardDensity = 7;
+            Check(!turf.surfaces.Valid(), "scatter.do-not-repeat-neighbor-seeds");
         }
         {
             auto varied = detail;
@@ -1232,7 +1527,8 @@ int main() {
             tour::ProceduralFrame lifted;
             auto emit = [&] {
                 lifted.Clear();
-                Check(lifted.Append(drift, dune, {}, {}, unsigned(tour::worldchannels::PaletteKey::Red)) &&
+                Check(lifted.Append(
+                          drift, dune, {}, {}, unsigned(tour::worldchannels::PaletteKey::Red)) &&
                           lifted.spriteCount == 1,
                       "effects.drift-stable-row");
                 return lifted.sprites[0];

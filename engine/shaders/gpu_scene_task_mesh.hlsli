@@ -6,6 +6,7 @@
 #include "gpu_platform.hlsli"
 #include "gpu_scene_geometry_limits.hlsli"
 #include "gpu_scene.hlsli"
+#include "gpu_scene_task_ranges.hlsli"
 #include "hzb.hlsli"
 
 #define GS_TASK_THREADS 32u
@@ -71,7 +72,6 @@ struct GsPrevTransform {
 };
 typedef gpu::Table<GsPrevTransform, GpuSceneMaxSlots> GsPrevTransforms;
 
-struct GsTaskOffsets { uint values[GS_MAX_WORK + 1u]; };
 
 // These three specializations are reachable only through the nested BDA
 // block. Force their definitions here. Lazy instantiation crashes the DXC
@@ -126,6 +126,8 @@ struct GsTaskMeshParams {
     GPU_PTR_READ(GsPrevTransforms) prevTransforms;
     uint prevValid; // 1 = previous history is usable
     uint prevSlots; // previous snapshot's instance count
+    uint sampleWidth;  // 232, single-sample fill target, zero disables
+    uint sampleHeight; // 236
 };
 struct GsTaskMeshPush {
     // Task/mesh has no per-draw model matrix. Bytes 0..64 carry direct

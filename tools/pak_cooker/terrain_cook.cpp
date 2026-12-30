@@ -20,6 +20,7 @@
 #include <sstream>
 
 #include <Engine/Placement/spline_placement_asset.h>
+#include <Engine/Renderer/ray_ground_bake.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_occlusion.h>
@@ -92,6 +93,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
     std::vector<float> tileMinMax(size_t(nH) * nH * 2);
     uint64_t raisedSamples = 0;
     auto pyramid = smvk::terrain::NewOcclusionAtlas();
+    tour::ray_hulls::GroundBake rayGround(meta);
     // H-tiles: 1024 RGBA8, RG16 height.
     for (uint32_t tz = 0; tz < nH; ++tz) {
         for (uint32_t tx = 0; tx < nH; ++tx) {
@@ -133,6 +135,12 @@ bool CookTerrainBlobs(const std::string& terrainDir,
                 smvk::terrain::AccumulateOcclusionTile(pyramid, shadowHeights, tx, tz, meta.hRes);
             PackHeightTexture(payload);
             PackHeightTexture(shadowHeights);
+            // Real terrain only. The occlusion atlas also includes raised
+            // object silhouettes that cast as separate ray instances.
+            if (!rayGround.Height(tx, tz, payload)) {
+                err = "terrain: invalid ray height tile " + path;
+                return false;
+            }
             if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                                 "terrain/occlusion/" + smvk::terrain::HTileName(tx, tz),
                                 std::move(shadowHeights))) {
@@ -202,6 +210,9 @@ bool CookTerrainBlobs(const std::string& terrainDir,
         }
         collections.tiles.resize(size_t(nS) * nS);
     }
+    std::vector<std::vector<uint8_t>> green;
+    if (rules.find("canopyEdgeMix") != std::string::npos)
+        green.resize(paint.size());
     // Full-size source RGBA8 masks, independently filtered at cook time.
     for (uint32_t tz = 0; tz < nS; ++tz) {
         for (uint32_t tx = 0; tx < nS; ++tx) {
@@ -229,7 +240,13 @@ bool CookTerrainBlobs(const std::string& terrainDir,
             if (!collections.tiles.empty())
                 collections.tiles[tile].rows = ContributingRows({px, bytes}, paint[tile], ecotopes);
             ecotopes.Apply({px, bytes}, paint[tile]);
+            if (!green.empty() && !paint[tile].empty())
+                green[tile] = CanopyMixtures::Green({px, bytes});
             auto payload = CookMasks({px, bytes}, unsigned(w), meta.resolution);
+            if (!rayGround.Mask(tx, tz, payload)) {
+                err = "terrain: invalid ray coverage tile " + path;
+                return false;
+            }
             if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                                 smvk::terrain::STileBlobPath(tx, tz),
                                 std::move(payload))) {
@@ -240,7 +257,8 @@ bool CookTerrainBlobs(const std::string& terrainDir,
     }
     if (!collections.tiles.empty()) {
         try {
-            BuildEcotopeCollections(collections, rules, meta, ecotopes.rows.size(), scenes, paint);
+            BuildEcotopeCollections(
+                collections, rules, meta, ecotopes.rows.size(), scenes, paint, {}, nullptr, green);
             if (!writer.AddBlob(
                     tour::PakAssetKind::Terrain, EcotopeCollections::Blob, collections.Encode()))
                 throw std::runtime_error("cannot write collections");
@@ -279,6 +297,15 @@ bool CookTerrainBlobs(const std::string& terrainDir,
                                    tour::SplinePlacementAsset::Blob,
                                    std::move(placement)))) {
         err = "terrain: failed to load or write " + terrainDir + "/spline.placement";
+        return false;
+    }
+    // Keep these positions and indices directly addressable in mapped
+    // terrain-only and mixed packages alike.
+    std::vector<uint8_t> ground;
+    if (!rayGround.Finish(ground) ||
+        !writer.AddBlob(
+            tour::PakAssetKind::Terrain, tour::ray_hulls::GroundPath, std::move(ground), true)) {
+        err = "terrain: unable to bake ray ground";
         return false;
     }
     // Meta blob (runtime form).

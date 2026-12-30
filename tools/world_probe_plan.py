@@ -1,0 +1,315 @@
+"""Split world-space lighting into local GPU jobs and verify their solar output.
+
+Run plan on a source terrain. Each job contains a ProbeSweep JSON file,
+a signed DDGI page list, and a camera for building the local RT scene.
+Use bake to run Benchmark, then collect to assemble completed jobs.
+See docs/world_probes.md.
+"""
+import argparse
+from collections import defaultdict
+from functools import lru_cache
+import json
+import math
+import os
+import subprocess
+from pathlib import Path
+import shutil
+import struct
+import tempfile
+
+
+KEYS = 10
+HEADER = struct.Struct("<II3i4f4I4x8Q")
+
+
+class Heightfield:
+    def __init__(self, path):
+        self.path = path
+        meta = dict(line.split("=", 1) for line in
+                    (path / "terrain.meta").read_text(encoding="utf-8").splitlines() if "=" in line)
+        self.origin = float(meta["originX"]), float(meta["originZ"])
+        self.size = float(meta["worldSize"])
+        self.pitch = float(meta["hTileSize"])
+        self.res = int(meta["hRes"])
+        self.base = float(meta["baseY"])
+        self.scale = float(meta["range"]) / 65535
+        if (meta["packing"] != "rg16" or self.res <= 0 or self.pitch <= 0 or self.size <= 0
+                or not math.isclose(self.size / self.pitch, round(self.size / self.pitch))):
+            raise ValueError("Expected complete RG16 terrain tiles")
+        self.samples = round(self.size / self.pitch) * self.res
+
+    @lru_cache(maxsize=16)
+    def tile(self, i, j):
+        from PIL import Image
+        with Image.open(self.path / f"h_{i:02}_{j:02}.png") as image:
+            if image.mode not in ("RGB", "RGBA") or image.size != (self.res, self.res):
+                raise ValueError("Invalid RG16 height source")
+            return image.copy()
+
+    def height(self, x, z):
+        def tap(i, j):
+            tx, u = divmod(max(0, min(self.samples - 1, i)), self.res)
+            tz, v = divmod(max(0, min(self.samples - 1, j)), self.res)
+            r, g = self.tile(tx, tz).getpixel((u, v))[:2]
+            return 256 * r + g
+
+        u, v = [(p - o) * self.res / self.pitch - .5 for p, o in zip((x, z), self.origin)]
+        i, j = math.floor(u), math.floor(v)
+        a, b = u - i, v - j
+        lower = (1 - a) * tap(i, j) + a * tap(i + 1, j)
+        upper = (1 - a) * tap(i, j + 1) + a * tap(i + 1, j + 1)
+        return self.base + self.scale * ((1 - b) * lower + b * upper)
+
+
+def valid_probe(row):
+    p = row["position"]
+    if not isinstance(p, list) or len(p) != 3:
+        raise ValueError("Expected XYZ position")
+    values = [*p, row["radius"]]
+    if (any(type(n) not in (int, float) or not math.isfinite(n) for n in values)
+            or math.hypot(*p) >= 1e7 or not 0 < values[3] < 1e6):
+        raise ValueError("Invalid probe position or radius")
+    row = struct.unpack("<4f", struct.pack("<4f", *values))
+    if not (math.hypot(*row[:3]) < 1e7 and 0 < row[3] < 1e6):
+        raise ValueError("Invalid probe after conversion to renderer precision")
+    return row
+
+
+def plan(field, pins, step, sea, batch, bounds=None):
+    """Choose sparse outdoor sites plus authored sites, keeping every pin."""
+    if not 1 <= batch <= 32 or not math.isfinite(sea) or not 14 <= step <= 1e5:
+        raise ValueError("Use finite sea level, 14..100000 m spacing and 1..32 sites per job")
+    if len(pins) > 64:
+        raise ValueError("Pinned cubemaps exceed the shader's 64 resident slots")
+    manual = [valid_probe(row) for row in pins]
+    if any(math.dist(p[:3], q[:3]) <= .01 for i, p in enumerate(manual) for q in manual[:i]):
+        raise ValueError("Two pins match the same rendered position")
+    sites = list(manual)
+    ox, oz = field.origin
+    left, top, right, bottom = bounds or (ox, oz, ox + field.size, oz + field.size)
+    if not (ox <= left < right <= ox + field.size and oz <= top < bottom <= oz + field.size):
+        raise ValueError("Bounds must lie inside the terrain")
+    # Keep one world-aligned lattice when rebuilding a subregion.
+    count = math.ceil(field.size / step)
+    spacing = field.size / count
+    def axis(lo, hi, origin):
+        return range(math.ceil((lo - origin) / spacing - .5),
+                     math.ceil((hi - origin) / spacing - .5))
+    xs, zs = axis(left, right, ox), axis(top, bottom, oz)
+    if len(xs) * len(zs) > 4_000_000:
+        raise ValueError("Choose a coarser survey or split the source terrain")
+    for j in zs:
+        z = oz + (j + .5) * spacing
+        for i in xs:
+            x = ox + (i + .5) * spacing
+            y = field.height(x, z)
+            if y <= sea:
+                continue
+            probe = valid_probe(dict(position=[x, y + 4, z], radius=spacing))
+            if not any(math.dist(p[:3], probe[:3]) <= .01 for p in manual):
+                sites.append(probe)
+    if not sites:
+        raise ValueError("No land samples or authored pins")
+    groups = defaultdict(list)
+    for p in sites:
+        groups[math.floor(p[0] / 256), math.floor(p[2] / 256)].append(p)
+    jobs = []
+    seen = set()
+    for (x, z), rows in sorted(groups.items()):
+        for start in range(0, len(rows), batch):
+            probes = rows[start:start+batch]
+            pages = []
+            for p in probes:
+                for level, edge in enumerate((14, 28)):
+                    key = [*(math.floor(v / edge) for v in p[:3]), level]
+                    if tuple(key) not in seen:
+                        pages.append(key)
+                        seen.add(tuple(key))
+            jobs.append(dict(id=f"{x}_{z}_{start//batch}", eye=probes[0][:3],
+                             probes=probes, pages=pages))
+    return dict(pins=manual, jobs=jobs, pages=len(seen), probes=len(sites))
+
+
+def write_jobs(root, data):
+    root.mkdir(parents=True, exist_ok=False)
+    for job in data["jobs"]:
+        folder = job_folder(root, job)
+        folder.mkdir()
+        sweep = dict(positions=[p[:3] for p in job["probes"]], keyCount=KEYS)
+        (folder / "sweep.json").write_text(json.dumps(sweep), encoding="ascii")
+        if job["pages"]:
+            (folder / "pages.txt").write_text(
+                "".join("%d %d %d %d\n" % tuple(p) for p in job["pages"]), encoding="ascii")
+    (root / "districts.json").write_text(json.dumps(data, indent=2), encoding="ascii")
+
+
+def page_name(key):
+    x, y, z, level = key
+    if level not in (0, 1) or any(type(n) is not int for n in key):
+        raise ValueError("Invalid signed page key")
+    return ("c1_" if level else "") + f"{x}_{y}_{z}.ddgipage"
+
+
+def validate_page(path, key):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Expected regular solar page {path}")
+    with path.open("rb") as f:
+        raw = f.read(HEADER.size)
+        if len(raw) != HEADER.size:
+            raise ValueError(f"Truncated solar header {path}")
+        fields = HEADER.unpack(raw)
+    size = 2 << key[3]
+    if (fields[:5] != (0x44444750, 2, *key[:3])
+            or fields[5:9] != (*(v * 7 * size for v in key[:3]), size)
+            or fields[9:13] != (8, 8, 8, 512) or fields[-4:-1] != (5324800, 1048576, 0)
+            or not fields[-1]
+            or path.stat().st_size != HEADER.size + fields[-4] + fields[-3]):
+        raise ValueError(f"Incompatible solar page {path}")
+
+
+def job_folder(root, job):
+    folder = root / job["id"]
+    if folder.parent != root or folder.resolve().parent != root.resolve() or folder.is_symlink():
+        raise ValueError("Invalid district path")
+    return folder
+
+
+def bake_jobs(root, exe, pak, selected):
+    """Run each GPU job with fresh outputs. Never reuse faces after a failed sweep."""
+    jobs = json.loads((root / "districts.json").read_text(encoding="ascii"))["jobs"]
+    if selected and set(selected) - {job["id"] for job in jobs}:
+        raise ValueError("Unknown job ID")
+    for job in jobs:
+        if selected and job["id"] not in selected:
+            continue
+        folder = job_folder(root, job)
+        print(f"Baking {folder.name}", flush=True)
+
+        def run(tag, frames, pins, *extra):
+            env = {k: v for k, v in os.environ.items()
+                   if not k.startswith("TOURMALINE_") or k == "TOURMALINE_PIPELINE_CACHE_DIR"}
+            common = dict(AA="off", BENCH_HIDDEN=1, RNG_SEED=42, RAY_HULLS=1,
+                          CANOPY_FULL=1, CANOPY_BATCH=1, VOLUMETRIC=1)
+            env.update({"TOURMALINE_"+key: str(v) for key, v in {**common, **pins}.items()})
+            with (folder / (tag + ".log")).open("xb") as log:
+                subprocess.run([exe, "--pak", pak, "--bench", str(frames), "--disable_control",
+                                "--present", "immediate", "--no-dlss", *extra], cwd=exe.parent,
+                               env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+
+        count = len(job["pages"])
+        if count:
+            run("solar", 128 + count * 184,
+                dict(DDGI=1, DDGI_BAKE_PLAN=folder / "pages.txt", DDGI_BAKE_SOLAR=folder,
+                     CAM_POS=",".join(map(str, job["eye"])), CAM_FWD=".98,-.1,.15",
+                     BENCH_OUTPUT="3840x2160", RENDER_SCALE=.75))
+            for key in job["pages"]:
+                validate_page(folder / page_name(key), key)
+        # 48 settling frames for the first face of each probe, then 12 per face.
+        faces = len(job["probes"]) * KEYS * 6
+        run("capture", 32 + 36 * len(job["probes"]) + 12 * faces,
+            dict(PROBE_SWEEP=folder / "sweep.json", TERRAIN_HFSHADOW="full", DDGI=0,
+                 SSGI=0, SH9=0, BENCH_OUTPUT="512x512", RENDER_SCALE=1),
+            "--without", "motion,ssr,dof")
+        if not (folder / f"{faces-1}.rgba32f").is_file():
+            raise ValueError(f"Incomplete GPU sweep in {folder}")
+
+
+def collect_pages(jobs, destination):
+    names = set()
+    for root, job in jobs:
+        folder = job_folder(root, job)
+        expected = {page_name(p): p for p in job["pages"]}
+        if not expected:
+            continue
+        actual = (folder / "ddgimanifest").read_text(encoding="ascii").splitlines()
+        if (len(expected) != len(job["pages"]) or sorted(actual) != sorted(expected)
+                or names.intersection(expected)):
+            raise ValueError(f"Missing, extra or duplicate DDGI pages in {folder}")
+        for name, key in expected.items():
+            validate_page(folder / name, key)
+            shutil.copyfile(folder / name, destination / name)
+        names.update(expected)
+    (destination / "ddgimanifest").write_text("".join(n+"\n" for n in sorted(names)), encoding="ascii")
+
+
+def collection_jobs(roots):
+    jobs, sites, pins = [], set(), []
+    for folder in roots:
+        data = json.loads((folder / "districts.json").read_text(encoding="ascii"))
+        pins.extend(valid_probe(dict(position=p[:3], radius=p[3])) for p in data["pins"])
+        for job in data["jobs"]:
+            for probe in job["probes"]:
+                x, y, z, radius = valid_probe(dict(position=probe[:3], radius=probe[3]))
+                if (x, y, z) in sites:
+                    raise ValueError("Duplicate probe across districts")
+                sites.add((x, y, z))
+            jobs.append((folder, job))
+    if len(pins) > 64 or any(tuple(p[:3]) not in sites for p in pins):
+        raise ValueError("Pinned site missing or over budget")
+    return jobs, len(sites)
+
+
+def collect(root, out, additional=()):
+    import numpy as np
+    from forest_descent import probe_face
+    jobs, count = collection_jobs((root, *additional))
+    if not count or out.exists():
+        raise ValueError("Expected nonempty plan and fresh output path")
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        staging = Path(tmp) / "joined"
+        staging.mkdir()
+        collect_pages(jobs, staging)
+        with (staging / "capture.radiance").open("xb") as file:
+            file.write(struct.pack("<4sIII", b"RCF2", 128, count, KEYS))
+            for parent, job in jobs:
+                folder = job_folder(parent, job)
+                sweep = json.loads((folder / "sweep.json").read_text(encoding="ascii"))
+                if sweep != dict(positions=[p[:3] for p in job["probes"]], keyCount=KEYS):
+                    raise ValueError(f"Sweep no longer matches {folder}")
+                for i, p in enumerate(job["probes"]):
+                    file.write(struct.pack("<4f", *p))
+                    for face in range(60*i, 60*(i+1)):
+                        image = np.fromfile(folder / f"{face}.rgba32f", dtype="<f4")
+                        file.write(probe_face(image, 128).tobytes())
+        staging.rename(out)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    survey = commands.add_parser("plan")
+    survey.add_argument("terrain", type=Path)
+    survey.add_argument("--out", type=Path, help="Omit for a cost estimate only")
+    survey.add_argument("--pins", type=Path, help="JSON array of position XYZ and radius objects")
+    survey.add_argument("--spacing", type=float, default=2048)
+    survey.add_argument("--sea-level", type=float, required=True)
+    survey.add_argument("--batch", type=int, default=16)
+    survey.add_argument("--bounds", type=float, nargs=4, metavar=("XMIN", "ZMIN", "XMAX", "ZMAX"))
+    bake = commands.add_parser("bake")
+    bake.add_argument("root", type=Path)
+    bake.add_argument("--exe", type=Path, required=True)
+    bake.add_argument("--pak", type=Path, required=True)
+    bake.add_argument("--job", action="append", help="Run selected job IDs only")
+    join = commands.add_parser("collect")
+    join.add_argument("root", type=Path)
+    join.add_argument("output", type=Path)
+    join.add_argument("--also", action="append", type=Path, default=[],
+                      help="Additional nonoverlapping jobs baked from the same world")
+    args = parser.parse_args()
+    if args.command == "bake":
+        bake_jobs(args.root.resolve(), args.exe.resolve(), args.pak.resolve(), args.job)
+        return
+    if args.command == "collect":
+        collect(args.root, args.output, args.also)
+        return
+    pins = json.loads(args.pins.read_text(encoding="utf-8")) if args.pins else []
+    data = plan(Heightfield(args.terrain), pins, args.spacing, args.sea_level, args.batch, args.bounds)
+    print(json.dumps(dict(jobs=len(data["jobs"]), pins=len(pins), captures=data["probes"],
+                          pages=data["pages"], solarPageBytes=data["pages"] * (6373376 + 120),
+                          rawSweepBytes=data["probes"] * 60 * 512**2 * 16)))
+    if args.out:
+        write_jobs(args.out, data)
+
+
+if __name__ == "__main__":
+    main()

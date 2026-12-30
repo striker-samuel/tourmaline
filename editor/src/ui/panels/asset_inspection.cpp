@@ -14,9 +14,11 @@
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
+#include "editor_change_ui.h"
 #include "modal_bindings.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -83,6 +85,102 @@ void EditorApp::RevealInExplorer(const std::string& absPath) {
 #endif
 }
 
+void EditorApp::DrawCueEditor(const tour::Clip& clip, int picked) {
+    auto& draft = m_cueDraft;
+    const auto pending = m_cueEdits.find(m_assetsSel);
+    const CueChanges::Take* take = nullptr;
+    if (pending != m_cueEdits.end()) {
+        auto it = pending->second.takes.find(size_t(m_animationInspectClip));
+        if (it != pending->second.takes.end())
+            take = &it->second;
+    }
+    ImGui::SeparatorText("Sound and effect tags");
+    if (!clip.cues.empty() &&
+        ImGui::BeginListBox(
+            "##cues",
+            ImVec2(-1,
+                   ImGui::GetTextLineHeightWithSpacing() * std::min(5.f, float(clip.cues.size())) +
+                       8))) {
+        ImGuiListClipper visible;
+        visible.Begin(int(clip.cues.size()));
+        if (picked >= 0)
+            visible.IncludeItemByIndex(picked);
+        while (visible.Step())
+            for (int i = visible.DisplayStart; i < visible.DisplayEnd; ++i) {
+                const auto& cue = clip.cues[size_t(i)];
+                ImGui::PushID(i);
+                const auto pos = ImGui::GetCursorScreenPos();
+                ui::PendingChange mark(take && take->changed(cue));
+                if (ImGui::Selectable("##cue", draft.selected == i)) {
+                    InspectCue(clip, i);
+                    SyncClipTransport();
+                }
+                ui::PendingBar(mark.active);
+                if (picked == i)
+                    ImGui::SetScrollHereY();
+                char label[340];
+                std::snprintf(label,
+                              sizeof(label),
+                              "%.3f s    %s    %s%s",
+                              cue.time,
+                              cue.kind == tour::CueKind::Sound ? "Sound" : "Effect",
+                              cue.tag.c_str(),
+                              mark.active ? " *" : "");
+                ImGui::GetWindowDrawList()->AddText(
+                    {pos.x + 8, pos.y}, ImGui::GetColorU32(ImGuiCol_Text), label);
+                ImGui::PopID();
+            }
+        ImGui::EndListBox();
+    }
+    const bool editing = size_t(draft.selected) < clip.cues.size();
+    const auto* current = editing ? &clip.cues[size_t(draft.selected)] : nullptr;
+    const bool pendingRow = current && take && take->changed(*current);
+    const auto editKind = [&] {
+        return draft.kind == 0 ? tour::CueKind::Sound : tour::CueKind::Effect;
+    };
+    ImGui::SetNextItemWidth(-75);
+    ImGui::Combo("Type", &draft.kind, "Sound\0Effect\0");
+    ui::PendingBar(pendingRow || (current && current->kind != editKind()));
+    ImGui::SetNextItemWidth(-75);
+    ImGui::InputTextWithHint("Name", "Tag name", draft.tag, sizeof(draft.tag));
+    const tour::AnimationCue cue{draft.time, editKind(), CueTag(editKind(), draft.tag)};
+    const bool entered = draft.tag[0] && (!editing || !SameCue(*current, cue));
+    ui::PendingBar(pendingRow || entered);
+    ImGui::TextDisabled("Final name");
+    ImGui::SameLine();
+    ImGui::TextUnformatted(cue.tag.empty() ? "-" : cue.tag.c_str());
+    const bool invalid = !ValidCueSource();
+    if (invalid)
+        ImGui::TextWrapped("Correct invalid cues in the source file and reload before saving.");
+    if (cue.tag.size() >= sizeof(draft.tag))
+        ImGui::TextWrapped("Final names must fit in 255 bytes.");
+    ImGui::BeginDisabled(invalid || !entered || !cue.Valid(clip.duration) ||
+                         cue.tag.size() >= sizeof(draft.tag) ||
+                         (current && current->tag.size() >= sizeof(draft.tag)));
+    const bool apply = ImGui::Button(editing ? "Update tag" : "Add tag");
+    ImGui::EndDisabled();
+    bool remove = false;
+    if (editing) {
+        ImGui::SameLine();
+        if (ImGui::Button("New tag")) {
+            draft.selected = -1;
+            draft.tag[0] = 0;
+            draft.error.clear();
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(invalid);
+        remove = ImGui::Button("Remove tag");
+        ImGui::EndDisabled();
+    }
+    if (apply || remove) {
+        const auto action = remove    ? tcp::CueEdit::Remove
+                            : editing ? tcp::CueEdit::Set
+                                      : tcp::CueEdit::Add;
+        if (const auto error = EditClipTag(action, draft.selected, editKind(), draft.tag))
+            draft.error = error;
+    }
+}
+
 void EditorApp::DrawAssetGenericPage() {
     // Fallback for every browser entry without a specialized inspector.
     // Never read arbitrary files on every frame; keep previews bounded.
@@ -95,35 +193,30 @@ void EditorApp::DrawAssetGenericPage() {
         m_animationInspectError.clear();
         m_animationInspectWarnings.clear();
         m_animationInspectClip = 0;
-        m_animationInspectTrack = 0;
+        m_animationSourceChanged = false;
+        m_animationSourceText.clear();
+        m_cueDraft = {};
     }
     // Animation assets have their own multi-clip inspector, not just a
     // truncated source preview. Parse once per asset selection.
-    if (m_assetGenericPath == m_assetsSel) {
-        const std::string ext = path.extension().string();
-        if (ext == ".tourAnim" || ext == ".touranim") {
-            if (!m_animationInspectDoc && m_animationInspectError.empty()) {
-                m_animationInspectDoc.emplace();
-                if (!tour::LoadTourAnim(path.string(),
-                                               *m_animationInspectDoc,
-                                               m_animationInspectError,
-                                               &m_animationInspectWarnings))
-                    m_animationInspectDoc.reset();
-            }
-        } else {
-            m_animationInspectDoc.reset();
-            m_animationInspectError.clear();
-            m_animationInspectWarnings.clear();
-        }
-    }
+    const bool animation = !m_assetGenericPreview.isDirectory &&
+                           ClassifyBrowserInspector(path) == BrowserInspectorKind::AnimationClip;
+    if (animation && !m_animationInspectDoc && m_animationInspectError.empty())
+        LoadInspectedAnimation();
     const auto& preview = m_assetGenericPreview;
-    ImGui::TextWrapped("%s", path.filename().string().c_str());
+    const auto cueAsset = m_cueEdits.find(m_assetsSel);
+    const bool dirty = cueAsset != m_cueEdits.end();
+    {
+        ui::PendingChange mark(dirty);
+        ImGui::TextWrapped("%s", mark.label(path.filename().string()).c_str());
+    }
     ImGui::TextDisabled("%s", m_assetsSel.c_str());
     ImGui::Separator();
-    ImGui::Text("Type: %s",
-                preview.isDirectory
-                    ? "Directory"
-                    : (path.extension().empty() ? "File" : path.extension().string().c_str()));
+    const auto type = preview.isDirectory        ? "Directory"
+                      : animation                ? "Animation Clip"
+                      : path.extension().empty() ? "File"
+                                                 : path.extension().string();
+    ImGui::Text("Type: %s", type.c_str());
     if (preview.readOk && !preview.isDirectory)
         ImGui::Text("Size: %llu bytes", static_cast<unsigned long long>(preview.fileSize));
     if (!preview.error.empty())
@@ -139,16 +232,55 @@ void EditorApp::DrawAssetGenericPage() {
         ImGui::SameLine();
         ImGui::TextDisabled("Opens a separate live-edit world");
     }
-    if (!preview.readOk)
+    if (!preview.readOk && !animation)
         return;
     if (m_animationInspectDoc || !m_animationInspectError.empty()) {
+        const auto& io = ImGui::GetIO();
+        const bool saveKey = m_workspace == Workspace::Animation && dirty && io.KeyCtrl &&
+                             !io.KeyAlt && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S, false) &&
+                             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+        if (ui::SaveChanges(dirty) || saveKey) {
+            SaveCueChanges(m_assetsSel);
+            return;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(dirty ? "Discard edits" : "Reload")) {
+            if (dirty)
+                ImGui::OpenPopup("Discard tag edits?");
+            else {
+                LoadInspectedAnimation();
+                return;
+            }
+        }
+        if (ImGui::BeginPopup("Discard tag edits?")) {
+            ImGui::TextWrapped("Reload all takes from disk and lose unsaved tag edits?");
+            if (ImGui::Button("Discard")) {
+                ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+                LoadInspectedAnimation(true);
+                return;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel"))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        if (m_animationSourceChanged || !m_cueDraft.error.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ui::changeColors.conflict);
+            ImGui::TextWrapped(
+                "%s",
+                m_animationSourceChanged
+                    ? (dirty ? "Conflict. The source changed on disk. Discard edits to reload or "
+                               "keep the draft open."
+                             : "Source changed on disk. Reload to see the new version.")
+                    : m_cueDraft.error.c_str());
+            ImGui::PopStyleColor();
+        }
         ImGui::SeparatorText("Animation clips");
         if (!m_animationInspectError.empty()) {
             ImGui::TextWrapped("Cannot parse animation: %s", m_animationInspectError.c_str());
-            if (ImGui::Button("Retry loading animation")) {
-                m_animationInspectError.clear();
-                m_animationInspectDoc.reset();
-            }
+            if (ImGui::Button("Retry loading animation"))
+                LoadInspectedAnimation();
             return;
         }
         const auto& doc = *m_animationInspectDoc;
@@ -169,10 +301,12 @@ void EditorApp::DrawAssetGenericPage() {
                 ImGui::PushID(i);
                 const std::string name =
                     clip.name.empty() ? "Unnamed clip " + std::to_string(i + 1) : clip.name;
-                if (ImGui::Selectable(name.c_str(), i == m_animationInspectClip)) {
-                    m_animationInspectClip = i;
-                    m_animationInspectTrack = 0;
+                ui::PendingChange mark(dirty && cueAsset->second.takes.contains(size_t(i)));
+                if (ImGui::Selectable(("  " + mark.label(name) + "###take").c_str(),
+                                      i == m_animationInspectClip)) {
+                    InspectClip(i);
                 }
+                ui::PendingBar(mark.active);
                 ImGui::PopID();
             }
             ImGui::EndListBox();
@@ -180,36 +314,8 @@ void EditorApp::DrawAssetGenericPage() {
         const auto& clip = doc.clips[size_t(m_animationInspectClip)];
         ImGui::Text("Duration: %.3f s  |  %.1f FPS", clip.duration, clip.fps);
         ImGui::Text("%zu tracks", clip.tracks.size());
-        if (ImGui::Button("Preview clip in prefab world")) {
-            size_t previewCluster = 0;
-            bool hasSkeleton = false;
-            if (m_prefab.world) {
-                for (size_t i = 0; i < m_prefab.world->pages.size(); ++i) {
-                    if (m_prefab.world->pages[i]->hasSkeleton) {
-                        previewCluster = i;
-                        hasSkeleton = true;
-                        break;
-                    }
-                }
-            }
-            if (hasSkeleton) {
-                // Never modify the parent scene. Keep the original
-                // prefab locals so switching and scrubbing remain pure.
-                if (!m_prefabAnimationPreview || m_prefabAnimationClusterIndex != previewCluster)
-                    m_prefabAnimationRest =
-                        m_prefab.world->pages[previewCluster]->m_hierarchy.localTransform;
-                m_prefabAnimationClusterIndex = previewCluster;
-                m_prefabAnimationClip = clip;
-                m_prefabAnimationSource = path.string();
-                m_prefabAnimationTime = 0.0f;
-                m_prefabAnimationPlaying = true;
-                m_prefabAnimationPreview = true;
-                m_prefab.world->pages[previewCluster]->SetAnimClip(clip);
-                m_showPrefabWindow = true;
-            } else {
-                ImGui::OpenPopup("##animationPreviewHelp");
-            }
-        }
+        if (ImGui::Button("Preview on prefab") && !StartPrefabAnimation(clip, false))
+            ImGui::OpenPopup("##animationPreviewHelp");
         if (ImGui::BeginPopup("##animationPreviewHelp")) {
             ImGui::TextWrapped("Open a .tour prefab with a skinned mesh "
                                "and skeleton first (select its .tour asset and choose "
@@ -217,7 +323,24 @@ void EditorApp::DrawAssetGenericPage() {
                                "The clip joint IDs must match the prefab source skeleton.");
             ImGui::EndPopup();
         }
-        ImGui::TextDisabled("Read-only tracks; select a clip to preview.");
+        ImGui::SeparatorText("Timeline");
+        if (clip.duration > 0 && std::isfinite(clip.duration)) {
+            auto& draft = m_cueDraft;
+            const bool previewing = PrefabPlayingClip();
+            if (previewing) {
+                static_cast<ClipTimeline&>(draft) = m_prefabTimeline;
+                draft.time = std::clamp(draft.time, 0.0, clip.duration);
+            } else {
+                draft.advance(clip, ImGui::GetIO().DeltaTime);
+            }
+            const auto input = draft.draw(clip, draft.selected);
+            if (input.pickedCue >= 0 && input.pickedCue != draft.selected)
+                InspectCue(clip, input.pickedCue);
+            if (draft.samples(clip) || input.changed)
+                SyncClipTransport();
+            DrawCueEditor(clip, input.pickedCue);
+        }
+        ImGui::TextDisabled("Select a source track to inspect its keys.");
         if (ImGui::BeginTable("##animationTracks",
                               4,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
@@ -228,28 +351,55 @@ void EditorApp::DrawAssetGenericPage() {
             ImGui::TableSetupColumn("Keys");
             ImGui::TableSetupColumn("Interpolation");
             ImGui::TableHeadersRow();
-            for (size_t i = 0; i < clip.tracks.size(); ++i) {
-                const auto& track = clip.tracks[i];
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::Text("%u %s", track.joint, track.name.c_str());
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(track.channel == tour::Channel::Rotate ? "Rotate"
-                                       : track.channel == tour::Channel::Scale
-                                           ? "Scale"
-                                           : "Translate");
-                ImGui::TableNextColumn();
-                ImGui::Text("%zu", track.keys.size());
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(track.spline == tour::Spline::Step ? "Step"
-                                       : track.spline == tour::Spline::Linear
-                                           ? "Linear"
-                                           : "Catmull-Rom");
-            }
+            ImGuiListClipper rows;
+            rows.Begin(int(clip.tracks.size() + clip.blendShapes.size()));
+            while (rows.Step())
+                for (int i = rows.DisplayStart; i < rows.DisplayEnd; ++i) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    const auto x = ImGui::GetCursorPosX();
+                    ImGui::PushID(i);
+                    if (ImGui::Selectable("##inspectTrack",
+                                          m_cueDraft.track == i,
+                                          ImGuiSelectableFlags_SpanAllColumns)) {
+                        m_cueDraft.track = i;
+                        SyncClipTransport();
+                    }
+                    ImGui::PopID();
+                    ImGui::SameLine(0, 0);
+                    ImGui::SetCursorPosX(x);
+                    if (size_t(i) >= clip.tracks.size()) {
+                        const auto& t = clip.blendShapes[size_t(i) - clip.tracks.size()];
+                        ImGui::Text("%u.%u %s", t.node, t.target, t.name.c_str());
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted("Morph");
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%zu", t.keys.size());
+                        ImGui::TableNextColumn();
+                        using S = tour::BlendShapeSpline;
+                        ImGui::TextUnformatted(t.spline == S::Step          ? "Step"
+                                               : t.spline == S::Linear      ? "Linear"
+                                               : t.spline == S::CubicSpline ? "Cubic"
+                                                                            : "Catmull-Rom");
+                        continue;
+                    }
+                    const auto& track = clip.tracks[i];
+                    ImGui::Text("%u %s", track.joint, track.name.c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(track.channel == tour::Channel::Rotate  ? "Rotate"
+                                           : track.channel == tour::Channel::Scale ? "Scale"
+                                                                                   : "Translate");
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%zu", track.keys.size());
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(track.spline == tour::Spline::Step     ? "Step"
+                                           : track.spline == tour::Spline::Linear ? "Linear"
+                                                                                  : "Catmull-Rom");
+                }
             ImGui::EndTable();
         }
         if (m_prefabAnimationPreview && m_prefabAnimationSource == path.string()) {
-            ImGui::TextDisabled("Playback controls are in the Prefab World pane.");
+            ImGui::TextDisabled("Playback linked to the Prefab World pane.");
         }
         return;
     }
@@ -277,16 +427,14 @@ void EditorApp::DrawAssetGenericPage() {
             ImGui::TextWrapped("Shape parse error: %s", shapeError.c_str());
             return;
         }
-        ImGui::Text(
-            "Shape: %s%s", tour::ShapeKindName(shape.kind), shapeDirty ? " (unsaved)" : "");
+        ImGui::Text("Shape: %s%s", tour::ShapeKindName(shape.kind), shapeDirty ? " (unsaved)" : "");
         // Lightweight CPU preview, intentionally independent of the
         // Vulkan scene: usable before line/point draw pipelines exist.
         // Project onto a fixed oblique view (X + 0.4 Z, Y - 0.3 Z).
         {
             tour::ShapeGeometry geometry;
             std::string tessError;
-            if (tour::TessellateShape(shape, geometry, tessError) &&
-                !geometry.vertices.empty()) {
+            if (tour::TessellateShape(shape, geometry, tessError) && !geometry.vertices.empty()) {
                 const float width =
                     std::max(80.0f, std::min(ImGui::GetContentRegionAvail().x, 440.0f));
                 const float height = 180.0f;
@@ -346,15 +494,13 @@ void EditorApp::DrawAssetGenericPage() {
             shape.segments = static_cast<uint32_t>(segments);
             shapeDirty = true;
         }
-        if (shape.kind == tour::ShapeKind::Sphere ||
-            shape.kind == tour::ShapeKind::Cylinder ||
+        if (shape.kind == tour::ShapeKind::Sphere || shape.kind == tour::ShapeKind::Cylinder ||
             shape.kind == tour::ShapeKind::Cone) {
             shapeDirty |= ImGui::DragFloat("Radius", &shape.radius, 0.02f, 0.01f, 10000.0f);
             if (shape.kind != tour::ShapeKind::Sphere)
                 shapeDirty |= ImGui::DragFloat("Height", &shape.height, 0.02f, 0.01f, 10000.0f);
         }
-        if (shape.kind == tour::ShapeKind::Spline ||
-            shape.kind == tour::ShapeKind::PointCloud) {
+        if (shape.kind == tour::ShapeKind::Spline || shape.kind == tour::ShapeKind::PointCloud) {
             ImGui::Text("Control points: %zu", shape.points.size());
             if (ImGui::Button("Add point") && shape.points.size() < 100000) {
                 shape.points.push_back(shape.points.empty() ? tour::ShapePoint{}
@@ -374,9 +520,8 @@ void EditorApp::DrawAssetGenericPage() {
                 }
                 ImGui::SameLine();
                 const bool canRemove =
-                    shape.points.size() > (shape.kind == tour::ShapeKind::PointCloud
-                                               ? 1u
-                                               : (shape.closed ? 3u : 2u));
+                    shape.points.size() >
+                    (shape.kind == tour::ShapeKind::PointCloud ? 1u : (shape.closed ? 3u : 2u));
                 ImGui::BeginDisabled(!canRemove);
                 if (ImGui::SmallButton("X")) {
                     shape.points.erase(shape.points.begin() + static_cast<std::ptrdiff_t>(i));
@@ -410,8 +555,7 @@ void EditorApp::DrawAssetGenericPage() {
             }
         }
         ImGui::EndDisabled();
-        if (shape.kind != tour::ShapeKind::Spline &&
-            shape.kind != tour::ShapeKind::PointCloud) {
+        if (shape.kind != tour::ShapeKind::Spline && shape.kind != tour::ShapeKind::PointCloud) {
             ImGui::SameLine();
             ImGui::BeginDisabled(!valid || shapeDirty);
             if (ImGui::Button("Export OBJ...")) {
@@ -491,9 +635,10 @@ void EditorApp::DrawAssetGenericPage() {
     }
     if (path.extension() == ".statemachine") {
         if (ImGui::Button("Edit state machine graph...")) {
-            if (!m_stateGraph.show || m_stateGraph.Path() != path.string())
-                m_stateGraph.Open(path.string());
-            m_stateGraph.show = true;
+            if (m_stateGraph.Path() == path.string())
+                SetWorkspace(Workspace::Graph);
+            else
+                OpenWorkspaceAsset(path.string());
         }
         if (m_stateGraph.Dirty() && m_stateGraph.Path() == path.string())
             ImGui::TextDisabled("This graph has unsaved edits in the graph window.");

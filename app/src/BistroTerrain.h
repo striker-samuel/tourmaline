@@ -108,6 +108,10 @@ struct TerrainPlacement {
         // cascade culls bounded by this layer's actual population.
         runtime.maxInstancesPerTile = layer.config.candidatesPerTile;
         runtime.castDirectionalShadows = shadows;
+        const auto* material = world.GetMaterial(item.material);
+        runtime.meshSources[0] = material && material->alphaMode == tour::AlphaMode::Opaque
+                                     ? tour::PlacementMeshSource::FromMesh(item.mesh, *mesh)
+                                     : tour::PlacementMeshSource{};
         tour::PlacementIndirectCmd seed{};
         seed.indexCount = surface.indexCount;
         seed.firstIndex = surface.firstIndex;

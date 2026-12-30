@@ -83,12 +83,31 @@ std::vector<KindType> BuildAll() {
                   Num("cellsX", "cx", 8.0),
                   Num("cellsZ", "cz", 8.0),
                   Pin("domain", "dom", C::Domain, true)},
-                 {{"origin", "Origin", "The grid's world origin (m)", K::Vec3,
-                   {"originX", "originY", "originZ"}, 0.5f, "%.3f"},
-                  {"extent", "Extent XZ", "The grid's X/Z extents (m)", K::Vec2,
-                   {"extentX", "extentZ"}, 0.5f, "%.1f", 1, 512},
-                  {"cells", "Cells XZ", "The cell counts per axis", K::IVec2,
-                   {"cellsX", "cellsZ"}, 1, "%d", 1, 64}}));
+                 {{"origin",
+                   "Origin",
+                   "The grid's world origin (m)",
+                   K::Vec3,
+                   {"originX", "originY", "originZ"},
+                   0.5f,
+                   "%.3f"},
+                  {"extent",
+                   "Extent XZ",
+                   "The grid's X/Z extents (m)",
+                   K::Vec2,
+                   {"extentX", "extentZ"},
+                   0.5f,
+                   "%.1f",
+                   1,
+                   512},
+                  {"cells",
+                   "Cells XZ",
+                   "The cell counts per axis",
+                   K::IVec2,
+                   {"cellsX", "cellsZ"},
+                   1,
+                   "%d",
+                   1,
+                   64}}));
 
     add(NodeKind::Mesh,
         MakeType("placement.mesh",
@@ -99,8 +118,16 @@ std::vector<KindType> BuildAll() {
         MakeType("placement.density",
                  "Field",
                  {Num("value", "v", 0.5), Pin("out", "o", C::Field, true)},
-                 {{"value", "Density", "The per-cell spawn probability", K::Float,
-                   {"value"}, 0.01f, "%.2f", 0, 1, dg::KnobWidget::Slider}}));
+                 {{"value",
+                   "Density",
+                   "The per-cell spawn probability",
+                   K::Float,
+                   {"value"},
+                   0.01f,
+                   "%.2f",
+                   0,
+                   1,
+                   dg::KnobWidget::Slider}}));
 
     add(NodeKind::Noise,
         MakeType("placement.noise",
@@ -109,26 +136,61 @@ std::vector<KindType> BuildAll() {
                   Num("offsetX", "ox", 0.0),
                   Num("offsetZ", "oz", 0.0),
                   Pin("out", "o", C::Field, true)},
-                 {{"frequency", "Frequency", "The value-noise frequency", K::Float,
-                   {"frequency"}, 0.002f, "%.4f", 0.0005f, 1},
-                  {"offset", "Offset", "The noise coordinate offset", K::Vec2,
-                   {"offsetX", "offsetZ"}, 0.5f, "%.1f"}}));
+                 {{"frequency",
+                   "Frequency",
+                   "The value-noise frequency",
+                   K::Float,
+                   {"frequency"},
+                   0.002f,
+                   "%.4f",
+                   0.0005f,
+                   1},
+                  {"offset",
+                   "Offset",
+                   "The noise coordinate offset",
+                   K::Vec2,
+                   {"offsetX", "offsetZ"},
+                   0.5f,
+                   "%.1f"}}));
 
     add(NodeKind::Slope,
         MakeType("placement.slope",
                  "Field",
                  {Num("flatDegrees", "flat", 0.0),
                   Num("steepDegrees", "steep", 40.0),
-                  Pin("out", "o", C::Field, true)}));
+                  Pin("out", "o", C::Field, true)},
+                 {{"flatDegrees",
+                   "Flat deg",
+                   "Slope below this passes fully",
+                   K::Float,
+                   {"flatDegrees"},
+                   0.5f,
+                   "%.0f",
+                   0,
+                   90},
+                  {"steepDegrees",
+                   "Steep deg",
+                   "Slope above this rejects fully",
+                   K::Float,
+                   {"steepDegrees"},
+                   0.5f,
+                   "%.0f",
+                   0,
+                   90}}));
 
     add(NodeKind::Altitude,
-        MakeType("placement.altitude",
-                 "Field",
-                 {Num("low0", "lo0", 0.0),
-                  Num("low1", "lo1", 5.0),
-                  Num("high0", "hi0", 15.0),
-                  Num("high1", "hi1", 25.0),
-                  Pin("out", "o", C::Field, true)}));
+        MakeType(
+            "placement.altitude",
+            "Field",
+            {Num("low0", "lo0", 0.0),
+             Num("low1", "lo1", 5.0),
+             Num("high0", "hi0", 15.0),
+             Num("high1", "hi1", 25.0),
+             Pin("out", "o", C::Field, true)},
+            {{"low0", "Lo in", "Altitude band edge (m)", K::Float, {"low0"}, 0.5f, "%.1f"},
+             {"low1", "Lo full", "Altitude band edge (m)", K::Float, {"low1"}, 0.5f, "%.1f"},
+             {"high0", "Hi full", "Altitude band edge (m)", K::Float, {"high0"}, 0.5f, "%.1f"},
+             {"high1", "Hi out", "Altitude band edge (m)", K::Float, {"high1"}, 0.5f, "%.1f"}}));
 
     for (NodeKind k : {NodeKind::Add, NodeKind::Mul, NodeKind::Min, NodeKind::Max})
         add(k,
@@ -154,22 +216,37 @@ std::vector<KindType> BuildAll() {
                   Num("in1", "in1", 1.0),
                   Num("out0", "out0", 0.0),
                   Num("out1", "out1", 1.0),
-                  Pin("out", "o", C::Field, true)}));
+                  Pin("out", "o", C::Field, true)},
+                 {{"in0", "In min", "Remap range edge", K::Float, {"in0"}, 0.05f, "%.3f"},
+                  {"in1", "In max", "Remap range edge", K::Float, {"in1"}, 0.05f, "%.3f"},
+                  {"out0", "Out min", "Remap range edge", K::Float, {"out0"}, 0.05f, "%.3f"},
+                  {"out1", "Out max", "Remap range edge", K::Float, {"out1"}, 0.05f, "%.3f"}}));
 
     add(NodeKind::Smoothstep,
-        MakeType("placement.smoothstep",
-                 "Field",
-                 {Pin("x", "x", C::Field, false),
-                  Num("edge0", "e0", 0.0),
-                  Num("edge1", "e1", 1.0),
-                  Pin("out", "o", C::Field, true)}));
+        MakeType(
+            "placement.smoothstep",
+            "Field",
+            {Pin("x", "x", C::Field, false),
+             Num("edge0", "e0", 0.0),
+             Num("edge1", "e1", 1.0),
+             Pin("out", "o", C::Field, true)},
+            {{"edges", "Edges", "Smoothstep edges", K::Vec2, {"edge0", "edge1"}, 0.05f, "%.3f"}}));
 
     add(NodeKind::Power,
         MakeType("placement.power",
                  "Field",
                  {Pin("x", "x", C::Field, false),
                   Num("exponent", "exp", 2.0),
-                  Pin("out", "o", C::Field, true)}));
+                  Pin("out", "o", C::Field, true)},
+                 {{"exponent",
+                   "Exponent",
+                   "Power curve exponent",
+                   K::Float,
+                   {"exponent"},
+                   0.05f,
+                   "%.2f",
+                   0.01f,
+                   8}}));
 
     add(NodeKind::Invert,
         MakeType("placement.invert",
@@ -181,7 +258,17 @@ std::vector<KindType> BuildAll() {
                  "Flow",
                  {Pin("density", "dens", C::Field, false),
                   Num("scale", "scale", 1.0),
-                  Pin("out", "o", C::Field, true)}));
+                  Pin("out", "o", C::Field, true)},
+                 {{"scale",
+                   "Scale",
+                   "Raising density reveals new stable instances",
+                   K::Float,
+                   {"scale"},
+                   0.01f,
+                   "%.2f",
+                   0,
+                   2,
+                   dg::KnobWidget::Slider}}));
 
     add(NodeKind::Prototypes,
         MakeType("placement.prototypes",
@@ -192,8 +279,26 @@ std::vector<KindType> BuildAll() {
                   Num("radius0", "r0", 0.6),
                   Num("weight1", "w1", 0.25),
                   Num("radius1", "r1", 1.2),
+                  Num("weight2", "w2", 1.0),
+                  Num("radius2", "r2", 0.5),
+                  Num("weight3", "w3", 1.0),
+                  Num("radius3", "r3", 0.5),
+                  Num("weight4", "w4", 1.0),
+                  Num("radius4", "r4", 0.5),
+                  Num("weight5", "w5", 1.0),
+                  Num("radius5", "r5", 0.5),
+                  Num("weight6", "w6", 1.0),
+                  Num("radius6", "r6", 0.5),
+                  Num("weight7", "w7", 1.0),
+                  Num("radius7", "r7", 0.5),
                   Str("uri0", "u0", "Oak"),
                   Str("uri1", "u1", "Rock"),
+                  Str("uri2", "u2", "Proto2"),
+                  Str("uri3", "u3", "Proto3"),
+                  Str("uri4", "u4", "Proto4"),
+                  Str("uri5", "u5", "Proto5"),
+                  Str("uri6", "u6", "Proto6"),
+                  Str("uri7", "u7", "Proto7"),
                   Pin("protos", "protos", C::Protos, true)}));
 
     add(NodeKind::Transform,
@@ -201,12 +306,39 @@ std::vector<KindType> BuildAll() {
                  "Flow",
                  {Num("minScale", "minS", 0.8),
                   Num("maxScale", "maxS", 1.2),
-                  Pin("xform", "xform", C::Xform, true)}));
+                  Pin("xform", "xform", C::Xform, true)},
+                 {{"minScale",
+                   "Min scale",
+                   "Instance scale range floor",
+                   K::Float,
+                   {"minScale"},
+                   0.02f,
+                   "%.2f",
+                   0.01f,
+                   32},
+                  {"maxScale",
+                   "Max scale",
+                   "Instance scale range ceiling",
+                   K::Float,
+                   {"maxScale"},
+                   0.02f,
+                   "%.2f",
+                   0.01f,
+                   32}}));
 
     add(NodeKind::Spacing,
         MakeType("placement.spacing",
                  "Flow",
-                 {Num("minSpacing", "minD", 0.0), Pin("spacing", "spacing", C::Spacing, true)}));
+                 {Num("minSpacing", "minD", 0.0), Pin("spacing", "spacing", C::Spacing, true)},
+                 {{"minSpacing",
+                   "Min spacing",
+                   "Spacing solver radius (m, 0 disables spacing)",
+                   K::Float,
+                   {"minSpacing"},
+                   0.1f,
+                   "%.1f",
+                   0,
+                   64}}));
 
     add(NodeKind::Layer,
         MakeType("placement.layer",
@@ -216,8 +348,90 @@ std::vector<KindType> BuildAll() {
                   Pin("protos", "protos", C::Protos, false),
                   Pin("xform", "xform", C::Xform, false),
                   Pin("spacing", "spacing", C::Spacing, false),
+                  Pin("instances", "out", C::Instances, true),
                   Num("candidates", "cand", 4096.0),
-                  Str("seed", "seed", "1234")}));
+                  Str("seed", "seed", "1234")},
+                 {{"candidates",
+                   "Candidates",
+                   "Candidate cap per tile",
+                   K::Integer,
+                   {"candidates"},
+                   1,
+                   "%d",
+                   1,
+                   65536}}));
+
+    add(NodeKind::Canopy,
+        MakeType("placement.canopy", "RT world", {Pin("instances", "out", C::Instances, true)}));
+    add(NodeKind::Clouds,
+        MakeType("placement.clouds", "RT world", {Pin("instances", "out", C::Instances, true)}));
+    add(NodeKind::RayWorld,
+        MakeType("placement.rtWorld",
+                 "RT world",
+                 {Pin("source", "in", C::Instances, false),
+                  Num("representation", "rep", 1),
+                  Num("band", "band", 0),
+                  Num("prototype", "proto", -1),
+                  Num("density", "dens", 1),
+                  Num("tileLimit", "cap", 0),
+                  Num("trim", "trim", 0),
+                  Str("bundle", "bundle", "canopy")},
+                 {{"representation",
+                   "Representation",
+                   "Offline geometry source",
+                   K::Integer,
+                   {"representation"},
+                   1,
+                   "%d",
+                   0,
+                   2},
+                  {"band",
+                   "Layer",
+                   "Upper crowns receive the openings filter",
+                   K::Integer,
+                   {"band"},
+                   1,
+                   "%d",
+                   0,
+                   1},
+                  {"prototype",
+                   "Prototype",
+                   "Zero-based prototype row. -1 selects all rows.",
+                   K::Integer,
+                   {"prototype"},
+                   1,
+                   "%d",
+                   -1,
+                   65535},
+                  {"density",
+                   "Keep fraction",
+                   "Stable subset of accepted placements for rays only",
+                   K::Float,
+                   {"density"},
+                   .01f,
+                   "%.3f",
+                   0,
+                   1,
+                   dg::KnobWidget::Slider},
+                  {"tileLimit",
+                   "Max per tile",
+                   "Per output and 32 m root tile. Zero is unlimited.",
+                   K::Integer,
+                   {"tileLimit"},
+                   1,
+                   "%d",
+                   0,
+                   65536},
+                  {"trim",
+                   "Base trim",
+                   "Fraction removed from the bottom of bounds",
+                   K::Float,
+                   {"trim"},
+                   .01f,
+                   "%.2f",
+                   0,
+                   .95f,
+                   dg::KnobWidget::Slider}}));
 
     add(NodeKind::Terrain,
         MakeType("placement.terrain",
@@ -230,7 +444,42 @@ std::vector<KindType> BuildAll() {
                   Num("frequency", "freq", 0.02),
                   Int("seed32", "seed", 1),
                   Int("terrainBind", "bind", -1),
-                  Pin("domain", "dom", C::Domain, true)}));
+                  Pin("domain", "dom", C::Domain, true)},
+                 {{"origin",
+                   "Origin XZ",
+                   "World X/Z origin (m)",
+                   K::Vec2,
+                   {"originX", "originZ"},
+                   0.5f,
+                   "%.1f"},
+                  {"size", "Size", "Terrain extent (m)", K::Float, {"size"}, 0.5f, "%.1f", 1, 1024},
+                  {"resolution",
+                   "Resolution",
+                   "Samples per axis",
+                   K::Integer,
+                   {"resolution"},
+                   1,
+                   "%d",
+                   8,
+                   256},
+                  {"height",
+                   "Hill height",
+                   "Analytic hill amplitude (m)",
+                   K::Float,
+                   {"height"},
+                   0.1f,
+                   "%.1f",
+                   0,
+                   128},
+                  {"frequency",
+                   "Hill frequency",
+                   "Analytic hill frequency",
+                   K::Float,
+                   {"frequency"},
+                   0.002f,
+                   "%.4f",
+                   0.0005f,
+                   1}}));
 
     add(NodeKind::PointCloud,
         MakeType("placement.pointcloud",
@@ -278,7 +527,7 @@ namespace {
 bool ValidComponent(const dg::KnobDef& knob, float v) {
     if (!std::isfinite(v) || (knob.min < knob.max && (v < knob.min || v > knob.max)))
         return false;
-    return knob.type != dg::KnobType::IVec2 ||
+    return (knob.type != dg::KnobType::IVec2 && knob.type != dg::KnobType::Integer) ||
            (std::trunc(v) == v && double(v) >= std::numeric_limits<int>::lowest() &&
             double(v) <= std::numeric_limits<int>::max());
 }
@@ -293,7 +542,7 @@ const dg::AttributeDef* Component(const dg::NodeType& type, const dg::KnobDef& k
 std::optional<KnobValue> ReadKnob(const PNode& node, const std::string& name) {
     const auto* type = PlacementType(node.kind);
     const auto* knob = type ? type->findKnob(name) : nullptr;
-    if (!knob)
+    if (!knob || node.terrainSource() >= 0)
         return std::nullopt;
     Float3 v{};
     for (size_t i = 0; i < knob->width(); ++i) {
@@ -301,16 +550,23 @@ std::optional<KnobValue> ReadKnob(const PNode& node, const std::string& name) {
         if (!a)
             return std::nullopt;
         v[i] = a->slot < node.f.size() ? node.f[a->slot] : float(a->defDouble);
-        if (!ValidComponent(*knob, v[i]))
-            return std::nullopt;
     }
-    switch (knob->type) {
+    return DecodeKnob(*knob, v);
+}
+
+std::optional<KnobValue> DecodeKnob(const dg::KnobDef& knob, const Float3& v) {
+    for (size_t i = 0; i < knob.width(); ++i)
+        if (!ValidComponent(knob, v[i]))
+            return std::nullopt;
+    switch (knob.type) {
     case dg::KnobType::Float:
         return v[0];
     case dg::KnobType::Vec2:
         return Float2{v[0], v[1]};
     case dg::KnobType::Vec3:
         return v;
+    case dg::KnobType::Integer:
+        return int(v[0]);
     case dg::KnobType::IVec2:
         return Int2{int(v[0]), int(v[1])};
     }
@@ -320,11 +576,14 @@ std::optional<KnobValue> ReadKnob(const PNode& node, const std::string& name) {
 bool WriteKnob(PNode& node, const std::string& name, const KnobValue& value) {
     const auto* type = PlacementType(node.kind);
     const auto* knob = type ? type->findKnob(name) : nullptr;
-    if (!knob)
+    if (!knob || node.terrainSource() >= 0)
         return false;
     Float3 v{};
     if (auto* scalar = std::get_if<float>(&value); scalar && knob->type == dg::KnobType::Float)
         v[0] = *scalar;
+    else if (auto* integer = std::get_if<int>(&value);
+             integer && knob->type == dg::KnobType::Integer)
+        v[0] = float(*integer);
     else if (auto* pair = std::get_if<Float2>(&value); pair && knob->type == dg::KnobType::Vec2)
         v = {(*pair)[0], (*pair)[1]};
     else if (auto* xyz = std::get_if<Float3>(&value); xyz && knob->type == dg::KnobType::Vec3)

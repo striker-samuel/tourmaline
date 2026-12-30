@@ -90,10 +90,15 @@ void TestConfig() {
     Check(::tour::config::kDefaultAlign >= alignof(void*), "memory.config.align-sane");
     {
         using namespace tour::config;
-        RuntimeConfig sizes{};
+        RuntimeConfig sizes = ProfileDefaults(MemCliOverrides{}.gpuProfile);
         Check(sizes.GeometryBytes() == 1536 * kMiB && sizes.textureHeap == 1024 * kMiB &&
                   sizes.TextureWorkingSet() == 896 * kMiB,
               "memory.config.8gib-graphics");
+        constexpr auto editor = ProfileDefaults(GpuMemoryProfile::Editor);
+        Check(editor.staticVertexHeap == kGiB && editor.staticIndexHeap == kGiB &&
+                  editor.GeometryBytes() == 3 * kGiB && editor.textureHeap == 3 * kGiB &&
+                  editor.TextureWorkingSet() == 2688 * kMiB,
+              "memory.config.editor-12gib-graphics");
         for (size_t mb : {3u, 1537u, 3072u, 6144u}) {
             sizes.SetGeometryMb(mb);
             Check(sizes.GeometryBytes() == mb * kMiB && sizes.staticVertexHeap % 16 == 0 &&
@@ -109,6 +114,7 @@ void TestConfig() {
     Check(rt.commitQuantum >= 4096 && (rt.commitQuantum & (rt.commitQuantum - 1)) == 0,
           "memory.config.runtime-quantum-power-of-two");
     Check(rt.stagingRingPerThread > 0 && rt.streamerTotalBudget >= rt.stagingRingPerThread &&
+              rt.bulkRingInitial > 0 && rt.bulkRingInitial <= rt.bulkRingCapacity &&
               rt.uploadFlushThreshold <= rt.bulkRingCapacity,
           "memory.config.runtime-staging-ordered");
     Check(rt.readbackStagingMin > 0 && rt.readbackStagingMin <= rt.readbackStagingMax,
@@ -421,6 +427,14 @@ void TestWideBufferShards() {
     uint32_t count = 0;
     pool->forEachHandle([&](auto) { ++count; });
     Check(count == 514 && count == pool->numObjects(), "memory.pool.buffer-shard-iteration");
+    for (uint32_t i = 513; i < Wide::kEntriesPerShard; ++i)
+        (void)pool->create(uint32_t(i));
+    Check(!pool->canCreate(), "memory.pool.full-owner-shard");
+    smvk::SetCurrentPoolShard(1);
+    Check(pool->canCreate(), "memory.pool.space-in-other-shard");
+    smvk::SetCurrentPoolShard(0);
+    pool->destroy(next);
+    Check(pool->canCreate(), "memory.pool.retired-slot-reusable");
     smvk::SetCurrentPoolShard(original);
 }
 

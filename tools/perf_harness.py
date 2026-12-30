@@ -64,6 +64,63 @@ CULL_DUMP_WROTE = re.compile(r"\[CullDump\] wrote (\S+)")
 CULL_DUMP_FAILED = re.compile(r"\[CullDump\] FAILED: (.*)")
 
 
+_MS = r"([0-9]+(?:\.[0-9]+)?)"
+LOOP = re.compile(r"\[perf\] loop ms p50 " + _MS + " p95 " + _MS + " p99 " + _MS +
+                  " max " + _MS + r" over60 (\d+)/(\d+)")
+GPU = re.compile(r"\[perf\] gpu retired (\d+)/(\d+)(?: ms mean " + _MS + " p50 " +
+                 _MS + " p95 " + _MS + " p99 " + _MS + " max " + _MS + ")?")
+
+
+def frame_metrics(log, frames):
+    """Keep wall and retired GPU distributions distinct from the HUD's EMA."""
+    metrics = {}
+    for kind, prefix, pattern in (("loop", "[perf] loop ms", LOOP),
+                                  ("gpu", "[perf] gpu retired", GPU)):
+        rows = [s.strip() for s in log.splitlines() if s.startswith(prefix)]
+        if not rows:  # Older executables may only report a frame average.
+            continue
+        row = pattern.fullmatch(rows[0])
+        if len(rows) != 1 or not row:
+            raise ValueError(f"expected a single valid {kind} timing summary")
+        if kind == "loop":
+            values = row.groups()[:4]
+            count, total = map(int, row.groups()[4:])
+            metrics["over60_frames"] = count
+        else:
+            count, total = map(int, row.groups()[:2])
+            metrics["gpu_retired_frames"] = count
+            if bool(count) != bool(row[3]):
+                raise ValueError("GPU timestamp count and timings disagree")
+            values = row.groups()[3:]
+        if total != frames or count > total:
+            raise ValueError(f"invalid {kind} sample count")
+        if kind == "gpu" and not count:
+            continue
+        times = list(map(float, values))
+        if times != sorted(times) or not math.isfinite(times[-1]):
+            raise ValueError(f"invalid {kind} timing distribution")
+        stats = dict(zip(("p50", "p95", "p99", "max"), times))
+        if kind == "gpu":
+            stats["mean"] = float(row[3])
+            if stats["mean"] > stats["max"]:
+                raise ValueError("GPU mean exceeds maximum")
+        metrics[kind + "_ms"] = stats
+    return metrics
+
+
+def summarize(runs):
+    samples = [run["avg_frame_ms"] for run in runs]
+    summary = {"median_ms": statistics.median(samples), "mean_ms": statistics.mean(samples),
+               "min_ms": min(samples), "max_ms": max(samples),
+               "estimated_fps": 1000 / statistics.median(samples)}
+    for key in ("loop_ms", "gpu_ms"):
+        if all(key in run for run in runs):
+            summary["median_" + key] = {
+                stat: statistics.median(run[key][stat] for run in runs) for stat in runs[0][key]
+            }
+    return summary
+
+
 def cull_baseline_compare(dump, baseline_path, update):
     """Record or compare a cull dump against its tracked baseline.
 
@@ -276,6 +333,19 @@ def command(args):
             "--present", "immediate", *args.app_arg]
 
 
+def resolved_settings(log):
+    """Use the host's decision after loose/pak precedence and startup overrides."""
+    rows = re.findall(r"^\[Settings\] resolved (.+)$", log, re.MULTILINE)
+    if len(rows) != 1:
+        raise ValueError("expected one resolved settings record from Benchmark")
+    settings = json.loads(rows[0])
+    if (not isinstance(settings, dict) or not settings.get("source") or
+            not settings.get("digest") or "quality" not in settings or "gi" not in settings or
+            not isinstance(settings.get("effective"), dict) or not settings["effective"]):
+        raise ValueError("incomplete resolved settings record from Benchmark")
+    return settings
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("bench", "trace", "capture", "compare", "list", "cull", "snapshot"))
@@ -307,7 +377,8 @@ def main(argv=None):
     parser.add_argument("--trace-duration-ms", type=positive, default=10000, help="Maximum Nsight GPU Trace duration in ms")
     parser.add_argument("--ngfx", help="Path to Nsight Graphics ngfx[.exe] for GPU trace")
     parser.add_argument("--ngfx-capture", help="Path to ngfx-capture[.exe] for graphics capture")
-    parser.add_argument("--platform", choices=("Windows", "Linux"), default="Windows" if os.name == "nt" else "Linux")
+    parser.add_argument("--platform", choices=("Windows", "Linux"),
+                        help="Override Nsight's default local target for GPU Trace")
     parser.add_argument("--shader-debug", action="store_true", help="Require CMake shader-debug build evidence")
     parser.add_argument("--baseline", type=Path, help="JSON from previous bench (compare mode)")
     parser.add_argument("--candidate", type=Path, help="JSON from new bench (compare mode)")
@@ -373,6 +444,8 @@ def main(argv=None):
             parser.error("comparison requires two uninstrumented bench results")
         if a.get("ok") is False or b.get("ok") is False or a.get("environment_checks", [{}])[-1].get("status") not in ("clean", None) or b.get("environment_checks", [{}])[-1].get("status") not in ("clean", None):
             parser.error("cannot compare invalid or contaminated benchmark results")
+        if not a.get("settings") or a.get("settings") != b.get("settings"):
+            parser.error("resolved settings missing or different. Record both runs with matching settings")
         if a.get("hardware_profile") != b.get("hardware_profile"):
             parser.error("hardware profiles differ; compare matching runs only")
         if a.get("frames") != b.get("frames") or a.get("app_args") != b.get("app_args") or a.get("environment") != b.get("environment") or a.get("source_args") != b.get("source_args") or a.get("scenario") != b.get("scenario"):
@@ -604,13 +677,16 @@ def main(argv=None):
         target_pins = dict(pins)
         if args.scratch_dir is not None:
             target_pins.update({k: str(args.scratch_dir) for k in ("TMP", "TEMP", "TMPDIR")})
-        plan = [{"invocation": [ngfx, '--activity=GPU Trace Profiler', f'--platform={args.platform}',
+        # Let ngfx select the local architecture. When explicitly targeting
+        # Windows use the CLI's actual identifier, not the OS display name.
+        platform = "Windows (x86_64)" if args.platform == "Windows" else args.platform
+        plan = [{"invocation": [ngfx, '--activity=GPU Trace Profiler',
+                                *([f'--platform={platform}'] if platform else []),
                                 f'--exe={args.exe.resolve()}', f'--dir={workdir}',
                                 '--args=' + subprocess.list2cmdline(argv_app[1:]),
                                 f'--output-dir={trace_dir}',
                                 f'--start-after-frames={args.warmup}',
                                 f'--limit-to-frames={args.trace_frames}',
-                                f'--num-frames={args.trace_frames}',
                                 f'--max-duration-ms={args.trace_duration_ms}', '--auto-export',
                                 *(['--env=' + '; '.join(f'{k}={v}' for k, v in target_pins.items())] if target_pins else [])],
                  "env": env, "name": "trace-01.log", "resolution": None}]
@@ -721,11 +797,33 @@ def main(argv=None):
             item = {"exit_code": rc, "log": name}
             if item_plan["resolution"]:
                 item["resolution"] = item_plan["resolution"]["label"]
+            if args.mode == "bench" and rc == 0:
+                try:
+                    settings = resolved_settings(log)
+                    item["settings"] = settings
+                    # Render scale can legitimately vary between sweep entries.
+                    # Registry selection must stay fixed throughout the sweep.
+                    records = report.setdefault("settings", {})
+                    label = item.get("resolution", "single")
+                    for previous in records.values():
+                        if any(settings[k] != previous[k] for k in ("source", "digest", "quality", "gi")):
+                            raise ValueError("settings registry changed during benchmark")
+                    if records.setdefault(label, settings) != settings:
+                        raise ValueError("effective settings changed between repeats")
+                except ValueError as exc:
+                    failed = True
+                    item["error"] = str(exc)
             if args.mode in ("bench", "cull"):
                 matches = PERF.findall(log)
                 sections = SECTIONS.findall(log)
                 if rc == 0 and len(matches) == 1 and int(matches[0][1]) == args.frames:
                     item["avg_frame_ms"] = float(matches[0][0])
+                    try:
+                        item.update(frame_metrics(log, args.frames))
+                    except ValueError as exc:
+                        failed = True
+                        item["error"] = str(exc)
+                        item.pop("avg_frame_ms", None)
                     if sections:
                         item["sections_ms"] = dict(zip(("poll", "game", "draw"), map(float, sections[-1])))
                 else:
@@ -755,11 +853,6 @@ def main(argv=None):
             if failed:
                 break
         if args.mode == "bench" and not failed:
-            def summarize(runs):
-                samples = [run["avg_frame_ms"] for run in runs]
-                return {"median_ms": statistics.median(samples), "mean_ms": statistics.mean(samples),
-                        "min_ms": min(samples), "max_ms": max(samples),
-                        "estimated_fps": 1000 / statistics.median(samples)}
             if resolutions:
                 # Per-resolution groups + the scaling table (the study's
                 # deliverable: how render time grows with the extent).

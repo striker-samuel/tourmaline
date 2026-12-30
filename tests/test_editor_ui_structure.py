@@ -6,6 +6,7 @@ Compilation and interactive Vulkan testing must be performed separately.
 """
 from pathlib import Path
 import re
+from xml.etree import ElementTree as ET
 
 root = Path(__file__).resolve().parents[1]
 src = root / "editor" / "src"
@@ -26,13 +27,29 @@ for name, owners in definitions.items():
     assert len(owners) == 1, f"Duplicate {name}: {owners}"
 
 main = (src / "editor_ui.cpp").read_text(encoding="utf-8")
+# Viewport overlays must respect panel stacking, including floating tools.
+viewports = (src / "editor_viewports.cpp").read_text(encoding="utf-8")
+for name in ("GiVolumePreview", "CaptureBall", "BakeDensity", "OctreePreview", "Placement"):
+    assert f"Draw{name}Overlay(dl);" in viewports
+for file in ("editor_density.cpp", "editor_placement_ui.cpp", "editor_viewports.cpp"):
+    assert "GetForegroundDrawList(" not in (src / file).read_text(encoding="utf-8")
 panel_call = re.search(r'PanelRegistry::DrawAll\(\s*uiContext,\s*\{', main)
 assert panel_call, "Missing workspace panel registry"
 registry = main[panel_call.end():].split("DrawStatusBar(workspace.status)", 1)[0]
 registered = re.findall(r'\{"([^"]+)",\s*m_show\w+Panel,', registry)
 assert "ui::ArrangeWorkspace(" in main
 toolbar = main.split("void EditorApp::DrawToolTabs(", 1)[1].split("void EditorApp::DrawSaveDialog(", 1)[0]
+assert "ModalGizmoCycle();" in toolbar and "Local::Transform" in toolbar
 assert "ui::ToolbarSlots(" in toolbar and "RunCommandPaletteAction(" in toolbar
+# Only one set of brush controls, shared with the full-width 2D map.
+map_panel = main.split("void EditorApp::DrawWorldMapPanel()", 1)[1].split("canvas.finish(", 1)[0]
+channels = (src / "editor_ecotope_panel.cpp").read_text(encoding="utf-8")
+assert 'BeginChild("Brush settings"' not in channels
+assert "DrawBrushPresetControls" not in map_panel and 'Combo("Brush"' not in map_panel
+assert "DrawBrushSettings()" in registry and "DrawInspector()" in registry
+assert "m_console." not in main.split("void EditorApp::DrawStatusBar(", 1)[1].split("void EditorApp::DrawImportWindow()", 1)[0]
+for duplicate in ('Button("Undo")', 'Button("Redo")', 'Button("Save source")'):
+    assert duplicate not in channels
 workspace = (src / "ui" / "workspace.h").read_text(encoding="utf-8")
 assert "Render(" in workspace.split("inline Toolbar ToolbarSlots(", 1)[1].split("return t;", 1)[0]
 commands = (src / "ui" / "commands.h").read_text(encoding="utf-8")
@@ -48,8 +65,39 @@ for panel in ("Outliner", "Reference", "Assets", "Console",
               "Overrides", "Inspector", "Material", "Tool Settings"):
     assert registered.count(panel) == 1, panel
 assert "Render Settings" not in registered
+outliner = (src / "ui" / "panels" / "outliner_panel.cpp").read_text(encoding="utf-8")
+panel_header = (src / "ui" / "panel_registry.h").read_text(encoding="utf-8")
+assert '"Hierarchy"' not in panel_header and "InputTextWithHint" in registry
+assert "%zu nodes" not in outliner and " [locator]" not in outliner
+assert "globals:World" in outliner
+# Every registered image must ship on case-sensitive installations as well.
+icons = (src / "svg_icons.cpp").read_text(encoding="utf-8")
+registered_icons = re.findall(r'\{IconType::\w+, "([\w-]+\.svg)"\}', icons)
+icon_files = {p.name: p for p in (src.parent / "icons").glob("*.svg")}
+assert registered_icons and len(registered_icons) == len(set(registered_icons))
+assert set(registered_icons) <= icon_files.keys(), set(registered_icons) - icon_files.keys()
+for name in registered_icons:
+    svg = ET.parse(icon_files[name]).getroot()
+    assert svg.tag == "{http://www.w3.org/2000/svg}svg" and len(svg), name
+assert "I::BrushInactive" in main and "I::TransposeInactive" in main
+assert "IconType::Spot" in outliner and "IconType::Prefab" in outliner
+assert "DrawThemeMenu()" in main and "m_palettePending" in main
+assert "ImGuiListClipper" in outliner and "IncludeItemByIndex" in outliner
+# Mesh selection must never decode a whole source image or immediately
+# free a descriptor referenced by in-flight preview draw data.
+thumbs = (src / "ui" / "panels" / "material_panel.cpp").read_text(encoding="utf-8")
+inspector = (src / "ui" / "inspector" / "inspector_shared.cpp").read_text(encoding="utf-8")
+assert "ktxTexture2_CreateFromMemory" not in thumbs + inspector
+assert "RetireUserTexture" in thumbs and "ImGui_ImplVulkan_RemoveTexture(" not in thumbs
+assert "maxMaterialThumbs" in thumbs and "GetTextureVkImageView" in thumbs
 options = main.split('ImGui::Begin("Options"', 1)[1].split('ImGui::EndTabBar()', 1)[0]
 assert 'BeginTabItem("Rendering")' in options and 'DrawRenderSettingsPanel()' in options
+
+view_menu = main.split('ImGui::BeginMenu("View")', 1)[1].split('ImGui::BeginMenu("Options")', 1)[0]
+assert 'BeginMenu("Diagnostic views")' in view_menu and 'BeginMenu("Overlays")' in view_menu
+assert "m_gizmoMode" not in view_menu and "m_selMode" not in view_menu
+for size in ("m_gridSize", "m_gridExtent"):
+    assert size in options and size not in view_menu
 
 sections = (src / "ui" / "panels" / "inspector_panel.cpp").read_text(encoding="utf-8")
 assert "sections.DrawAll(node)" in sections
@@ -102,12 +150,14 @@ assert re.search(r'SetDebugDrawSource\(\s*\[this\]', render)
 # parents selection roots through the undoable editor commands.
 modal = (src / "editor_modal.cpp").read_text(encoding="utf-8")
 assert re.search(r'TOUR_KEY_G,\s*kModalCtrl,\s*kScopeGlobal,\s*&EditorApp::ModalGroupSelection', modal)
-group = modal.split('void EditorApp::ModalGroupSelection()', 1)[1].split(
-    'void EditorApp::ModalParentSelection()', 1)[0]
-assert 'EditVerb::CreateTransform' in group
-assert 'EditVerb::Parent' in group
-assert 'hasSelectedAncestor' in group
-assert 'm_selection = {group}' in group
+group = modal.split('bool EditorApp::ChangeHierarchy(', 1)[1].split(
+    'void EditorApp::ModalFrameSel()', 1)[0]
+assert 'EditVerb::CreateTransform' in group and 'EditVerb::Parent' in group
+assert 'gesture.prepare(' in group and group.count('PushDone(') == 1
+assert 'ChangeHierarchy(m_selection, UINT32_MAX)' in group
+assert 'ChangeHierarchy(m_selection, m_selected)' in group
+assert 'ChangeHierarchy(m_selection, 0)' in group
+assert 'ChangeHierarchy({src}, node)' in (src / "ui/panels/outliner_panel.cpp").read_text(encoding="utf-8")
 
 # Esc is editor-owned; dirty scenes get Save/Discard/Cancel, and
 # Discard must not be re-saved automatically during Shutdown.
@@ -115,12 +165,26 @@ app_h = (src / "editor_app.h").read_text(encoding="utf-8")
 app_cpp = (src / "editor_app.cpp").read_text(encoding="utf-8")
 assert re.search(r'AllowEscQuit\(\) const override\s*\{\s*return false;\s*\}', app_h)
 assert re.search(r'TOUR_KEY_ESCAPE,\s*0,\s*kScopeGlobal,\s*&EditorApp::ModalEscape', modal)
-assert re.search(r'if \(m_tourDirty \|\| m_ecotopes\.dirty\(\)\)\s*m_showExitPrompt = true;', modal)
-assert '(!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())' in main
+assert 'bool EditorApp::AllowWindowClose()' in modal
+assert '!TourDirty() && !m_ecotopes.dirty() && !m_stateGraph.Dirty() && !m_effect.dirty && m_cueEdits.empty() && !m_prefab.dirty' in ' '.join(modal.split())
+assert '(!m_effect.dirty || !EffectAction(particles::FileOp::Save))' in main
+assert re.search(r'if \(AllowWindowClose\(\)\)\s*RequestClose\(\);', modal)
+assert 'SaveAllCueChanges()' in main
+assert 'm_pendingHullFile.empty()' in modal
+assert 'm_pendingHullFile.empty() || !HullAction(tcp::Action::RayOp::Save)' in main
+assert main.count('HullAction(tcp::Action::RayOp::Save)') >= 2
+assert app_cpp.count('if (!AllowHullReplacement())') >= 2
+assert '(!m_prefab.dirty || SavePrefab())' in main
+assert '(!m_stateGraph.Dirty() || m_stateGraph.Save())' in main
+assert '(!m_ecotopes.dirty() || m_ecotopes.save()) && (!TourDirty() || SaveTour())' in main
 assert 'if (m_ecotopes.cancel())' in modal
 for choice in ('Save and exit', 'Discard', 'Cancel'):
     assert choice in main
 assert '!m_discardOnExit && m_world' in app_cpp
+assert '!m_discardOnExit && m_prefab.world' in app_cpp
+assert 'AllocateStaticVertexFmt' not in app_cpp.split('bool EditorApp::Initialize()')[1].split('void EditorApp::OpenScratchScene')[0]
+assert 'AllocateStaticVertexFmt' in app_cpp.split('bool EditorApp::LoadGltfIntoWorld')[1].split('m_world->LoadPage')[0]
+assert 'AllocateStaticVertexFmt' in (src / 'editor_prefab_multiworld.cpp').read_text(encoding="utf-8").split('newWorld->LoadPage')[0]
 
 # The same stable typed paths are used in the editor, tour and
 # engine-level plug registry (not the display labels).

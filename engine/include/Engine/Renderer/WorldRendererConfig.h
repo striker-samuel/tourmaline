@@ -43,6 +43,17 @@ struct WorldRendererConfig {
     bool deferredShadows = true; // tiled/zBin deferred-shadow pipeline (H toggles at runtime)
     bool particles = true;       // GPU particle system (compute emitters + tiled-lit billboards)
 
+    bool proceduralPlacement = true; // streamed world placement layers
+    bool terrainDetail = true;       // surface scatter, water geometry and spray
+
+    // Only the single-sample editing profile opts in. Wireframe, MSAA
+    // and shared depth/history draws have different coverage requirements.
+    bool meshletSampleCull = false;
+
+    [[nodiscard]] bool TestMeshletSamples(bool wireframe) const {
+        return meshletSampleCull && !wireframe && !msaa && !forwardPlusPrepass && !motionVectors;
+    }
+
     static WorldRendererConfig All() {
         return WorldRendererConfig{};
     }
@@ -73,6 +84,21 @@ struct WorldRendererConfig {
         c.smaa = false;
         c.deferredShadows = false;
         c.particles = false;
+        return c;
+    }
+
+    // A reversible frame policy for an attached renderer. Keep the scene
+    // geometry backend, visibility and ground, without lighting or post FX.
+    [[nodiscard]] WorldRendererConfig UnlitEditing(bool showDetail) const {
+        auto c = Minimal();
+        c.gfxFilter = gfxFilter;
+        c.gfxMesh = gfxMesh;
+        c.terrain = terrain;
+        c.ui = ui;
+        c.tonemap = tonemap;
+        c.proceduralPlacement = showDetail && proceduralPlacement;
+        c.terrainDetail = showDetail && terrainDetail;
+        c.meshletSampleCull = true;
         return c;
     }
 

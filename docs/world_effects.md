@@ -511,7 +511,11 @@ Use `TOURMALINE_HITCH_LOG=16.67` for the periodic `[WorldLighting]`
 line. It records which screen-space passes were added, whether the
 terrain SH9 grid was bound and the configured maximum number of
 heightfield ray steps. Actual step counts depend on occlusion and
-heightfield bounds. Compare `TOURMALINE_TERRAIN_HFSHADOW=near` with
+heightfield bounds. With a benchmark frame budget, the renderer samples
+these values and the optional `[Weather]` values every 60 frames, starting
+at frame 1. It prints them at shutdown with the original frame numbers.
+Interactive sessions print them at the end of the sampled frame.
+Compare `TOURMALINE_TERRAIN_HFSHADOW=near` with
 `full` at fixed time of day to isolate the heightfield contribution.
 Set `TOURMALINE_SSR=0` or `TOURMALINE_SSGI=0` for separate checks.
 The HDR passes preserve emitter hue when limiting bright hits. An

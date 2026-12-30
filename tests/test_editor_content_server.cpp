@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 // CPU-only content-server routing and live watcher regression tests.
+#include "editor_asset_index.h"
 #include "editor_content_server.h"
 #include "editor_hot_reload_targets.h"
 #include <chrono>
@@ -28,13 +29,13 @@ void Write(const fs::path& path, const char* bytes) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out << bytes;
 }
-bool Await(Server& server, const fs::path& expected, Route route) {
+bool Await(Server& server, const fs::path& expected, Route route, uint64_t version = 0) {
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(4);
     while (std::chrono::steady_clock::now() < until) {
         const auto batch = server.Poll(50);
         for (const auto& change : batch.changes)
             if (change.path == expected.lexically_normal().generic_string() &&
-                change.route == route)
+                change.route == route && change.version == version)
                 return true;
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
     }
@@ -81,6 +82,36 @@ void TestBindingTargets(const fs::path& root) {
           "OBJ and glTF use the same derived geometry binding");
 }
 
+void TestRegistryView(const fs::path& root) {
+    smvk::cache::AssetDatabase first, second;
+    editor::AssetBrowserIndex index;
+    std::string err;
+    const auto registry = (root / ".tourmaline").generic_string();
+    Check(first.Open(registry, root.generic_string(), err) &&
+              second.Open(registry, root.generic_string(), err),
+          "two registry clients");
+    const auto asset = root / "content" / "stone.texture";
+    Write(asset, "stone");
+    const auto path = asset.generic_string();
+    const auto guid = std::string(32, 'a');
+    Check(index.refresh(first) && !index.refresh(first), "idle frames reuse browser index");
+    Check(first.AdoptFile(path, guid, "texture", err) && index.refresh(first) &&
+              index.textures.size() == 1 && index.textures[0].name == "stone.texture" &&
+              index.guidByAbs.contains(path),
+          "local adoption reaches browser and material picker");
+    Check(first.AdoptFile(path, guid, "texture", err) && !index.refresh(first),
+          "unchanged adoption keeps snapshot");
+    auto moved = root / "content" / "new.gi";
+    Write(moved, "bake");
+    Check(second.AdoptFile(moved.generic_string(), guid, "gi", err) && index.refresh(first) &&
+              index.textures.empty() && index.collections.size() == 1 &&
+              !index.guidByAbs.contains(path) && index.guidByAbs.contains(moved.generic_string()),
+          "external commit replaces old lookup and collection");
+    first.Close();
+    index.refresh(first);
+    Check(index.guidByAbs.empty() && index.collections.empty(), "closed registry releases index");
+}
+
 void TestLive(const fs::path& root) {
     const fs::path source = root / "content" / "models" / "fresh.gltf";
     std::error_code ec;
@@ -93,6 +124,27 @@ void TestLive(const fs::path& root) {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     Write(source, "{}");
     Check(Await(server, source, Route::GltfSource), "new source delivered as typed change");
+    const auto prefab = root / "content" / "actor.tour";
+    Write(prefab, "prefab");
+    Check(Await(server, prefab, Route::TourDoc, editor::AssetUpdates::revision("prefab")),
+          "prefab update carries its revision for self-save suppression");
+    const auto clip = root / "content" / "hero.anim";
+    const auto derived = root / "content" / "hero.anim.0.anim";
+    Check(Server::RouteChanges({{derived.generic_string(), Event::Modified}}).empty(),
+          "derived animation remains silent");
+    Write(clip.generic_string() + ".meta", "guid=cccccccccccccccccccccccccccccccc");
+    Write(clip, "clip");
+    Check(Await(server, clip, Route::AnimationSource, editor::AssetUpdates::revision("clip")),
+          "standalone clip update delivered");
+    const auto graph = root / "content" / "idle.statemachine";
+    Write(graph, "statemachine 1");
+    Check(
+        Await(server, graph, Route::GraphSource, editor::AssetUpdates::revision("statemachine 1")),
+        "graph update delivered");
+    const auto effect = root / "content" / "dust.tourfx";
+    Write(effect, "tourfx 2");
+    Check(Await(server, effect, Route::GraphSource, editor::AssetUpdates::revision("tourfx 2")),
+          "particle file update delivered");
     server.Stop();
     Check(!server.Running(), "stop releases watcher");
     Check(server.Poll().changes.empty(), "stopped server is silent");
@@ -110,7 +162,9 @@ int main() {
     fs::create_directories(root, ec);
     TestRouting(root);
     TestBindingTargets(root);
-    TestLive(root);
+    TestRegistryView(root);
+    // Only directories inside the explicit project root should be filtered.
+    TestLive(root / "out" / "nested-project");
     fs::remove_all(root, ec);
     return failures ? 1 : 0;
 }

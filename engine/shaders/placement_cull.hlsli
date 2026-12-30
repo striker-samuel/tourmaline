@@ -25,9 +25,17 @@
 #define PLACEMENT_CULL_DISTANCE 4
 #define PLACEMENT_CULL_DIAGNOSTIC 8
 #define PLACEMENT_CULL_CANOPY_LODS 16
+#define PLACEMENT_CULL_DISTANCE_FADE 32
+#define PLACEMENT_CULL_NEAR_FIRST 64
 
 // Identical integer decisions in count and scatter, before any render-only
 // ground correction. Quantize to 1/8 m, clamp before squaring to avoid overflow.
+uint PlacementDistanceSquared(float3 position, float3 eye)
+{
+    int3 q = int3(clamp((position - eye) * 8.f, -16000.f, 16000.f));
+    return uint(q.x * q.x + q.y * q.y + q.z * q.z);
+}
+
 // The stable seed spreads transitions within a stand without per-frame noise.
 // x = first draw, y = adjacent draw, z = coverage of the adjacent draw.
 // A zero weight consumes just one index. The visible buffers for this
@@ -39,8 +47,7 @@ uint3 PlacementDrawBins(PlacementRenderInstance inst, uint count, uint flags, fl
         return uint3(id, id, 0);
     uint species = count / 3;
     id = min(id, species - 1);
-    int3 q = int3(clamp((inst.position - eye) * 8.f, -16000.f, 16000.f));
-    uint d2 = uint(q.x * q.x + q.y * q.y + q.z * q.z);
+    uint d2 = PlacementDistanceSquared(inst.position, eye);
     uint size = uint(clamp(inst.scale.x * 256.f, 64.f, 512.f));
     bool farBand = d2 > 4u * size * 4u * size;
     uint start = farBand ? 1536u + ((inst.stableLow >> 6) & 255u) : 360u + (inst.stableLow & 63u);
@@ -210,7 +217,15 @@ bool PlacementInstanceVisible(GPU_PTR(RenderViewBuffer) views, uint view, uint f
                               PlacementProtoRow row, float3 eye, PlacementRenderInstance inst)
 {
     float4 bounds = float4(mul(PlacementQuatMatrix(inst.rotation), row.bounds.xyz), row.bounds.w);
-    return PlacementSphereVisible(views, view, flags, bounds, row.drawDistance,
+    // Dither thin procedural stands by stable site, before compaction.
+    // Camera, depth, reflection and shadow draws use the same threshold.
+    // Preserve the near edge of the rotated sphere as the distance metric.
+    float limit = row.drawDistance;
+    if ((flags & PLACEMENT_CULL_DISTANCE_FADE) && limit > 0.f) {
+        float ticket = float(PlacementSplitMix32(inst.stableLow) >> 8u) * (1.f / 16777216.f);
+        limit *= .8f + .2f * ticket;
+    }
+    return PlacementSphereVisible(views, view, flags, bounds, limit,
                                   eye, inst.position, inst.scale);
 }
 

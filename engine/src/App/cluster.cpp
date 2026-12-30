@@ -32,6 +32,7 @@ tour::WorldPage::~WorldPage() {
     materials.clear();
 
     // textures own holders, when cleared holders go.
+    UnregisterStreamedTextures();
     textures.clear();
 }
 
@@ -335,6 +336,7 @@ void tour::WorldPage::SetMeshSkinStream(WorldPageStaticMeshHandle handle,
     skinStreams_[handle.index()] = std::move(stream);
     if (StaticMesh* mesh = staticMeshes.get(handle))
         mesh->skinned = true;
+    skinnedDeformed_ = {};
     skinnedGpuValid_ = false; // re-Ensure picks up the new stream
 }
 
@@ -347,6 +349,15 @@ void tour::WorldPage::SetMeshSkinStream(WorldPageStaticMeshHandle handle,
 // The heaps stay the BIND POSE (the pass's input).
 // ---------------------------------------------------------------------------
 bool tour::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
+    if (!EnsureSkinnedInputs(ctx))
+        return false;
+    if (skinnedDeformed_.empty())
+        skinnedDeformed_ =
+            ctx.CreateBuffer(skinnedDeformedSpanBytes_ * 2, BufferType_Storage, "skinned deformed");
+    return !skinnedDeformed_.empty();
+}
+
+bool tour::WorldPage::EnsureSkinnedInputs(ResourceManager& ctx) {
     if (skinnedGpuValid_)
         return !skinnedRanges_.empty();
     if (skinStreams_.empty() || !ctx_) {
@@ -453,8 +464,10 @@ bool tour::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
     // Reject a span that escaped the uint32 heap-id space (the deferred
     // base + every draw's (vi - base) math are 32-bit) instead of sizing a
     // truncated buffer and letting the skinning compute write past it.
-    if (maxEnd > UINT32_MAX)
+    if (maxEnd > UINT32_MAX) {
+        skinnedRanges_.clear();
         return false;
+    }
     skinnedDeformedBase_ = minBase;
     const uint32_t span = uint32_t(maxEnd) - minBase;
 
@@ -464,17 +477,7 @@ bool tour::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
     const size_t skinBytes = streamData.size() * sizeof(tour::PackedSkinInfluences);
     skinnedStream_ =
         ctx_->CreateBuffer(skinBytes > 0 ? skinBytes : 4, BufferType_Storage, "skinned stream");
-    // The deformed buffer is a PARITY DOUBLE BUFFER (two halves of the
-    // span): the driver flips a per-frame parity and points the pass's
-    // deformed BDA at the cur half (every render fetch follows the BDA -
-    // no consumer arithmetic changes), while the motion vector leg reads
-    // cur + PREV halves for the skinned motion vectors (this frame's +
-    // last frame's animated pose - the SMAA T2x resolve / DLSS / motion
-    // blur histories need TRUE mesh motion; static-heap vectors ghosted
-    // every animated mesh through those temporal consumers).
-    const size_t deformBytes = size_t(span) * 5 * sizeof(uint32_t);
-    skinnedDeformedSpanBytes_ = deformBytes;
-    skinnedDeformed_ = ctx_->CreateBuffer(deformBytes * 2, BufferType_Storage, "skinned deformed");
+    skinnedDeformedSpanBytes_ = size_t(span) * 5 * sizeof(uint32_t);
     // The ranges table: (heapBase, count, skinBase) rows (the compute
     // pass's per-range dispatch inputs; one workgroup per range).
     struct SkinnedRangeGpu {
@@ -489,7 +492,7 @@ bool tour::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
         table.push_back({r.heapVertexBase, r.vertexCount, r.skinBase, 0});
     skinnedRangesBuf_ = ctx_->CreateBuffer(
         table.size() * sizeof(SkinnedRangeGpu), BufferType_Storage, "skinned ranges");
-    if (skinnedStream_.empty() || skinnedDeformed_.empty() || skinnedRangesBuf_.empty()) {
+    if (skinnedStream_.empty() || skinnedRangesBuf_.empty()) {
         skinnedRanges_.clear();
         skinnedDeformedBase_ = UINT32_MAX;
         return false;
@@ -532,10 +535,16 @@ bool tour::WorldPage::SampleAnimationPose(float dt) {
         while (animTime_ > clip.duration)
             animTime_ -= clip.duration;
     }
+    return SampleAnimationAt(clip, animTime_);
+}
+
+bool tour::WorldPage::SampleAnimationAt(const tour::Clip& clip, double seconds) {
+    if (!hasSkeleton || skeleton.Count() == 0 || !std::isfinite(seconds))
+        return false;
     for (const tour::Track& t : clip.tracks) {
         if (t.joint >= m_hierarchy.localTransform.size())
             continue;
-        const glm::vec4 v = tour::SampleTrack(t, animTime_);
+        const glm::vec4 v = tour::SampleTrack(t, seconds);
         glm::mat4 local = m_hierarchy.localTransform[t.joint];
         // Decompose the current local (the bind channels for untracked
         // axes; exact round trip for TRS-authored locals).
@@ -787,8 +796,8 @@ std::vector<tour::WorldPageStaticMeshHandle> tour::WorldPage::UploadMeshes(
     }
 
     // =========================================================================
-    // 4. Four table-driven bulk uploads (one per heap; the RHI stages 512MB
-    //    blobs — one memcpy pass + one submit + one barrier set per blob)
+    // 4. Four table-driven bulk uploads, one per heap. Each staging
+    //    chunk gets one memcpy pass, one submit and one barrier set.
     // =========================================================================
 
     ctx_->BulkCopyBuffer(staticVertexFmtHeap.m_staticVertexPosBuffer,
@@ -820,7 +829,10 @@ std::vector<tour::WorldPageStaticMeshHandle> tour::WorldPage::UploadMeshes(
 
 std::vector<tour::WorldPageStaticMeshHandle> tour::WorldPage::UploadStaticMeshesDirect(
     const void* content,
-    std::span<const StaticGeometrySource> sources) {
+    std::span<const StaticGeometrySource> sources,
+    GeometryCopyQueue* deferred,
+    std::span<const WorldPageStaticMeshHandle> decodedRows) {
+    assert(decodedRows.empty() || (deferred && sources.size() == decodedRows.size()));
     std::vector<WorldPageStaticMeshHandle> handles;
     if (!content || sources.empty())
         return handles;
@@ -834,30 +846,37 @@ std::vector<tour::WorldPageStaticMeshHandle> tour::WorldPage::UploadStaticMeshes
     // cluster keeps only its own bookkeeping: the pool row + the
     // meshAllocations_ entry per mesh (the service hands the arena
     // tokens back CALLER-OWNED).
-    std::vector<StaticGeometryUpload> uploaded = UploadStaticGeometry(*ctx_, content, sources);
+    std::vector<StaticGeometryUpload> uploaded =
+        UploadStaticGeometry(*ctx_, content, sources, deferred);
     if (uploaded.empty())
         return handles;
 
-    // Pool entries + bookkeeping (the caller side of the service
-    // contract). The service's bulk copies are ALREADY STAGED by this
-    // point, so a failure here frees RETIREMENT-ORDERED (deferred) —
-    // the pre-extraction code could free the failed entry's fresh
-    // ranges in place only because nothing was staged before every
-    // pool entry existed.
+    // The entire batch has been carved. Copies may already be staged on
+    // the immediate path, so rollback uses normal timeline retirement.
     handles.resize(uploaded.size());
     for (size_t i = 0; i < uploaded.size(); ++i) {
-        handles[i] = staticMeshes.create(std::move(uploaded[i].mesh));
+        if (decodedRows.empty()) {
+            handles[i] = staticMeshes.create(std::move(uploaded[i].mesh));
+        } else {
+            // The CPU scene already links this pool row. Preserve its cooked
+            // sphere, meshlets, skin, URI and all existing node links.
+            handles[i] = decodedRows[i];
+            auto& target = *staticMeshes.get(handles[i]);
+            uploaded[i].mesh.geometry.sphereRadius = target.geometry.sphereRadius;
+            target.geometry = std::move(uploaded[i].mesh.geometry);
+            target.lightmapBase = uploaded[i].mesh.lightmapBase;
+        }
         if (handles[i].empty()) {
             // Same rollback contract as UploadMeshes: the
             // rolled-back DestroyMesh frees are retirement-ordered.
             for (size_t j = 0; j < i; ++j)
                 DestroyMesh(handles[j]);
-            // The failed entry's own fresh ranges were staged with the
-            // batch — deferred, never in place.
-            DeferFreeStaticMeshRanges(ctx_,
-                                      uploaded[i].alloc.vertexAllocation,
-                                      uploaded[i].alloc.indexAllocation,
-                                      uploaded[i].alloc.lightmapAllocation);
+            // No pool row owns the failed entry or any later allocation.
+            for (size_t j = i; j < uploaded.size(); ++j) {
+                const auto& alloc = uploaded[j].alloc;
+                DeferFreeStaticMeshRanges(
+                    ctx_, alloc.vertexAllocation, alloc.indexAllocation, alloc.lightmapAllocation);
+            }
             return {};
         }
         auto [it, inserted] = meshAllocations_.emplace(
@@ -873,6 +892,15 @@ std::vector<tour::WorldPageStaticMeshHandle> tour::WorldPage::UploadStaticMeshes
 // replays EXACTLY the deserializer's post-upload sequence - a promoted
 // sibling is indistinguishable from a load-time one.
 // -----------------------------------------------------------------------------
+
+static const smvk::CookedMeshlets* CanopyMeshlets(const tour::WorldPage& page,
+                                                  tour::WorldPageStaticMeshHandle mesh) {
+    if (!mesh || mesh.index() >= page.staticMeshes.capacity() ||
+        page.staticMeshes.getHandle(mesh.index()) != mesh)
+        return nullptr;
+    const auto* asset = page.staticMeshes.get(mesh);
+    return asset && asset->meshlets ? &*asset->meshlets : nullptr;
+}
 
 void tour::WorldPage::RegisterCanopyRanges(WorldPageStaticMeshHandle mesh,
                                            const smvk::StaticGeometrySource& src,
@@ -892,17 +920,21 @@ void tour::WorldPage::RegisterCanopyRanges(WorldPageStaticMeshHandle mesh,
     StoreCanopyRanges(
         mesh,
         canopy::ReadRanges(stream(src.shadeSrc, src.vertexCount, sizeof(PackedVertexShading)),
-                           stream(src.idxSrc, src.indexCount, sizeof(uint32_t))));
+                           stream(src.idxSrc, src.indexCount, sizeof(uint32_t)),
+                           CanopyMeshlets(*this, mesh)));
 }
 
 void tour::WorldPage::RegisterCanopyRanges(WorldPageStaticMeshHandle mesh, const MeshData& upload) {
-    StoreCanopyRanges(mesh, canopy::ReadRanges(upload));
+    StoreCanopyRanges(mesh, canopy::ReadRanges(upload, CanopyMeshlets(*this, mesh)));
 }
 
 void tour::WorldPage::RegisterCanopyRanges(WorldPageStaticMeshHandle mesh,
                                            std::span<const PackedVertexShading> shading,
                                            std::span<const uint32_t> indices) {
-    StoreCanopyRanges(mesh, canopy::ReadRanges(canopy::Bytes(shading), canopy::Bytes(indices)));
+    StoreCanopyRanges(mesh,
+                      canopy::ReadRanges(canopy::Bytes(shading),
+                                         canopy::Bytes(indices),
+                                         CanopyMeshlets(*this, mesh)));
 }
 
 void tour::WorldPage::StoreCanopyRanges(WorldPageStaticMeshHandle mesh, CanopyIndexRanges ranges) {

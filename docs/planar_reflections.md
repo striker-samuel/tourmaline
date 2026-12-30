@@ -58,9 +58,47 @@ For a bounded receiver, clip its conservative enclosing square in homogeneous cl
 
 The internal pass creates its own reduced-resolution HDR color and depth targets, appends a custom reflected RenderView before the view slab upload, reverses material culling and applies biased reversed-Z oblique clipping. The unbiased reflected VP is used for receiver sampling (identical projected XY/W). It traverses resident static render items independently of the main view, selects the coarsest available cooked LOD, sphere-culls against the receiver-cropped reflected frustum, rejects distant objects and caps submitted surface draws. It reuses the shared static vertex/index heaps and flight-local material/light/view publications. It does not consume or write main-view indirect commands, temporal culling or Hi-Z.
 
+For large stable lists, the CPU retains static spheres and narrows the next
+walk to an ordered list of possible draws. A padded distance and six padded
+clip planes cover small changes to the reflected camera. New planes must
+stay inside the measured rotation and translation bounds before the list
+can be reused. A range or flag-list change rebuilds it. Topology, transform,
+mesh bounds, residency and chart changes invalidate the spheres too.
+Untracked moving items and rows past the previous cap remain candidates.
+Every candidate still takes the exact live distance, frustum, material and
+draw-budget tests.
+
+Procedural canopy uses a separate visibility stream for the reflected
+view. Its solid draws can use task and mesh shaders when enabled and
+eligible. Distant octahedral cards stay indexed. These draws bypass the
+static CPU list. Both use the single-output `placement_surface.frag.hlsl.planar.spv`
+variant for the mirror's HDR attachment. The camera retains its three
+outputs and owns the cascade maps and screen-space light lists. If the
+mirror shader is missing, the renderer logs the failure once, skips
+reflected placement and retries on shader reload. See
+[GPU placement](gpu_placement.md#task-and-mesh-shaders-for-procedural-trees).
+
+In the Highlands lake test (eye 8262.05, 390, -2034.04 facing
+-0.009, -0.05, -1), both routes produced 82 draws and 75,528 reflected
+instances at retired frame 60. The task path scheduled 24,855 of 47,498
+meshlets. Vulkan synchronization validation on the RTX 5070 Ti found no
+hazards or unused shader outputs on either route. With the shared pipeline
+cache, 3840 × 2160 output, 2880 × 1620 internal and linear scaling, the
+largest RGB difference against the original three-output mirror shader
+was 2/255 at each of frames 32, 191 and 344.
+
+Five paired runs used the same task/mesh path, 356 moving frames each,
+single-pass canopy coverage, AA off, live DDGI, RT sun, SSR and fog.
+With per-pass timing enabled the first run's frame p95 changed from
+16.24 to 15.81 ms. Over the four repeats, median frame p95 went from
+16.11 to 15.87 ms and median GPU p95 from 12.89 to 12.77 ms. Median
+`PlanarCanopy` fell from 0.870 to 0.747 ms over the last 300 retired
+frames per repeat. These figures apply to the tree-lined shore. An empty
+reflected draw list does not have this fragment cost.
+
 The dedicated capture shader uses base color and emissive textures, directional sun and constant material ambient. Layered materials choose their dominant layer. Opaque static geometry is the default; masked geometry is optional. Terrain is captured using the L3 far grid (L2 fallback), with the same cropped frustum and distance limit, cheap sun/sky shading, holes preserved, reversed culling and no heightfield raymarch/shadows. Terrain blocks count against the shared draw cap before mesh draws. Transparent, skinned, particles, GPU-only instances without direct render items and nonresident geometry are not captured. Uncovered pixels retain the existing SSR/IBL/main HDR result using coverage alpha. No independent sky draw is needed for that fallback. The fullscreen composite is still full resolution and the CPU traversal is O(resident items), even after the draw cap. The cap uses traversal order, not a nearest-object priority queue. The simplified radiance will differ from full PBR. No temporal reuse is implemented; a visible receiver updates each frame.
 
-| Main geometry route | Internal capture |
+| Main geometry route | Internal capture of static mesh items |
 | --- | --- |
 | CPU indirect / direct | Separate direct reflected draw traversal |
 | GPU scene indexed | Same direct traversal; does not read main GPU commands |
@@ -68,6 +106,68 @@ The dedicated capture shader uses base color and emissive textures, directional 
 | Compute-filtered | Same direct traversal; does not read main-view Hi-Z |
  
 This deliberately shares one capture path across main backends rather than requiring four new culling implementations. Parity depends on every relevant resident mesh being directly drawable; validate streaming and GPU ownership with the matrix below. The capture does not change the main backend selection.
+
+### Editable scene bounds
+
+The main editor viewport passes its source revision to
+`WorldRenderer::SetPlanarSourceRevision` because source objects can be
+edited even when they have no static flag. A drag invalidates the
+spheres through the world's transform revision before mouse release.
+Source binding edits also invalidate them. A host that writes matrices
+outside the transform journal should leave this option at its default
+of `std::nullopt`. The runtime then caches only static rows.
+
+In the 405,535-node Highlands source scene on 29 December 2026,
+the reflected camera visited 202,766 uncached items every frame.
+With tracked source bounds, it visited 107,868 candidates and needed
+five mesh lookups instead of 1,101. A diagnostic trace showed a median
+of 0.28 ms for preparing and walking the list, down from 2.94 ms.
+Both recordings issued 21 draws. Moving a mesh by 1.125 m and undoing
+the change each discarded the cached list on the next capture.
+
+A separate six-launch comparison used the [same forest editor setup](gpu_placement.md#reimporting-trees-for-the-live-editor)
+with the rebuilt trees and both task/mesh paths. The first 299-frame
+Lit samples gave p50 / p95 of 13.04 / 14.33 ms before and
+10.15 / 11.07 ms after. The medians of the next two runs were
+12.90 / 13.92 ms before and 10.18 / 11.11 ms after. GPU p95 stayed
+near 7.9 ms. These are elapsed editor frame times including immediate
+presentation. The 8 ms target for the entire frame remains open.
+
+### Skipping masked objects before the spatial test
+
+The default solid-only capture excludes `IteratorFlagBit_Masked` from
+`World::ItemIndicesFor`. The draw-list cache keys on both required
+and excluded flags. Otherwise the mirror walks every masked object
+every frame because those objects never populate its sphere cache.
+Changing `includeMasked` selects the matching ordered list. A flag
+rebuild invalidates both lists, including same-size replacements.
+
+A separate Highlands editor test toggled masked geometry at frames
+90 and 150. The forest camera visited 15,092 candidates instead of
+107,868 with the option off. The median time for list lookup, bounds
+preparation and traversal at frames 45, 60 and 75 fell from 272 to
+108 microseconds. The 21 draws stayed in the same order. At a second
+position near the lake, the solid-only pass visited 5,846 instead of
+98,622 candidates. Both versions recorded 411 draws, then reached
+the 512-draw cap with masks enabled, then returned to 411. Ordered
+draw digests matched at every 15-frame sample from 45 through 210.
+The first switch can rebuild the shortlist and populate new bounds.
+
+On a separate 4K benchmark with solid tree task/mesh, vertex-shaded
+grass, 2880 × 1620 internal and linear scaling, each version ran five
+times per route with the shared cache and no pass tracing. The flight
+loop p95 changed from 16.51 to 16.23 ms on the first launch and from
+16.60 to 16.35 ms on the median of four repeats. The walking loop
+p95 changed from 18.99 to 18.41 ms on the first launch and 18.77 to
+18.74 ms on repeat. Walking p99 rose from 19.40 to 19.67 ms on repeat.
+The reflection recording cost fell by about 0.16 ms on both routes.
+The GPU still took 15.74 ms at p95 on foot.
+
+In the 1147 × 860 editor viewport with terrain scatter on task/mesh,
+the first Lit loop p95 was 9.59 ms before and 9.82 ms after. Median
+p95 across two repeat launches fell from 9.71 to 9.46 ms. GPU p95 on
+repeat was 7.22 and 7.20 ms. Both builds used the shared cache and the
+same preview settings.
 
 ## External capture API
 

@@ -61,6 +61,9 @@ struct SourceRecord {
     // material default. Forwarded to the lit FS location-9 input.
     uint32_t userData = 0;
     uint32_t blockOrder = InvalidIndex;
+    // Transient index for returning the binding to the current topology.
+    // Persistent identity is still the registration + source slot + generation.
+    uint32_t worldNode = InvalidIndex;
 };
 // Flattened root nodes in draw order within each movable block. Bind once
 // per topology. The ordinary transform journal remains the CPU authority.
@@ -86,6 +89,7 @@ struct SyncStats {
     bool topologyReconciled = false;
     bool geometryRefreshed = false;
     uint32_t geometryMeshesVisited = 0;
+    uint32_t userDataUpdated = 0;
 };
 
 // Conservative readiness gate for *future* draw consumers. An alive
@@ -312,9 +316,13 @@ class SceneRegistry {
         auto it = instances_.find(key);
         if (it == instances_.end())
             return false;
-        if (!UpdateRow(it->second, model, db))
+        return UpdateBound(it->second, model, db);
+    }
+
+    [[nodiscard]] bool UpdateBound(InstanceId id, const glm::dmat4& model, RenderDatabase& db) {
+        if (!UpdateRow(id, model, db))
             return false;
-        changed_.push_back(it->second);
+        changed_.push_back(id);
         return true;
     }
 
@@ -340,7 +348,10 @@ class SceneRegistry {
         return UpdateGlobal(key, glm::dmat4(model), db);
     }
 
-    SyncStats Reconcile(std::span<const SourceRecord> sources, RenderDatabase& db) {
+    SyncStats Reconcile(std::span<const SourceRecord> sources,
+                        RenderDatabase& db,
+                        std::span<InstanceId> bindings = {}) {
+        std::fill(bindings.begin(), bindings.end(), InstanceId{});
         SyncStats stats{};
         std::unordered_set<SourceKey, SourceKeyHash> seen, usedMeshes;
         seen.reserve(sources.size());
@@ -369,11 +380,15 @@ class SceneRegistry {
             if (it == instances_.end()) {
                 auto handle = db.instances.Insert(data);
                 if (handle) {
+                    if (r.worldNode < bindings.size())
+                        bindings[r.worldNode] = handle;
                     instances_.emplace(r.instance, handle);
                     changed_.push_back(handle);
                     ++stats.created;
                 }
             } else {
+                if (r.worldNode < bindings.size())
+                    bindings[r.worldNode] = it->second;
                 const Instance* old = db.instances.Get(it->second);
                 if (old && std::memcmp(old, &data, sizeof(data)) != 0 &&
                     db.instances.Update(it->second, data)) {
@@ -465,7 +480,7 @@ class WorldSynchronizer {
                             ++chunk;
                         if (block[i] >= nodeCount || blockNodes_[block[i]].chunk)
                             throw std::invalid_argument("Invalid or duplicate instance block node");
-                        blockNodes_[block[i]] = {{}, chunk, order++};
+                        blockNodes_[block[i]] = {chunk, order++};
                     }
                 }
             }
@@ -473,6 +488,10 @@ class WorldSynchronizer {
                 nodeKeys_ = static_cast<SourceKey*>(
                     smvk::AppArena().Allocate(nodeCount * sizeof(SourceKey), alignof(SourceKey)));
                 std::uninitialized_value_construct_n(nodeKeys_, nodeCount);
+                using Id = SceneRegistry::InstanceId;
+                nodeInstances_ = static_cast<Id*>(
+                    smvk::AppArena().Allocate(nodeCount * sizeof(Id), alignof(Id)));
+                std::uninitialized_value_construct_n(nodeInstances_, nodeCount);
                 nodeKeyCapacity_ = nodeCount;
             }
             nodeKeyCount_ = nodeCount;
@@ -542,6 +561,7 @@ class WorldSynchronizer {
                                  maxRecords * sizeof(MeshSourceEntry), alignof(MeshSourceEntry)))
                            : nullptr;
             size_t recordCount = 0;
+            userDataBindings_.clear();
             hasVegetation_ = false;
             size_t meshCount = 0;
             // Diagnostic (TOURMALINE_PHYSICAL_DIAG=1): count the draw items whose
@@ -579,6 +599,7 @@ class WorldSynchronizer {
                     continue;
                 }
                 SourceRecord record{};
+                record.worldNode = item.node;
                 if (!blockNodes_.empty())
                     record.blockOrder = blockNodes_[item.node].order;
                 record.instance = key;
@@ -588,6 +609,8 @@ class WorldSynchronizer {
                 record.globalModel = tour::GlobalTransformDouble(world.m_hierarchy, item.node);
                 record.material = item.material; // interim World index
                 record.userData = world.ResolvedItemUserData(item);
+                if (item.materialInstance != 0)
+                    userDataBindings_.push_back({item.materialInstance, item.node, item.material});
                 // Closeup fades need a discarding MASK depth pass, even if the
                 // authored material is opaque. The FS applies the distance
                 // factor every frame, so no per-camera CPU publication is
@@ -675,9 +698,14 @@ class WorldSynchronizer {
                 std::stable_sort(records, records + recordCount, [](const auto& a, const auto& b) {
                     return a.blockOrder < b.blockOrder;
                 });
-            stats = registry_.Reconcile(std::span<const SourceRecord>(records, recordCount), db);
+            stats = registry_.Reconcile(std::span<const SourceRecord>(records, recordCount),
+                                        db,
+                                        {nodeInstances_, nodeKeyCount_});
             std::destroy_n(records, recordCount);
             stats.topologyReconciled = true;
+            std::sort(userDataBindings_.begin(),
+                      userDataBindings_.end(),
+                      [](const auto& a, const auto& b) { return a.handle < b.handle; });
             // Read-only hierarchical-instancing diagnostic (TOURMALINE_GRID_DIAG=1):
             // report the repeated-subtree (grid cell) reduction, no DB mutation.
             if (const char* e = std::getenv("TOURMALINE_GRID_DIAG"); e && std::atoi(e) != 0) {
@@ -745,17 +773,16 @@ class WorldSynchronizer {
                 return stats;
             const bool meshPublicationChanged = geometryRevision_ != geometryRevision;
             revision_ = world.gpuSceneTopologyRevision;
+            userDataRevision_ = world.userDataRevision;
             geometryRevision_ = geometryRevision;
             if (rebuildLeaves) {
+                leafIndex_.Clear();
                 leafRegistry_.Clear(db);
                 (void)registry_.TakeDeltas();
                 for (size_t node = 0; node < nodeKeyCount_; ++node) {
-                    if (const auto id = registry_.Find(nodeKeys_[node])) {
-                        auto* member = blockNodes_.empty() ? nullptr : &blockNodes_[node];
-                        if (member && member->chunk)
-                            member->id = id;
-                        leafRegistry_.Upsert(id, db, member ? member->chunk : 0);
-                    }
+                    if (const auto id = nodeInstances_[node])
+                        leafRegistry_.Upsert(
+                            id, db, blockNodes_.empty() ? 0 : blockNodes_[node].chunk);
                 }
                 stats.leafPublicationOk = leafRegistry_.Flush(db);
             } else {
@@ -778,31 +805,34 @@ class WorldSynchronizer {
                 return stats; // keep prior revision; retry before any GPU upload
             geometryRevision_ = geometryRevision;
         }
-        // Recalc can append the same node multiple times before a frame.
+        if (userDataRevision_ != world.userDataRevision)
+            RefreshUserData(world, db, stats);
+        // The scene queues each changed node once until we drain the journal.
+        // Consume its final transform via the topology's generational handle.
+        // UpdateRow also rejects redundant writes. Leaf publication sorts
+        // changes by cell and member, independent of journal order.
         auto& dirty = world.m_hierarchy.gpuSceneGlobalChanges;
-        std::sort(dirty.begin(), dirty.end());
-        dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
         uint32_t previousChunk = 0;
         for (::tour::NodeId node : dirty) {
-            if (node < blockNodes_.size() && blockNodes_[node].id) {
-                const auto& member = blockNodes_[node];
-                if (SceneRegistry::UpdateRow(
-                        member.id, tour::GlobalTransformDouble(world.m_hierarchy, node), db)) {
-                    if (previousChunk != member.chunk)
-                        leafRegistry_.RefitChunk(member.chunk);
-                    previousChunk = member.chunk;
-                    ++stats.updated;
-                }
-                continue;
-            }
-            if (node < nodeKeyCount_ && node < world.m_hierarchy.globalTransform.size() &&
-                registry_.UpdateGlobal(
-                    nodeKeys_[node], tour::GlobalTransformDouble(world.m_hierarchy, node), db))
-                ++stats.updated;
-        }
-        for (::tour::NodeId node : dirty)
             if (node < world.m_hierarchy.gpuSceneGlobalQueued.size())
                 world.m_hierarchy.gpuSceneGlobalQueued[node] = 0;
+            if (node >= nodeKeyCount_ || !nodeInstances_[node] ||
+                node >= world.m_hierarchy.globalTransform.size())
+                continue;
+            const auto id = nodeInstances_[node];
+            const auto model = tour::GlobalTransformDouble(world.m_hierarchy, node);
+            const uint32_t chunk = blockNodes_.empty() ? 0 : blockNodes_[node].chunk;
+            if (chunk) {
+                if (SceneRegistry::UpdateRow(id, model, db)) {
+                    if (previousChunk != chunk)
+                        leafRegistry_.RefitChunk(chunk);
+                    previousChunk = chunk;
+                    ++stats.updated;
+                }
+            } else if (registry_.UpdateBound(id, model, db)) {
+                ++stats.updated;
+            }
+        }
         dirty.clear();
         stats.leafPublicationOk = SyncLeaves(db, meshPublicationChanged);
         return stats;
@@ -810,11 +840,21 @@ class WorldSynchronizer {
     [[nodiscard]] const HierarchySpatialIndex& HierarchyIndex() const {
         return hierarchyIndex_;
     }
+    // The RT pass runs before Synchronize. Never resolve a previous page's
+    // transform indices against a different topology.
+    [[nodiscard]] std::span<const uint32_t> HierarchySources(const World& world) const {
+        if (world_ != &world || revision_ != world.gpuSceneTopologyRevision)
+            return {};
+        return hierarchySources_;
+    }
     void Reset(RenderDatabase& db) {
+        hierarchySources_.clear();
         hierarchyIndex_.Rebuild({});
         blockNodes_.clear();
+        userDataBindings_.clear();
         db.hierarchyInstances = {};
         db.hierarchyTransforms = {};
+        leafIndex_.Clear();
         leafRegistry_.Clear(db);
         registry_.Clear(db);
         (void)registry_.TakeDeltas();
@@ -833,6 +873,15 @@ class WorldSynchronizer {
     }
     [[nodiscard]] std::span<const LeafTicket> LeafTicketsFrame(const RenderDatabase& db) const {
         return leafRegistry_.TicketsFrame(db);
+    }
+    // Borrowed until the next Synchronize or Reset.
+    [[nodiscard]] std::span<const LeafTicket> PublishedLeafTickets(const RenderDatabase& db) {
+        return leafRegistry_.PublishedTickets(db);
+    }
+    [[nodiscard]] FrameCandidateSelection SelectPublishedLeaves(const RenderDatabase& db,
+                                                                const RelativeFrustum& view,
+                                                                uint32_t maxCandidates) {
+        return leafIndex_.Select(db, leafRegistry_, view, MaxPassedLeafRanges, maxCandidates);
     }
     [[nodiscard]] size_t LeafCount() const {
         return leafRegistry_.LeafCount();
@@ -906,6 +955,7 @@ class WorldSynchronizer {
     }
 
     void EmitHierarchyInstances(const World& world, RenderDatabase& db) {
+        hierarchySources_.clear();
         // Both dense tables are topology snapshots. Rebuild them together so
         // repeated syncs and page retirement cannot leave stale placements.
         db.hierarchyInstances = {};
@@ -945,6 +995,7 @@ class WorldSynchronizer {
                             }
                         }
                         (void)db.hierarchyTransforms.Insert(t);
+                        hierarchySources_.push_back(node);
                         const auto center =
                             glm::vec3(t.local * glm::vec4(glm::vec3(t.localSphere), 1.0f));
                         // Frobenius norm also bounds a sheared basis.
@@ -1067,13 +1118,83 @@ class WorldSynchronizer {
     }
 
     LeafRegistry leafRegistry_;
+    PublishedLeafIndex leafIndex_;
     HierarchySpatialIndex hierarchyIndex_;
+    std::vector<uint32_t> hierarchySources_;
     struct BlockNode {
-        Handle<Instance> id{};
         uint32_t chunk = 0, order = InvalidIndex;
     };
     std::vector<BlockNode> blockNodes_;
     const World* world_ = nullptr;
+    struct UserDataBinding {
+        uint64_t handle;
+        uint32_t node;
+        uint32_t material;
+    };
+    std::vector<UserDataBinding> userDataBindings_;
+    uint64_t userDataRevision_ = 0;
+
+    // Material defaults use the world's already sorted PSO ranges. Individual
+    // overrides only visit their bound nodes. The database handles per-flight
+    // dirty rows. Neither change moves an instance or invalidates its leaf.
+    void RefreshUserData(const World& world, RenderDatabase& db, SyncStats& stats) {
+        const auto refresh = [&](const World::RenderItem& item) {
+            if (item.node >= nodeKeyCount_)
+                return;
+            const auto id = nodeInstances_[item.node];
+            const auto* old = db.instances.Get(id);
+            if (!old || old->refs.z != item.material)
+                return;
+            const uint32_t value = world.ResolvedItemUserData(item);
+            if (value != old->userData) {
+                Instance next = *old;
+                next.userData = value;
+                if (db.instances.Update(id, next))
+                    ++stats.userDataUpdated;
+            }
+        };
+        const auto count = world.userDataRevision - userDataRevision_;
+        const auto& bins = world.psoBinOffset_;
+        if (count > World::kUserDataHistory || bins.back() != world.drawItems.size()) {
+            // A sleeping view or a burst can overrun the history. Resolve
+            // the final values once without rebuilding geometry or bounds.
+            for (const auto& item : world.drawItems)
+                refresh(item);
+        } else {
+            std::array<uint64_t, World::kUserDataHistory> keys;
+            for (size_t i = 0; i < count; ++i)
+                keys[i] = world.userDataChanges[(userDataRevision_ + i) % keys.size()];
+            std::sort(keys.begin(), keys.begin() + count);
+            for (size_t i = 0; i < count; ++i) {
+                const auto key = keys[i];
+                if (i && key == keys[i - 1])
+                    continue;
+                if (key > UINT32_MAX) {
+                    auto it = std::lower_bound(
+                        userDataBindings_.begin(),
+                        userDataBindings_.end(),
+                        key,
+                        [](const auto& row, uint64_t value) { return row.handle < value; });
+                    for (; it != userDataBindings_.end() && it->handle == key; ++it)
+                        refresh(
+                            {.node = it->node, .material = it->material, .materialInstance = key});
+                    continue;
+                }
+                for (size_t bin = 1; bin < bins.size(); ++bin) {
+                    const auto end = world.drawItems.begin() + bins[bin];
+                    auto it = std::lower_bound(
+                        world.drawItems.begin() + bins[bin - 1],
+                        end,
+                        key,
+                        [](const auto& item, uint64_t value) { return item.material < value; });
+                    for (; it != end && it->material == key; ++it)
+                        refresh(*it);
+                }
+            }
+        }
+        userDataRevision_ = world.userDataRevision;
+    }
+
     uint64_t revision_ = ~uint64_t(0);
     uint64_t geometryRevision_ = ~uint64_t(0);
     struct MeshSourceEntry {
@@ -1081,6 +1202,7 @@ class WorldSynchronizer {
         uint32_t worldIndex = InvalidIndex;
     };
     SourceKey* nodeKeys_ = nullptr; // AppArena-owned, retained across topology refreshes
+    SceneRegistry::InstanceId* nodeInstances_ = nullptr; // same lifetime and indexing as nodeKeys_
     size_t nodeKeyCount_ = 0, nodeKeyCapacity_ = 0;
     MeshSourceEntry* meshSources_ = nullptr; // AppArena-owned, persistent
     size_t meshSourceCount_ = 0, meshSourceCapacity_ = 0;

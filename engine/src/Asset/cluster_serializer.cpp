@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include <Engine/Asset/cluster_serializer.h>
-#include <Engine/WorldPartition/env_tile_pak.h>
 #include <Engine/Renderer/gpu_scene_leaf_bake.h>
 #include <Engine/Scene/static_export.h>
+#include <Engine/WorldPartition/env_tile_pak.h>
 
 #include <algorithm>
 #include <cmath>
@@ -12,15 +12,19 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
 
 #include <glm/gtc/type_ptr.hpp>
 
+#include "../Utils/decoded_tail.h"
+#include <Engine/App/district_load.h>
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/asset_registry.h>
 #include <Engine/Asset/ktx_decode.h> // IsKtx2Magic (fail-closed KTX2 magic gate)
+#include <Engine/Asset/ktx_write.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/meshlet.h>
 #include <Engine/Placement/canopy_indices.h>
@@ -261,12 +265,7 @@ TexCookResult CookTexturePayload(const TexCookJob& job) {
                     r.srcBytes = cooked.size();
                 }
             } else {
-                ktx_uint8_t* out = nullptr;
-                ktx_size_t outSize = 0;
-                if (ktxTexture2_WriteToMemory(ktxTex, &out, &outSize) == KTX_SUCCESS && out &&
-                    outSize > 0) {
-                    cooked.assign(out, out + outSize);
-                    free(out); // KTX-Software documents free() for this buffer
+                if (tour::WriteKtx2Blob(*ktxTex, cooked)) {
                     std::fprintf(
                         stderr,
                         "[cook] texture '%s': %u comps%s -> BCn (vkFormat %u, %.2f -> %.2f MB)\n",
@@ -280,7 +279,6 @@ TexCookResult CookTexturePayload(const TexCookJob& job) {
                     embedSize = cooked.size();
                     r.srcBytes = cooked.size();
                 } else {
-                    free(out); // defensive: partial allocation
                     std::fprintf(stderr,
                                  "[cook] texture '%s': BCn write-back failed — embedding the pink "
                                  "error texture (recook with a fixed source)\n",
@@ -1005,8 +1003,6 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
         std::vector<::tour::WorldPageMaterialHandle> matHandles;
         const_cast<::tour::WorldPage&>(cluster).materials.forEachHandle(
             [&](::tour::WorldPageMaterialHandle h) { matHandles.push_back(h); });
-        std::vector<std::string> matUris;
-        matUris.reserve(matHandles.size());
 
         // Normal-slot texture URIs (see TexCookJob::forceLinear): collected
         // while the material blobs are written below, consumed by the texture
@@ -1031,14 +1027,18 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             std::string uri = cluster.GetMaterialUri(h).Str();
             if (uri.empty())
                 uri = "<cluster-local>#mat." + std::to_string(h.index());
-            matUris.push_back(uri);
-            auto idIt = matIdByUri.find(uri);
+            // Tour overrides mutate the material without changing the source URI.
+            // Keep the mesh family shared, but isolate each world's material variants.
+            const std::string key = cluster.independentWorldStem.empty()
+                                        ? uri
+                                        : cluster.independentWorldStem + "/" + uri;
+            auto idIt = matIdByUri.find(key);
             if (idIt != matIdByUri.end()) {
                 local.mat[h.index()] = idIt->second;
                 continue;
             }
             const uint32_t pakId = static_cast<uint32_t>(matIdByUri.size());
-            matIdByUri[uri] = pakId;
+            matIdByUri[key] = pakId;
             local.mat[h.index()] = pakId;
 
             const ::tour::Material* mat = const_cast<::tour::WorldPage&>(cluster).materials.get(h);
@@ -1080,7 +1080,7 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             // Never serialize a session-local RHI index as a portable slot.
             PutStr(blob, texUriForRhi(mat->values.textures2[1]));
 
-            if (!writer.AddBlob(::tour::PakAssetKind::Material, uri, std::move(blob)))
+            if (!writer.AddBlob(::tour::PakAssetKind::Material, key, std::move(blob)))
                 return fail("invalid material uri: " + uri);
         }
 
@@ -2130,38 +2130,35 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             return fail("mesh plan blob rejected");
     }
 
-    // Cooked GI registry (pak-level, one blob): union of the clusters'
-    // named bake bindings, first-seen order. Loaders enforce one
-    // binding per kind for now (first wins + warn); the blob simply
-    // lists what the cook registered.
-    {
-        std::vector<::tour::GiBinding> unionBindings;
-        for (const ::tour::WorldPage* cp : clusters) {
-            for (const ::tour::GiBinding& b : cp->giBindings) {
-                if (b.name.empty())
-                    continue;
-                bool seen = false;
-                for (const ::tour::GiBinding& u : unionBindings)
-                    if (u.kind == b.kind && u.name == b.name) {
-                        seen = true;
-                        break;
-                    }
-                if (!seen)
-                    unionBindings.push_back(b);
-            }
+    // Partitions of one scene share their bindings. Independent worlds must
+    // select their registry before the renderer applies first-wins precedence.
+    std::map<std::string, std::vector<::tour::GiBinding>> registries;
+    for (const auto* page : clusters) {
+        auto& bindings = registries[page->independentWorldStem];
+        for (const auto& b : page->giBindings) {
+            if (!b.name.empty() &&
+                std::none_of(bindings.begin(), bindings.end(), [&](const auto& u) {
+                    return u.kind == b.kind && u.name == b.name;
+                }))
+                bindings.push_back(b);
         }
-        if (!unionBindings.empty()) {
-            std::vector<uint8_t> blob;
-            PutU32(blob, static_cast<uint32_t>(unionBindings.size()));
-            for (const ::tour::GiBinding& b : unionBindings) {
-                PutU32(blob, static_cast<uint32_t>(b.kind));
-                PutStr(blob, b.name);
-            }
-            if (!writer.AddBlob(::tour::PakAssetKind::Gi, "<cluster-local>#gi", std::move(blob)))
-                return fail("gi registry blob rejected");
-            if (stats)
-                stats->giBindings = static_cast<uint32_t>(unionBindings.size());
+    }
+    if (stats)
+        stats->giBindings = 0;
+    for (const auto& [stem, bindings] : registries) {
+        if (bindings.empty())
+            continue;
+        std::vector<uint8_t> blob;
+        PutU32(blob, static_cast<uint32_t>(bindings.size()));
+        for (const auto& b : bindings) {
+            PutU32(blob, static_cast<uint32_t>(b.kind));
+            PutStr(blob, b.name);
         }
+        if (!writer.AddBlob(
+                ::tour::PakAssetKind::Gi, ::tour::GiRegistryPath(stem), std::move(blob)))
+            return fail("gi registry blob rejected");
+        if (stats)
+            stats->giBindings += static_cast<uint32_t>(bindings.size());
     }
 
     if (stats) {
@@ -2286,8 +2283,8 @@ bool ParseSceneBlob(
         if (!c.ok || node >= nodeCount)
             return fail("bad scene material mapping");
         if (maps && maps->materials) {
-            if (pakId >= maps->materials->size())
-                return fail("bad scene material mapping");
+            if (pakId >= maps->materials->size() || (*maps->materials)[pakId].empty())
+                return fail("bad scene material mapping (foreign or unscoped variant, recook)");
             scene.tables.materials.push_back(
                 ::tour::MaterialRow{node, (*maps->materials)[pakId].index()});
         }
@@ -3017,7 +3014,8 @@ std::vector<PakSceneInfo> ListPakScenes(const ::tour::PakReader& reader, std::st
 // id, so the deserializer uploads only those — never the whole pak's mesh set
 // (which, across a partitioned multi-scene pak, would overflow the heap).
 static std::vector<uint8_t> PeekSceneMeshPakIds(std::span<const uint8_t> payload,
-                                                size_t meshCount) {
+                                                size_t meshCount,
+                                                std::vector<uint8_t>* materials) {
     std::vector<uint8_t> refs(meshCount, 0);
     Cursor c{payload, 0};
     const uint32_t nodeCount = c.u32();
@@ -3036,11 +3034,191 @@ static std::vector<uint8_t> PeekSceneMeshPakIds(std::span<const uint8_t> payload
         if (pakId < refs.size())
             refs[pakId] = 1;
     }
+    if (materials) {
+        const auto count = c.u32();
+        for (uint32_t i = 0; i < count && c.ok; ++i) {
+            c.u32();
+            const auto id = c.u32();
+            if (c.ok && id < materials->size())
+                (*materials)[id] = 1;
+        }
+    }
     return refs;
 }
 
-std::unique_ptr<::tour::WorldPage> DeserializeCluster(
-    ResourceManager& ctx,
+bool LoadPageBakes(::tour::WorldPage& page,
+                   const ::tour::PakReader& reader,
+                   uint32_t sceneIndex,
+                   std::string& err,
+                   const std::shared_ptr<const ::tour::PakImage>& imagePin) {
+    auto fail = [&](const std::string& reason) {
+        err = reason;
+        return false;
+    };
+    // --- Bake payloads (GI/cubemap content riding as Texture blobs) ------
+    // sggi/sgrv/givolume/manifests/sglm + cubemap manifests/KTX2s ALL under
+    // gi/ (the canonical bake-asset home — cubemaps at gi/cubemaps/<id>.*,
+    // the id-keyed capture-set paths): CLUSTER-OWNED payload bytes (the
+    // entity home — see ::tour::WorldPage::bakePayloads / ::tour::World::ReadBakeBytes),
+    // never RHI textures. Excluded from the texture passes below (the
+    // KTX decoder would fail the non-KTX ones anyway; the
+    // CubemapLibrary decodes the cubemap KTX2s itself, so the old
+    // double-decode dies too).
+    const auto isBakePath = [](const std::string& p) { return p.rfind("gi/", 0) == 0; };
+    if (::tour::HasIndependentWorlds(reader)) {
+        const auto scenes = ListPakScenes(reader, &err);
+        if (sceneIndex >= scenes.size() || scenes[sceneIndex].name.empty())
+            return fail("invalid independent world index or name");
+        page.independentWorldStem = ::tour::SceneBakeStem(scenes[sceneIndex].name);
+    }
+    const auto& stem = page.independentWorldStem;
+    if (!stem.empty() && reader.Find(::tour::PakAssetKind::Gi, ::tour::GiRegistryPath({})))
+        return fail("independent worlds with shared GI bindings require a recook");
+    if (const auto* registry =
+            reader.Find(::tour::PakAssetKind::Gi, ::tour::GiRegistryPath(stem))) {
+        std::string reason;
+        if (!ParseGiRegistryBlob(reader.Payload(*registry), page.giBindings, reason))
+            return fail("gi registry rejected: " + reason);
+    }
+    std::unordered_set<std::string> ownedBakes;
+    if (!stem.empty()) {
+        if (const auto* plan =
+                reader.Find(::tour::PakAssetKind::Plan, ::tour::GiRegistryPath(stem))) {
+            auto paths = reader.Payload(*plan);
+            while (!paths.empty()) {
+                const auto end = std::find(paths.begin(), paths.end(), uint8_t(0));
+                if (end == paths.end() || end == paths.begin())
+                    return fail("invalid world bake path list");
+                const size_t length = size_t(end - paths.begin());
+                ownedBakes.emplace(reinterpret_cast<const char*>(paths.data()), length);
+                paths = paths.subspan(length + 1);
+            }
+        }
+    }
+    const std::string worldPrefix = "gi/" + stem + ".";
+    bool bakeBorrowedAny = false;
+    for (const auto& entry : reader.Entries()) {
+        const auto* e = &entry;
+        if (e->kind != ::tour::PakAssetKind::Texture || !isBakePath(e->path))
+            continue;
+        // Filter before decompressing. DDGI uses scoped filenames, while
+        // captures and volumes keep the canonical paths inside their manifests.
+        if (!stem.empty()) {
+            const bool worldBake = e->path.ends_with(".ddgipage") ||
+                                   e->path.ends_with(".ddgimanifest") ||
+                                   e->path.ends_with(".rayhulls");
+            if (worldBake ? !e->path.starts_with(worldPrefix) : !ownedBakes.contains(e->path))
+                continue;
+        }
+        ::tour::PakTexturePayload p;
+        const bool v4 = ::tour::ParseTexturePayloadV4(reader.Payload(*e), p);
+        if (!v4 && !::tour::ParseTexturePayload(reader.Payload(*e), p)) {
+            // Not a texture-envelope payload (foreign blob): skip.
+            continue;
+        }
+        if ((e->flags & ::tour::PakEntryFlag_Lz4) != 0 || !imagePin) {
+            // LZ4 entries decompress into the READER's cache (reader
+            // lifetime, not the pinned image) — and without an image pin
+            // there is nothing to borrow from: own a copy either way.
+            ::tour::WorldPage::BakePayload bp;
+            bp.owned.assign(p.ktxBytes.begin(), p.ktxBytes.end());
+            page.AddBakePayload(e->path, std::move(bp.owned));
+        } else {
+            // Uncompressed + pinned image: the payload span borrows the
+            // pak IMAGE — pin it on the cluster (same contract as the
+            // digest tails) and keep the span zero-copy.
+            page.AddBakePayloadBorrowed(e->path, p.ktxBytes);
+            bakeBorrowedAny = true;
+        }
+    }
+    if (bakeBorrowedAny)
+        page.PinPakImage(imagePin);
+    return true;
+}
+
+} // namespace smvk
+
+namespace tour {
+struct DistrictUpload {
+    std::unique_ptr<WorldPage> page;
+    std::shared_ptr<const PakImage> source;
+    struct MeshBatch {
+        std::vector<smvk::StaticGeometrySource> sources;
+        std::vector<WorldPageStaticMeshHandle> rows;
+    } meshes, proxies;
+    std::vector<uint8_t> proxyBlob;
+    std::vector<WorldPageStaticMeshHandle> proxyBases;
+    struct Binding {
+        WorldPageMaterialHandle handle;
+        std::array<std::string, 6> uris;
+    };
+    std::vector<Binding> bindings;
+    GeometryCopyQueue copies;
+    TextureStreamer::InitialCaps caps{};
+
+    void PackProxy(WorldPageStaticMeshHandle base,
+                   const smvk::StaticGeometrySource& original,
+                   std::span<const glm::vec3> positions,
+                   std::span<const uint32_t> indices) {
+        // Do the AoS conversion here, before the worker hands over the slab.
+        smvk::StaticGeometrySource src{};
+        src.posSrc = proxyBlob.size();
+        src.shadeSrc = src.posSrc + positions.size_bytes();
+        src.idxSrc = src.shadeSrc + positions.size() * sizeof(PackedVertexShading);
+        src.vertexCount = uint32_t(positions.size());
+        src.indexCount = uint32_t(indices.size());
+        src.aabbMin = original.aabbMin;
+        src.aabbMax = original.aabbMax;
+        static_assert(sizeof(PackedVertexPosition) == sizeof(glm::vec3));
+        proxyBlob.resize(src.idxSrc + indices.size_bytes());
+        MeshVertex vertex{};
+        PackedVertexPosition p;
+        PackedVertexShading shading;
+        PackedVertexLightmap lm;
+        for (size_t i = 0; i < positions.size(); ++i) {
+            vertex.pos = positions[i];
+            PackMeshVertex(vertex, p, shading, lm);
+            std::memcpy(proxyBlob.data() + src.posSrc + i * sizeof(p), &p, sizeof(p));
+            std::memcpy(
+                proxyBlob.data() + src.shadeSrc + i * sizeof(shading), &shading, sizeof(shading));
+        }
+        std::memcpy(proxyBlob.data() + src.idxSrc, indices.data(), indices.size_bytes());
+        proxies.sources.push_back(src);
+        proxyBases.push_back(base);
+    }
+};
+
+struct DistrictBatch {
+    bool fullCutouts = false;
+    DistrictUploadPtr initial;
+    struct Texture {
+        std::string uri;
+        PakTexturePayload payload;
+        smvk::TextureStreamMeta meta;
+        bool hasMeta = false;
+        bool opacity = false;
+    };
+    std::vector<Texture> textures;
+    struct Image {
+        std::unique_ptr<ktxTexture2, decltype(&ktxTexture2_Destroy)> data;
+        size_t bytes;
+    };
+    std::vector<Image> decoded;
+    size_t next = 0;
+    size_t cursor = 0;
+};
+void DistrictDelete::operator()(DistrictBatch* b) const {
+    delete b;
+}
+void DistrictDelete::operator()(DistrictUpload* p) const {
+    delete p;
+}
+} // namespace tour
+
+namespace smvk {
+
+static std::unique_ptr<::tour::WorldPage> ReadCluster(
+    ResourceManager* ctx,
     const ::tour::PakReader& reader,
     std::string* err,
     uint32_t sceneIndex,
@@ -3049,7 +3227,9 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
     const ExternalTextureResolver* externalTexture,
     size_t sceneNodeBudget,
     size_t textureMaxThreads,
-    bool localUploadDrain) { // Failure after textures/meshes were queued in the upload streamer
+    bool localUploadDrain,
+    ::tour::DistrictBatch*
+        district) { // Failure after textures/meshes were queued in the upload streamer
     // leaves transfer command buffers + graphics acquire barriers
     // referencing the partial cluster's VkImages/VkBuffers. The cluster
     // is destroyed on return, so drain the streamer first: flush submits
@@ -3063,20 +3243,17 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
         if (err)
             *err = msg;
         std::cerr << "DeserializeCluster: " << msg << std::endl;
-        // Workers are joined inside LoadKtxTexturesParallelMemory, so no
-        // concurrent streamer submits are in flight here; safe to drain. The
-        // async streaming path (localUploadDrain) runs this on a background
-        // bin thread whose OWN shard holds the partial uploads — drain that
-        // shard locally, never the global waitAll() (which asserts every
-        // shard quiescent while other bins are still recording).
-        if (localUploadDrain)
-            ctx.WaitForUploadsLocal();
-        else
-            ctx.WaitForUploads();
+        // Worker decode has no context, GPU allocations or outstanding transfers.
+        if (ctx) {
+            if (localUploadDrain)
+                ctx->WaitForUploadsLocal();
+            else
+                ctx->WaitForUploads();
+        }
         return nullptr;
     };
 
-    auto cluster = std::make_unique<::tour::WorldPage>(&ctx);
+    auto cluster = std::make_unique<::tour::WorldPage>(ctx);
     if (sceneNodeBudget)
         cluster->m_hierarchy.ReserveNodeSlots(sceneNodeBudget);
 
@@ -3089,62 +3266,12 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
     // contract; the streamer's demand upgrades borrow PAST this call —
     // those payloads stay pinned on the cluster below.
     const auto texEntries = reader.BlobsOfKind(::tour::PakAssetKind::Texture);
-    // --- Bake payloads (GI/cubemap content riding as Texture blobs) ------
-    // sggi/sgrv/givolume/manifests/sglm + cubemap manifests/KTX2s ALL under
-    // gi/ (the canonical bake-asset home — cubemaps at gi/cubemaps/<id>.*,
-    // the id-keyed capture-set paths): CLUSTER-OWNED payload bytes (the
-    // entity home — see ::tour::WorldPage::bakePayloads / ::tour::World::ReadBakeBytes),
-    // never RHI textures. Excluded from the texture passes below (the
-    // KTX decoder would fail the non-KTX ones anyway; the
-    // CubemapLibrary decodes the cubemap KTX2s itself, so the old
-    // double-decode dies too).
-    const auto isBakePath = [](const std::string& p) { return p.rfind("gi/", 0) == 0; };
-    if (::tour::HasIndependentWorlds(reader)) {
-        const auto scenes = ListPakScenes(reader, err);
-        if (sceneIndex >= scenes.size() || scenes[sceneIndex].name.empty())
-            return fail("invalid independent world index or name");
-        cluster->independentWorldStem = ::tour::SceneBakeStem(scenes[sceneIndex].name);
-    }
-    const std::string worldPrefix = "gi/" + cluster->independentWorldStem + ".";
-    bool bakeBorrowedAny = false;
-    for (const ::tour::PakTocEntry* e : texEntries) {
-        if (!isBakePath(e->path))
-            continue;
-        // Skip foreign pages before decompressing potentially large solar grids.
-        if (!cluster->independentWorldStem.empty() &&
-            (e->path.ends_with(".ddgipage") || e->path.ends_with(".ddgimanifest")) &&
-            !e->path.starts_with(worldPrefix))
-            continue;
-        ::tour::PakTexturePayload p;
-        const bool v4 = ::tour::ParseTexturePayloadV4(reader.Payload(*e), p);
-        if (!v4 && !::tour::ParseTexturePayload(reader.Payload(*e), p)) {
-            // Not a texture-envelope payload (foreign blob): skip.
-            continue;
-        }
-        if ((e->flags & ::tour::PakEntryFlag_Lz4) != 0 || !imagePin) {
-            // LZ4 entries decompress into the READER's cache (reader
-            // lifetime, not the pinned image) — and without an image pin
-            // there is nothing to borrow from: own a copy either way.
-            ::tour::WorldPage::BakePayload bp;
-            bp.owned.assign(p.ktxBytes.begin(), p.ktxBytes.end());
-            cluster->AddBakePayload(e->path, std::move(bp.owned));
-        } else {
-            // Uncompressed + pinned image: the payload span borrows the
-            // pak IMAGE — pin it on the cluster (same contract as the
-            // digest tails) and keep the span zero-copy.
-            cluster->AddBakePayloadBorrowed(e->path, p.ktxBytes);
-            bakeBorrowedAny = true;
-        }
-    }
-    if (bakeBorrowedAny)
-        cluster->PinPakImage(imagePin); // lvalue: shared copy, digest pass may still move
+    std::string bakeError;
+    if (!LoadPageBakes(*cluster, reader, sceneIndex, bakeError, imagePin))
+        return fail(bakeError);
+    const auto& stem = cluster->independentWorldStem;
 
-    struct TexLoad {
-        std::string uri; // full asset uri (== file part for textures)
-        ::tour::PakTexturePayload payload;
-        TextureStreamMeta meta; // valid when hasMeta
-        bool hasMeta = false;
-    };
+    using TexLoad = ::tour::DistrictBatch::Texture;
     std::vector<TexLoad> digestLoads;
     std::vector<TexLoad> legacyLoads;
     digestLoads.reserve(texEntries.size());
@@ -3155,7 +3282,7 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
         // New paks store raw clips under ::tour::PakAssetKind::Anim instead.
         if (e->path.size() >= 5 && e->path.compare(e->path.size() - 5, 5, ".anim") == 0)
             continue;
-        if (isBakePath(e->path))
+        if (e->path.starts_with("gi/"))
             continue; // bake payload, harvested above
         ::tour::PakTexturePayload p;
         bool v4 = ::tour::ParseTexturePayloadV4(reader.Payload(*e), p);
@@ -3167,29 +3294,36 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
                 return fail("malformed texture digest: " + e->path);
             t.hasMeta = true;
         }
-        ((streamer && t.hasMeta) ? digestLoads : legacyLoads).push_back(std::move(t));
+        if (district)
+            district->textures.push_back(std::move(t));
+        else
+            ((streamer && t.hasMeta) ? digestLoads : legacyLoads).push_back(std::move(t));
     }
     // Borrowed payloads need the cluster pin (demand upgrades run
     // post-load against the reader image).
-    if (!digestLoads.empty()) {
+    if (district || !digestLoads.empty()) {
         if (!imagePin)
             return fail("digest textures need the pak image pin");
         cluster->PinPakImage(std::move(imagePin));
     }
-    std::cerr << "DeserializeCluster: textures: " << digestLoads.size() << " digest (tail-only) + "
-              << legacyLoads.size() << " legacy (full)"
-              << (streamer ? " [streamer]" : " [no streamer]") << std::endl;
+    if (!district)
+        std::cerr << "DeserializeCluster: textures: " << digestLoads.size()
+                  << " digest (tail-only) + " << legacyLoads.size() << " legacy (full)"
+                  << (streamer ? " [streamer]" : " [no streamer]") << std::endl;
     // Digest list: parallel tail-split creation — the worker parses +
     // transcodes (as the legacy path) but uploads ONLY the tail
     // [tailFirstMip, end) and registers with the streamer for demand
     // upgrades. Payload bytes stay borrowed (pinned above).
     ParallelTextureStats digestStats;
     const auto matEntries = reader.BlobsOfKind(::tour::PakAssetKind::Material);
+    const std::string materialPrefix = stem.empty() ? "" : stem + "/";
     std::unordered_map<int, Holder<TextureHandle>> digestHolders;
     if (!digestLoads.empty()) {
         std::unordered_set<std::string> opacityInputs;
         if (streamer->GetConfig().preferFullCutouts) {
             for (const auto* e : matEntries) {
+                if (!e->path.starts_with(materialPrefix))
+                    continue;
                 Cursor c{reader.Payload(*e), 0};
                 const auto p = c.materialPrefix();
                 if (p.alpha != uint32_t(::tour::AlphaMode::Mask))
@@ -3215,8 +3349,9 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
                 opacityInputs.contains(t.uri),
             });
         }
+        streamer->TrackPage(*cluster);
         digestHolders = LoadStreamingTailTexturesParallel(
-            ctx, jobs, streamer, {}, &digestStats, textureMaxThreads);
+            *ctx, jobs, streamer, {}, &digestStats, textureMaxThreads);
         if (digestStats.failed > 0)
             std::cerr << "DeserializeCluster: " << digestStats.failed
                       << " digest texture(s) failed to load" << std::endl;
@@ -3236,7 +3371,7 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
                 t.uri,
             });
         }
-        holders = LoadKtxTexturesParallelMemory(ctx, jobs, {}, &texStats, textureMaxThreads);
+        holders = LoadKtxTexturesParallelMemory(*ctx, jobs, {}, &texStats, textureMaxThreads);
         if (texStats.failed > 0)
             std::cerr << "DeserializeCluster: " << texStats.failed << " texture(s) failed to load"
                       << std::endl;
@@ -3282,10 +3417,36 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
         }
     }
 
+    const auto meshEntries = reader.BlobsOfKind(::tour::PakAssetKind::Mesh);
+    // The scene's blob + the referenced-mesh set (the shared blob pool): a
+    // partitioned multi-scene pak writes each mesh once and each scene
+    // references a SUBSET by pak id. Peek the scene's mesh references up
+    // front so only ITS meshes upload — never the whole pak's mesh set.
+    const auto sceneEntries = OrderedSceneEntries(reader);
+    if (sceneEntries.empty())
+        return fail("pak contains no Scene blob");
+    if (sceneIndex >= sceneEntries.size())
+        return fail("scene index " + std::to_string(sceneIndex) + " out of range (" +
+                    std::to_string(sceneEntries.size()) + " scene(s) in pak)");
+    // Shared material tables are pak-wide too. A district must not
+    // expand all images (including other districts' dependency paks).
+    std::vector<uint8_t> materialRefs(district ? matEntries.size() : 0);
+    std::vector<uint8_t> meshReferenced =
+        PeekSceneMeshPakIds(reader.Payload(*sceneEntries[sceneIndex]),
+                            meshEntries.size(),
+                            district ? &materialRefs : nullptr);
     // --- Materials ------------------------------------------------------------
     std::vector<::tour::WorldPageMaterialHandle> matByPakId;
+    std::unordered_set<std::string> requiredTextures, cutouts;
     matByPakId.reserve(matEntries.size());
     for (const ::tour::PakTocEntry* e : matEntries) {
+        // Scene material indices are pak-wide. Retain the slot, but only
+        // register the selected world's variant under the source URI.
+        if (!e->path.starts_with(materialPrefix) ||
+            (district && !materialRefs[matByPakId.size()])) {
+            matByPakId.emplace_back();
+            continue;
+        }
         Cursor c{reader.Payload(*e), 0};
         // ::tour::Material blob, strict: the CURRENT ::tour::MaterialValues layout and
         // ALL trailing fields (texture URIs, castsShadows). Paks are
@@ -3375,31 +3536,37 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
             farQuality);
         if (!h.valid())
             return fail("CreateMaterial failed for: " + uri);
+        if (district) {
+            if (district->fullCutouts && alpha == uint32_t(::tour::AlphaMode::Mask) &&
+                castsShadows && values.layerMaterials.w <= 1)
+                cutouts.insert(texUris[0]);
+            auto& binding = district->initial->bindings.emplace_back();
+            binding.handle = h;
+            for (size_t j = 0; j < binding.uris.size(); ++j) {
+                binding.uris[j] = std::move(j < 5 ? texUris[j] : cavityUri);
+                if (!binding.uris[j].empty())
+                    requiredTextures.insert(binding.uris[j]);
+            }
+        }
         cluster->RegisterMaterialUri(uri, h);
         matByPakId.push_back(h);
     }
 
-    // --- Meshes (vertex/index payloads re-uploaded via the standard path) --
-    // Two phases: parse ALL blobs first (a malformed blob now fails before
-    // ANY upload is staged — the old loop could fail mid-way with half the
-    // meshes already queued in the streamer), then ONE batched upload:
-    // UploadMeshes packs a single SoA blob per heap and issues three
-    // BulkCopyBuffer calls (table-driven; 512MB blobs internally — one
-    // memcpy pass + one submit + one barrier set per blob instead of three
-    // streamer calls per mesh). The caller issues ctx.FlushUploads().
-    const auto meshEntries = reader.BlobsOfKind(::tour::PakAssetKind::Mesh);
-    // The scene's blob + the referenced-mesh set (the shared blob pool): a
-    // partitioned multi-scene pak writes each mesh once and each scene
-    // references a SUBSET by pak id. Peek the scene's mesh references up
-    // front so only ITS meshes upload — never the whole pak's mesh set.
-    const auto sceneEntries = OrderedSceneEntries(reader);
-    if (sceneEntries.empty())
-        return fail("pak contains no Scene blob");
-    if (sceneIndex >= sceneEntries.size())
-        return fail("scene index " + std::to_string(sceneIndex) + " out of range (" +
-                    std::to_string(sceneEntries.size()) + " scene(s) in pak)");
-    std::vector<uint8_t> meshReferenced =
-        PeekSceneMeshPakIds(reader.Payload(*sceneEntries[sceneIndex]), meshEntries.size());
+    if (district) {
+        // The texture table is pak-wide. Decode only this page's bindings.
+        std::erase_if(district->textures,
+                      [&](const auto& t) { return !requiredTextures.contains(t.uri); });
+        for (auto& t : district->textures)
+            t.opacity = cutouts.contains(t.uri);
+    }
+
+    // Validate the mesh blobs before queuing any of their GPU copies.
+    // UploadStaticMeshesDirect addresses cooked streams in the pak image,
+    // with one copy table per populated heap. The RHI selects staging
+    // capacity per table and submits each chunk with its own barriers.
+    // A directly referenced LOD must be resident. Avoid a synchronous
+    // self-heal promotion (and therefore an upload) on a CPU worker.
+    const auto directRefs = district ? meshReferenced : std::vector<uint8_t>{};
     // A flat `source -p` mesh-asset reference lists only the LOD-0 base in the
     // node->mesh table, so the LOD siblings are never marked referenced and
     // their LodInfo + payload are dropped at load — RebuildLodChains then builds
@@ -3738,7 +3905,7 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
                 auto it = coarsestOfGroup.find(li.groupId);
                 const bool isPinnedCoarsest =
                     it != coarsestOfGroup.end() && li.lodIndex >= it->second;
-                if (!isPinnedCoarsest)
+                if (!isPinnedCoarsest && (!district || !directRefs[i]))
                     defer[i] = true;
             }
         }
@@ -3748,7 +3915,23 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
         for (size_t i = 0; i < meshMetas.size(); ++i)
             if (!defer[i] && meshReferenced[i])
                 uploadSrcs.push_back(directs[i]);
-        if (!uploadSrcs.empty()) {
+        if (district) {
+            auto& batch = district->initial->meshes;
+            batch.sources = std::move(uploadSrcs);
+            handles.reserve(batch.sources.size());
+            for (const auto& src : batch.sources) {
+                ::tour::StaticMesh mesh{};
+                mesh.geometry.aabbMin = src.aabbMin;
+                mesh.geometry.aabbMax = src.aabbMax;
+                mesh.geometry.vertexCount = src.vertexCount;
+                mesh.geometry.indexCount = src.indexCount;
+                auto row = cluster->staticMeshes.create(std::move(mesh));
+                if (!row)
+                    return fail("district mesh pool exhausted");
+                handles.push_back(row);
+            }
+            batch.rows = handles;
+        } else if (!uploadSrcs.empty()) {
             handles = cluster->UploadStaticMeshesDirect(
                 reader.ImageData(), std::span<const StaticGeometrySource>(uploadSrcs));
             if (handles.empty()) {
@@ -3805,9 +3988,7 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
             }
             deferredByPakId.emplace_back();
             const ::tour::WorldPageStaticMeshHandle h = handles[up++];
-            if (!meta.canopyPayload.empty())
-                cluster->RegisterCanopyRanges(h, directs[i], meta.canopyPayload, meta.entryOffset);
-            // UploadMeshes fills AABB only; restore the cooked sphere
+            // The direct upload fills AABB only; restore the cooked sphere
             // and the lightmap chunk (rides the draw ring to the lit
             // fragment).
             if (::tour::StaticMesh* m = cluster->staticMeshes.get(h)) {
@@ -3818,6 +3999,8 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
                     m->meshlets = std::move(meta.meshlets);
                 m->skinned = !meta.skin.empty();
             }
+            if (!meta.canopyPayload.empty())
+                cluster->RegisterCanopyRanges(h, directs[i], meta.canopyPayload, meta.entryOffset);
             cluster->RegisterMeshUri(meta.uri, h);
             cluster->RegisterMeshLod(meta.uri, meta.lod);
             if (::tour::StaticMesh* m = cluster->staticMeshes.get(h)) {
@@ -3835,7 +4018,10 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
             // positions; it never raster-draws) and register its heap
             // offsets against the base mesh. Uses the base AABB (the proxy
             // soup lives within it).
-            if (!meta.impostorIndices.empty()) {
+            if (district && !meta.impostorIndices.empty() && !meta.impostorPositions.empty()) {
+                district->initial->PackProxy(
+                    h, directs[i], meta.impostorPositions, meta.impostorIndices);
+            } else if (!district && !meta.impostorIndices.empty()) {
                 ::tour::MeshData proxyUp{};
                 proxyUp.vertices.resize(meta.impostorPositions.size());
                 for (size_t v = 0; v < meta.impostorPositions.size(); ++v)
@@ -4020,17 +4206,6 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
         decalByPakId.push_back(h);
     }
 
-    // --- Cooked GI registry (named bake files; 0..1 blobs, first wins) -----
-    for (const ::tour::PakTocEntry* e : reader.BlobsOfKind(::tour::PakAssetKind::Gi)) {
-        std::vector<::tour::GiBinding> bindings;
-        std::string gerr;
-        if (!ParseGiRegistryBlob(reader.Payload(*e), bindings, gerr))
-            return fail("gi registry rejected: " + gerr);
-        for (const ::tour::GiBinding& b : bindings)
-            cluster->RegisterGiBinding(b.kind, b.name);
-        break; // first registry wins; the writer emits one
-    }
-
     // --- Scene (indexed; 0 = default) --------------------------------------
     // (sceneEntries + the index validation resolved above, before the mesh
     // upload; the referenced-mesh peek needed the same lookup.)
@@ -4051,6 +4226,8 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
                             wantNodeNames,
                             &cookedBvh,
                             &cluster->hierarchyInstances)) {
+            if (district)
+                return fail(perr);
             // SELF-HEAL (geometry streaming only): ParseSceneBlob hard-
             // fails on an invalid mesh pak id - with streaming on, a
             // DEFERRED sibling sits invalid in meshByPakId. Cooked scenes
@@ -4132,4 +4309,205 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
     return cluster;
 }
 
+std::unique_ptr<::tour::WorldPage> DeserializeCluster(
+    ResourceManager& ctx,
+    const ::tour::PakReader& reader,
+    std::string* err,
+    uint32_t sceneIndex,
+    ::tour::TextureStreamer* streamer,
+    std::shared_ptr<const tour::PakImage> imagePin,
+    const ExternalTextureResolver* externalTexture,
+    size_t sceneNodeBudget,
+    size_t textureMaxThreads,
+    bool localUploadDrain) {
+    return ReadCluster(&ctx,
+                       reader,
+                       err,
+                       sceneIndex,
+                       streamer,
+                       std::move(imagePin),
+                       externalTexture,
+                       sceneNodeBudget,
+                       textureMaxThreads,
+                       localUploadDrain,
+                       nullptr);
+}
+
 } // namespace smvk
+
+namespace tour {
+
+DistrictBatchPtr DecodeDistrict(const PakBackend& backend,
+                                uint32_t index,
+                                bool streaming,
+                                bool fullCutouts,
+                                const DistrictTextureReader& readTexture,
+                                DistrictBatchPtr batch) {
+    if (!batch) {
+        batch.reset(new DistrictBatch);
+        batch->fullCutouts = fullCutouts;
+        batch->initial.reset(new DistrictUpload);
+        batch->initial->source = backend.Image();
+        std::string err;
+        batch->initial->page = smvk::ReadCluster(nullptr,
+                                                 backend.Reader(),
+                                                 &err,
+                                                 index,
+                                                 nullptr,
+                                                 backend.Image(),
+                                                 nullptr,
+                                                 0,
+                                                 1,
+                                                 false,
+                                                 batch.get());
+        if (!batch->initial->page)
+            throw std::runtime_error(err);
+        if (readTexture) {
+            std::unordered_set<std::string> seen;
+            for (const auto& t : batch->textures)
+                seen.insert(t.uri);
+            for (const auto& binding : batch->initial->bindings)
+                for (const auto& uri : binding.uris)
+                    if (!uri.empty() && seen.insert(uri).second)
+                        batch->textures.push_back({uri, {}});
+        }
+    }
+    // Bound the decoded working set separately from the transfer budget.
+    // Finish the image that crosses the threshold, then return to the scheduler.
+    batch->decoded.clear();
+    size_t bytes = 0;
+    while (batch->next < batch->textures.size() && bytes < 8 * 1024 * 1024) {
+        auto& t = batch->textures[batch->next];
+        auto src = t.payload.ktxBytes;
+        std::optional<std::vector<uint8_t>> owned;
+        if (src.empty() && readTexture) {
+            owned = readTexture(t.uri);
+            if (!owned || owned->empty()) {
+                batch->textures.erase(batch->textures.begin() + batch->next);
+                continue;
+            }
+            src = *owned;
+        }
+        ++batch->next;
+        ktxTexture2* image = nullptr;
+        if (!IsKtx2Magic(src.data(), src.size()) ||
+            ktxTexture2_CreateFromMemory(
+                src.data(), src.size(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &image) !=
+                KTX_SUCCESS ||
+            !image)
+            throw std::runtime_error("district KTX decode failed: " + t.uri);
+        DistrictBatch::Image decoded{{image, &ktxTexture2_Destroy}, 0};
+        if (ktxTexture2_NeedsTranscoding(image) &&
+            ktxTexture2_TranscodeBasis(image, KTX_TTF_BC7_RGBA, 0) != KTX_SUCCESS)
+            throw std::runtime_error("district BC7 transcode failed: " + t.uri);
+        const auto tails = TextureStreamer::MipTails::FromKtx(*image);
+        const uint32_t mip = t.hasMeta && streaming && !t.opacity
+                                 ? std::min(t.meta.tailFirstMip, std::max(1u, image->numLevels) - 1)
+                                 : 0;
+        decoded.bytes = tails.bytes[mip];
+        bytes += std::max(size_t(1), size_t(image->dataSize));
+        batch->decoded.push_back(std::move(decoded));
+    }
+    return batch;
+}
+
+static void BeginDistrict(smvk::ResourceManager& ctx,
+                          TextureStreamer* textures,
+                          DistrictBatch& batch,
+                          DistrictUpload& state) {
+    auto& page = *state.page;
+    page.ctx_ = &ctx;
+    auto& meshes = state.meshes;
+    if (!meshes.sources.empty() &&
+        page.UploadStaticMeshesDirect(
+                state.source->data(), meshes.sources, &state.copies, meshes.rows)
+            .empty())
+        throw std::runtime_error("district mesh allocation failed");
+    if (!state.proxies.sources.empty()) {
+        auto proxies = page.UploadStaticMeshesDirect(
+            state.proxyBlob.data(), state.proxies.sources, &state.copies);
+        if (proxies.empty())
+            throw std::runtime_error("district proxy allocation failed");
+        for (size_t i = 0; i < proxies.size(); ++i)
+            page.RegisterImpostorProxy(state.proxyBases[i], proxies[i]);
+    }
+    if (textures && !batch.textures.empty()) {
+        textures->TrackPage(page);
+        const auto available = textures->GetConfig().budgetBytes;
+        const auto used = textures->GetStats().residentBytes;
+        state.caps = TextureStreamer::InitialShares(
+            available - std::min(available, used), batch.textures.size(), {});
+    }
+}
+
+static void BindDistrictMaterials(DistrictUpload& state) {
+    auto& page = *state.page;
+    auto resolve = [&](const std::string& uri) -> int32_t {
+        if (uri.empty())
+            return -1;
+        auto found = page.FindTextureByUri(uri);
+        return found && !found->empty() ? int32_t(found->index()) : -1;
+    };
+    for (const auto& binding : state.bindings) {
+        auto& v = page.materials.get(binding.handle)->values;
+        for (int i = 0; i < 4; ++i)
+            v.textures[i] = resolve(binding.uris[i]);
+        v.textures2[0] = resolve(binding.uris[4]);
+        v.textures2[1] = resolve(binding.uris[5]);
+    }
+}
+
+DistrictProgress SubmitDistrict(smvk::ResourceManager& ctx,
+                                TextureStreamer* textures,
+                                DistrictBatch& batch,
+                                DistrictUploadPtr& upload,
+                                size_t& remaining,
+                                size_t limit,
+                                std::unique_ptr<WorldPage>& completed) {
+    if (!upload) {
+        upload = std::move(batch.initial);
+        BeginDistrict(ctx, textures, batch, *upload);
+    }
+    auto& state = *upload;
+    if (!state.copies.Submit(ctx, remaining))
+        return DistrictProgress::Pending;
+    auto& page = *state.page;
+    while (batch.cursor < batch.decoded.size()) {
+        auto& image = batch.decoded[batch.cursor];
+        if (image.bytes > remaining && remaining != limit)
+            return DistrictProgress::Pending;
+        const auto& t = batch.textures[batch.next - batch.decoded.size() + batch.cursor];
+        const auto src = t.payload.ktxBytes;
+        smvk::Holder<smvk::TextureHandle> holder;
+        if (textures && t.hasMeta) {
+            smvk::KtxTailJob job{0, t.meta.tailFirstMip, src.data(), src.size(), t.uri, t.opacity};
+            holder = UploadDecodedTail(ctx, textures, job, {}, state.caps, image.data.get());
+        } else {
+            smvk::ImageCreateInfo ci{};
+            ci.hostTransfer = true;
+            holder = ctx.CreateTexture(*image.data, t.uri.c_str(), ci);
+        }
+        if (!holder.valid())
+            throw std::runtime_error("district image upload failed: " + t.uri);
+        smvk::TextureHandle handle = holder;
+        page.textures.create(std::move(holder));
+        page.RegisterTextureUri(t.uri, handle);
+        page.RegisterTextureSampler(
+            t.uri,
+            smvk::TextureSamplerDesc{
+                t.payload.magFilter, t.payload.minFilter, t.payload.wrapS, t.payload.wrapT});
+        if (!textures && !src.empty())
+            page.SetTextureSource(t.uri, std::vector<uint8_t>(src.begin(), src.end()));
+        remaining -= std::min(remaining, image.bytes);
+        ++batch.cursor;
+    }
+    if (batch.next < batch.textures.size()) {
+        batch.cursor = 0;
+        return DistrictProgress::DecodeMore;
+    }
+    BindDistrictMaterials(state);
+    completed = std::move(state.page);
+    return DistrictProgress::Complete;
+}
+
+} // namespace tour

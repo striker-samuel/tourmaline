@@ -12,6 +12,9 @@
 
 int main() {
     using editor::ParseBakeProgress;
+    const std::string_view warning = editor::PageIssue("save_failed");
+    assert(warning.find("memory") != warning.npos && warning.find("saving failed") != warning.npos);
+    assert(std::string_view(editor::PageIssue("publish_failed")) != warning);
     auto p = ParseBakeProgress("lightmap bake: 3/12 chunks (25%), 42 texels");
     assert(p.recognized && p.stage.find("3/12") != std::string::npos);
     assert(p.fraction == 0.25f);

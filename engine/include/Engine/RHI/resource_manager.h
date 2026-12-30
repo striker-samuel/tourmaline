@@ -81,6 +81,9 @@ bool SupportsMeshShaders();
 uint32_t IndirectFirstInstanceLimit();
 // Zero unless a GPU-written draw count and nonzero firstInstance are legal.
 uint32_t CountedIndirectLimit();
+// Counted mesh draws using the shader-visible draw index. Zero unless all
+// three optional features (multi-draw, count and draw parameters) are enabled.
+uint32_t CountedMeshIndirectLimit();
 
 // VK_EXT_mesh_shader device limits, queried from
 // VkPhysicalDeviceMeshShaderPropertiesEXT at device creation (all zeros when
@@ -115,6 +118,11 @@ class ResourceManager {
 
     // Resource creation (RHI-only types, no Vk)
     Holder<ImageHandle> CreateImage(const ImageCreateInfo& ci, const void* data = nullptr);
+    // Optional resident image. Charge the real allocation, including padding.
+    // Return empty on budget denial or insufficient memory.
+    Holder<ImageHandle> TryCreateImage(const ImageCreateInfo& ci,
+                                       uint64_t maxBytes,
+                                       uint64_t& allocatedBytes);
     Holder<TextureHandle> CreateTexture(const ImageCreateInfo& ci, const void* data = nullptr);
     Holder<TextureHandle> CreateTexture(ktxTexture2& texture,
                                         const char* debugName = "Texture",
@@ -174,6 +182,10 @@ class ResourceManager {
     Holder<BufferHandle> CreateBuffer(size_t size,
                                       BufferType bufferType,
                                       const char* debugName = "Buffer");
+    // Shader-addressable storage for GPU writes and retired CPU reads.
+    // Prefer host-cached memory. Pair with PublishComputeToHost and read
+    // through ReadRetiredBuffer after the owning flight's fence.
+    Holder<BufferHandle> CreateReadbackStorage(size_t size, const char* debugName);
     // One contiguous GPU-scene table buffer, backed by size-class VMA
     // pools when possible. Preserve existing device-address ABI.
     Holder<BufferHandle> CreateGpuSceneBuffer(size_t size, const char* debugName);
@@ -203,6 +215,9 @@ class ResourceManager {
     std::vector<PushConstantRange> ReflectProgramPushConstants(const ShaderProgram& program) const;
 
     void* MapBuffer(BufferHandle handle);
+    // No queue operation. Read only a host-visible, retired flight's
+    // allocation after the producer published its writes to the host.
+    bool ReadRetiredBuffer(BufferHandle handle, void* dst, size_t size);
     void UnmapBuffer(BufferHandle handle);
 
     // Opt-in upload tickets: admission checked before returning.
@@ -227,12 +242,11 @@ class ResourceManager {
                             size_t dest_offset = 0);
     // Bulk table-driven staged copy (the load-time batched counterpart of
     // UploadDataToBuffer): ONE content blob + a table of {srcOffset,
-    // dstOffset, size} entries (BufferBulkCopy, smvk.h). The backend stages
-    // 512 MB blobs — one memcpy pass, one command buffer, one submit and one
-    // barrier set per blob — instead of one ring allocation + barrier per
-    // entry. Bytes are staged during the call, so `content` only has to stay
-    // valid until it returns. The table itself is caller-trusted (bounds
-    // cannot be checked against an opaque blob). Returns false only for an
+    // dstOffset, size} entries (BufferBulkCopy, smvk.h). Supply valid source
+    // ranges and non-overlapping destinations. The backend stages the bytes
+    // during the call and submits each chunk independently. Adjacent
+    // destinations share a copy region, so prefer destination order.
+    // The content can be released on return. Returns false only for an
     // invalid dst/content.
     bool BulkCopyBuffer(BufferHandle dst,
                         const void* content,
@@ -268,6 +282,15 @@ class ResourceManager {
     // TRANSFER_SRC and back, so the layout is preserved. out must hold
     // width * height * bytes-per-texel bytes.
     bool DownloadDataFromImage(ImageHandle src, ImageLayout currentLayout, void* out, size_t size);
+    // Same synchronous readback for one region of a single mip and layer.
+    // The destination is tightly packed, with no row or slice padding.
+    // The offset is in texels. Compressed regions must start on block
+    // boundaries and end on a block boundary or at the edge of the mip.
+    // Invalid regions or insufficient space fail before submission.
+    bool DownloadImageRegion(ImageHandle src,
+                             ImageLayout currentLayout,
+                             const ImageRegion3D& region,
+                             std::span<uint8_t> out);
     // Nonblocking one-texel depth readback for screen-space editor tools.
     // Poll on later frames; currentLayout must be the image's actual layout.
     // Reversed-Z remains the caller's interpretation.
@@ -292,7 +315,9 @@ class ResourceManager {
                              PipelineStage dstStages,
                              AccessFlags dstAccess,
                              size_t src_offset);
-    // BATCHED partial upload into a persistent 3D image — the world-field
+    // Single-mip 2D and 3D atlases. For 2D set offset.z=0 and depth=1.
+    // Use concurrentCompute when updating images already sampled by other
+    // queues. Batched partial upload into a persistent image, the world-field
     // atlas pager's frame form (Engine/WorldFields): ONE packed blob +
     // a {srcOffset, region} table (ImageRegionCopy3D, smvk.h — the
     // BulkCopyBuffer pattern, image edition). One ring allocation, one
@@ -411,25 +436,22 @@ class ResourceManager {
     uint64_t RayTracingMaterialAddress() const;
     void ClearRayTracingWorld();
     void FlushUploads();
-    // Shard-local flush: submits ONLY the calling thread's upload-streamer
-    // shard (the same-thread `flushLocal` escape hatch, see UploadStreamer).
-    // This is the completion-ticket primitive for a cross-thread producer
-    // (a background page/asset loader that leased its own pool shard): it
-    // records uploads into its shard and flushes them HERE, on its own
-    // thread, so the render thread's FlushUploads() never has to drain a
-    // shard that another thread is actively recording into. No quiescence
-    // requirement beyond the caller's own shard.
+    // Submit only this producer's rings. Abandoned destinations have no
+    // last draw to retire against, so retain them through both the transfer
+    // and graphics ownership acquire. A default fence is already retired.
     void FlushUploadsLocal();
+    struct UploadFence {
+        uint64_t transfer = 0;
+        uint64_t graphics = 0;
+    };
+    [[nodiscard]] UploadFence FlushUploadsTracked();
+    [[nodiscard]] bool UploadsRetired(UploadFence point) const;
     // Flush + block until every upload batch (transfer + graphics acquire)
     // has retired. Required before destroying resources that may still be
     // referenced by unflushed streamer batches (e.g. a failed pak import
     // that drops its partial cluster).
     void WaitForUploads();
-    // Shard-local wait (see FlushUploadsLocal): drains the calling thread's
-    // shard then blocks until it retires. The failure-path counterpart for a
-    // background producer that must destroy the partial cluster it just
-    // uploaded — never the global WaitForUploads(), which requires every
-    // shard quiescent (other streaming bins are still recording).
+    // Blocking teardown after the calling producer stops recording.
     void WaitForUploadsLocal();
     // Sampler cache – deduplicates by description, returns stable
     // index into the global sampler descriptor array
@@ -478,6 +500,8 @@ class ResourceManager {
     // heap sizes). Cheap (VMA throttles OS queries internally); safe to
     // call once per frame for the debug UI / console stats.
     std::vector<GpuMemoryHeap> GetGpuMemoryInfo() const;
+    // Independent atomic samples. Never waits for producers or GPU completion.
+    UploadRingMemory GetUploadRingMemory() const;
 
     // Low-rate advisory pressure/spill warning (no eviction claim or automatic action).
     GpuMemoryWarningResult PollGpuMemoryWarning(double elapsedSeconds);

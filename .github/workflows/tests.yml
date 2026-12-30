@@ -107,7 +107,7 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DTOURMALINE_SPIRV_VAL="$SPIRV_VALIDATOR"
           -DKTX_ROOT=$HOME/ktx
-          -DBUILD_TESTING=ON .
+          -DBUILD_TESTING=ON -DTOURMALINE_HOT_RELOAD=ON .
 
       - name: Build (all targets - the tests + their dependencies)
         run: cmake --build out/build/tests
@@ -203,7 +203,7 @@ jobs:
         run: >
           cmake -B out/build/tests -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DKTX_ROOT=C:/ktx
-          -DBUILD_TESTING=ON .
+          -DBUILD_TESTING=ON -DTOURMALINE_HOT_RELOAD=ON .
 
       - name: Build (all targets - the tests + their dependencies)
         run: cmake --build out/build/tests

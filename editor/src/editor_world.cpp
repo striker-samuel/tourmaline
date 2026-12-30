@@ -14,7 +14,7 @@
 #include <cstring>
 
 #include <Engine/Asset/tour.h>
-#include <source_import/gltf.h>
+#include <Engine/Scene/light_orientation.h>
 
 namespace editor {
 
@@ -40,6 +40,8 @@ void EditorApp::ReparentNode(uint32_t node, uint32_t newParent) {
     const int before = scene.hierarchy[node].parent;
     tour::TourReparent(scene, node, newParent);
     if (scene.hierarchy[node].parent != before) {
+        m_outliner.invalidate();
+        m_world->InvalidateMeshBounds();
         ::tour::markAsChanged(scene, int(node));
         ::tour::recalculateGlobalTransforms(scene);
     }
@@ -116,7 +118,7 @@ void EditorApp::RefreshMaterialNodes(uint32_t mat) {
 
 // Definition + world aim for a light node (null when the node has none).
 // Aim resolves through the node's global transform with the glTF -Z
-// axis (see GltfPunctualAimAxis): raw locals (the coordFix basis rides
+// axis (see tour::PunctualAimAxis): raw locals (the coordFix basis rides
 // the imported chain's top node), so the plain -Z read is exact in
 // every mode.
 const ::tour::SceneLight* EditorApp::FindNodeLight(uint32_t node, glm::vec3* outAimWs) const {
@@ -135,10 +137,10 @@ const ::tour::SceneLight* EditorApp::FindNodeLight(uint32_t node, glm::vec3* out
     if (!l)
         return nullptr;
     if (outAimWs &&
-        (l->type == ::tour::SceneLight::Type::Directional || l->type == ::tour::SceneLight::Type::Spot) &&
+        (l->type == ::tour::SceneLight::Type::Directional ||
+         l->type == ::tour::SceneLight::Type::Spot) &&
         node < scene.globalTransform.size()) {
-        const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
-        const glm::vec3 emis = glm::vec3(scene.globalTransform[node] * glm::vec4(aimAxis, 0.0f));
+        const glm::vec3 emis = tour::PunctualEmission(scene.globalTransform[node]);
         if (glm::length(emis) > 1e-9f)
             *outAimWs = glm::normalize(emis);
     }
@@ -212,8 +214,7 @@ void EditorApp::RebuildCookedLights() {
                 continue;
             const glm::vec3 toSun = -aimWs;
             m_cookedSunName = l->name.empty() ? ("node " + std::to_string(node)) : l->name;
-            tour::SceneEnv& env =
-                m_world->m_hierarchy.defaultEnvironment; // seed the scene default
+            tour::SceneEnv& env = m_world->m_hierarchy.defaultEnvironment; // seed the scene default
             env.sunAzimuth = glm::degrees(std::atan2(toSun.x, toSun.z));
             if (env.sunAzimuth < 0.0f)
                 env.sunAzimuth += 360.0f;
@@ -260,8 +261,7 @@ void EditorApp::RebuildCookedLights() {
                   sunTaken ? "" : " — no sun, viewport default stands in");
     Log(buf);
     if ((m_cookedPoints + m_cookedSpots) != 0)
-        Log("Note: points/spots are logged only — the viewport renders the sun (no forward+ "
-            "path).");
+        Log("Use Live Lit to preview dynamic point and spot lights.");
     // The cooked sun seeded the scene default above — resolve into the
     // rendered look.
     ResolveSceneEnv();

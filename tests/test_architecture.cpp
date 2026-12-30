@@ -82,6 +82,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -351,6 +352,120 @@ std::vector<std::pair<size_t, size_t>> AllNamespaceRegions(const std::string& co
     return out;
 }
 
+// R4 and R5 share one list of roots and one resolver. Look in every RHI
+// directory, including leaves that no current entry header happens to use.
+struct RhiScan {
+    std::set<std::string> roots;
+    std::vector<std::string> direct;
+    std::vector<std::string> transitive;
+};
+
+RhiScan ScanRhi(const fs::path& root) {
+    RhiScan scan;
+    for (const char* entry : {"smvk.h", "backend.h"})
+        if (fs::is_regular_file(root / entry))
+            scan.roots.insert(entry);
+    for (const auto& entry : fs::recursive_directory_iterator(root / "RHI")) {
+        const auto ext = entry.path().extension();
+        if (entry.is_regular_file() &&
+            (ext == ".h" || ext == ".hpp" || ext == ".inl" || ext == ".hh" || ext == ".hxx"))
+            scan.roots.insert(entry.path().lexically_relative(root).generic_string());
+    }
+
+    auto forbidden = [](const std::string& name) {
+        for (const auto* prefix : {"Scene/",
+                                   "App/",
+                                   "GI/",
+                                   "Placement/",
+                                   "Audio/",
+                                   "Camera/",
+                                   "Profile/",
+                                   "WorldFields/",
+                                   "Utils/",
+                                   "ImGui/",
+                                   "Asset/tour.h",
+                                   "Asset/pak.h",
+                                   "Asset/touranim.h",
+                                   "Asset/appmanifest.h"})
+            if (name.starts_with(prefix))
+                return true;
+        return false;
+    };
+
+    // Shared Memory vocabulary and resource_manager.h -> Renderer/spirv_reflection.h
+    // are allowed infrastructure. Walk through them to guard downstream includes.
+    std::set<std::string> seen = scan.roots;
+    std::vector<std::string> queue(seen.begin(), seen.end());
+    static const std::regex directive(R"regex(^\s*#\s*include\s*([<"])([^">]+)[">])regex");
+    for (size_t i = 0; i < queue.size(); ++i) {
+        const std::string from = queue[i];
+        std::istringstream input(StripCommentsKeepStrings(ReadText(root / from)));
+        std::string line;
+        while (std::getline(input, line)) {
+            std::smatch match;
+            if (!std::regex_search(line, match, directive))
+                continue;
+            const auto payload = match[2].str();
+            fs::path path;
+            if (payload.starts_with("Engine/"))
+                path = payload.substr(7);
+            else if (match[1].str() == "\"")
+                path = fs::path(from).parent_path() / payload;
+            else
+                continue;
+            path = path.lexically_normal();
+            if (path.empty() || path.is_absolute() || *path.begin() == "..")
+                continue;
+            const auto to = path.generic_string();
+            if (forbidden(to)) {
+                const auto edge = from + " -> " + to;
+                if (scan.roots.count(from))
+                    scan.direct.push_back(edge);
+                scan.transitive.push_back(edge);
+            } else if (fs::is_regular_file(root / path) && seen.insert(to).second) {
+                queue.push_back(to);
+            }
+        }
+    }
+    return scan;
+}
+
+void TestNestedRhi() {
+    const auto root =
+        fs::temp_directory_path() /
+        ("tour-rhi-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (!fs::create_directory(root)) {
+        Check(false, "arch.rhi.fixture");
+        return;
+    }
+    const std::string nested = "RHI/hidden/more/unreferenced.hpp";
+    const auto place = [&](const std::string& name, const char* text) {
+        fs::create_directories((root / name).parent_path());
+        std::ofstream(root / name) << text;
+    };
+    place(nested, "#include <Engine/Scene/x.h>\n");
+    const std::vector<std::string> edge{nested + " -> Scene/x.h"};
+    const auto angle = ScanRhi(root);
+    Check(angle.direct == edge && angle.transitive == edge, "arch.rhi.nested-angle");
+    place(nested, " # include \"Engine/Scene/x.h\"\n");
+    const auto quoted = ScanRhi(root);
+    Check(quoted.direct == edge && quoted.transitive == edge, "arch.rhi.nested-quoted");
+    place(nested, "#include \"../../../Scene/x.h\"\n");
+    Check(ScanRhi(root).direct == edge, "arch.rhi.nested-relative");
+    place(nested, "#include <Engine/Memory/middle.h>\n");
+    place("Memory/middle.h", "#include \"Engine/App/x.h\"\n");
+    const auto indirect = ScanRhi(root);
+    Check(indirect.direct.empty() &&
+              indirect.transitive == std::vector<std::string>{"Memory/middle.h -> App/x.h"},
+          "arch.rhi.nested-transitive");
+    place("Memory/middle.h",
+          "// #include <Engine/App/x.h>\n#include <Engine/RHI/hidden/more/unreferenced.hpp>\n");
+    const auto clean = ScanRhi(root);
+    Check(clean.roots.count(nested) && clean.direct.empty() && clean.transitive.empty(),
+          "arch.rhi.clean-cycle");
+    fs::remove_all(root);
+}
+
 } // namespace
 
 int main() {
@@ -358,6 +473,38 @@ int main() {
     Check(!headers.empty(), "arch.public-headers-found");
     if (headers.empty())
         return 1;
+
+    // The engine must remain buildable without the model importer. Check
+    // implementation files too, including relative and quoted includes.
+    {
+        const auto engine = fs::path(TOURMALINE_SOURCE_ROOT) / "engine";
+        const std::regex importer(R"re(#\s*include\s*[<"]([^>"]*[/\\])?source_import[/\\])re");
+        const auto importsTool = [&](const std::string& code) {
+            return std::regex_search(StripCommentsKeepStrings(code), importer);
+        };
+        Check(
+            importsTool("#include <source_import/gltf.h>") &&
+                importsTool(
+                    "# include \"../../tools/source_import/include/source_import/gltf.h\"") &&
+                !importsTool("// #include <source_import/unused.h>\n#include <Engine/App/world.h>"),
+            "arch.importer-guard-fixture");
+        size_t count = 0;
+        for (const auto& dir : {engine / "src", engine / "include"}) {
+            for (const auto& entry : fs::recursive_directory_iterator(dir)) {
+                const auto& p = entry.path();
+                const auto ext = p.extension();
+                if (ext != ".cpp" && ext != ".h" && ext != ".hpp" && ext != ".inl" && ext != ".cc")
+                    continue;
+                const auto source = ReadText(p);
+                if (source.find("source_import") != std::string::npos && importsTool(source)) {
+                    std::cerr << "engine includes source_import: " << p.lexically_relative(engine)
+                              << '\n';
+                    ++count;
+                }
+            }
+        }
+        Check(count == 0, "arch.engine-independent-of-source-import");
+    }
 
     // Engine-relative paths (the baselines are written against these,
     // e.g. "App/world.h" for engine/include/Engine/App/world.h).
@@ -461,195 +608,20 @@ int main() {
         for (const std::string& o : offenders)
             std::cout << "  R3 offender: " << o << "\n";
     }
-    // R4: THE UPWARD DEPENDENCY RULE (the audit's section 6, as a
-    // scanner guard): the public RHI headers (smvk.h + backend.h +
-    // RHI/*.h) must not include ENGINE-DOMAIN headers (scene/app/gi/
-    // placement/audio/camera/profile/assets/worldfields/utils) - the
-    // RHI stays unaware of the engine above it. String contents are
-    // preserved so quoted #include "Engine/..." paths cannot evade
-    // (angle + quoted are equivalent leaks). BASELINE (the tracked
-    // pre-existing findings, NOT new leaks):
-    //   * resource_manager.h -> Engine/Renderer/spirv_reflection.h
-    //     (the section 6 finding: the shader-module creation surface
-    //     needs the reflection records; the P1 fix is moving the
-    //     reflection types or the dependency behind an adapter).
-    //   * Memory/handle.h + pool.h + string_view.h: the generational
-    //     pool/handle vocabulary is shared infrastructure the RHI
-    //     pools are built on (smvk-scope, deliberately allowed - the
-    //     audit table moves memory.h the ARENA layer, not these).
+    TestNestedRhi();
     {
-        std::vector<std::string> offenders;
-        const fs::path rhiRoot = fs::path(TOURMALINE_SOURCE_ROOT) / "engine" / "include" / "Engine";
-        std::vector<fs::path> rhiHeaders;
-        for (const char* name : {"smvk.h",
-                                 "backend.h",
-                                 "RHI/resource_manager.h",
-                                 "RHI/swapchain.h",
-                                 "RHI/DescriptorLimits.h",
-                                 "RHI/FrameConfig.h"}) {
-            const fs::path p = rhiRoot / name;
-            if (fs::exists(p))
-                rhiHeaders.push_back(p);
-        }
-        // Engine-domain include prefixes the RHI must never pull.
-        static const char* kForbidden[] = {
-            "Engine/Scene/",
-            "Engine/App/",
-            "Engine/GI/",
-            "Engine/Placement/",
-            "Engine/Audio/",
-            "Engine/Camera/",
-            "Engine/Profile/",
-            "Engine/WorldFields/",
-            "Engine/Utils/",
-            "Engine/ImGui/",
-            "Engine/Asset/tour.h",
-            "Engine/Asset/pak.h",
-            "Engine/Asset/touranim.h",
-            "Engine/Asset/appmanifest.h",
-        };
-        for (const fs::path& p : rhiHeaders) {
-            const std::string code = StripCommentsKeepStrings(ReadText(p));
-            size_t at = 0;
-            while ((at = code.find("#include", at)) != std::string::npos) {
-                const size_t lineEnd = code.find('\n', at);
-                const std::string line = code.substr(
-                    at, lineEnd == std::string::npos ? std::string::npos : lineEnd - at);
-                for (const char* bad : kForbidden) {
-                    if (Contains(line, bad))
-                        offenders.push_back(p.generic_string() + ": " + line.substr(0, 72));
-                }
-                at = lineEnd == std::string::npos ? code.size() : lineEnd;
-            }
-        }
-        Check(offenders.empty(),
+        const auto scan =
+            ScanRhi(fs::path(TOURMALINE_SOURCE_ROOT) / "engine" / "include" / "Engine");
+        Check(scan.roots.count("smvk.h") && scan.roots.count("backend.h") && scan.roots.size() > 2,
+              "arch.rhi.entry-points");
+        Check(scan.direct.empty(),
               "arch.r4-rhi-no-engine-includes (R4: Direct RHI Dependency Guard)");
-        for (const std::string& o : offenders)
-            std::cout << "  R4 offender: " << o << "\n";
-    }
-    // R5: THE TRANSITIVE upward dependency (section 8d's early-warning
-    // form): walk the FULL include graph from the public RHI headers
-    // and fail on any engine-domain header reachable TRANSITIVELY (a
-    // direct include ban is R4; a chain like RHI -> allowed-middle ->
-    // Engine/App/... is this rule). Same baseline/allowed vocabulary
-    // as R4. Renderer/ headers are walked too (the audit's weakness:
-    // the graph is not examined past them). Quoted Engine includes
-    // are parsed as well. Depth-capped (a diamond graph would
-    // revisit; the cap is generous for header chains).
-    {
-        std::vector<std::string> offenders;
-        const fs::path incRootWalk =
-            fs::path(TOURMALINE_SOURCE_ROOT) / "engine" / "include" / "Engine";
-        auto engineIncludes = [](const std::string& code) {
-            std::vector<std::string> out;
-            std::smatch m;
-            static const std::regex reAngle("#include\\s*<Engine/([^>]+)>");
-            auto begin = code.cbegin();
-            while (std::regex_search(begin, code.cend(), m, reAngle)) {
-                out.push_back(m[1].str());
-                begin = m.suffix().first;
-            }
-            // Quoted form: the include payload is a string literal, so
-            // the caller must pass STRING-KEEPING stripped text.
-            static const std::regex reQuoted("#include\\s*\"Engine/([^\"]+)\"");
-            begin = code.cbegin();
-            while (std::regex_search(begin, code.cend(), m, reQuoted)) {
-                out.push_back(m[1].str());
-                begin = m.suffix().first;
-            }
-            return out;
-        };
-        // forbidden prefixes (same as R4) + the baseline edges
-        // (from-file, to-include) that are tracked findings.
-        static const char* kForbiddenPfx[] = {
-            "Scene/",
-            "App/",
-            "GI/",
-            "Placement/",
-            "Audio/",
-            "Camera/",
-            "Profile/",
-            "WorldFields/",
-            "Utils/",
-            "ImGui/",
-            "Asset/tour.h",
-            "Asset/pak.h",
-            "Asset/touranim.h",
-            "Asset/appmanifest.h",
-        };
-        struct BaselineEdge {
-            const char* from;
-            const char* to;
-        };
-        static const BaselineEdge kBaseline[] = {
-            // resource_manager.h -> spirv_reflection.h (section 6,
-            // the P1 adapter fix) - spirv_reflection itself only
-            // pulls std headers, so the chain stops there.
-            {"RHI/resource_manager.h", "Renderer/spirv_reflection.h"},
-        };
-        auto isForbidden = [](const std::string& inc) {
-            for (const char* p : kForbiddenPfx)
-                if (inc.rfind(p, 0) == 0)
-                    return true;
-            return false;
-        };
-        auto isBaseline = [](const std::string& from, const std::string& inc) {
-            for (const BaselineEdge& b : kBaseline) {
-                const std::string f = b.from;
-                if (from == f && inc.rfind(b.to, 0) == 0)
-                    return true;
-            }
-            return false;
-        };
-        // BFS from the RHI roots, over the STRIPPED code (comments
-        // gone so commented-out includes never count, strings KEPT so
-        // quoted Engine paths count). VISITED-set keyed on the walked
-        // FILE (the include graph is cyclic - smvk.h <-> resource_
-        // manager.h - and without the set the re-walk burns the hop
-        // budget before the deep edges).
-        std::vector<std::string> roots = {"smvk.h",
-                                          "backend.h",
-                                          "RHI/resource_manager.h",
-                                          "RHI/swapchain.h",
-                                          "RHI/DescriptorLimits.h",
-                                          "RHI/FrameConfig.h"};
-        std::vector<std::pair<std::string, std::string>> queue;
-        std::vector<std::string> visited;
-        auto wasVisited = [&visited](const std::string& inc) {
-            return std::find(visited.begin(), visited.end(), inc) != visited.end();
-        };
-        for (const std::string& r : roots) {
-            const fs::path p = incRootWalk / r;
-            if (fs::exists(p)) {
-                visited.push_back(r);
-                for (const std::string& inc : engineIncludes(StripCommentsKeepStrings(ReadText(p))))
-                    queue.push_back({r, inc});
-            }
-        }
-        const size_t kMaxHops = 4096;
-        size_t hops = 0;
-        while (!queue.empty() && hops++ < kMaxHops) {
-            const auto [from, inc] = queue.back();
-            queue.pop_back();
-            if (isForbidden(inc) && !isBaseline(from, inc)) {
-                offenders.push_back(from + " -> " + inc);
-                continue; // report, don't walk further
-            }
-            const fs::path next = incRootWalk / inc;
-            std::error_code ec;
-            if (!fs::exists(next, ec))
-                continue;
-            if (wasVisited(inc))
-                continue;
-            visited.push_back(inc);
-            for (const std::string& deeper :
-                 engineIncludes(StripCommentsKeepStrings(ReadText(next))))
-                queue.push_back({inc, deeper});
-        }
-        Check(offenders.empty(),
+        for (const auto& edge : scan.direct)
+            std::cout << "  R4 offender: " << edge << "\n";
+        Check(scan.transitive.empty(),
               "arch.r5-rhi-transitively-clean (R5: Transitive RHI Dependency Guard)");
-        for (const std::string& o : offenders)
-            std::cout << "  R5 offender: " << o << "\n";
+        for (const auto& edge : scan.transitive)
+            std::cout << "  R5 offender: " << edge << "\n";
     }
     // R6: no broad `using namespace ::smvk` (or any
     // using-namespace-smvk form) in a public header. The landed

@@ -46,7 +46,7 @@ namespace smvk {
 
 // ---------------------------------------------------------------------------
 // GPU mesh particle (must match HLSL MeshParticleGpu in
-// meshparticles.hlsli — 96 bytes, 16-aligned). posLife.w <= 0 marks the
+// meshparticles.hlsli — 144 bytes, 16-aligned). posLife.w <= 0 marks the
 // slot dead (the sim recycles it; the cull mask keeps it out of the
 // bins). params: x = 1/lifeMax, y = meshId, z = sizeStart, w = sizeEnd —
 // the envelope endpoints persist so the per-frame size is the clean
@@ -59,9 +59,9 @@ struct alignas(16) MeshParticleGpu {
     glm::vec4 angVelGrav = glm::vec4(0.0f); // 48 xyz angular velocity (axis*rad/s), w gravityScale
     glm::vec4 colorEmit = glm::vec4(1.0f);  // 64 rgb tint, w emissive intensity
     glm::vec4 params = glm::vec4(0.0f);     // 80 x invLifeMax, y meshId, z sizeStart, w sizeEnd
-    glm::vec4 previousPosLife = glm::vec4(0.0f); // 96
+    glm::vec4 previousPosLife = glm::vec4(0.0f);   // 96
     glm::vec4 previousRot = glm::vec4(0, 0, 0, 1); // 112
-    glm::vec4 previousVelSize = glm::vec4(0.0f); // 128
+    glm::vec4 previousVelSize = glm::vec4(0.0f);   // 128
 };
 static_assert(sizeof(MeshParticleGpu) == 144);
 static_assert(sizeof(MeshParticleGpu) % 16 == 0);
@@ -121,18 +121,18 @@ static_assert(sizeof(MeshParticlesSimPush) == 48);
 
 // Must match meshparticles.hlsli MeshParticlesCullPush (208 bytes).
 struct MeshParticlesCullPush {
-    uint64_t particles = 0;       // 0  pool BDA
-    uint64_t mask = 0;            // 8  bitpack verdict BDA
-    uint64_t bins = 0;            // 16 bin slab BDA
-    uint64_t renderViews = 0;     // 24 the RenderView slab BDA
-    uint32_t renderViewIndex = 0; // 32
-    uint32_t cullFlags = 0;       // 36 the placement CULL_* bits
-    uint32_t binCount = 1;        // 40 <= MESHPARTICLE_MAX_BINS
-    uint32_t maxParticles = 0;    // 44 the pool bound (the dispatch width)
+    uint64_t particles = 0;          // 0  pool BDA
+    uint64_t mask = 0;               // 8  bitpack verdict BDA
+    uint64_t bins = 0;               // 16 bin slab BDA
+    uint64_t renderViews = 0;        // 24 the RenderView slab BDA
+    uint32_t renderViewIndex = 0;    // 32
+    uint32_t cullFlags = 0;          // 36 the placement CULL_* bits
+    uint32_t binCount = 1;           // 40 <= MESHPARTICLE_MAX_BINS
+    uint32_t maxParticles = 0;       // 44 the pool bound (the dispatch width)
     float interpolationAlpha = 1.0f; // 48
-    uint32_t pad1 = 0;            // 52
-    uint32_t pad2 = 0;            // 56
-    uint32_t pad3 = 0;            // 60
+    uint32_t pad1 = 0;               // 52
+    uint32_t pad2 = 0;               // 56
+    uint32_t pad3 = 0;               // 60
     glm::vec4 meshBounds[8]{
         glm::vec4(0.0f, 0.0f, 0.0f, 0.5f)}; // 64..192 per-mesh conservative spheres
     glm::vec3 camPos{0.0f};                 // 192 (species distance unused v1)
@@ -168,10 +168,10 @@ static_assert(sizeof(MeshParticlesPrefixPush) == 32);
 // Must match meshparticles_draw.vert.hlsl MeshParticlesVsPush tail (32B
 // at byte offset 192 — the placement-instanced overlay precedent).
 struct MeshParticlesVsPush {
-    uint64_t visible = 0;         // 192 the visible-index list BDA
-    uint64_t particles = 0;       // 200 the pool BDA
-    uint64_t renderViews = 0;     // 208 the RenderView slab BDA
-    uint32_t renderViewIndex = 0; // 216
+    uint64_t visible = 0;            // 192 the visible-index list BDA
+    uint64_t particles = 0;          // 200 the pool BDA
+    uint64_t renderViews = 0;        // 208 the RenderView slab BDA
+    uint32_t renderViewIndex = 0;    // 216
     float interpolationAlpha = 1.0f; // 220
 };
 static_assert(sizeof(MeshParticlesVsPush) == 32);
@@ -296,8 +296,8 @@ struct MeshParticles {
                                sizeof(MeshParticleEmitterGpu) * count,
                                PipelineStageBit_Compute,
                                AccessFlags::ShaderRead,
-                               sizeof(MeshParticleEmitterGpu) * base,
-                               0);
+                               0,
+                               sizeof(MeshParticleEmitterGpu) * base);
     }
 
     // ---- pass shells (the rendergraph emits the barriers) --------------
@@ -374,6 +374,8 @@ struct MeshParticles {
         read.barrierMasks.accessMask = AccessFlags::ShaderRead;
         read.barrierMasks.stageMask = PipelineStageBit_Compute;
         rp.AddBufferHint(binsLogical, read);
+        if (!protoTableLogical.empty())
+            rp.AddBufferHint(protoTableLogical, read);
         // WRITE: the shared placement_drawbuild kernel owns the COMPLETE
         // command (the prototype table rides its push) — it overwrites
         // every active command and never reads prior contents.
@@ -507,9 +509,8 @@ struct MeshParticles {
         // (seeds) changed — the buffer is freed + re-created only on change.
         if (!protoTableBuffer.empty() && protoTableCount == cmdCount &&
             protoSeedCache.size() == cmdCount &&
-            std::memcmp(protoSeedCache.data(),
-                        seeds,
-                        cmdCount * sizeof(::tour::PlacementIndirectCmd)) == 0)
+            std::memcmp(
+                protoSeedCache.data(), seeds, cmdCount * sizeof(::tour::PlacementIndirectCmd)) == 0)
             return true;
         std::vector<::tour::PlacementProtoRow> rows(cmdCount);
         for (uint32_t i = 0; i < cmdCount; ++i) {
@@ -746,11 +747,8 @@ inline bool MeshParticles::ReloadShaders(ResourceManager& ctx,
         ctx, kMeshParticlesPrefixCsPath, "meshParticlesPrefixCS", prefixModule, retired);
     any |= SwapShaderModule(
         ctx, kMeshParticlesScatterCsPath, "meshParticlesScatterCS", scatterModule, retired);
-    any |= SwapShaderModule(ctx,
-                            ::tour::kPlacementDrawBuildCsPath,
-                            "meshParticlesDrawBuildCS",
-                            buildModule,
-                            retired);
+    any |= SwapShaderModule(
+        ctx, ::tour::kPlacementDrawBuildCsPath, "meshParticlesDrawBuildCS", buildModule, retired);
     if (!any)
         return false;
     // The forge over the CURRENT modules (a failed swap kept its old

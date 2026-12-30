@@ -6,6 +6,11 @@
 // ImGui over the rendered viewports.
 
 #include "editor_app.h"
+#include "editor_asset_browser_nav.h"
+#include "editor_brush_outline.h"
+#include "editor_change_ui.h"
+#include "editor_project_box.h"
+#include "editor_sculpt_preview.h"
 
 #include <algorithm>
 #include <array>
@@ -54,20 +59,6 @@ inline std::array<glm::vec4, 6> OverlayClipPlanes() {
         glm::vec4{0.0f, 0.0f, 1.0f, 0.0f},  // z >= 0 (reversed-Z far side)
         glm::vec4{0.0f, 0.0f, -1.0f, 1.0f}, // w - z >= 0 (the NEAR plane)
     };
-}
-
-// Clip-space point -> overlay pixels (caller guarantees the point passed
-// the six-plane test: w >= eps).
-// Convert only at the ImGui draw boundary; Vulkan and input stay local.
-ImVec2 OverlayScreenPx(float x, float y) {
-    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
-    return ImVec2(origin.x + x, origin.y + y);
-}
-
-ImVec2 OverlayPx(const glm::vec4& c, const ViewportRect& rect) {
-    const float inv = 1.0f / c.w;
-    return OverlayScreenPx(rect.x + (c.x * inv * 0.5f + 0.5f) * rect.w,
-                           rect.y + (c.y * inv * 0.5f + 0.5f) * rect.h);
 }
 
 // Clips one world-space segment to the FULL clip volume (six planes).
@@ -170,9 +161,35 @@ inline bool OverlayPointVisible(const glm::vec4& clip) {
 
 } // namespace
 
+ImGuiViewport* EditorApp::StageHost() const {
+    // Resolve the stable ID only while drawing. ImGui destroys platform
+    // windows as tabs are closed, redocked or hidden.
+    if (m_uiMode && m_dockStageDetached && m_stagePlatformId)
+        if (auto* host = ImGui::FindViewportByID(m_stagePlatformId))
+            return host;
+    return ImGui::GetMainViewport();
+}
+
+// Clip-space point -> overlay pixels (caller guarantees the point passed
+// the six-plane test: w >= eps).
+// Convert only at the ImGui draw boundary; Vulkan and input stay local.
+ImVec2 EditorApp::OverlayScreenPx(float x, float y) const {
+    const ImVec2 origin = StageHost()->Pos;
+    return ImVec2(origin.x + x, origin.y + y);
+}
+
+ImVec2 EditorApp::OverlayPx(const glm::vec4& c, const ViewportRect& rect) const {
+    const float inv = 1.0f / c.w;
+    return OverlayScreenPx(rect.x + (c.x * inv * 0.5f + 0.5f) * rect.w,
+                           rect.y + (c.y * inv * 0.5f + 0.5f) * rect.h);
+}
+
 EditorApp::BrushPointerInput EditorApp::GetBrushPointerInput() const {
     BrushPointerInput out;
     const auto& pen = m_input.pen();
+    out.ctrl =
+        m_input.isKeyHeld(tour::Key::LeftControl) || m_input.isKeyHeld(tour::Key::RightControl);
+    out.shift = m_input.isKeyHeld(tour::Key::LeftShift) || m_input.isKeyHeld(tour::Key::RightShift);
     out.pen = pen.inProximity;
     out.eraser = out.pen && pen.eraser;
     out.pressure = out.pen ? std::clamp(pen.pressure(), 0.0f, 1.0f) : 1.0f;
@@ -184,6 +201,11 @@ EditorApp::BrushPointerInput EditorApp::GetBrushPointerInput() const {
     out.screenX = out.pen ? pen.x : float(m_input.getMouseX());
     out.screenY = out.pen ? pen.y : float(m_input.getMouseY());
 
+    LocateBrushPointer(out);
+    return out;
+}
+
+void EditorApp::LocateBrushPointer(BrushPointerInput& out) const {
     if (out.pen) {
         // A stylus can paint in any visible viewport, even if the mouse
         // pointer is parked over a different panel or viewport.
@@ -207,20 +229,27 @@ EditorApp::BrushPointerInput EditorApp::GetBrushPointerInput() const {
     const ViewportRect& rect = m_viewports[out.viewport].rect;
     out.x = out.screenX - rect.x;
     out.y = out.screenY - rect.y;
-    return out;
 }
 
 bool EditorApp::IsSelected(uint32_t node) const {
     return std::find(m_selection.begin(), m_selection.end(), node) != m_selection.end();
 }
 
-void EditorApp::SetSelection(uint32_t node) {
-    m_worldSelected = false;
+// Every route into the scene selection must retire the previous inspector
+// target. Otherwise a marquee can change the gizmo while the inspector
+// still edits the World or a material. Keep Back for material-to-material travel.
+void EditorApp::ResetInspectorFocus(InspectorPage next) {
+    m_worldSelected = next == InspectorPage::World;
     ClearNonDagSelection();
-    // Node selection supersedes the ASSET-BROWSER selection (the
-    // read-only asset inspector page shows only while an asset tile is
-    // the current selection).
-    m_assetsSel.clear();
+    ClearAssetBrowserSelection(m_assetsSel, m_assetsSelSet, m_assetsAnchor);
+    if (next != InspectorPage::Material) {
+        m_materialFocus = UINT32_MAX;
+        m_materialTrail.clear();
+    }
+}
+
+void EditorApp::SetSelection(uint32_t node) {
+    ResetInspectorFocus(InspectorPage::Node);
     m_selection.clear();
     if (node != UINT32_MAX) {
         m_selection.push_back(node);
@@ -273,7 +302,14 @@ void EditorApp::DrawSelectionRadial() {
     if (m_showSelRadial) {
         ImGui::OpenPopup("##selRadial");
         m_selRadialPos = ImGui::GetIO().MousePos;
-        ImGui::SetNextWindowPos(m_selRadialPos, ImGuiCond_Always);
+        // Grow towards the viewport interior so the terrain controls
+        // are reachable when Q is pressed at the bottom or right edge.
+        const auto center = StageHost()->GetCenter();
+        ImGui::SetNextWindowViewport(StageHost()->ID);
+        ImGui::SetNextWindowPos(
+            m_selRadialPos,
+            ImGuiCond_Always,
+            {m_selRadialPos.x > center.x ? 1.f : 0.f, m_selRadialPos.y > center.y ? 1.f : 0.f});
         m_showSelRadial = false;
     }
     const bool radialOpen = ImGui::BeginPopup("##selRadial");
@@ -316,9 +352,7 @@ void EditorApp::DrawSelectionRadial() {
                           GizmoSpaceName(spaces[i]),
                           m_gizmoSpace == spaces[i] ? "  *" : "");
             if (ImGui::Selectable(label, m_gizmoSpace == spaces[i])) {
-                m_gizmoSpace = spaces[i];
-                Log(std::string("Gizmo space: ") + GizmoSpaceName(spaces[i]) +
-                    (spaces[i] == GizmoSpace::Local ? " (node axes; scale stays local)" : ""));
+                ChooseGizmoSpace(spaces[i]);
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -342,8 +376,7 @@ void EditorApp::DrawSelectionRadial() {
                           GizmoPivotName(pivots[i]),
                           m_gizmoPivot == pivots[i] ? "  *" : "");
             if (ImGui::Selectable(label, m_gizmoPivot == pivots[i])) {
-                m_gizmoPivot = pivots[i];
-                Log(std::string("Gizmo pivot: ") + GizmoPivotName(pivots[i]));
+                ChooseGizmoPivot(pivots[i]);
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -353,10 +386,75 @@ void EditorApp::DrawSelectionRadial() {
                               "ABOUT it (translate compensates). Falls back to the "
                               "node origin without mesh bounds.");
     }
+    if (m_landscape.loaded() && m_tool == Tool::Select && m_selMode == SelMode::Mesh) {
+        ImGui::Separator();
+        ImGui::TextDisabled("Snap to terrain");
+        ImGui::Checkbox("Raw heightfield", &m_snapRawField);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Off uses near terrain triangles and permanent surface bumps.\n"
+                              "On samples the editable heights directly.");
+        ImGui::SetNextItemWidth(92.f);
+        ImGui::DragFloat("Offset (m)",
+                         &m_terrainClearance,
+                         .01f,
+                         -4096.f,
+                         4096.f,
+                         "%.3f",
+                         ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Use a negative offset to embed rocks or roots.");
+        ImGui::SetNextItemWidth(92.f);
+        ImGui::DragFloat("Embed (%)",
+                         &m_terrainEmbedPercent,
+                         .25f,
+                         0.f,
+                         100.f,
+                         "%.2f",
+                         ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Lower each anchor by this percentage of its subtree's world height, "
+                              "then add the offset.");
+        ImGui::BeginDisabled(m_selection.empty() || m_gizmoDragging || m_transposeDrag);
+        const auto snap = [&](GroundAnchor anchor, const char* label, const char* help) {
+            if (ImGui::Selectable(label)) {
+                if (const auto error = SnapToTerrain(
+                        {anchor, m_snapRawField}, m_terrainClearance, m_terrainEmbedPercent)) {
+                    const std::string_view reason(error);
+                    if (reason == "outside_map")
+                        Log("Nothing moved. A selected anchor is outside the terrain.");
+                    else if (reason == "contact_limit")
+                        Log("Nothing moved. Select fewer props or use Snap bases for large "
+                            "meshes.");
+                    else if (reason == "no_static_geometry")
+                        Log("Contact requires static mesh vertices. Use Snap origins for "
+                            "locators.");
+                    else if (reason == "scene_root")
+                        Log("Select individual objects to snap instead of the scene root.");
+                    else
+                        Log("Nothing moved. Check the selection and terrain.");
+                }
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", help);
+        };
+        snap(GroundAnchor::Origin,
+             "Snap origins",
+             "Set each selected root's origin on the terrain. Children move with their parent.");
+        snap(GroundAnchor::Base,
+             "Snap bases",
+             "Set the bottom center of each selected subtree's bounds on the terrain.");
+        snap(GroundAnchor::Contact,
+             "Snap contacts",
+             "Use the static mesh vertex with the smallest vertical gap to the terrain.\n"
+             "Useful for tilted logs and stones. Keep the selection under 65,536 vertices.");
+        ImGui::EndDisabled();
+    }
     ImGui::Separator();
     ImGui::TextDisabled("Q reopens  |  1/2/3 picks while open");
-    // Number shortcuts while the popup is open.
-    for (int i = 0; i < 3; ++i) {
+    // Typing an offset such as -0.125 must not switch selection mode.
+    const bool typing = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive();
+    for (int i = 0; !typing && i < 3; ++i) {
         if (ImGui::IsKeyPressed(ImGuiKey(ImGuiKey_1 + i))) {
             m_selMode = modes[i];
             ClearSubSelection();
@@ -369,10 +467,11 @@ void EditorApp::DrawSelectionRadial() {
 }
 
 void EditorApp::AddToSelection(uint32_t node) {
-    if (node == UINT32_MAX || IsSelected(node))
+    if (node == UINT32_MAX)
         return;
-    m_worldSelected = false;
-    ClearNonDagSelection();
+    ResetInspectorFocus(InspectorPage::Node);
+    if (IsSelected(node))
+        return;
     m_selection.push_back(node);
     m_selected = node; // newest = primary
 }
@@ -380,14 +479,13 @@ void EditorApp::AddToSelection(uint32_t node) {
 void EditorApp::ToggleSelection(uint32_t node) {
     if (node == UINT32_MAX)
         return;
+    ResetInspectorFocus(InspectorPage::Node);
     auto it = std::find(m_selection.begin(), m_selection.end(), node);
     if (it != m_selection.end()) {
         m_selection.erase(it);
         if (m_selected == node)
             m_selected = m_selection.empty() ? UINT32_MAX : m_selection.back();
     } else {
-        m_worldSelected = false;
-        ClearNonDagSelection();
         m_selection.push_back(node);
         m_selected = node;
     }
@@ -397,21 +495,20 @@ void EditorApp::SelectRange(uint32_t node) {
     // Shift-click: contiguous VISIBLE range between the primary and the
     // clicked row (outliner order); falls back to single select when the
     // anchor is gone (deleted/collapsed away).
-    m_worldSelected = false;
-    ClearNonDagSelection();
+    ResetInspectorFocus(InspectorPage::Node);
     ClearSubSelection();
     if (node < m_world->m_hierarchy.hierarchy.size()) {
-        const auto it = std::find(m_outlinerOrder.begin(), m_outlinerOrder.end(), node);
-        const auto anchor = std::find(m_outlinerOrder.begin(), m_outlinerOrder.end(), m_selected);
-        if (it != m_outlinerOrder.end() && anchor != m_outlinerOrder.end() &&
+        const auto it = std::find(m_outliner.order.begin(), m_outliner.order.end(), node);
+        const auto anchor = std::find(m_outliner.order.begin(), m_outliner.order.end(), m_selected);
+        if (it != m_outliner.order.end() && anchor != m_outliner.order.end() &&
             m_selected != UINT32_MAX) {
-            size_t a = size_t(anchor - m_outlinerOrder.begin());
-            size_t b = size_t(it - m_outlinerOrder.begin());
+            size_t a = size_t(anchor - m_outliner.order.begin());
+            size_t b = size_t(it - m_outliner.order.begin());
             if (a > b)
                 std::swap(a, b);
             m_selection.clear();
             for (size_t i = a; i <= b; ++i)
-                m_selection.push_back(m_outlinerOrder[i]);
+                m_selection.push_back(m_outliner.order[i]);
             m_selected = node;
             return;
         }
@@ -419,24 +516,15 @@ void EditorApp::SelectRange(uint32_t node) {
     SetSelection(node);
 }
 
-void EditorApp::ClearSelection() {
-    m_worldSelected = false;
-    ClearNonDagSelection();
-    m_assetsSel.clear(); // node/world selection supersedes the asset page
+void EditorApp::ClearSelection(InspectorPage next) {
+    ResetInspectorFocus(next);
     m_selection.clear();
     m_selected = UINT32_MAX;
     ClearSubSelection();
 }
 
 void EditorApp::SelectWorldNode() {
-    // Pseudo-selection (see m_worldSelected): clears the node selection
-    // without touching the hierarchy. m_selected stays UINT32_MAX so
-    // every consumer keeps its existing no-selection behavior.
-    m_selection.clear();
-    m_selected = UINT32_MAX;
-    ClearSubSelection();
-    ClearNonDagSelection();
-    m_worldSelected = true;
+    ClearSelection(InspectorPage::World);
 }
 
 uint32_t EditorApp::FindSunNode() const {
@@ -457,56 +545,83 @@ void EditorApp::FinishBoxSelect() {
     if (!m_world)
         return;
     const EditorViewport& vp = m_viewports[std::clamp(m_vpBoxVp, 0, kMaxViewports - 1)];
-    const float x0 = std::min(m_vpBoxX0, m_vpBoxX1);
-    const float x1 = std::max(m_vpBoxX0, m_vpBoxX1);
-    const float y0 = std::min(m_vpBoxY0, m_vpBoxY1);
-    const float y1 = std::max(m_vpBoxY0, m_vpBoxY1);
-    const smvk::Extent2D ext{uint32_t(vp.rect.w), uint32_t(vp.rect.h)};
-    // A mesh node matches when its projected AABB intersects the box.
-    std::vector<uint32_t> hits;
-    const tour::IteratorFlags req = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
-                                                        tour::IteratorFlagBit_StaticVertexFmt);
-    m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
-        if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
-            return;
-        const tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
-        if (!mesh)
-            return;
-        const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
-        float sx0 = FLT_MAX, sy0 = FLT_MAX, sx1 = -FLT_MAX, sy1 = -FLT_MAX;
-        for (int k = 0; k < 8; ++k) {
-            const glm::vec3 corner((k & 1) ? mesh->geometry.aabbMax.x : mesh->geometry.aabbMin.x,
-                                   (k & 2) ? mesh->geometry.aabbMax.y : mesh->geometry.aabbMin.y,
-                                   (k & 4) ? mesh->geometry.aabbMax.z : mesh->geometry.aabbMin.z);
-            const glm::vec4 c = vp.viewProj * model * glm::vec4(corner, 1.0f);
-            if (c.w <= 1e-6f)
-                return; // behind the camera: skip
-            const float px = (c.x / c.w * 0.5f + 0.5f) * float(ext.width);
-            const float py = (c.y / c.w * 0.5f + 0.5f) * float(ext.height);
-            sx0 = std::min(sx0, px);
-            sx1 = std::max(sx1, px);
-            sy0 = std::min(sy0, py);
-            sy1 = std::max(sy1, py);
-        }
-        if (sx1 < x0 || sx0 > x1 || sy1 < y0 || sy0 > y1)
-            return;
-        hits.push_back(item.node);
-    });
-    if (!m_vpBoxAdditive)
-        m_selection.clear();
-    for (uint32_t n : hits)
-        if (!IsSelected(n))
-            m_selection.push_back(n);
-    // Primary: keep the previous primary when still selected, else first.
-    if (!IsSelected(m_selected))
+    ApplyBoxSelect(vp, {m_vpBoxX0, m_vpBoxY0}, {m_vpBoxX1, m_vpBoxY1}, m_vpBoxAdditive);
+}
+
+std::span<const uint32_t> EditorApp::CollectBoxNodes(const EditorViewport& vp,
+                                                     glm::vec2 start,
+                                                     glm::vec2 end) const {
+    const float x0 = std::min(start.x, end.x);
+    const float x1 = std::max(start.x, end.x);
+    const float y0 = std::min(start.y, end.y);
+    const float y1 = std::max(start.y, end.y);
+    const glm::uvec2 ext(uint32_t(vp.rect.w), uint32_t(vp.rect.h));
+    const auto& world = *m_world;
+    const auto& scene = world.m_hierarchy;
+    const PickBounds::BoxQuery query{
+        vp.viewProj, {x0, y0, x1, y1}, ext, scene.hierarchy.size(), HelperMain(vp)};
+    return PickCandidates().BoxNodes(
+        query, scene.hidden, [&](const PickBounds::Entry& item, bool inside) {
+            if (!tour::IsVisibleNode(scene, int(item.node)))
+                return false;
+            if (inside)
+                return true;
+            const auto* mesh = world.GetMesh(item.mesh);
+            if (!mesh)
+                return false;
+            const auto clip = vp.viewProj * scene.globalTransform[item.node];
+            const auto box =
+                picking::ProjectBox(clip, mesh->geometry.aabbMin, mesh->geometry.aabbMax);
+            return box.intersects() && box.hi.x * ext.x >= x0 && box.lo.x * ext.x <= x1 &&
+                   box.hi.y * ext.y >= y0 && box.lo.y * ext.y <= y1;
+        });
+}
+
+void EditorApp::ApplyBoxSelect(const EditorViewport& vp,
+                               glm::vec2 start,
+                               glm::vec2 end,
+                               bool additive) {
+    if (vp.rect.w < 1 || vp.rect.h < 1)
+        return;
+    const auto hits = CollectBoxNodes(vp, start, end);
+    if (!additive || !hits.empty())
+        ResetInspectorFocus(InspectorPage::Node);
+    if (!additive || m_selection.empty())
+        m_selection.assign(hits.begin(), hits.end());
+    else if (!hits.empty() &&
+             !std::equal(m_selection.begin(), m_selection.end(), hits.begin(), hits.end())) {
+        std::vector<uint8_t> selected(m_world->m_hierarchy.hierarchy.size());
+        for (auto node : m_selection)
+            if (node < selected.size())
+                selected[node] = 1;
+        for (auto node : hits)
+            if (!selected[node])
+                m_selection.push_back(node);
+    }
+    const bool keepPrimary = IsSelected(m_selected);
+    // Primary: keep the previous primary when still selected, else last.
+    if (!keepPrimary)
         m_selected = m_selection.empty() ? UINT32_MAX : m_selection.back();
     ClearSubSelection(); // box select is node-level (mesh mode)
     if (!m_selection.empty())
         Log("Box select: " + std::to_string(m_selection.size()) + " node(s) selected.");
 }
 
+void EditorApp::DrawLightViewControls() {
+    bool dual = m_vpLayout == 2;
+    if (ImGui::Checkbox("Look through light in clay", &dual))
+        SetViewportLayout(dual ? 2 : 0);
+    if (m_vpLayout != 2)
+        return;
+    const auto* l = FindNodeLight(m_selected);
+    if (l && l->type == tour::SceneLight::Type::Point) {
+        ImGui::SetNextItemWidth(86.f);
+        ImGui::Combo("Point face", &m_lightFace, kLightFaces, 6);
+    }
+}
+
 void EditorApp::DrawTerrainHelpers(ImDrawList* dl) {
-    if (!m_landscape.loaded() || !m_world || ViewportCount() < 2)
+    if (m_vpLayout == 2 || !m_landscape.loaded() || !m_world || ViewportCount() < 2)
         return;
     const auto& f = m_world->terrainSource.hfield;
     for (int i = 0; i < ViewportCount(); ++i) {
@@ -546,19 +661,291 @@ void EditorApp::DrawTerrainHelpers(ImDrawList* dl) {
     }
 }
 
+void EditorApp::BindWorldNotes(bool reload) {
+    auto path = m_world ? TourTarget() : std::string{};
+    if (!path.empty())
+        path += ".notes";
+    if (reload || path != m_notes.path) {
+        m_notes.bind(std::move(path), m_world ? ActiveCam().target : glm::vec3{}, reload);
+        for (auto& reading : m_noteReading)
+            reading = {};
+    }
+}
+
+tcp::Result EditorApp::TcpNotes(const tcp::Action& a) {
+    using Op = tcp::NoteOp;
+    static_assert(std::tuple_size_v<decltype(a.note.text)> == tour::notes::maxText + 1);
+    BindWorldNotes();
+    auto& doc = m_notes;
+    if (doc.path.empty() || doc.loadError)
+        return {"notes_unavailable"};
+    const auto& c = a.note;
+    if (c.op != Op::Status && c.revision != doc.revision)
+        return {"stale_notes"};
+    tcp::Result result;
+    result.scene = m_tcpScene;
+    auto& info = result.data.emplace<tcp::NotesInfo>();
+    if (c.op == Op::Get) {
+        if (c.index < 0 || size_t(c.index) >= doc.list.size())
+            return {"bad_note_index"};
+        const auto& note = doc.list[size_t(c.index)];
+        info.index = c.index;
+        info.position = {note.point.x, note.point.y, note.point.z};
+        info.kind = unsigned(note.kind);
+        info.offset = c.offset;
+        info.text = note.text;
+    } else if (c.op != Op::Status) {
+        if (a.mode != tcp::WorkMode::Active)
+            return {"active_required"};
+        if (!m_tcpConfig.projectWrites)
+            return {"project_read_only"};
+        if (!ProjectRelativePath(doc.path).starts_with("content/"))
+            return {"outside_project"};
+        if (doc.dirty())
+            return {"notes_draft"};
+        const tour::notes::Note draft{
+            {a.points[0], a.points[1], a.points[2]}, int(c.kind), c.text.data()};
+        if (const char* error =
+                doc.commit(c.revision, c.index, c.op == Op::Delete ? nullptr : &draft))
+            return {error};
+        if (c.op != Op::Delete)
+            m_presence.mark(m_tcpScene, a.session, draft.point);
+        doc.select(-1, ActiveCam().target);
+    }
+    info.total = unsigned(doc.list.size());
+    info.revision = doc.revision;
+    info.dirty = doc.dirty();
+    info.conflict = doc.conflict;
+    return result;
+}
+
+void EditorApp::DrawWorldNotesPanel() {
+    BindWorldNotes();
+    auto& state = m_notes;
+    const auto& path = state.path;
+    if (!m_uiMode || !m_showNotes)
+        return;
+    ImGui::SetNextWindowSize({25 * ImGui::GetFontSize(), 29 * ImGui::GetFontSize()},
+                             ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("World notes");
+    if (!ImGui::Begin("World notes", &m_showNotes)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::Checkbox("Note markers", &m_showMarkers);
+    ImGui::SameLine();
+    ImGui::Checkbox("TCP pointers", &m_showPointers);
+    if (path.empty() || state.loadError) {
+        ImGui::TextWrapped("%s",
+                           path.empty() ? "Open a scene to add notes."
+                                        : "Cannot read notes. Repair the file and reload.");
+        if (state.loadError && ImGui::Button("Reload"))
+            BindWorldNotes(true);
+        ImGui::End();
+        return;
+    }
+    const auto filename = std::filesystem::path(path).filename().string();
+    ImGui::TextWrapped("%s", filename.c_str());
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", path.c_str());
+    const bool pending = state.dirty();
+    if (state.conflict) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::changeColors.conflict);
+        ImGui::TextWrapped("Notes changed on disk. Reload before saving.");
+        ImGui::PopStyleColor();
+    }
+    if (pending) {
+        if (ImGui::Button("Discard draft"))
+            state.select(state.selected, ActiveCam().target);
+    } else {
+        if (ImGui::Button("Reload"))
+            BindWorldNotes(true);
+        if (state.loadError) {
+            ImGui::End();
+            return;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("New at target"))
+            state.select(-1, ActiveCam().target);
+    }
+    const auto& style = ImGui::GetStyle();
+    if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + ImGui::CalcTextSize("Use pivot").x +
+            2 * style.FramePadding.x <=
+        ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
+        ImGui::SameLine();
+    const bool selected = tour::IsLiveSlot(m_world->m_hierarchy, m_selected);
+    ImGui::BeginDisabled(!selected);
+    if (ImGui::Button("Use pivot"))
+        state.point = GizmoPivotPoint();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Copy the current selection pivot into World XYZ.");
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(state.dirty());
+    if (ImGui::BeginListBox("##notes", {-1, 5 * ImGui::GetTextLineHeightWithSpacing()})) {
+        for (int i = 0; i < int(state.list.size()); ++i) {
+            const auto& n = state.list[i];
+            ImGui::PushID(i);
+            ImGui::PushStyleColor(ImGuiCol_Text, tour::notes::colors[n.kind]);
+            const auto label = std::to_string(i + 1) + "  " + tour::notes::labels[n.kind] + "  " +
+                               n.text.substr(0, n.text.find('\n'));
+            if (ImGui::Selectable(label.c_str(), state.selected == i))
+                state.select(i, ActiveCam().target);
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+        ImGui::EndListBox();
+    }
+    ImGui::EndDisabled();
+    ImGui::InputFloat3("World XYZ", &state.point.x);
+    ui::PendingBar(state.point != state.initialPoint);
+    ImGui::Combo("Category", &state.kind, tour::notes::labels, int(std::size(tour::notes::labels)));
+    ui::PendingBar(state.kind != state.initialKind);
+    ImGui::InputTextMultiline(
+        "##body", state.text, sizeof(state.text), {-1, 4 * ImGui::GetTextLineHeightWithSpacing()});
+    const bool editing = state.selected >= 0;
+    const tour::notes::Note draft{state.point, state.kind, state.text};
+    ui::PendingBar(editing ? draft.text != state.list[size_t(state.selected)].text
+                           : !draft.text.empty());
+    auto commit = [&](const tour::notes::Note* replacement) {
+        state.error = state.commit(state.revision, state.selected, replacement);
+        if (!state.error)
+            state.select(-1, ActiveCam().target);
+    };
+    ImGui::BeginDisabled(state.conflict || !draft.valid() ||
+                         (!editing && state.list.size() >= tour::notes::limit));
+    if (ui::SaveChanges(state.dirty(), editing ? "Save changes" : "Add note"))
+        commit(&draft);
+    ImGui::EndDisabled();
+    if (state.selected >= 0 && !state.dirty() && !state.conflict) {
+        ImGui::SameLine();
+        if (ImGui::Button("Delete..."))
+            ImGui::OpenPopup("Delete note?");
+        if (ImGui::BeginPopupModal("Delete note?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (ImGui::Button("Delete permanently")) {
+                commit(nullptr);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel"))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+    }
+    if (state.error && !state.conflict)
+        ImGui::TextWrapped("Save failed. Check folder permissions and try again.");
+    ImGui::End();
+}
+
 void EditorApp::DrawViewportChrome() {
     if (m_uiMode && !m_dockViewportVisible)
         return;
     auto* viewport = m_uiMode ? ImGui::FindWindowByName("Viewport") : nullptr;
     ImDrawList* dl = viewport ? viewport->DrawList : ImGui::GetBackgroundDrawList();
     DrawTerrainHelpers(dl);
-    // Scene viewport rectangles are primary-window-local; ImGui draw lists
+    // Keep projected markers with the stage image, behind its tools, menus
+    // and floating windows. This also covers detached and helper viewports
+    // where the live renderer's debug pass may not be present.
+    DrawGiVolumePreviewOverlay(dl);
+    DrawCaptureBallOverlay(dl);
+    DrawBakeDensityOverlay(dl);
+    DrawOctreePreviewOverlay(dl);
+    DrawPlacementOverlay(dl);
+    if (m_world && ((m_showMarkers && !m_notes.list.empty()) ||
+                    (m_showPointers && m_presence.scene == m_tcpScene))) {
+        for (int i = 0; i < ViewportCount(); ++i) {
+            const auto& vp = m_viewports[i];
+            const auto& r = vp.rect;
+            if (r.w < 2 || r.h < 2 || vp.viewMode == ViewMode::FlatUv0 ||
+                vp.viewMode == ViewMode::FlatUv1)
+                continue;
+            const auto lo = OverlayScreenPx(r.x, r.y);
+            const auto hi = OverlayScreenPx(r.x + r.w, r.y + r.h);
+            const tour::notes::View view{vp.viewProj, lo, {hi.x - lo.x, hi.y - lo.y}};
+            dl->PushClipRect(lo, hi, true);
+            if (m_showPointers)
+                m_presence.draw(*dl, view, m_tcpScene);
+            if (m_showMarkers) {
+                const auto focus =
+                    m_uiMode ? ImGui::GetMousePos() : ImVec2((lo.x + hi.x) / 2, (lo.y + hi.y) / 2);
+                tour::notes::draw(*dl, view, m_notes.list, focus, m_noteReading[i]);
+            }
+            dl->PopClipRect();
+        }
+    }
+    if (m_world && m_showSculptChanges && !m_landscape.before.empty()) {
+        for (int i = 0; i < ViewportCount(); ++i) {
+            const auto& vp = m_viewports[i];
+            const auto& rect = vp.rect;
+            if (rect.w < 2.f || rect.h < 2.f || vp.viewMode == ViewMode::FlatUv0 ||
+                vp.viewMode == ViewMode::FlatUv1)
+                continue;
+            dl->PushClipRect(OverlayScreenPx(rect.x, rect.y),
+                             OverlayScreenPx(rect.x + rect.w, rect.y + rect.h),
+                             true);
+            brush::DrawStrokeChanges(*dl,
+                                     m_world->terrainSource.hfield,
+                                     m_landscape,
+                                     [&](glm::vec3 world) -> std::optional<ImVec2> {
+                                         const auto clip = vp.viewProj * glm::vec4(world, 1);
+                                         if (clip.w <= 0 || clip.z < 0 || clip.z > clip.w)
+                                             return {};
+                                         return OverlayPx(clip, rect);
+                                     });
+            dl->PopClipRect();
+        }
+    }
+    // Scene viewport rectangles are host-window-local; ImGui draw lists
     // and SetNextWindowPos use desktop/global screen coordinates.
-    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+    const ImVec2 origin = StageHost()->Pos;
     const int count = ViewportCount();
     for (int i = 0; i < count; ++i) {
         const EditorViewport& vp = m_viewports[i];
         const bool active = (i == m_activeVp);
+#if defined(DS_DEBUG_VIZ)
+        if (m_lightReport.active() && i == LiveViewViewport())
+            DrawLightingLegend(dl, vp.rect);
+#endif
+        if (m_vpLayout == 2 && i == 1) {
+            auto a = OverlayScreenPx(vp.rect.x, vp.rect.y);
+            auto b = OverlayScreenPx(vp.rect.x + vp.rect.w, vp.rect.y + vp.rect.h);
+            dl->PushClipRect(a, b, true);
+            BoundCameraPose pose{};
+            const bool valid = BoundCameraPoseFor(1, pose);
+            const auto* light = FindNodeLight(m_selected);
+            char label[144];
+            if (valid && light) {
+                bool spot = light->type == tour::SceneLight::Type::Spot;
+                std::snprintf(label,
+                              sizeof(label),
+                              "Clay   /   %s   /   %.1f deg   /   #%u",
+                              spot ? "Spot" : kLightFaces[m_lightFace],
+                              pose.fovYDeg,
+                              m_selected);
+                if (spot) {
+                    const ImVec2 center{(a.x + b.x) * .5f, (a.y + b.y) * .5f};
+                    const float radius = std::max(1.f, (b.y - a.y) * .5f - 1);
+                    dl->AddCircle(center, radius, IM_COL32(255, 195, 103, 230), 96, 1.5f);
+                    const float inner = std::clamp(std::tan(light->innerConeAngle) /
+                                                       std::tan(.5f * glm::radians(pose.fovYDeg)),
+                                                   0.f,
+                                                   1.f);
+                    if (inner > 0 && inner < 1)
+                        dl->AddCircle(center, radius * inner, IM_COL32(255, 225, 182, 155), 96);
+                }
+            } else {
+                dl->AddRectFilled(a, b, IM_COL32(28, 32, 36, 255));
+                std::snprintf(label, sizeof(label), "Select a spot or point light");
+            }
+            dl->AddRectFilled(
+                a, {b.x, a.y + ImGui::GetTextLineHeight() + 10}, IM_COL32(15, 18, 22, 220));
+            dl->AddText({a.x + 7, a.y + 5}, IM_COL32(255, 214, 149, 255), label);
+            dl->PopClipRect();
+        }
+        if (HelperMain(vp) && vp.rect.w >= 165 && vp.rect.h >= 65)
+            dl->AddText({origin.x + vp.rect.x + 8,
+                         origin.y + vp.rect.y + vp.rect.h - ImGui::GetTextLineHeight() - 6},
+                        IM_COL32(241, 195, 115, 245),
+                        "Main frustum only");
         dl->AddRect(ImVec2(origin.x + vp.rect.x, origin.y + vp.rect.y),
                     ImVec2(origin.x + vp.rect.x + vp.rect.w, origin.y + vp.rect.y + vp.rect.h),
                     active ? IM_COL32(120, 200, 255, 220) : IM_COL32(70, 70, 76, 180),
@@ -577,7 +964,10 @@ void EditorApp::DrawViewportChrome() {
         const bool isMat = payload->IsDataType("VT_ASSET_MAT");
         if (isMesh || isMat) {
             for (int i = 0; i < count; ++i) {
+                if (m_vpLayout == 2 && i == 1)
+                    continue; // read-only light lens
                 const EditorViewport& vp = m_viewports[i];
+                ImGui::SetNextWindowViewport(StageHost()->ID);
                 ImGui::SetNextWindowPos(ImVec2(origin.x + vp.rect.x, origin.y + vp.rect.y),
                                         ImGuiCond_Always);
                 ImGui::SetNextWindowSize(ImVec2(vp.rect.w, vp.rect.h), ImGuiCond_Always);
@@ -663,54 +1053,143 @@ void EditorApp::DrawViewportChrome() {
         const int index = pointer.viewport;
         const EditorViewport& brushVp = m_viewports[index];
         const ViewportRect& rect = brushVp.rect;
-        if (pointer.inViewport) {
+        const bool inspect = m_tool == Tool::Scatter && pointer.shift && !m_brushPressed;
+        if (pointer.inViewport && !inspect) {
             glm::vec3 center{};
             bool found = BrushHit(index, pointer.x, pointer.y, center);
-            const float pressureRadius =
-                pointer.pen && m_penPressureToRadius ? .05f + .95f * pointer.pressure : 1.f;
+            const auto [pressureStrength, pressureRadius] =
+                TipPressure(pointer.pen ? pointer.pressure : 1.f);
             const bool scatter = m_tool == Tool::Scatter;
             const bool channels = m_tool == Tool::Channels;
             if (channels && found && (!m_uiMode || m_dockViewportHovered))
                 m_landscape.samplePoint = {center.x, center.z};
             const auto group = m_terrainGroups.find(TerrainGroupOf(m_selected));
             const auto& pv = m_placement.preview;
-            const bool sceneField = m_landscape.loaded() &&
-                                    (scatter ? pv.compiled.terrainBind == placement::kSceneTerrain
-                                             : channels || group == m_terrainGroups.end());
+            const bool sceneField = BrushOnLandscape();
             const auto* field =
                 scatter
                     ? (pv.domainKind == tour::DomainKind::Heightfield ? &pv.terrainField : nullptr)
                     : (group != m_terrainGroups.end() ? &group->second.data.heights : nullptr);
-            float radius = (channels  ? m_ecotopes.radius()
-                            : scatter ? m_scatterBrushRadius
-                                      : m_paintRadius) *
-                           pressureRadius;
             if (found) {
                 dl->PushClipRect(OverlayScreenPx(rect.x, rect.y),
                                  OverlayScreenPx(rect.x + rect.w, rect.y + rect.h),
                                  true);
-                constexpr int segments = 40;
-                for (int k = 0; k < segments; ++k) {
-                    const float a = float(k) * (6.283185307f / segments);
-                    const float b = float(k + 1) * (6.283185307f / segments);
-                    glm::vec3 p = center + glm::vec3(std::cos(a) * radius, 0, std::sin(a) * radius);
-                    glm::vec3 q = center + glm::vec3(std::cos(b) * radius, 0, std::sin(b) * radius);
-                    if (sceneField) {
-                        const auto& f = m_world->terrainSource.hfield;
-                        p.y = smvk::terrain::SampleHeight(f, p.x, p.z);
-                        q.y = smvk::terrain::SampleHeight(f, q.x, q.z);
-                    } else if (field && field->width > 1) {
-                        p.y = field->sampleHeight(p.x, p.z);
-                        q.y = field->sampleHeight(q.x, q.z);
-                    }
-                    glm::vec4 clipP, clipQ;
-                    if (ClipSegmentToCamera(brushVp.viewProj, p, q, clipP, clipQ))
-                        dl->AddLine(OverlayPx(clipP, rect),
-                                    OverlayPx(clipQ, rect),
-                                    channels  ? IM_COL32(48, 202, 247, 255)
+                const BrushContact cursor{center, pressureStrength, pressureRadius, pointer.eraser};
+                const auto dab =
+                    m_brushPressed ? m_gesture.preview(cursor, m_gestureRadius) : cursor;
+                center = dab.hit;
+                const float radius = BrushRadius(dab.radius);
+                // Reuse each height sample for both incident segments. Dense
+                // outlines stay legible on slopes and over mixed light/dark ground.
+                const ImU32 color = channels  ? IM_COL32(48, 202, 247, 255)
                                     : scatter ? IM_COL32(96, 235, 168, 235)
-                                              : IM_COL32(255, 190, 80, 235),
-                                    2.0f);
+                                              : IM_COL32(255, 190, 80, 235);
+                constexpr int segments = 96;
+                const auto surface = [&](glm::vec2 offset) {
+                    auto p = center + glm::vec3(offset.x * radius, 0, offset.y * radius);
+                    if (sceneField)
+                        p.y = smvk::terrain::SampleHeight(m_world->terrainSource.hfield, p.x, p.z);
+                    else if (field && field->width > 1)
+                        p.y = field->sampleHeight(p.x, p.z);
+                    return p;
+                };
+                const auto edge = [&](int k) {
+                    const float a = float(k) * (6.283185307f / segments);
+                    return surface({std::cos(a), std::sin(a)});
+                };
+                const auto line = [&](glm::vec3 p, glm::vec3 q, float width) {
+                    glm::vec4 clipP, clipQ;
+                    if (ClipSegmentToCamera(brushVp.viewProj, p, q, clipP, clipQ)) {
+                        const auto a = OverlayPx(clipP, rect), b = OverlayPx(clipQ, rect);
+                        dl->AddLine(a, b, IM_COL32(0, 0, 0, 145), width + 2.f);
+                        dl->AddLine(a, b, color, width);
+                    }
+                };
+                auto first = edge(0), p = first;
+                for (int k = 1; k <= segments; ++k) {
+                    const auto q = k == segments ? first : edge(k);
+                    line(p, q, 2.f);
+                    p = q;
+                }
+                auto last = m_brushPressed ? (scatter ? m_scatterPaintLast : m_paintLast)
+                                           : glm::vec2(-1e9f);
+                if (m_brushPressed && m_gesture.anchor && m_gesture.mode != brush::Stroke::Dot) {
+                    const auto anchor = m_gesture.anchor->hit;
+                    line(anchor, cursor.hit, 1.5f);
+                    if (m_gesture.mode == brush::Stroke::Line)
+                        last = {anchor.x, anchor.z};
+                }
+                const auto guide = [&] {
+                    if (channels) {
+                        auto* doc = m_ecotopes.bound(m_landscape.directory);
+                        const auto d =
+                            doc && m_brushPressed ? doc->strokeDirection() : glm::vec2(0);
+                        return m_ecotopes.liveBrush().tip.oriented(d.x, d.y);
+                    }
+                    return brush::CursorTip(scatter ? m_scatterTip : m_terrainTip,
+                                            {center.x, center.z},
+                                            last,
+                                            m_brushDirection);
+                }();
+                if (!channels || !m_ecotopes.pickingSample())
+                    brush::AlphaOutline(
+                        guide,
+                        m_tool == Tool::Sculpt && m_paintOp == 4,
+                        [&](glm::vec2 a, glm::vec2 b) { line(surface(a), surface(b), 1.5f); });
+                if (sceneField && m_tool == Tool::Sculpt && m_showSculptSamples) {
+                    const float strength = m_paintStrength * dab.strength;
+                    brush::DrawSamples(*dl,
+                                       m_world->terrainSource.hfield,
+                                       {center,
+                                        radius,
+                                        strength,
+                                        m_paintOp,
+                                        dab.eraser,
+                                        m_landscape.flatten,
+                                        guide},
+                                       last,
+                                       [&](glm::vec3 world) -> std::optional<ImVec2> {
+                                           const auto clip = brushVp.viewProj * glm::vec4(world, 1);
+                                           if (clip.w <= 0 || clip.z < 0 || clip.z > clip.w)
+                                               return {};
+                                           return OverlayPx(clip, rect);
+                                       });
+                }
+                float statusY = rect.y + rect.h - 36;
+                const auto status = [&](const auto& sample, ImU32 tint) {
+                    char label[96];
+                    sample.label(label, sizeof(label));
+                    const auto size = ImGui::CalcTextSize(label);
+                    const auto pos = OverlayScreenPx(rect.x + 12, statusY);
+                    statusY -= size.y + 8;
+                    dl->AddRectFilled({pos.x - 5, pos.y - 3},
+                                      {pos.x + size.x + 5, pos.y + size.y + 3},
+                                      IM_COL32(0, 0, 0, 165),
+                                      3.f);
+                    dl->AddText(pos, tint, label);
+                };
+                if (scatter && sceneField && m_placement.showOverlay) {
+                    if (const auto sample = m_placement.scatterAt({center.x, center.z}))
+                        status(*sample, color);
+                } else if (channels && sceneField && !m_ecotopes.pickingSample()) {
+                    const auto& b = m_ecotopes.liveBrush();
+                    const auto* doc = m_ecotopes.bound(m_landscape.directory);
+                    if (doc && m_ecotopes.showDab && !doc->drawing() && !pointer.held &&
+                        !pointer.released) {
+                        const auto applied = b.applied(doc->pitch(),
+                                                       pressureRadius,
+                                                       pressureStrength,
+                                                       pointer.shift,
+                                                       pointer.eraser || pointer.ctrl);
+                        const auto preview = doc->footprint(
+                            {center.x, center.z}, applied, &m_world->terrainSource.hfield);
+                        status(preview, preview.holes ? IM_COL32(255, 190, 80, 255) : color);
+                    }
+                    if (doc && (b.filterHeight || b.filterSlope)) {
+                        if (const auto cell = doc->filterAt(
+                                {center.x, center.z}, b, &m_world->terrainSource.hfield))
+                            status(*cell, cell->blocked() ? IM_COL32(255, 190, 80, 255) : color);
+                    }
                 }
                 if (pointer.pen) {
                     const ImVec2 cursor = ImVec2(pointer.screenX + 14.0f, pointer.screenY + 10.0f);
@@ -744,27 +1223,21 @@ void EditorApp::DrawViewportChrome() {
                     1.5f);
         dl->PopClipRect();
     }
-    //  Convex GI volume preview (LIGHTING 'V': off/wireframe/solid).
-    DrawGiVolumePreviewOverlay();
-    DrawCaptureBallOverlay();
-    DrawBakeDensityOverlay();
-    DrawOctreePreviewOverlay();
-    DrawPlacementOverlay();
 }
 
 // X-ray preview of the convex GI volumes (probes-only pivot): each
 // volume's hull (bake AABB clipped by its plane set, built in
-// TryLoadGiVolumes) drawn in the ImGui FOREGROUND per viewport —
+// TryLoadGiVolumes) drawn in each viewport window —
 // wireframe at mode 1, + translucent priority-coded fill at mode 2,
 // and the dense bake-lattice sample at mode 3 (green dots = nonzero
 // radiance, red = zero/invalid voxels — the coverage answer; the hull
 // rides along as a faint wire for spatial context).
-// Foreground = no depth, so the volumes read through geometry (the
+// No depth test, so the volumes read through geometry (the
 // point of the view: authoring shapes against walls/roofs).
 // Authored GI volume nodes label here too (their boxes ride the 3D
 // gizmo batches instead — depth-tested scene objects, all view
 // modes): name + priority at the box center, same priority hue.
-void EditorApp::DrawGiVolumePreviewOverlay() {
+void EditorApp::DrawGiVolumePreviewOverlay(ImDrawList* dl) {
     // MODAL: GI authoring previews belong to LIGHTING mode.
     if (m_mode != EditorMode::Lighting)
         return;
@@ -773,7 +1246,6 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
         m_showGiVolumeGizmos && m_world && !m_world->m_hierarchy.tables.giVolumes.empty();
     if (!showBaked && !showAuthored)
         return;
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
     // Priority -> stable hue (stacked override volumes read at a glance).
     const auto priorityColor = [](uint32_t priority, int alpha) {
         const float hue = std::fmod(float(priority) * 0.13f, 1.0f);
@@ -782,6 +1254,8 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
         return (ImU32)c;
     };
     for (int i = 0; i < ViewportCount(); ++i) {
+        if (m_vpLayout == 2 && i == 1)
+            continue;
         const EditorViewport& vp = m_viewports[i];
         const glm::mat4 vpm = vp.viewProj;
         const auto project = [&](const glm::vec3& w, ImVec2& out) {
@@ -790,10 +1264,8 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
                 return false; // behind the camera (perspective)
             if (!OverlayPointVisible(c))
                 return false; // outside the projection's clip volume
-            out.x = ImGui::GetMainViewport()->Pos.x + vp.rect.x +
-                    (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = ImGui::GetMainViewport()->Pos.y + vp.rect.y +
-                    (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = StageHost()->Pos.x + vp.rect.x + (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
+            out.y = StageHost()->Pos.y + vp.rect.y + (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
         dl->PushClipRect(OverlayScreenPx(vp.rect.x, vp.rect.y),
@@ -1004,14 +1476,15 @@ void EditorApp::UpdateOctreePreview() {
         std::to_string(ts) + "m) — all dirty.");
 }
 
-void EditorApp::DrawOctreePreviewOverlay() {
+void EditorApp::DrawOctreePreviewOverlay(ImDrawList* dl) {
     // MODAL: GI authoring previews belong to LIGHTING mode.
     if (m_mode != EditorMode::Lighting)
         return;
     if (!m_octreePreviewOn || !m_world)
         return;
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
     for (int i = 0; i < ViewportCount(); ++i) {
+        if (m_vpLayout == 2 && i == 1)
+            continue;
         const EditorViewport& vp = m_viewports[i];
         const glm::mat4 vpm = vp.viewProj;
         dl->PushClipRect(OverlayScreenPx(vp.rect.x, vp.rect.y),
@@ -1235,9 +1708,8 @@ void DrawProbeOctahedron(ImDrawList* dl, const ImVec2& cpt, float r, ImU32 col) 
     }
 }
 
-void EditorApp::DrawCaptureBallOverlay() {
-    // MODAL: the light-authoring set shows only in LIGHTING mode.
-    if (m_mode != EditorMode::Lighting)
+void EditorApp::DrawCaptureBallOverlay(ImDrawList* dl) {
+    if (!ProbeToolsVisible())
         return;
     if (!m_world)
         return;
@@ -1246,7 +1718,7 @@ void EditorApp::DrawCaptureBallOverlay() {
     std::vector<CubemapProbeRow> rows;
     CubemapProbeRowsFromFile(rows);
     const bool showPins = m_showCubemapGizmos && !m_world->m_hierarchy.tables.cubemaps.empty();
-    if (!m_showProbeOverlay && !showPins)
+    if (!m_showProbeOverlay && !showPins && m_tool != Tool::Probe)
         return;
     const auto pinBaked = [&](const glm::vec3& p) {
         for (const auto& r : rows)
@@ -1254,7 +1726,6 @@ void EditorApp::DrawCaptureBallOverlay() {
                 return true;
         return false;
     };
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
     const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     const float maxDist = std::max(m_probeOverlayMaxDist, 1.0f);
     const float maxDist2 = maxDist * maxDist;
@@ -1263,6 +1734,8 @@ void EditorApp::DrawCaptureBallOverlay() {
     // layouts report the fullest view, not whichever drew last.
     m_probeDrawnLast = 0;
     for (int i = 0; i < ViewportCount(); ++i) {
+        if (m_vpLayout == 2 && i == 1)
+            continue;
         const EditorViewport& vp = m_viewports[i];
         const glm::mat4 vpm = vp.viewProj;
         glm::vec3 eye(0.0f);
@@ -1278,10 +1751,8 @@ void EditorApp::DrawCaptureBallOverlay() {
             // between-eye-and-near markers draw over the view.
             if (ndc.z < 0.0f || ndc.z > 1.0f)
                 return false;
-            out.x = ImGui::GetMainViewport()->Pos.x + vp.rect.x +
-                    (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = ImGui::GetMainViewport()->Pos.y + vp.rect.y +
-                    (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = StageHost()->Pos.x + vp.rect.x + (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
+            out.y = StageHost()->Pos.y + vp.rect.y + (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
         const auto projectInView = [&](const glm::vec3& w, ImVec2& out) {
@@ -1293,15 +1764,31 @@ void EditorApp::DrawCaptureBallOverlay() {
                 return false; // off-screen (the App culls the same way)
             if (ndc.z < 0.0f || ndc.z > 1.0f)
                 return false; // outside the depth range (see project above)
-            out.x = ImGui::GetMainViewport()->Pos.x + vp.rect.x +
-                    (ndc.x * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = ImGui::GetMainViewport()->Pos.y + vp.rect.y +
-                    (ndc.y * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = StageHost()->Pos.x + vp.rect.x + (ndc.x * 0.5f + 0.5f) * float(vp.rect.w);
+            out.y = StageHost()->Pos.y + vp.rect.y + (ndc.y * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
         dl->PushClipRect(OverlayScreenPx(vp.rect.x, vp.rect.y),
                          OverlayScreenPx(vp.rect.x + vp.rect.w, vp.rect.y + vp.rect.h),
                          true);
+        if (m_tool == Tool::Probe && m_probeContact && i == m_activeVp) {
+            ImVec2 foot, center;
+            if (projectInView(*m_probeContact, foot)) {
+                const auto color = IM_COL32(97, 234, 213, 245);
+                dl->AddCircleFilled(foot, 3.0f, color);
+                if (project(*m_probeContact + glm::vec3(0, m_probeLift, 0), center)) {
+                    dl->AddLine(foot, center, color, 2.0f);
+                    dl->AddCircle(center, 7.0f, color, 16, 2.0f);
+                    char text[96];
+                    std::snprintf(text,
+                                  sizeof(text),
+                                  "Probe   +%.2f m   R %.1f m",
+                                  m_probeLift,
+                                  m_probeRadius);
+                    dl->AddText({center.x + 12, center.y - 7}, color, text);
+                }
+            }
+        }
         // The live Lit view draws baked probes as real, depth-tested mirror
         // spheres in WorldRenderer. Do not paint 2D dots over those spheres;
         // fallback/non-Lit viewports retain compact location markers.

@@ -101,6 +101,21 @@ void CheckCoarse() {
 
     const auto selection = SelectPassedInstanceRanges(db, tickets, view);
     Check(VerifyRanges(selection, db), "cand.selection-verifies");
+    const auto matchesPublished = [&] {
+        const auto published = leaves.PublishedTickets(db);
+        const auto expected = leaves.Tickets(db);
+        return std::equal(published.begin(),
+                          published.end(),
+                          expected.begin(),
+                          expected.end(),
+                          [](const LeafTicket& a, const LeafTicket& b) {
+                              return a.cell == b.cell && a.leaf == b.leaf &&
+                                     a.firstMember == b.firstMember &&
+                                     a.memberCount == b.memberCount &&
+                                     a.boundsComplete == b.boundsComplete;
+                          });
+    };
+    Check(matchesPublished(), "cand.published-initial");
     const auto frameTickets = leaves.TicketsFrame(db);
     const auto frameSelection = SelectPassedInstanceRangesFrame(db, frameTickets, view);
     Check(frameSelection.Valid(), "cand.frame-arena-selection-valid");
@@ -217,6 +232,7 @@ void CheckCoarse() {
     Check(db.instances.Update(near, changed), "cand.instance-update");
     leaves.Upsert(near, db);
     Check(leaves.Flush(db), "cand.reflush");
+    Check(matchesPublished(), "cand.published-move");
     const auto after = leaves.Tickets(db);
     Check(before.size() == after.size(), "cand.leaf-count-stable");
     bool leavesStable = true;
@@ -236,6 +252,16 @@ void CheckCoarse() {
         VerifyRanges(SelectPassedInstanceRanges(db, newTickets, view, CandidateMode::PassAll), db),
         "cand.reincarnated-verifies");
     Check(!db.instances.Contains(far), "cand.old-handle-dead");
+    Check(matchesPublished(), "cand.published-reincarnated");
+    auto unsafe = *db.instances.Get(near);
+    unsafe.worldPosition = tour::SplitDoubleFloat(glm::dvec3(2049, 0, 0));
+    Check(db.instances.Update(near, unsafe), "cand.cross-cell");
+    leaves.Upsert(near, db);
+    Check(leaves.Flush(db) && matchesPublished(), "cand.published-combined");
+    Check(leaves.PublishedTickets(db).size() == 3 && frameTickets.size() == 4,
+          "cand.frame-snapshot-independent");
+    leaves.Clear(db);
+    Check(leaves.PublishedTickets(db).empty(), "cand.published-clear");
 }
 void CheckEmptyShadowView() {
     RenderDatabase db{};
@@ -262,6 +288,113 @@ void CheckEmptyShadowView() {
           "cand.invalid-shadow-view-retains-fallback");
 }
 
+void CheckSlotValidation() {
+    RenderDatabase db{};
+    LeafRegistry leaves{};
+    const auto mesh = db.meshes.Insert(Mesh{0, 1, 1, MeshFlagCompleteBounds});
+    for (int i = 0; i < 193; ++i)
+        (void)Add(db, leaves, mesh, glm::dvec3(64 * i, 0, 0));
+    Check(leaves.Flush(db), "cand.slot-flush");
+    const auto tickets = leaves.Tickets(db);
+    const auto select = [&](std::span<const LeafTicket> input) {
+        return SelectPassedInstanceRangesFrame(
+            db, input, Cube(glm::dvec3(0)), CandidateMode::PassAll);
+    };
+    Check(select(tickets).candidateCount == 193, "cand.bitmap-word-boundaries");
+    std::array<LeafTicket, 2> sparse{tickets.front(), tickets.back()};
+    Check(select(sparse).candidateCount == 2, "cand.sparse-slots");
+    sparse[0] = sparse[1];
+    Check(select(sparse).status == CandidateStatus::InvalidSnapshot, "cand.sparse-duplicate");
+    auto invalid = tickets;
+    invalid[64] = tickets[63];
+    Check(select(invalid).status == CandidateStatus::InvalidSnapshot, "cand.bitmap-duplicate");
+    ++invalid[64].leaf.generation;
+    Check(select(invalid).status == CandidateStatus::InvalidSnapshot,
+          "cand.bitmap-mixed-generation");
+    invalid[64] = tickets[64];
+    ++invalid[64].leaf.generation;
+    Check(select(invalid).status == CandidateStatus::InvalidSnapshot, "cand.bitmap-stale");
+    invalid[64].leaf.slot = 1000000;
+    Check(select(invalid).status == CandidateStatus::InvalidSnapshot, "cand.bitmap-out-of-table");
+}
+
+// Compare every range with a fresh flat selection. A short tail, an
+// incomplete group, and very large coordinates all share one publication.
+void CheckPublishedIndex() {
+    RenderDatabase db{};
+    LeafRegistry leaves;
+    PublishedLeafIndex index;
+    const auto complete = db.meshes.Insert(Mesh{0, 1, 1, MeshFlagCompleteBounds});
+    const auto unknown = db.meshes.Insert(Mesh{0, 1, 1, 0});
+    const glm::dvec3 origin(1.e12, 0.0, -1.e12);
+    std::vector<Handle<Instance>> ids;
+    for (int i = 0; i < 515; ++i) {
+        const auto p = origin + glm::dvec3((i / 9) * 64.0, i % 3, (i % 9) * 64.0);
+        ids.push_back(Add(db, leaves, i == 17 ? unknown : complete, p, i % 5 + .5f));
+    }
+    Check(leaves.Flush(db), "cand.group-flush");
+    const auto compare =
+        [&](const RelativeFrustum& view, uint32_t maxRanges = 4096, uint32_t maxCandidates = 4096) {
+            const auto all = leaves.Tickets(db);
+            const auto ref = SelectPassedInstanceRangesFrame(
+                db, all, view, CandidateMode::Frustum, maxRanges, maxCandidates);
+            const auto got = index.Select(db, leaves, view, maxRanges, maxCandidates);
+            Check(ref.status == got.status && ref.candidateCount == got.candidateCount &&
+                      ref.rejectedLeaves == got.rejectedLeaves &&
+                      ref.unculledLeaves == got.unculledLeaves &&
+                      std::equal(ref.ranges.begin(),
+                                 ref.ranges.end(),
+                                 got.ranges.begin(),
+                                 got.ranges.end(),
+                                 [](const auto& a, const auto& b) {
+                                     return a.leaf == b.leaf && a.members == b.members;
+                                 }),
+                  "cand.group-parity");
+            return got;
+        };
+    for (int i = 0; i < 96; ++i) {
+        auto view = Cube(origin + glm::dvec3(42.0 * i - 256, 1, 270), 192);
+        if (i & 1) {
+            view.planes[1] = {-0.8, 0, 0.6, 164};
+            view.planes[5] = {0, 0, 0, 1.e30};
+        }
+        compare(view);
+    }
+    const auto all = Cube(origin, 8192);
+    Check(compare(all, 3).status == CandidateStatus::CapacityExceeded, "cand.group-range-overflow");
+    Check(compare(all, 4096, 3).status == CandidateStatus::CapacityExceeded,
+          "cand.group-member-overflow");
+    Check(compare(all).candidateCount == ids.size(), "cand.group-all");
+    auto invalid = all;
+    invalid.planes[2] = {};
+    Check(compare(invalid).status == CandidateStatus::InvalidView, "cand.group-invalid");
+    const auto off = Cube(origin + glm::dvec3(-2048, 0, 0));
+    Check(compare(off).unculledLeaves == 1, "cand.group-incomplete");
+
+    // Same cell and same ticket count, but an expanded bound must break a cached rejection.
+    auto moved = *db.instances.Get(ids.back());
+    moved.localSphere.w = 10000.f;
+    Check(db.instances.Update(ids.back(), moved), "cand.group-grow");
+    leaves.Upsert(ids.back(), db);
+    Check(leaves.Flush(db), "cand.group-republish");
+    for (int i = 0; i < 4; ++i)
+        Check(compare(off).candidateCount == 2, "cand.group-update-reaches-eye");
+    leaves.Remove(ids.back());
+    Check(leaves.Flush(db), "cand.group-remove");
+    for (int i = 0; i < 4; ++i)
+        Check(compare(off).candidateCount == 1, "cand.group-tail-rebuilt");
+
+    // A corrupt member range is an error even in a fully invisible block.
+    const auto handle = leaves.LeafForInstance(ids[118]);
+    auto bad = *db.leaves.Get(handle);
+    bad.range.x = UINT32_MAX;
+    Check(db.leaves.Update(handle, bad), "cand.group-corrupt");
+    Check(compare(off).status == CandidateStatus::InvalidSnapshot, "cand.group-error-not-culled");
+    leaves.Clear(db);
+    index.Clear();
+    Check(compare(all).ranges.empty(), "cand.group-reset");
+}
+
 void CheckLargeWorld() {
     RenderDatabase db{};
     LeafRegistry leaves{};
@@ -283,7 +416,9 @@ void CheckLargeWorld() {
 int main() {
     CheckCoarse();
     CheckEmptyShadowView();
+    CheckSlotValidation();
     CheckLargeWorld();
+    CheckPublishedIndex();
     std::printf("checks=%d failures=%d\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

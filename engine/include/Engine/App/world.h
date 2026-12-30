@@ -14,10 +14,9 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <Engine/App/animator.h>
+#include <Engine/App/world_asset_service.h>
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/cluster_serializer.h> // smvk::ExternalTextureResolver
-#include <Engine/Asset/lut_handle.h>
-#include <Engine/Asset/mesh_handle.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Placement/baked_placement_runtime.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
@@ -30,10 +29,6 @@
 #include <Engine/WorldPartition/EcotopeTable.h>
 #include <Engine/WorldPartition/WorldChannels.h>
 
-namespace app {
-class AssetManager;
-}
-
 namespace tour {
 // (namespace/RHI boundary audit) this block's RHI dependencies are
 // FULLY QUALIFIED (smvk::) - no broad using-directive (R6-gated).
@@ -41,6 +36,9 @@ namespace tour {
 class TextureStreamer;
 struct SplinePlacementAsset;
 struct WorldEffects;
+namespace ray_hulls {
+class GroundPage;
+}
 namespace worldchannels {
 struct EcotopeCollections;
 }
@@ -52,6 +50,8 @@ struct TerrainSource {
     std::vector<std::vector<uint8_t>> masks{};
     std::shared_ptr<const TerrainTileCache> maskPages{};
     std::shared_ptr<const TerrainTileCache> shadowPages{};
+    // Final ray geometry, independent of raster residency and vegetation.
+    std::shared_ptr<const ray_hulls::GroundPage> rayGround;
     // Optional packed conservative max-Y pyramid from the cook.
     std::vector<uint8_t> occlusionPyramid{};
     // Sparse overrides for the shadow ray's full-resolution height samples.
@@ -240,23 +240,23 @@ struct World {
     [[nodiscard]] bool IsGameNode(::tour::NodeHandle node) const {
         return gameNodes_.contains(node) && ::tour::NodeHandleValid(m_hierarchy, node);
     }
-    // Called by AssetManager for the duration of its attachment.
-    // AssetManager must outlive its loaded mesh handles.
-    // The runtime installs its asset service here. Ownership follows the
-    // World lifetime, so no app::AssetManager setup is needed in game
-    // code. The concrete type lives in the apphost; this erased owner
-    // avoids a dependency from engine back onto apphost.
-    void OwnGameAssets(std::shared_ptr<void> owner) {
-        gameAssetOwner_ = std::move(owner);
-    }
+    // A single owner. Passing nullptr detaches the service. Replacement
+    // releases old bindings before the outgoing service drops its pages.
+    void OwnGameAssets(std::unique_ptr<WorldAssetService> service);
     [[nodiscard]] bool HasAssetService() const {
-        return gameAssets_ != nullptr;
+        return bool(gameAssets_);
     }
-    void SetGameAssets(app::AssetManager* assets) {
-        if (gameAssets_ && gameAssets_ != assets)
-            ClearGameMeshBindings();
-        gameAssets_ = assets;
+
+    [[nodiscard]] bool UsesAssetService(const WorldAssetService& service) const {
+        return gameAssets_.get() == &service;
     }
+    // Slots in a replacement service may start at zero again. Keep the
+    // generations on this world so a stale mesh or LUT never aliases a new
+    // resource. Zero signals exhaustion. Asset operations are main-thread only.
+    uint32_t ReserveAssetGeneration() {
+        return lastAssetGeneration_ == UINT32_MAX ? 0u : ++lastAssetGeneration_;
+    }
+
     // Called before releasing all assets or the bound manager.
     // Attached nodes become meshless; their transforms and value
     // components remain intact.
@@ -336,7 +336,7 @@ struct World {
     // scene reset cannot re-mint a stale game handle on reused slots.
     std::unordered_map<::tour::NodeId, uint32_t> gameSlotGeneration_;
     std::unordered_map<::tour::NodeHandle, uint64_t> gameMeshBindings_;
-    app::AssetManager* gameAssets_ = nullptr;
+    uint32_t lastAssetGeneration_ = 0;
     std::string lastGameAssetError_;
 
     // Merged runtime scene graph. Imported WorldPage scenes are folded into
@@ -392,6 +392,19 @@ struct World {
     // Monotonic per-World owner registration identity; never use a
     // recycled WorldPage* address as the permanent GPU scene key.
     uint64_t gpuSceneTopologyRevision = 0;
+
+    // Project shader payloads affect only Instance.userData. Each renderer
+    // tracks its own cursor so a second viewport cannot miss a drained edit.
+    // Plain material slots fit in 32 bits. A material instance handle always
+    // has a nonzero generation in the upper half, including on destruction.
+    static constexpr size_t kUserDataHistory = 128;
+    std::array<uint64_t, kUserDataHistory> userDataChanges{};
+    uint64_t userDataRevision = 0;
+    void MarkUserDataChanged(uint64_t key) {
+        userDataChanges[userDataRevision % kUserDataHistory] = key;
+        ++userDataRevision;
+    }
+
     // CPU material mutation journal. Mutable GetMaterial implies edit intent;
     // direct long-lived pointers must call MarkMaterialDirty after each edit.
     // Renderer drains once per update, independently of the GPU per-flight
@@ -521,18 +534,19 @@ struct World {
     };
     std::vector<PageDrawChunk> pageDrawChunks_;
 
-    // Lazily cooked index lists into drawItems, keyed by the
-    // required-flags combination (call sites use ~3 distinct combos).
+    // Lazily cooked index lists into drawItems. Required flags occupy
+    // the low 32 bits of the key and excluded flags the high 32 bits.
     // Built once per combination by simd::SelectIndices and
     // invalidated whenever flags change (ResolveAndFixup rebuild,
     // Cull). Hot passes then iterate a contiguous, prefiltered
     // uint32 index array: no per-item flag test, no branch
     // mispredicts, and pairs perfectly with the material sort.
-    mutable std::unordered_map<IteratorFlags, std::vector<uint32_t>> flagLists;
+    mutable std::unordered_map<uint64_t, std::vector<uint32_t>> flagLists;
 
-    // Returns the cooked item-index list for a flag combination
-    // (lazily built; see flagLists above).
-    const std::vector<uint32_t>& ItemIndicesFor(IteratorFlags requiredFlags) const;
+    // Require every bit in requiredFlags and none in excludedFlags.
+    // Order matches drawItems, including when a pass caps its draw count.
+    const std::vector<uint32_t>& ItemIndicesFor(IteratorFlags requiredFlags,
+                                                IteratorFlags excludedFlags = 0) const;
 
     // Hot-path iterator over drawItems (see above). `func` takes
     // const RenderItem&. The flag test is resolved through the
@@ -1008,6 +1022,22 @@ struct World {
     // drop its location-table entries) WITHOUT compacting the survivors.
     // The derived caches are rebuilt by the next RebuildDerivedCaches.
     void UnmergePage(tour::WorldPage& page);
+    // Districts release their location slots for later folds. Externally
+    // referenced pages still park in retainedPages and return no ownership.
+    [[nodiscard]] std::unique_ptr<WorldPage> DetachStreamedPage(WorldPage& page);
+    size_t StreamMeshCount() const {
+        return meshLocations.size() - streamSlots_.meshes.size();
+    }
+
+  private:
+    struct StreamSlots {
+        std::vector<uint32_t> meshes, materials, lights, cameras, decals;
+        // One private name string per reused district node slot.
+        std::vector<uint32_t> nameRows;
+    } streamSlots_;
+    std::unique_ptr<WorldPage> UnmergePageImpl(WorldPage& page, bool streaming);
+
+  public:
     // Rebuilds the O(total) derived caches (iterator flags, material-sorted
     // draw list, LOD chains, lightmap charts, static-cull BVH) after a batch
     // of MergePage/UnmergePage deltas. This is the tail of a full resolve.
@@ -1085,6 +1115,13 @@ struct World {
         // it - their hot path is unchanged).
         bool anyDeferred = false;
     };
+    // Cooked siblings include deferred and shadow-only levels. Residency
+    // and the per-frame LOD decisions do not change these counts.
+    struct LodChainStats {
+        uint32_t meshes = 0;
+        uint32_t siblings = 0;
+    };
+    [[nodiscard]] LodChainStats CookedLodStats() const;
     uint32_t LodChainLength(uint32_t meshIndex) const;
     std::optional<MeshLocation> ResolveLodMesh(uint32_t meshIndex, uint32_t lodIndex) const;
     tour::StaticMesh* GetLodMesh(uint32_t meshIndex, uint32_t lodIndex);
@@ -1205,6 +1242,7 @@ struct World {
     // lazily rebuild after direct cluster edits that bypassed
     // ResolveAndFixup_pages().
     mutable std::vector<LodChain> lodChains;
+    LodChainStats lodChainStats{};
 
     // ---- Lightmap chart transform table -----------------------
     // Scene-wide concatenation of every StaticMesh::lmChartXforms,
@@ -1424,6 +1462,46 @@ struct World {
     // fit procedural content (e.g. the Forward+ demo light grid) to the
     // loaded scene. Empty (infinities) when the world holds no geometry.
     ::tour::Aabb ComputeSceneBounds() const;
+    // Explicit, on-demand framing after transform-only edits. Memoizes live
+    // poses without changing the environment's topology-based cache.
+    ::tour::Aabb ComputeLiveSceneBounds() const;
+    // The gizmo, live outline and framing camera consume the same geometry.
+    // local is relative to the selected root, world is axis-aligned in the scene.
+    struct SubtreeBounds {
+        Aabb local = Aabb::empty(), world = Aabb::empty();
+    };
+    SubtreeBounds ComputeSubtreeBounds(uint32_t root) const;
+    // In-place replacement can change bounds without changing any mesh index.
+    void InvalidateMeshBounds() {
+        ++meshBoundsRevision;
+        sceneBoundsCacheValid_ = false;
+    }
+    uint64_t meshBoundsRevision = 0;
+
+  private:
+    struct BoundsKey {
+        uint64_t topology{}, transforms{}, geometry{};
+        size_t nodes{}, meshes{};
+        bool operator==(const BoundsKey&) const = default;
+    };
+    BoundsKey CurrentBoundsKey() const {
+        return {gpuSceneTopologyRevision,
+                m_hierarchy.globalTransformRevision,
+                meshBoundsRevision,
+                m_hierarchy.hierarchy.size(),
+                m_hierarchy.tables.meshes.size()};
+    }
+    struct BoundsMemo {
+        SubtreeBounds bounds;
+        BoundsKey key;
+        uint32_t root = UINT32_MAX;
+    };
+    // Never evict the renderer's current selection memo when framing all.
+    mutable BoundsKey liveBoundsKey_{};
+    mutable Aabb liveBounds_ = Aabb::empty();
+    mutable BoundsMemo subtreeMemo_;
+
+  public:
     [[nodiscard]] bool HasStaticBvh() const {
         return staticBvhValid_ && !staticBvh_.nodes.empty() && !staticBvh_.primIndices.empty();
     }
@@ -1460,10 +1538,10 @@ struct World {
         }
     }
 
-    // Keep this LAST: C++ destroys fields in reverse order. The
-    // AssetManager releases its held assets while World::scene,
-    // cluster pools, and location tables are still alive.
-    std::shared_ptr<void> gameAssetOwner_;
+  private:
+    // Keep last. Its destructor may release pages and needs all world
+    // tables live until it returns.
+    std::unique_ptr<WorldAssetService> gameAssets_;
 };
 
 } // namespace tour

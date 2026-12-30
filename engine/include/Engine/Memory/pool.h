@@ -377,6 +377,12 @@ class ShardedPool {
         return globalIndex / EntriesPerShard;
     }
 
+    // A composite allocation can check its calling thread's exclusive
+    // shard before acquiring any backing resources. No other shard is read.
+    [[nodiscard]] bool canCreate() const {
+        const uint32_t shard = CurrentPoolShard();
+        return shard < kNumPoolShards && shards_[shard].numObjects_ < EntriesPerShard;
+    }
     Handle<ObjectType> create(ImplObjectType&& obj) {
         uint32_t shard = CurrentPoolShard();
         assert(shard < kNumPoolShards);

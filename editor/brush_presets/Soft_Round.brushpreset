@@ -1,0 +1,10 @@
+version=1
+kind=terrain
+name=Soft Round
+operation=0
+radius=48
+strength=0.46
+spacing=0.18
+pressureStrength=1
+pressureRadius=0
+tip=0 5 0.55 0 0 - v2 1 0.08 0 0 0 64 0.5 -

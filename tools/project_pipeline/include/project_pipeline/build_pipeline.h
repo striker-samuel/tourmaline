@@ -94,7 +94,8 @@ struct PakStageArgs {
     std::string inVfs;                       // the root artifact (the primary identity)
     std::vector<std::string> extraArtifacts; // additional positional artifacts
     std::string tour;                        // "" = an asset-only pak (no scene blob)
-    std::vector<RecipeWorld> worlds; // staged tours and absolute bake directories
+    std::vector<RecipeWorld> worlds;         // staged tours and absolute bake directories
+    std::vector<std::string> schemaFiles;    // exact sources used for the generated catalog
     std::string mapFile;                     // world-wide .map document (optional)
     std::string outPak;                      // absolute destination
     bool verify = true;

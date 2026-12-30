@@ -123,7 +123,7 @@ barriers under `TOURMALINE_GPU_SCENE_SCOPED_BARRIERS=1` (candidate A), else
 global memory barriers.
 
 GPU-scene paths B, C and D consume `work[i]` and `workOffsets[i]`.
-`workOffsets[workCapacity]` is the exact GPU live count.
+`workOffsets[sceneCandidateCount]` is the exact GPU live count.
 
 ## 3. Publish paths
 
@@ -155,14 +155,15 @@ The default geometry path on mesh-shader hardware. It owns the meshlet subset;
 the indexed path (B) still draws the native-suffix remainder via
 `rasterPush.meshletBoundary`.
 
-- Producers: `task_group_count` -> reused work scan (block/groups/add) ->
-  `task_group_scatter` -> `task_dispatch`. Six dispatches total:
-  one count per work row (`ceil(meshClusterCount/32)` task groups each),
-  a 3-stage parallel scan, one scatter expanding task-group records, one
-  single-thread dispatch that writes 4 identical `VkDrawMeshTasksIndirectCommand`
-  (`{x, y, 1}`, x/y sized from `VkPhysicalDeviceMeshShaderPropertiesEXT`).
-- `taskOffsets[workCapacity]` = exact task-group total; the task_dispatch
-  kernel reads it and the indirect draw consumes it device-side (no CPU readback).
+- Three dispatches produce the table. `task_group_count` computes a local
+  rank and four totals per 256 work rows. `task_dispatch` converts those
+  totals to absolute bases and fills the four indirect grids.
+  `task_group_scatter` expands each row in place within its class.
+- Every depth, color and motion consumer submits a separate indirect command
+  per active class. Each command visits only its own range. The CPU never
+  reads back the live counts. A zero count leaves the corresponding draw empty.
+- Per-flight scratch uses four bytes per work row, 32 bytes for four
+  ranges and 16 bytes per block. The group and history capacities are unchanged.
 - Four raster classes (coverage/culling only: opaque / double-sided / masked /
   masked-double-sided). ProjectLit materials fail the task/mesh eligibility
   check. For failure handling and the indexed alternatives, see §4.
@@ -218,43 +219,33 @@ and leave `TOURMALINE_GPU_SCENE_INDEXED_MESHLETS` unset. Setting
 
 ## 5. Candidate E — wave-aggregated atomic append (task/mesh)
 
-Candidate E replaces the task/mesh `count -> scan -> scatter` chain (5
-dispatches + 5 barriers) with a **counter clear + one atomic append**
-(2 dispatches + 2 barriers):
+Set `TOURMALINE_GPU_SCENE_ATOMIC_APPEND=1` to test this alternative.
+The default uses the stable prefix. Both paths use the same indirect fill
+kernel and three dispatches, separated by two compute dependencies.
 
-```
-task_group_clear   (zero taskOffsets[workCapacity])  1 dispatch
-task_group_append  (per work row, wave-aggregated
-                    InterlockedAdd reserve + record
-                    write)                            ceil(workCapacity/256) groups
-task_dispatch      (unchanged: reads taskOffsets[workCapacity])
-```
+1. `task_group_clear` zeroes `ranges[0].y`.
+2. `task_group_append` reserves space with one `InterlockedAdd` per active
+   wave. Each row emits consecutive groups into the unsorted table.
+3. `task_dispatch` receives zero blocks and broadcasts the final counter
+   as a whole-table range to every class. Each task checks the actual class
+   before accepting a group.
 
-- `gpu_scene_task_group_append.cs.hlsl`: each work row recomputes its task-group
-  count with the **exact** predicate of the retired `task_group_count`, reserves
-  its range with one `InterlockedAdd` per active wave on `taskOffsets[workCapacity]`,
-  and writes the group records in place. The final counter word **is** the
-  `DrawMeshTasksIndirect` total.
-- `gpu_scene_task_group_clear.cs.hlsl`: zeroes that word behind an explicit
-  compute dependency (the "reset counters with explicit dependencies"
-  requirement).
-- Opt-in via `TOURMALINE_GPU_SCENE_ATOMIC_APPEND=1`; default stays the
-  atomics-free prefix. A missing append/clear kernel keeps the prefix.
-- Parity (bistro): `task/mesh drawn tris 1507865` byte-identical prefix vs
-  append across runs. No measurable execute win on the bistro — the retired
-  chain is tiny (2909 work rows, 12 scan blocks, 6002 groups) next to the 1.5M-tri
-  mesh draw — so E is opt-in until a large scene shows the trade-off.
+The original Bistro comparison measured 1,507,865 drawn triangles on both
+paths with the earlier whole-table prefix. Those timings predate class ranges.
+`PlacementGpuTests` now reads back the groups, ranges and commands from the
+production compute chain on mesh-capable devices. It compares all fields
+against `TaskMeshletPlan`, sorting the append output for the comparison.
 
 ## 6. Trade-offs
 
 | Axis | Prefix (count/scan/scatter) | Atomic append (candidate E) |
 |---|---|---|
-| Dispatches/barriers | 5 dispatches + 5 intra-pass barriers | 2 dispatches + 2 barriers |
+| Task production | count, dispatch, scatter | clear, append, dispatch |
 | Global atomics | none (block-local reductions) | one `InterlockedAdd` per active wave |
 | Order determinism | fully deterministic (stable block scan) | non-deterministic across waves (stable within a row) |
-| Memory traffic | block sums + block bases buffers | counter word only |
+| Scratch written | ranks and in-place block totals | counter word only |
 | Contention | none | single shared counter word |
-| Best for | high work-row counts, deterministic replay | few dispatches, small/medium scenes |
+| Groups visited per active class | matching range only | entire table |
 
 | Axis | Direct | GPU-scene (any publish path) |
 |---|---|---|

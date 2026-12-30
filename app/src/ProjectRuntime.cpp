@@ -65,8 +65,17 @@ std::optional<ProjectRuntime> ProjectRuntime::OpenDiscovered(
     // The provider NAME is the pak file's name — the mount identity
     // every layer (logs, ProjectScenes' adopt-or-open, scene targets)
     // addresses it by, exactly like a manifest pak name.
+    // DiscoverPak is idempotent by name. Reject collisions before a second
+    // path can silently inherit the first archive's records and backend.
+    std::map<std::string, std::string> sources;
     for (const std::string& pakPath : pakPaths) {
         const std::string name = fs::path(pakPath).filename().generic_string();
+        const auto [it, inserted] = sources.emplace(name, pakPath);
+        if (!inserted) {
+            err = "duplicate pak provider '" + name + "' for '" + it->second + "' and '" +
+                  pakPath + "'";
+            return std::nullopt;
+        }
         if (!rt.m_registry.DiscoverPak(name, pakPath, err, requireIdentityBlob)) {
             err = "the pak '" + pakPath +
                   "' does not join the content"
@@ -129,13 +138,13 @@ std::shared_ptr<tour::PakBackend> ProjectRuntime::OpenPak(const std::string& pak
     return pre.backend;
 }
 
-void ProjectRuntime::AdoptPakBackend(const std::string& pakFile,
+bool ProjectRuntime::AdoptPakBackend(const std::string& pakFile,
                                      std::shared_ptr<tour::PakBackend> backend) {
     // First writer wins; a present backend stays untouched (the
     // façade's own OpenPak result and an adopted host backend are the
     // same archive by contract). Nullptr/no-provider = a no-op (the
     // loud forms stay with the callers that can report).
-    m_registry.AdoptBackend(pakFile, std::move(backend));
+    return m_registry.AdoptBackend(pakFile, std::move(backend));
 }
 
 std::shared_ptr<smvk::PakPager> ProjectRuntime::OpenPakPager(const std::string& pakFile,

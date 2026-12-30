@@ -81,7 +81,7 @@ namespace tour {
 // bytes (the LZ4 wrapper included when compressed).
 //
 // VFS interop: PakBackend serves the VFS-addressable kinds (texture,
-// sound, shader, audiograph, spriteset, statemachine, navmesh, sdf,
+// sound, shader, audiograph, spriteset, statemachine, navmesh, particleeffect, sdf,
 // shape, anim) through the smvk::IVfsBackend interface (returns the
 // embedded .ktx2 / raw .wav / raw compiled-shader / authored-text bytes
 // for the original VFS path), so materials in one pak can reference
@@ -203,7 +203,7 @@ enum class PakAssetKind : uint32_t {
     // rides the node transform (scene-blob decal links), the blob carries
     // the look (texture URIs + material knobs).
     Decal = 62,
-    // Cooked GI registry: one blob per pak naming the GI bake payloads
+    // Cooked GI registry: one per independent world or shared partition set, naming the bakes
     // (probe volumes / lightmap atlases under content/gi/) the packed
     // scenes were cooked against. Invisible to the VFS backends (they only
     // serve Texture blobs); read via ParseGiRegistryBlob / ListPakScenes
@@ -245,9 +245,10 @@ enum class PakAssetKind : uint32_t {
     AudioGraph = 101,
 
     // Animation and gameplay.
-    Anim = 120,         // VFS-addressable authored .anim clip (raw tourAnim text)
-    StateMachine = 121, // immutable authored gameplay transition graph
-    NavMesh = 122,      // immutable precomputed navigation triangles
+    Anim = 120,           // VFS-addressable authored .anim clip (raw tourAnim text)
+    StateMachine = 121,   // immutable authored gameplay transition graph
+    NavMesh = 122,        // immutable precomputed navigation triangles
+    ParticleEffect = 123, // compiled emitter programs, resources and parameters
 
     // Package metadata.
     // PLAN (SMP8, the cooked mesh-plan join): ONE blob per pak at the
@@ -280,7 +281,8 @@ enum class PakAssetKind : uint32_t {
     // invisible to the VFS backends.
     Identity = 142,
     IndependentWorlds = 143, // #independent-worlds: scenes are alternatives, never stream siblings
-    Settings = 144, // optional session defaults, stored at kPakSettingsPath
+    Settings = 144,          // optional session defaults, stored at kPakSettingsPath
+    CandidateNotes = 145,    // optional editor review overlay, never a release input
 };
 
 // A real wire kind must be assigned explicitly (not Nil or a reserved gap).
@@ -289,6 +291,7 @@ constexpr bool IsPakAssetKind(PakAssetKind kind) {
     case PakAssetKind::Scene:
     case PakAssetKind::Level:
     case PakAssetKind::WorldManifest:
+    case PakAssetKind::CandidateNotes:
     case PakAssetKind::Settings:
     case PakAssetKind::IndependentWorlds:
     case PakAssetKind::Mesh:
@@ -314,6 +317,7 @@ constexpr bool IsPakAssetKind(PakAssetKind kind) {
     case PakAssetKind::Anim:
     case PakAssetKind::StateMachine:
     case PakAssetKind::NavMesh:
+    case PakAssetKind::ParticleEffect:
     case PakAssetKind::Plan:
     case PakAssetKind::Schema:
     case PakAssetKind::Identity:
@@ -353,8 +357,10 @@ inline constexpr PakAssetKind kPakVfsKinds[] = {PakAssetKind::Texture,
                                                 PakAssetKind::Shader,
                                                 PakAssetKind::AudioGraph,
                                                 PakAssetKind::SpriteSet,
+                                                PakAssetKind::Skybox,
                                                 PakAssetKind::StateMachine,
                                                 PakAssetKind::NavMesh,
+                                                PakAssetKind::ParticleEffect,
                                                 PakAssetKind::Sdf,
                                                 PakAssetKind::Shape,
                                                 PakAssetKind::Anim};
@@ -799,6 +805,28 @@ class PakReader {
     // Serializes positional file access with normal Payload(), validates
     // content CRC and decodes LZ4, but NEVER fills the lazy page cache.
     std::vector<uint8_t> PayloadCopyUncached(const PakTocEntry& entry) const;
+    // One short-lived sequence of verified reads. Payloads borrow the reader
+    // image or this sequence's scratch until the next call. Optional lookahead
+    // can join adjacent file entries without verifying or decoding them early.
+    // Use one batch per worker. No state is installed on the reader.
+    class UncachedBatch {
+      public:
+        explicit UncachedBatch(const PakReader& reader) : reader_(reader) {}
+        UncachedBatch(const UncachedBatch&) = delete;
+        UncachedBatch& operator=(const UncachedBatch&) = delete;
+        std::span<const uint8_t> Payload(const PakTocEntry& entry,
+                                         std::span<const PakTocEntry* const> following = {});
+        size_t FileReads() const {
+            return reads_;
+        }
+
+      private:
+        friend class PakReader;
+        const PakReader& reader_;
+        std::vector<uint8_t> fileBytes_, decoded_;
+        uint64_t start_{};
+        size_t reads_{};
+    };
     // The explicit full-verification policy: hashes every entry's
     // stored bytes against its contentCrc (image-backed: in-memory;
     // file-backed: positional reads). False + the first failing path
@@ -896,6 +924,9 @@ class PakBackend final : public smvk::IVfsBackend {
 
 inline constexpr const char* kPakSettingsPath = "settings.ini";
 inline constexpr const char* kIndependentWorldsPath = "#independent-worlds";
+inline std::string GiRegistryPath(const std::string& worldStem) {
+    return worldStem.empty() ? "<cluster-local>#gi" : "#gi/" + worldStem;
+}
 inline bool HasIndependentWorlds(const PakReader& reader) {
     return reader.Find(PakAssetKind::IndependentWorlds, kIndependentWorldsPath) != nullptr;
 }

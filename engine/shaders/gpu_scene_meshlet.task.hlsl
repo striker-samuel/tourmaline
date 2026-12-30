@@ -7,6 +7,7 @@
 // No global atomic append, no per-frame dense meshlet candidate stream.
 #define GPU_SCENE_RASTER_HIZCULL_PASS // common.hlsli: declare MaterialsBuffer, skip the scene pc
 #include "gpu_simd.hlsli"
+#include "vegetation_bounds.hlsli"
 #include "common.hlsli"
 #include "gpu_scene_task_mesh.hlsli"
 #include "gfxfilter.hlsli" // GfxHzbCtx / ProjectBound / BoundHzbOccluded (meshlet Hi-Z)
@@ -24,7 +25,7 @@ bool SphereVisible(float4 sphere, GpuSceneInstance inst, GsView view) {
     const float3 x=inst.basisX.xyz, y=inst.basisY.xyz, z=inst.basisZ.xyz;
     const float3 center=DoubleFloatRelative(inst.worldPosition,view.origin)
         + x*sphere.x + y*sphere.y + z*sphere.z;
-    const float radius=sphere.w*sqrt(dot(x,x)+dot(y,y)+dot(z,z));
+    const float radius=sphere.w*GfxSphereScale(x, y, z);
     if (!all(isfinite(center)) || !isfinite(radius)) return true;
     [unroll] for (uint p=0u;p<6u;++p) {
         const float4 plane=view.planes[p];
@@ -37,19 +38,51 @@ bool SphereVisible(float4 sphere, GpuSceneInstance inst, GsView view) {
     return true;
 }
 
+// Only the frozen depth permutation needs an independent projection.
+// Keep the original direct push-constant load in every live shader.
+#ifdef GPU_SCENE_FROZEN_SELECTION
+#define GS_SELECTION_VIEW pc.params.Get().rasterView
+#else
+#define GS_SELECTION_VIEW pc.rasterView
+#endif
+
+// Single-sample fill can only cover a pixel at its center. At island
+// overview scale even whole meshlets often lie between samples. Project
+// the same wind-expanded sphere as the frustum test, using the *raster*
+// eye and matrix (including jitter) and the internal target dimensions.
+// The spectral bound also covers sheared bases. Invalid or eye-crossing
+// spheres stay visible. A small meshlet centered on a pixel always draws.
+bool MissesPixelCenters(float4 bound, GpuSceneInstance inst, float2 extent) {
+    if (!(bound.w > 0.0f) || !all(isfinite(bound)))
+        return false;
+    const GsRasterView rv = GS_SELECTION_VIEW.Get();
+    const float3 a = inst.basisX.xyz, b = inst.basisY.xyz, c = inst.basisZ.xyz;
+    const float3 origin = DoubleFloatRelative(inst.worldPosition, rv.origin);
+    const float3 center = origin + a * bound.x + b * bound.y + c * bound.z;
+    const float scale = GfxSphereScale(a, b, c);
+    const float slack = 0.02f + 2e-6f * (length(origin) + scale * length(bound.xyz));
+    const float radius = scale * bound.w + slack;
+    const float4x4 vp = rv.relativeViewProjection;
+    const float4 clip = mul(vp, float4(center, 1.0f));
+    const float3 reach = radius * float3(length(float3(vp._11, vp._12, vp._13)),
+                                         length(float3(vp._21, vp._22, vp._23)),
+                                         length(float3(vp._41, vp._42, vp._43)));
+    const float wMin = clip.w - reach.z;
+    if (!(wMin > 1e-6f) || !all(isfinite(clip)) || !all(isfinite(reach)))
+        return false;
+
+    // |(x+dx)/(w+dw) - x/w| <= (|dx| + |x/w| |dw|) / wMin.
+    // Leave 1/16 pixel on each side for rasterizer subpixel rounding.
+    const float2 ndc = clip.xy / clip.w;
+    const float2 pixels = (0.5f * extent) * (ndc + 1.0f);
+    const float2 halfWidth = (0.5f * extent) * (reach.xy + abs(ndc) * reach.z) / wMin;
+    return all(isfinite(pixels)) && all(isfinite(halfWidth)) &&
+           any(abs(frac(pixels) - 0.5f) > halfWidth + 0.0625f);
+}
+
 bool ConeCulled(GsCluster c, GpuSceneInstance inst, GsView view) {
-    if (!all(isfinite(c.c)) || !all(isfinite(c.d)) ||
-        c.c.w>=1.0f || c.c.w< -1.0f) return false;
-    const float3 x=inst.basisX.xyz,y=inst.basisY.xyz,z=inst.basisZ.xyz;
-    const float3 a=cross(y,z),b=cross(z,x),d=cross(x,y);
-    const float det=dot(x,a);
-    if (!isfinite(det)||abs(det)<1e-12f) return false;
-    const float3 axis=(a*c.d.x+b*c.d.y+d*c.d.z)/det;
-    const float3 apex=DoubleFloatRelative(inst.worldPosition,view.origin)
-        +x*c.c.x+y*c.c.y+z*c.c.z;
-    const float al=dot(axis,axis),pl=dot(apex,apex);
-    if (!isfinite(al)||!isfinite(pl)||al<1e-12f||pl<1e-12f) return false;
-    return dot(axis*rsqrt(al),apex*rsqrt(pl))>=c.c.w;
+    return GfxObjectConeCulled(c.c, c.d.xyz, inst.basisX.xyz, inst.basisY.xyz, inst.basisZ.xyz,
+                               DoubleFloatRelative(inst.worldPosition, view.origin));
 }
 
 // Meshlet-level reversed-Z MIN Hi-Z occlusion: project the cluster bound
@@ -61,7 +94,7 @@ bool MeshletOccluded(float4 bound, GpuSceneInstance inst, GsTaskMeshParams p) {
     if (!all(isfinite(bound)) || bound.w <= 0.0f || p.hizMips == 0u ||
         p.hizWidth == 0u || p.hizHeight == 0u)
         return false;
-    const GsRasterView rv = pc.rasterView.Get();
+    const GsRasterView rv = GS_SELECTION_VIEW.Get();
     const float3 originRelative =
         DoubleFloatRelative(inst.worldPosition, rv.origin);
     const float3 x = inst.basisX.xyz;
@@ -94,14 +127,16 @@ void mainAS(uint3 groupId : SV_GroupID,
     GsTaskGroup group=(GsTaskGroup)0;
     GsWorkRow work=(GsWorkRow)0;
     GpuSceneInstance inst=(GpuSceneInstance)0;
-    const uint liveGroups=(p.workCapacity<=GS_MAX_WORK)
-        ? p.taskOffsets.Get().values[p.workCapacity] : 0u;
-    bool valid=pc.taskGridX!=0u && groupId.x<pc.taskGridX &&
-        groupIndex<pc.groupCount && groupIndex<liveGroups &&
-        liveGroups<=GS_MAX_TASK_GROUPS && pc.groupBase<=GS_MAX_TASK_GROUPS &&
-        groupIndex<GS_MAX_TASK_GROUPS-pc.groupBase;
-
-    const uint maskIndex=pc.groupBase+groupIndex;
+    // Round up only the indirect grid, never the span. Otherwise padding
+    // lanes could consume groups or temporal masks belonging to the next class.
+    const uint2 window = p.taskOffsets.Get().ranges[min(pc.rasterClass, 3u)];
+    const uint start = pc.groupBase + window.x;
+    bool valid=pc.rasterClass<4u && p.workCapacity<=GS_MAX_WORK &&
+        pc.taskGridX!=0u && groupId.x<pc.taskGridX &&
+        groupIndex<window.y && window.x<=pc.groupCount &&
+        window.y<=pc.groupCount-window.x && pc.groupBase<=GS_MAX_TASK_GROUPS &&
+        pc.groupCount<=GS_MAX_TASK_GROUPS-pc.groupBase;
+    const uint maskIndex=start+groupIndex;
     const bool temporal=pc.temporalPhase>=1u && pc.temporalPhase<=3u &&
         maskIndex<p.historyCapacity && p.historyCapacity<=GS_MAX_TASK_GROUPS;
     const bool replay=temporal && pc.temporalPhase==3u;
@@ -115,7 +150,7 @@ void mainAS(uint3 groupId : SV_GroupID,
             valid=false;
     }
     if (valid) {
-        group=p.groups.Get().rows[pc.groupBase+groupIndex];
+        group=p.groups.Get().rows[maskIndex];
         valid=group.workSlot<p.workCount && group.workSlot<GS_MAX_WORK &&
             group.clusterCount>0u && group.clusterCount<=GS_TASK_THREADS &&
             group.rasterClass==pc.rasterClass &&
@@ -149,10 +184,12 @@ void mainAS(uint3 groupId : SV_GroupID,
         const bool vegetation = (inst.refs.w & GPU_SCENE_INSTANCE_VEGETATION) != 0u;
         float4 bound = c.b;
         if (vegetation && bound.w > 0.0f)
-            bound.w += 0.25f; // local displacement limit in vegetation_wind.hlsli
+            bound.w += VegetationWindLimit;
         keep=SphereVisible(bound,inst,view);
         if (keep && !vegetation && p.coneEnabled!=0u && (group.rasterClass&1u)==0u)
             keep=!ConeCulled(c,inst,view);
+        if (keep && p.sampleWidth!=0u && p.sampleHeight!=0u)
+            keep=!MissesPixelCenters(bound,inst,float2(p.sampleWidth,p.sampleHeight));
         if (keep && temporal && pc.temporalPhase==2u && p.hizValid!=0u)
             keep=!MeshletOccluded(bound,inst,p);
     }

@@ -55,16 +55,34 @@
 #endif
 
 namespace editor {
-ImTextureID EditorApp::TextureThumb(const smvk::TextureHandle& h) {
+EditorApp::MaterialThumb EditorApp::TextureThumb(smvk::TextureHandle h) {
     if (h.empty() || !m_context || !m_imgui)
-        return 0;
-    const uint64_t key = uint64_t(h.index()) | (uint64_t(h.gen()) << 32);
-    for (const auto& [k, id] : m_matThumbs)
-        if (k == key)
-            return id;
-    const void* vkView = m_context->GetTextureVkImageView(h);
-    if (!vkView)
-        return 0;
+        return {};
+    const void* view = m_context->GetTextureVkImageView(h);
+    if (!view)
+        return {};
+    for (auto it = m_matThumbs.begin(); it != m_matThumbs.end(); ++it) {
+        if (it->texture != h)
+            continue;
+        if (it->view == view)
+            return *it;
+        // A streamed mip promotion changed the image view. A previous frame
+        // can still be sampling the old binding.
+        m_imgui->RetireUserTexture(it->id);
+        m_matThumbs.erase(it);
+        break;
+    }
+    MaterialThumb thumb{h, view};
+    for (const auto& info : m_context->ListTextureInfos()) {
+        if (info.handle == h && info.type == smvk::ImageType::Image2D && !info.isCubemap &&
+            info.arrayLayers == 1) {
+            thumb.width = info.extent.width;
+            thumb.height = info.extent.height;
+            break;
+        }
+    }
+    if (!thumb.width || !thumb.height)
+        return {};
     if (m_cubeFaceSampler == UINT32_MAX) {
         m_cubeFaceSampler = m_context->GetOrCreateSampler(
             smvk::SamplerCreateInfo{.magFilter = smvk::Filter::Linear,
@@ -75,25 +93,23 @@ ImTextureID EditorApp::TextureThumb(const smvk::TextureHandle& h) {
                                     .addressW = smvk::AddressMode::ClampToEdge,
                                     .maxAnisotropy = 1.0f});
     }
-    const void* vkSampler = m_context->GetVkSamplerOpaque(m_cubeFaceSampler);
-    if (!vkSampler)
-        return 0;
-    VkDescriptorSet set = ImGui_ImplVulkan_AddTexture(VkSampler(const_cast<void*>(vkSampler)),
-                                                      VkImageView(const_cast<void*>(vkView)),
-                                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    if (set == VK_NULL_HANDLE)
-        return 0;
-    const ImTextureID id = ImTextureID(reinterpret_cast<ImU64>(set));
-    m_matThumbs.emplace_back(key, id);
-    return id;
+    thumb.id = smvk::ui::AddTexture(*m_context, h, m_cubeFaceSampler);
+    if (!thumb.id)
+        return {};
+    constexpr size_t maxMaterialThumbs = 128;
+    if (m_matThumbs.size() >= maxMaterialThumbs) {
+        m_imgui->RetireUserTexture(m_matThumbs.front().id);
+        m_matThumbs.erase(m_matThumbs.begin());
+    }
+    m_matThumbs.push_back(thumb);
+    return thumb;
 }
 
 void EditorApp::DropTextureThumbs() {
-    if (m_matThumbs.empty())
-        return;
-    for (auto& [k, id] : m_matThumbs)
-        if (id != 0)
-            ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(ImU64(id)));
+    CloseMaterialPreview();
+    if (m_imgui)
+        for (const auto& thumb : m_matThumbs)
+            m_imgui->RetireUserTexture(thumb.id);
     m_matThumbs.clear();
 }
 
@@ -115,7 +131,7 @@ ImTextureID EditorApp::AssetSidecarThumb(const std::string& imagePath) {
         if (it->hasMtime && mt == it->mtime && it->imgui != 0)
             return it->imgui;
         if (it->imgui != 0)
-            ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(ImU64(it->imgui)));
+            m_imgui->RetireUserTexture(it->imgui);
         it->tex = {};
         m_assetThumbs.erase(it);
     }
@@ -188,7 +204,7 @@ ImTextureID EditorApp::AssetSidecarThumb(const std::string& imagePath) {
     if (m_assetThumbs.size() >= maxThumbs) {
         AssetThumb& oldest = m_assetThumbs.front();
         if (oldest.imgui)
-            ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(ImU64(oldest.imgui)));
+            m_imgui->RetireUserTexture(oldest.imgui);
         oldest.tex = {};
         m_assetThumbs.erase(m_assetThumbs.begin());
     }
@@ -216,24 +232,36 @@ ImTextureID EditorApp::AssetSidecarThumb(const std::string& imagePath) {
 void EditorApp::DrawMaterialBody(uint32_t mat) {
     const attr::ScopedID materialScope("material_body");
     const attr::ScopedID materialId{int(mat)};
-    tour::Material* m = m_world ? m_world->GetMaterial(mat) : nullptr;
+    const tour::World* world = m_world.get();
+    const auto* m = world ? world->GetMaterial(mat) : nullptr;
     if (!m) {
         ImGui::TextDisabled("Material resolve failed.");
         return;
     }
-    tour::WorldPage* cl = m_world->pages.empty() ? nullptr : m_world->pages[0].get();
+    const auto* cl = m_world->materialLocations[mat].cluster;
+    const auto texList = cl ? cl->ListTextureUris()
+                            : std::vector<std::pair<smvk::StringViewT, smvk::TextureHandle>>{};
+    auto findTexture = [&](int slot) {
+        return std::find_if(texList.begin(), texList.end(), [slot](const auto& t) {
+            return slot >= 0 && int(t.second.index()) == slot;
+        });
+    };
 
-    // ---- Preview + the ball sidecar --------------------------------
+    // Preview the same streamed image used by the material. Decoding the
+    // complete source KTX on a selection change stalls the UI thread.
     ImGui::Separator();
-    DrawDiffusePreview(mat, m->values.diffuse);
+    const int base = m->values.textures.x;
+    const auto diffuse = findTexture(base);
+    const auto previewThumb =
+        diffuse == texList.end() ? MaterialThumb{} : TextureThumb(diffuse->second);
+    DrawDiffusePreview(previewThumb, m->values.diffuse);
     ImGui::SameLine();
     ImGui::BeginGroup();
     {
-        const TexPreview& pv = ResolveDiffusePreview(mat);
-        if (pv.ok)
-            ImGui::TextWrapped("map: %s", pv.uri.c_str());
+        if (diffuse != texList.end())
+            ImGui::TextWrapped("map: %s", std::string(diffuse->first.Str()).c_str());
         else
-            ImGui::TextDisabled("map: %s", pv.status.c_str());
+            ImGui::TextDisabled("%s", base < 0 ? "No diffuse texture" : "Texture unavailable");
         if (ImGui::IsItemHovered()) {
             const glm::ivec4& t0 = m->values.textures;
             const glm::ivec4& t1 = m->values.textures2;
@@ -261,8 +289,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
     attr::LabelCell("Preview", "Open the live primitive material preview.");
     ImGui::PushID("material_preview");
     if (ImGui::Button("Open preview", ImVec2(-1.0f, 0.0f))) {
-        m_matBallQueuedMat = mat;
-        m_showMaterialPreview = true;
+        OpenMaterialPreview(mat);
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Preview this material on a sphere or cube.");
@@ -561,55 +588,19 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
         {"Cavity", "cavityTex", &tC},
         {"Emissive", "emissiveTex", &tE},
     };
-    std::vector<std::pair<smvk::StringViewT, smvk::TextureHandle>> texList;
-    if (cl)
-        texList = cl->ListTextureUris();
-    struct TexAsset {
-        std::string name;
-        std::string abs;
-        std::string guid;
-    };
-    std::vector<TexAsset> texAssets;
-    if (m_assetDb.IsOpen()) {
-        std::vector<smvk::cache::AssetRecord> rows;
-        std::string derr;
-        if (m_assetDb.All(rows, derr)) {
-            texAssets.reserve(rows.size());
-            for (const auto& r : rows) {
-                if (r.kind != "texture")
-                    continue;
-                const std::string abs = m_assetDb.ResolvePath(r.path);
-                if (abs.empty())
-                    continue;
-                TexAsset t;
-                t.name = std::filesystem::path(abs).filename().generic_string();
-                t.abs = abs;
-                t.guid = r.guid;
-                texAssets.push_back(std::move(t));
-            }
-            std::sort(texAssets.begin(), texAssets.end(), [](const TexAsset& a, const TexAsset& b) {
-                return a.name < b.name;
-            });
-        }
-    }
     for (const SlotDef& s : slots) {
         ImGui::PushID(s.attr);
         std::string preview =
             *s.slot >= 0 ? ("tex." + std::to_string(*s.slot)) : std::string("(none)");
-        smvk::TextureHandle slotTex{};
-        if (*s.slot >= 0)
-            for (const auto& [uri, th] : texList)
-                if (int(th.index()) == *s.slot) {
-                    slotTex = th;
-                    preview = std::filesystem::path(uri.Str()).filename().generic_string();
-                    break;
-                }
+        const auto texture = findTexture(*s.slot);
+        if (texture != texList.end())
+            preview = std::filesystem::path(texture->first.Str()).filename().generic_string();
         // Texture slots follow the same name/value columns as all
         // other inspector properties. Keep the thumbnail in the
         // value cell, not to the left of the label.
         attr::LabelCell(s.label, nullptr);
-        if (!slotTex.empty()) {
-            const ImTextureID tid = TextureThumb(slotTex);
+        if (texture != texList.end()) {
+            const ImTextureID tid = TextureThumb(texture->second).id;
             if (tid != 0) {
                 ImGui::Image(tid, ImVec2(28, 28));
                 ImGui::SameLine();
@@ -617,6 +608,8 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
         }
         ImGui::SetNextItemWidth(-1.0f);
         if (ImGui::BeginCombo("##value", preview.c_str())) {
+            m_assetIndex.refresh(m_assetDb);
+            const auto& texAssets = m_assetIndex.textures;
             if (ImGui::Selectable("(none)", *s.slot < 0)) {
                 EditCmd c{};
                 c.verb = EditVerb::SetMatAttr;
@@ -629,7 +622,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             if (texAssets.empty())
                 ImGui::TextDisabled("(no texture assets in the project"
                                     " — import or create them in the asset browser)");
-            for (const TexAsset& ta : texAssets) {
+            for (const auto& ta : texAssets) {
                 if (ImGui::Selectable(ta.name.c_str(), preview == ta.name)) {
                     int poolIdx = -1;
                     for (const auto& [uri, th] : texList)

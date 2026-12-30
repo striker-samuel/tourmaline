@@ -1,0 +1,45 @@
+# Copyright (c) 2026 Samuel Martin
+# SPDX-License-Identifier: MIT
+
+# Explicit developer cleanup only, with the game and debugger closed.
+cmake_minimum_required(VERSION 3.20)
+if(NOT IS_ABSOLUTE "${ROOT}" OR NOT EXISTS "${ROOT}/current.json" OR
+   IS_SYMLINK "${ROOT}" OR IS_SYMLINK "${ROOT}/images")
+    message(FATAL_ERROR "Cannot verify the local publication. Publish GameCode first.")
+endif()
+file(READ "${ROOT}/current.json" _json LIMIT 513)
+string(JSON _id GET "${_json}" generation)
+string(JSON _name GET "${_json}" file)
+string(JSON _format GET "${_json}" format)
+string(LENGTH "${_id}" _len)
+if(NOT _format STREQUAL "1" OR NOT _len EQUAL 32 OR NOT _id MATCHES "^[0-9a-f]+$" OR
+   NOT _name MATCHES "^GameCode\\.(dll|so)$" OR NOT EXISTS "${ROOT}/images/${_id}/${_name}")
+    message(FATAL_ERROR "Keep all images. The current build is missing or invalid.")
+endif()
+file(REAL_PATH "${ROOT}" _root)
+file(REAL_PATH "${ROOT}/images" _container)
+if(NOT _container STREQUAL "${_root}/images")
+    message(FATAL_ERROR "Refusing to prune a redirected publication directory")
+endif()
+file(GLOB _images LIST_DIRECTORIES true "${ROOT}/images/*")
+foreach(_path IN LISTS _images)
+    get_filename_component(_tag "${_path}" NAME)
+    string(LENGTH "${_tag}" _len)
+    if(_len EQUAL 32 AND _tag MATCHES "^[0-9a-f]+$" AND NOT _tag STREQUAL _id AND
+       IS_DIRECTORY "${_path}" AND NOT IS_SYMLINK "${_path}" AND EXISTS "${_path}/${_name}")
+        file(REAL_PATH "${_path}" _actual)
+        if(NOT _actual STREQUAL "${_container}/${_tag}")
+            message(FATAL_ERROR "Refusing to prune a redirected image")
+        endif()
+        # Only publisher-owned filenames. Never remove arbitrary contents.
+        file(REMOVE "${_path}/${_name}")
+        if(EXISTS "${_path}/${_name}")
+            message(FATAL_ERROR "Close every game and debugger before pruning ${_path}")
+        endif()
+        file(REMOVE "${_path}/GameCode.pdb")
+        file(GLOB _left LIST_DIRECTORIES true "${_path}/*")
+        if(NOT _left)
+            file(REMOVE_RECURSE "${_path}")
+        endif()
+    endif()
+endforeach()

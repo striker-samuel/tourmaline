@@ -31,6 +31,7 @@
 
 #include <imgui.h>
 
+#include <Engine/Asset/asset_registry.h>
 #include <artifact_cache/assetdb.h>
 
 namespace editor {
@@ -59,13 +60,14 @@ bool IsEmbeddedUri(const std::string& uri) {
 // FULL material uri — "<source>#mat.N" — so the resolution is exact,
 // unlike the old gltf-material-index suffix matching).
 int EditorApp::MatWorldForUri(const std::string& uri) const {
-    if (!m_world || uri.empty())
+    const auto key = smvk::NormalizeAssetUri(uri);
+    if (!m_world || key.empty())
         return -1;
     for (uint32_t i = 0; i < uint32_t(m_world->materialLocations.size()); ++i) {
         const auto& loc = m_world->materialLocations[i];
         if (!loc.cluster || !loc.handle.valid())
             continue;
-        if (std::string(loc.cluster->GetMaterialUri(loc.handle).Str()) == uri)
+        if (loc.cluster->FindMaterialByUri(key) == loc.handle)
             return int(i);
     }
     return -1;
@@ -166,7 +168,6 @@ int EditorApp::RelinkTextureLive(const SourceImportImage& rec, const std::string
     }
     // The persistent half: the input plug on the source asset.
     WriteTexturePlug(rec.source, rec.uri, newPath);
-    ClearTexPreview();
     Log("Path editor: relinked '" + rec.uri + "' -> '" + newPath + "' (" + std::to_string(touched) +
         " slot(s), pool " + std::to_string(pool) + "; plug saved to '" + rec.source + ".meta').");
     return pool;
@@ -176,6 +177,7 @@ void EditorApp::DrawPathsPanel() {
     if (!m_showPathsPanel)
         return;
     ImGui::SetNextWindowSize(ImVec2(860, 560), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Path editor");
     if (!ImGui::Begin("Path editor", &m_showPathsPanel)) {
         ImGui::End();
         return;
@@ -306,14 +308,14 @@ void EditorApp::DrawPathsPanel() {
                     SaveTour();
                     Log("Path editor: reference replaced: '" + picked + "' — reloading to rebind.");
                     if (!m_gltfPath.empty())
-                        ReloadReferencesViaTemp();
+                        QueueReference();
                 }
             }
             if (pendingReload >= 0 && !m_gltfPath.empty() &&
                 size_t(pendingReload) < m_references.size()) {
                 Log("Path editor: reloading reference '" +
                     m_references[size_t(pendingReload)].source + "'.");
-                ReloadReferencesViaTemp();
+                QueueReference();
             }
         }
     }

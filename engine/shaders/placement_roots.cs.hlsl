@@ -16,6 +16,7 @@
 
 struct RootTile {
     uint64_t instances, count, heights;
+    uint low, high; // ordered float keys, including current terrain LOD
 };
 struct RootPush {
     uint64_t tiles, surface, contacts, tracks;
@@ -83,10 +84,22 @@ void mainCS(uint3 id : SV_DispatchThreadID)
         }
         --row;
     }
-    RootTile tile = GPU_PTR_READ(RootTile)(pc.tiles + uint64_t(row) * 24u).Get();
-    PlacementCountBuffer count = GPU_PTR_READ(PlacementCountBuffer)(tile.count).Get();
+    GPU_PTR_WRITE(RootTile) tile = GPU_PTR_WRITE(RootTile)(pc.tiles + uint64_t(row) * 32u);
+    PlacementCountBuffer count = GPU_PTR_READ(PlacementCountBuffer)(tile.Get().count).Get();
     if (id.x >= min(count.count, count.capacity))
         return;
-    float3 p = GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[id.x].position;
-    GPU_PTR_WRITE(RootHeights)(tile.heights).Get().y[id.x] = PlacementGroundY(pc.surface, p);
+    float3 p = GPU_PTR_READ(PlacementInstanceBuffer)(tile.Get().instances).Get().items[id.x].position;
+    float y = PlacementGroundY(pc.surface, p);
+    GPU_PTR_WRITE(RootHeights)(tile.Get().heights).Get().y[id.x] = y;
+
+    // A selected LOD triangle can reach outside the harvested source range.
+    // Extend it using exactly the root values consumed by all six views.
+    uint bits = asuint(y);
+    uint key = bits ^ ((bits & 0x80000000u) ? 0xffffffffu : 0x80000000u);
+    uint low = WaveActiveMin(key);
+    uint high = WaveActiveMax(key);
+    if (WaveIsFirstLane()) {
+        InterlockedMin(tile.Get().low, low);
+        InterlockedMax(tile.Get().high, high);
+    }
 }

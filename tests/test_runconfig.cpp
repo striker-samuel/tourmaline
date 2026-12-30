@@ -15,6 +15,7 @@
 #include <Engine/App/RunConfig.h>
 #include <Engine/RHI/vulkan_layer_filter.h>
 #include <Engine/Renderer/WorldRendererSettings.h>
+#include <Engine/Renderer/texture_viewer_replay.h>
 
 namespace {
 
@@ -90,6 +91,17 @@ int main() {
         SetVar("TOURMALINE_DDGI_BAKE_SOLAR", "bakes/solar");
         Check(tour::RunConfig::Parse().ddgiSolarBakeDir == "bakes/solar", "settings.ddgi-solar");
         UnsetVar("TOURMALINE_DDGI_BAKE_SOLAR");
+        SetVar("TOURMALINE_DDGI_BAKE_PLAN", "  district/pages.txt  ");
+        SetVar("TOURMALINE_DDGI_STREAM_RADIUS", " 128.5 ");
+        auto district = tour::RunConfig::Parse();
+        Check(district.ddgiBakePlan == "district/pages.txt" && district.ddgiStreamRadius == 128.5f,
+              "settings.ddgi-district");
+        for (auto bad : {"-1", "12m", "2048.1", "nan", "inf"}) {
+            SetVar("TOURMALINE_DDGI_STREAM_RADIUS", bad);
+            Check(tour::RunConfig::Parse().ddgiStreamRadius == 0.f, "settings.ddgi-bad-radius");
+        }
+        UnsetVar("TOURMALINE_DDGI_BAKE_PLAN");
+        UnsetVar("TOURMALINE_DDGI_STREAM_RADIUS");
         auto& water = settings.Water();
         const tour::RiverPoint channel[] = {{0, 35, 0, 4}, {12, 33, 2, 6}, {25, 29, 8, 9}};
         const tour::RiverPoint flat[] = {{0, 10, 0, 2}, {0, 10, 12, 4}};
@@ -128,8 +140,7 @@ int main() {
         UnsetVar("TOURMALINE_BISTRO_TERRAIN");
         UnsetVar("TOURMALINE_VOLUMETRIC");
         SetVar("TOURMALINE_BISTRO_TERRAIN_ZONES", "1");
-        Check(!tour::RunConfig::Parse().bistroTerrainZones,
-              "settings.no-zones-outside-bistro");
+        Check(!tour::RunConfig::Parse().bistroTerrainZones, "settings.no-zones-outside-bistro");
         SetVar("TOURMALINE_BISTRO_TERRAIN", "1");
         const auto valley = tour::RunConfig::Parse();
         Check(valley.bistroTerrainZones && valley.volumetric == tour::OnOffPin::On,
@@ -204,6 +215,57 @@ int main() {
         Check(tour::RunConfig::Parse().placementDiag, "settings.placement-diag");
         UnsetVar("TOURMALINE_PLACEMENT_DIAG");
         Check(!tour::RunConfig::Parse().placementDiag, "settings.placement-diag-default-off");
+        SetVar("TOURMALINE_CANOPY_DEPTH_PREPASS", "1");
+        Check(tour::RunConfig::Parse().canopyDepthPrepass == true, "settings.canopy-depth-prepass");
+        SetVar("TOURMALINE_CANOPY_DEPTH_PREPASS", "0");
+        Check(tour::RunConfig::Parse().canopyDepthPrepass == false, "settings.canopy-depth-single");
+        UnsetVar("TOURMALINE_CANOPY_DEPTH_PREPASS");
+        Check(!tour::RunConfig::Parse().canopyDepthPrepass, "settings.canopy-depth-auto");
+        SetVar("TOURMALINE_PLACEMENT_OPAQUE_MESH", "1");
+        SetVar("TOURMALINE_PLACEMENT_CARD_MESH", "1");
+        Check(tour::RunConfig::Parse().placementOpaqueMesh, "settings.placement-opaque-opt-in");
+        Check(tour::RunConfig::Parse().placementCardMesh, "settings.placement-card-opt-in");
+        SetVar("TOURMALINE_PLACEMENT_OPAQUE_MESH", "0");
+        SetVar("TOURMALINE_PLACEMENT_CARD_MESH", "0");
+        Check(!tour::RunConfig::Parse().placementOpaqueMesh, "settings.placement-opaque-off");
+        Check(!tour::RunConfig::Parse().placementCardMesh, "settings.placement-card-off");
+        UnsetVar("TOURMALINE_PLACEMENT_OPAQUE_MESH");
+        UnsetVar("TOURMALINE_PLACEMENT_CARD_MESH");
+        Check(!tour::RunConfig::Parse().placementOpaqueMesh, "settings.placement-opaque-default");
+        Check(!tour::RunConfig::Parse().placementCardMesh, "settings.placement-card-default");
+        UnsetVar("TOURMALINE_RAYTRACED_SHADOWS");
+        UnsetVar("TOURMALINE_CANOPY_FULL");
+        Check(!tour::RunConfig::Parse().rayTracedSunShadows.has_value() &&
+                  !tour::RunConfig::Parse().canopyFull.has_value(),
+              "settings.island-defaults");
+        SetVar("TOURMALINE_RAYTRACED_SHADOWS", "1");
+        Check(tour::RunConfig::Parse().rayTracedSunShadows == true, "settings.rt-sun-on");
+        SetVar("TOURMALINE_RAYTRACED_SHADOWS", "0");
+        SetVar("TOURMALINE_CANOPY_FULL", "0");
+        Check(tour::RunConfig::Parse().rayTracedSunShadows == false &&
+                  tour::RunConfig::Parse().canopyFull == false,
+              "settings.rt-off-local-canopy");
+        UnsetVar("TOURMALINE_RAYTRACED_SHADOWS");
+        UnsetVar("TOURMALINE_CANOPY_FULL");
+        SetVar("TOURMALINE_PLACEMENT_MESH", "1");
+        Check(tour::RunConfig::Parse().placementMesh, "settings.placement-mesh");
+        SetVar("TOURMALINE_PLACEMENT_MESH", "0");
+        Check(!tour::RunConfig::Parse().placementMesh, "settings.placement-mesh-opt-out");
+        UnsetVar("TOURMALINE_PLACEMENT_MESH");
+        Check(tour::RunConfig{}.placementMesh && tour::RunConfig::Parse().placementMesh,
+              "settings.placement-mesh-default");
+        using Mode = tour::PlacementFieldMode;
+        for (const auto& [name, mode] : {std::pair{"baseline", Mode::Baseline},
+                                         std::pair{"Schedule", Mode::Schedule},
+                                         std::pair{"direct", Mode::DirectMask},
+                                         std::pair{" combined ", Mode::Combined}}) {
+            SetVar("TOURMALINE_PLACEMENT_FIELDS", name);
+            Check(tour::RunConfig::Parse().placementFields == mode, "settings.placement-fields");
+        }
+        SetVar("TOURMALINE_PLACEMENT_FIELDS", "unknown");
+        Check(!tour::RunConfig::Parse().placementFields, "settings.placement-fields-invalid");
+        UnsetVar("TOURMALINE_PLACEMENT_FIELDS");
+        Check(!tour::RunConfig::Parse().placementFields, "settings.placement-fields-opt-in");
         Check(run.bistroTerrainShadows, "settings.bistro-casters-default");
         SetVar("TOURMALINE_BISTRO_TERRAIN_SHADOWS", "0");
         Check(!tour::RunConfig::Parse().bistroTerrainShadows, "settings.bistro-casters-off");
@@ -251,6 +313,7 @@ int main() {
                               "TOURMALINE_LEAN",
                               "TOURMALINE_BENCH_OUTPUT",
                               "TOURMALINE_BENCH_HIDDEN",
+                              "TOURMALINE_TEXVIEW_REPRO",
                               "TOURMALINE_STATS_HUD",
                               "TOURMALINE_MESH",
                               "TOURMALINE_CAPTURE",
@@ -258,6 +321,7 @@ int main() {
                               "TOURMALINE_TERRAIN",
                               "TOURMALINE_TERRAIN_HFSHADOW",
                               "TOURMALINE_CANOPY_FOG",
+                              "TOURMALINE_CANOPY_CPU_CULL",
                               "TOURMALINE_DOF",
                               "TOURMALINE_DOF_FOCUS",
                               "TOURMALINE_DOF_RANGE",
@@ -303,6 +367,50 @@ int main() {
     SetVar("TOURMALINE_BENCH_HIDDEN", "0");
     Check(!tour::RunConfig::Parse().benchHidden, "bench.visible-zero");
     UnsetVar("TOURMALINE_BENCH_HIDDEN");
+    using Replay = tour::TextureViewerReplay;
+    using Action = Replay::Action;
+    for (const char* invalid : {"-1", "8junk", "4294967296"}) {
+        SetVar("TOURMALINE_TEXVIEW_REPRO", invalid);
+        Check(!tour::RunConfig::Parse().textureViewerReplayFrame, "texture-replay.invalid");
+    }
+    const auto runReplay = [&](bool available, bool enabled) {
+        Replay replay;
+        replay.Arm(tour::RunConfig::Parse().textureViewerReplayFrame);
+        int opens = 0, selections = 0, drops = 0, skips = 0;
+        bool selected = false;
+        for (unsigned frame = 0; frame < 30; ++frame) {
+            auto action = replay.BeforePreview(frame);
+            if (action == Action::Open) {
+                ++opens;
+                Check(frame == 1, "texture-replay.open");
+            }
+            if (action == Action::Select) {
+                ++selections;
+                Check(frame == 3 && opens == 1, "texture-replay.selection");
+                selected = available;
+            }
+            const bool referenced = selected;
+            action = replay.AfterPreview(frame, referenced);
+            if (action == Action::Drop) {
+                ++drops;
+                Check(referenced && frame == 9, "texture-replay.drop-after-draw-at-eight");
+                selected = false;
+            }
+            if (action == Action::Skip) {
+                ++skips;
+                Check(!referenced && frame == 9, "texture-replay.no-preview");
+            }
+        }
+        Check(opens == int(enabled) && selections == int(enabled) &&
+                  drops == int(enabled && available) && skips == int(enabled && !available),
+              "texture-replay.once-per-viewer");
+    };
+    SetVar("TOURMALINE_TEXVIEW_REPRO", "1");
+    runReplay(true, true);
+    runReplay(true, true);
+    runReplay(false, true);
+    UnsetVar("TOURMALINE_TEXVIEW_REPRO");
+    runReplay(true, false);
     Check(!tour::RunConfig::Parse().statsHud, "hud.default-off");
     SetVar("TOURMALINE_STATS_HUD", "1");
     Check(tour::RunConfig::Parse().statsHud, "hud.start-visible");
@@ -319,6 +427,12 @@ int main() {
     SetVar("TOURMALINE_TERRAIN_RELIEF", "99");
     Check(tour::RunConfig::Parse().terrainRelief == 3, "terrain.relief-max");
     UnsetVar("TOURMALINE_TERRAIN_RELIEF");
+    SetVar("TOURMALINE_TERRAIN_SCATTER_MESH", "1");
+    Check(tour::RunConfig::Parse().terrainScatterMesh, "terrain.scatter-mesh");
+    SetVar("TOURMALINE_TERRAIN_SCATTER_MESH", "0");
+    Check(!tour::RunConfig::Parse().terrainScatterMesh, "terrain.scatter-vertex");
+    UnsetVar("TOURMALINE_TERRAIN_SCATTER_MESH");
+    Check(!tour::RunConfig::Parse().terrainScatterMesh, "terrain.scatter-mesh-opt-in");
     Check(tour::RunConfig::Parse().terrainGrass, "terrain.grass-default");
     SetVar("TOURMALINE_TERRAIN_GRASS", "0");
     Check(!tour::RunConfig::Parse().terrainGrass, "terrain.grass-off");
@@ -372,6 +486,10 @@ int main() {
     }
     UnsetVar("TOURMALINE_TERRAIN_WATER");
     Check(tour::RunConfig::Parse().canopyFog, "terrain.canopy-default");
+    Check(tour::RunConfig::Parse().canopyCpuCull, "canopy.cpu-cull-default");
+    SetVar("TOURMALINE_CANOPY_CPU_CULL", "0");
+    Check(!tour::RunConfig::Parse().canopyCpuCull, "canopy.cpu-cull-off");
+    UnsetVar("TOURMALINE_CANOPY_CPU_CULL");
     SetVar("TOURMALINE_CANOPY_FOG", "0");
     SetVar("TOURMALINE_DOF", "1");
     SetVar("TOURMALINE_DOF_FOCUS", "26");
@@ -501,6 +619,19 @@ int main() {
           "runconfig.shadow-legacy-shared");
     UnsetVar("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES");
 
+    for (const char* invalid : {"0", "-2", "nan", "inf", "2px"}) {
+        SetVar("TOURMALINE_RAY_SUN_DISTANCE", invalid);
+        Check(tour::RunConfig::Parse().raySunDistance == 0.f, "runconfig.rt-sun-invalid");
+    }
+    SetVar("TOURMALINE_RAY_SUN_DISTANCE", " 12 ");
+    Check(tour::RunConfig::Parse().raySunDistance == 12.f, "runconfig.rt-sun-direct-range");
+    SetVar("TOURMALINE_RAY_SUN_DISTANCE", "3000");
+    Check(tour::RunConfig::Parse().raySunDistance == 2000.f, "runconfig.rt-sun-upper-limit");
+    UnsetVar("TOURMALINE_RAY_SUN_DISTANCE");
+    SetVar("TOURMALINE_RAY_HULLS", "1");
+    Check(tour::RunConfig::Parse().rayHulls, "runconfig.rt-offline-hulls");
+    UnsetVar("TOURMALINE_RAY_HULLS");
+    Check(!tour::RunConfig::Parse().rayHulls, "runconfig.rt-offline-hulls-default");
     UnsetVar("TOURMALINE_SHADOW_MIN_CASTER_TEXELS");
     Check(tour::RunConfig::Parse().shadowMinCasterTexels == 0.0f, "runconfig.caster-default");
     UnsetVar("TOURMALINE_SHADOW_RECEIVER_CULL");
@@ -603,6 +734,36 @@ int main() {
     UnsetVar("TOURMALINE_GEOMETRY_STREAMING");
     UnsetVar("TOURMALINE_GEOMETRY_BUDGET_MB");
     UnsetVar("TOURMALINE_GEOMETRY_EVICT_IDLE");
+
+    for (const char* invalid :
+         {"0", "4097", "8192", "oops", "42mb", "1.5", "-4", "9999999999999999999999"}) {
+        SetVar("TOURMALINE_GEOMETRY_BUDGET_MB", invalid);
+        Check(!tour::RunConfig::Parse().geometryBudgetMb, "runconfig.geometry.invalid-or-partial");
+    }
+    for (const unsigned valid : {1u, 4096u}) {
+        SetVar("TOURMALINE_GEOMETRY_BUDGET_MB", std::to_string(valid).c_str());
+        Check(tour::RunConfig::Parse().geometryBudgetMb == valid, "runconfig.geometry.boundary");
+    }
+    UnsetVar("TOURMALINE_GEOMETRY_BUDGET_MB");
+    Check(!tour::RunConfig::Parse().geometryBudgetMb, "runconfig.geometry.automatic");
+
+    SetVar("TOURMALINE_GEOMETRY_BUDGET_MB", "1");
+    SetVar("TOURMALINE_GEOMETRY_EVICT_IDLE", "9frames");
+    SetVar("TOURMALINE_COARSE_ONLY", "0");
+    {
+        auto run = tour::RunConfig::Parse();
+        Check(run.Geometry().PromotionBytes(1536ull << 20) == (1ull << 20) &&
+                  !run.geometryEvictIdle && run.coarseOnly,
+              "runconfig.geometry.environment");
+        run.geometryArenaMb = 6144;
+        Check(run.Geometry().source == tour::GeometryBudget::Source::CommandLine &&
+                  run.Geometry().mib == 6144 &&
+                  run.Geometry().PromotionBytes(6144ull << 20) == (2048ull << 20),
+              "runconfig.geometry.cli-precedes-environment");
+    }
+    UnsetVar("TOURMALINE_GEOMETRY_BUDGET_MB");
+    UnsetVar("TOURMALINE_GEOMETRY_EVICT_IDLE");
+    UnsetVar("TOURMALINE_COARSE_ONLY");
 
     // Gfx temporal seed-split kill pin: exact "0" kills (the disocclusion
     // diagnostic), anything else keeps the split (histories default on).

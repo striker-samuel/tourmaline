@@ -21,6 +21,30 @@ and environment page publication. Both counters include warmup. The
 benchmark loop percentiles include input and game updates and exclude the
 first ten frames. Use separate runs without hitch logging for timings.
 
+`[perf] cpu` is smoothed wall time inside the renderer. The host acquires
+before recording and presents afterward. `[perf] wait` combines acquisition
+with the last completed presentation call. These are separate samples,
+so use `[perf] loop` for end-to-end frame percentiles. Older builds
+subtracted presentation from recording and could report zero CPU time
+on a GPU-bound frame.
+
+The host prints loop statistics after the last measured draw. The renderer
+prints its split, the final flight position and deferred lighting samples
+at detach. Match records by label. The split can follow the per-pass log.
+An interrupted flight can lack a final report. This keeps formatting,
+optional GI statistics readback and blocking console writes outside the
+measurement window.
+
+With `TOURMALINE_HITCH_LOG` set, successful synchronous ray scene builds
+also emit `[RayBuild]`. Times are CPU wall milliseconds inside the Vulkan
+builder. `dedup` covers instance filtering and indexing, `micromaps`
+includes cache maintenance and opacity baking, and `wait` measures time
+blocked on the submitted acceleration work. The wait can include prior
+queue work. It does not isolate GPU execution time. `batches` counts
+independent bottom-level build groups and `scratch` is the reusable byte
+capacity before alignment padding. A top-level refit can have zero
+bottom-level batches. Per-flight motion updates use a separate path.
+
 Headless-ish deterministic capture (auto-exits after the bench budget):
 
 ```powershell

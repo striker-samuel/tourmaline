@@ -12,6 +12,11 @@
 #endif
 
 #include "editor_app.h"
+#include "editor_brush_trace.h"
+#include "editor_change_ui.h"
+#include "editor_hierarchy.h"
+#include "editor_particle_stage.h"
+#include <Engine/App/input_sdl3.h>
 #include <Engine/Asset/content_registry.h>
 #include <Engine/Memory/alloc_config.h>
 
@@ -27,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 
 #if defined(_WIN32)
 #include <shlobj.h> // SHGetKnownFolderPath/FOLDERID_Documents (prefs path)
@@ -46,6 +52,7 @@
 #include <source_import/gltf.h>
 #include <stb_image_write.h> // PNG writers (probe previews)
 
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_filesystem.h> // SDL_GetBasePath: font independent of working dir
 #include <SDL3/SDL_rect.h>
 #include <SDL3/SDL_video.h> // multi-display window recovery
@@ -53,21 +60,71 @@
 
 namespace editor {
 
-// Editor-only graphite surfaces. Keep the scene and game UI on their own color paths.
-void ApplyEditorStyle(smvk::Format surface) {
+namespace {
+struct EditorTheme {
+    const char* name;
+    bool light;
+    int text, muted, window, child, border;
+    int title, activeTitle, menu;
+    int field, fieldHover, fieldActive;
+    int button, buttonHover, buttonActive;
+    int header, headerHover, headerActive;
+    int tab, dimmedSelection, selectedTab, tabHover;
+    int accent, dimmedAccent, grab, preview, empty, dim;
+};
+
+// The first entry is the fallback for new and unknown preferences.
+constexpr EditorTheme kThemes[] = {
+    {"Graphite", false,    0xF5F6F7, 0x9CA6AE, 0x25282B, 0x1C1F22, 0x41464B, 0x191B1D,
+     0x31363B,   0x1A1D20, 0x15181B, 0x353C42, 0x424B52, 0x3A4046, 0x505A63, 0x515C66,
+     0x3F5163,   0x47515B, 0x566879, 0x191C1F, 0x34393E, 0x41474D, 0x494F55, 0xFFFFFF,
+     0x727D86,   0xADB6BE, 0xCCD4DA, 0x141619, 0x06080B},
+    {"Light",  true,     0x182637, 0x526173, 0xF2F4F7, 0xE6EAF0, 0xB3BFCD, 0xDDE4EC,
+     0xD2E2F2, 0xE8ECF2, 0xFFFFFF, 0xE3EFFC, 0xD1E4F9, 0xDDE5EF, 0xC8DDF4, 0xBDD6F1,
+     0xC3DBF5, 0xD6E7F9, 0xBCD5F0, 0xDDE4EC, 0xECF0F6, 0xFFFFFF, 0xCEDFF3, 0x094779,
+     0x526D89, 0x436786, 0x357BC0, 0xD3DAE4, 0x162332},
+    {"Midnight", false,    0xEEF4FF, 0xA1B2CD, 0x182239, 0x111A2D, 0x394C68, 0x10182A,
+     0x263859,   0x121B30, 0x0D1425, 0x243A58, 0x30496B, 0x283C5D, 0x354F74, 0x405B80,
+     0x254B73,   0x2D4466, 0x375A80, 0x10192C, 0x243654, 0x2D4467, 0x374F71, 0xA3DBFF,
+     0x628CB7,   0x83BBEA, 0x7FC7FF, 0x0B1120, 0x050B17},
+    {"Evergreen", false,    0xEAF6EF, 0xA2BCB0, 0x192D2A, 0x132321, 0x38534A, 0x10211E,
+     0x28463D,    0x132622, 0x0C1C19, 0x26433C, 0x32554B, 0x2B463F, 0x375A4E, 0x3B6254,
+     0x235645,    0x305044, 0x376450, 0x10221E, 0x233F37, 0x2D4D43, 0x35594D, 0xA3F4CC,
+     0x619F85,    0x83CCAA, 0x7ADCAF, 0x091916, 0x06120F},
+};
+static_assert(std::size(kThemes) == themeNames.size());
+} // namespace
+
+void EditorApp::SetEditorTheme(size_t index) {
+    if (index >= std::size(kThemes) || index == m_theme)
+        return;
+    m_theme = index;
+    m_palettePending = true;
+}
+
+void EditorApp::DrawThemeMenu() {
+    if (!ImGui::BeginMenu("Theme"))
+        return;
+    for (size_t i = 0; i < std::size(kThemes); ++i) {
+        const char* label = i == 0 ? "Graphite (default)" : kThemes[i].name;
+        if (ImGui::MenuItem(label, nullptr, m_theme == i))
+            SetEditorTheme(i);
+    }
+    ImGui::EndMenu();
+}
+
+bool EditorApp::IsLightTheme() const {
+    return kThemes[m_theme].light;
+}
+
+void EditorApp::ApplyEditorColors() {
+    const auto& theme = kThemes[m_theme];
     auto& style = ImGui::GetStyle();
-    ImGui::StyleColorsDark(&style);
-    style.WindowRounding = style.ChildRounding = 0;
-    style.FrameRounding = style.TabRounding = 2;
-    style.PopupRounding = 4;
-    style.WindowPadding = {9, 8};
-    style.FramePadding = {6, 4};
-    style.ItemSpacing = {6, 5};
-    style.ItemInnerSpacing = {5, 4};
-    style.IndentSpacing = 16;
-    style.ScrollbarSize = 12;
-    style.DockingSeparatorSize = 4;
-    style.TabBarOverlineSize = 2;
+    if (theme.light)
+        ImGui::StyleColorsLight(&style);
+    else
+        ImGui::StyleColorsDark(&style);
+    const auto surface = m_swapchain->GetSurfaceFormat();
     auto* c = style.Colors;
     // Packed vertex colors go straight to the attachment. An sRGB swapchain
     // encodes them on write, so decode the authored swatches once here.
@@ -79,35 +136,41 @@ void ApplyEditorStyle(smvk::Format surface) {
         };
         return ImVec4(channel(hex >> 16), channel(hex >> 8), channel(hex), alpha);
     };
-    c[ImGuiCol_Text] = rgb(0xE2E5E8);
-    c[ImGuiCol_TextDisabled] = rgb(0x9CA6AE);
-    c[ImGuiCol_WindowBg] = rgb(0x25282B);
-    c[ImGuiCol_ChildBg] = rgb(0x1C1F22);
-    c[ImGuiCol_PopupBg] = rgb(0x25282B);
-    c[ImGuiCol_Border] = c[ImGuiCol_Separator] = rgb(0x41464B);
-    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgCollapsed] = rgb(0x191B1D);
-    c[ImGuiCol_TitleBgActive] = rgb(0x31363B);
-    c[ImGuiCol_MenuBarBg] = rgb(0x1A1D20);
-    c[ImGuiCol_FrameBg] = rgb(0x15181B);
-    c[ImGuiCol_FrameBgHovered] = rgb(0x353C42);
-    c[ImGuiCol_FrameBgActive] = rgb(0x424B52);
-    c[ImGuiCol_Button] = rgb(0x3A4046);
-    c[ImGuiCol_ButtonHovered] = rgb(0x505A63);
-    c[ImGuiCol_ButtonActive] = rgb(0x995927);
-    c[ImGuiCol_Header] = rgb(0x3F5163);
-    c[ImGuiCol_HeaderHovered] = rgb(0x47515B);
-    c[ImGuiCol_HeaderActive] = rgb(0x566879);
-    c[ImGuiCol_Tab] = c[ImGuiCol_TabDimmed] = rgb(0x191C1F);
-    c[ImGuiCol_TabDimmedSelected] = rgb(0x34393E);
-    c[ImGuiCol_TabSelected] = rgb(0x41474D);
-    c[ImGuiCol_TabHovered] = rgb(0x494F55);
+    if (theme.light)
+        ui::changeColors = {rgb(0x814000), rgb(0x583595), rgb(0xA52322)};
+    else
+        ui::changeColors = {rgb(0xFFAD54), rgb(0xC4ABFF), rgb(0xFF897F)};
+    ui::feedbackColors = theme.light ? ui::FeedbackColors{rgb(0x655000), rgb(0x16603D)}
+                                     : ui::FeedbackColors{rgb(0xFFDE74), rgb(0x90E7B5)};
+    c[ImGuiCol_Text] = rgb(theme.text);
+    c[ImGuiCol_TextDisabled] = rgb(theme.muted);
+    c[ImGuiCol_WindowBg] = rgb(theme.window);
+    c[ImGuiCol_ChildBg] = rgb(theme.child);
+    c[ImGuiCol_PopupBg] = rgb(theme.window);
+    c[ImGuiCol_Border] = c[ImGuiCol_Separator] = rgb(theme.border);
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgCollapsed] = rgb(theme.title);
+    c[ImGuiCol_TitleBgActive] = rgb(theme.activeTitle);
+    c[ImGuiCol_MenuBarBg] = rgb(theme.menu);
+    c[ImGuiCol_FrameBg] = rgb(theme.field);
+    c[ImGuiCol_FrameBgHovered] = rgb(theme.fieldHover);
+    c[ImGuiCol_FrameBgActive] = rgb(theme.fieldActive);
+    c[ImGuiCol_Button] = rgb(theme.button);
+    c[ImGuiCol_ButtonHovered] = rgb(theme.buttonHover);
+    c[ImGuiCol_ButtonActive] = rgb(theme.buttonActive);
+    c[ImGuiCol_Header] = rgb(theme.header);
+    c[ImGuiCol_HeaderHovered] = rgb(theme.headerHover);
+    c[ImGuiCol_HeaderActive] = rgb(theme.headerActive);
+    c[ImGuiCol_Tab] = c[ImGuiCol_TabDimmed] = rgb(theme.tab);
+    c[ImGuiCol_TabDimmedSelected] = rgb(theme.dimmedSelection);
+    c[ImGuiCol_TabSelected] = rgb(theme.selectedTab);
+    c[ImGuiCol_TabHovered] = rgb(theme.tabHover);
     c[ImGuiCol_TabSelectedOverline] = c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrabActive] =
-        c[ImGuiCol_SeparatorActive] = c[ImGuiCol_ResizeGripActive] = rgb(0xFFAD54);
-    c[ImGuiCol_TabDimmedSelectedOverline] = rgb(0x727D86);
-    c[ImGuiCol_SliderGrab] = c[ImGuiCol_SeparatorHovered] = rgb(0xDA934D);
-    c[ImGuiCol_DockingPreview] = rgb(0xF09D4D, .48f);
-    c[ImGuiCol_DockingEmptyBg] = rgb(0x141619);
-    c[ImGuiCol_ModalWindowDimBg] = rgb(0x06080B, .53f);
+        c[ImGuiCol_SeparatorActive] = c[ImGuiCol_ResizeGripActive] = rgb(theme.accent);
+    c[ImGuiCol_TabDimmedSelectedOverline] = rgb(theme.dimmedAccent);
+    c[ImGuiCol_SliderGrab] = c[ImGuiCol_SeparatorHovered] = rgb(theme.grab);
+    c[ImGuiCol_DockingPreview] = rgb(theme.preview, .48f);
+    c[ImGuiCol_DockingEmptyBg] = rgb(theme.empty);
+    c[ImGuiCol_ModalWindowDimBg] = rgb(theme.dim, .53f);
 }
 
 bool EditorApp::HasPakExtension(const std::string& path) {
@@ -164,8 +227,9 @@ bool EditorApp::OpenAnySceneFile(const std::string& path) {
     // (LoadGltfIntoWorld -> ApplySceneReferences -> mesh uploads), which
     // needs the booted context (a pre-boot run built a ctx-null cluster,
     // took the GPU-less import branch and crashed vmaVirtualAllocate on
-    // the never-allocated static heap).
-    if (!m_context) {
+    // the never-allocated static heap). A live scene switch also waits
+    // until the next boundary so no recording can retain the old images.
+    if (!m_context || (!m_worldBoundary && (m_world || m_wysiwyg || m_frameCounter))) {
         m_pendingGltf = path;
         return true;
     }
@@ -211,10 +275,6 @@ bool EditorApp::Initialize() {
             std::cerr << "[Editor] quad viewport layout (dev env)\n";
         }
     }
-    // Static mesh heap (VMA virtual blocks + GPU buffers) backing
-    // WorldPage::UploadMesh. Without this, the first glTF import
-    // crashes in vmaVirtualAllocate on a null m_staticVertexBlock.
-    tour::AllocateStaticVertexFmt(*m_context);
     {
         namespace fs = std::filesystem;
         char* docs = nullptr;
@@ -350,11 +410,19 @@ bool EditorApp::Initialize() {
             .string();
     imguiDesc.fontPath = editorFontPath.c_str();
     imguiDesc.fontBaseSize = 16.0f;
-    imguiDesc.enableViewports = true; // editor only: detached SDL3/Vulkan tool windows
+    // A hidden replay must keep modal dialogs inside its offscreen host.
+    imguiDesc.enableViewports = !benchHidden_ || m_replay.windows;
     if (!m_imgui->Init(*m_context, *m_swapchain, window, imguiDesc)) {
         std::cerr << "[Editor] ImGui init failed, continuing without UI\n";
         m_imgui.reset();
     } else {
+        if (m_replay.windows) {
+            // Exercise the real SDL/Vulkan secondary windows without showing
+            // them or stealing focus during the authenticated replay.
+            auto& platform = ImGui::GetPlatformIO();
+            platform.Platform_ShowWindow = [](ImGuiViewport*) {};
+            platform.Platform_SetWindowFocus = [](ImGuiViewport*) {};
+        }
         // Only the editor opts into the project's pinned Dear ImGui docking
         // branch. Never change ImGui defaults for standalone game hosts.
         // Keep window placement next to the editor tool preferences.
@@ -372,13 +440,37 @@ bool EditorApp::Initialize() {
         // starting in an editor panel's CONTENT as a window move.
         io.ConfigWindowsMoveFromTitleBarOnly = true;
         io.IniFilename = m_dockIniPath.c_str();
-        imguiEventHook_ = &smvk::ImGuiOverlay::ProcessEvent;
+        // A detached panel owns its native keys. The host intentionally
+        // does not forward those keys to AcceptLiveInput. Observe Escape
+        // here as well, even while ImGui input is suspended by a work unit.
+        io.UserData = this;
+        imguiEventHook_ = [](const void* input) {
+            const auto& event = *static_cast<const SDL_Event*>(input);
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE &&
+                !event.key.repeat && ImGui::GetCurrentContext()) {
+                auto* editor = static_cast<EditorApp*>(ImGui::GetIO().UserData);
+                if (editor && editor->m_tcpOwner) {
+                    editor->m_tcpInterrupt = true;
+                    return true;
+                }
+            }
+            return smvk::ImGuiOverlay::ProcessEvent(input);
+        };
         // The editor owns its opaque workspace palette. The shared
         // overlay preserves these colors when DPI scaling resets dimensions.
-        ApplyEditorStyle(m_swapchain->GetSurfaceFormat());
+        ApplyEditorColors();
         ImGuiStyle& style = ImGui::GetStyle();
-        style.Colors[ImGuiCol_MenuBarBg].w = 1.0f;
-        style.Colors[ImGuiCol_TitleBgCollapsed].w = 1.0f;
+        style.WindowRounding = style.ChildRounding = 0;
+        style.FrameRounding = style.TabRounding = 2;
+        style.PopupRounding = 4;
+        style.WindowPadding = {9, 8};
+        style.FramePadding = {6, 4};
+        style.ItemSpacing = {6, 5};
+        style.ItemInnerSpacing = {5, 4};
+        style.IndentSpacing = 16;
+        style.ScrollbarSize = 12;
+        style.DockingSeparatorSize = 4;
+        style.TabBarOverlineSize = 2;
         // SVG icon set (asset browser grid): the Vulkan backend must
         // be up for the ImGui user-texture registration.
         EnsureSvgIcons();
@@ -400,45 +492,68 @@ bool EditorApp::Initialize() {
         // replay (OpenScene alone fails the tour as a glTF import).
         if (!OpenAnySceneFile(p))
             std::cerr << "[Editor] failed to load '" << p << "'\n";
-    } else {
-        // A new editor session has a real, empty definition-backed scene.
-        // Keep it in the OS temporary directory rather than creating an
-        // unsolicited project asset. The normal OpenTourFile funnel builds
-        // the World and scene root, so editing, saving and live rendering
-        // follow exactly the same path as an explicit empty .tour open.
-        // An explicit CLI scene always wins over this startup fallback.
-        std::error_code tempError;
-        const auto tempDir = std::filesystem::temp_directory_path(tempError);
-        if (!tempError) {
-            const auto tempScene =
-                tempDir / ("tourmaline-editor-" + tour::GenerateUuid() + ".tour");
-            tour::Doc emptyScene;
-            std::string saveError;
-            if (tour::SaveTour(tempScene.string(), emptyScene, saveError)) {
-                if (OpenTourFile(tempScene.string()))
-                    m_startupTempTour = tempScene.string();
-                else
-                    Log("Startup scene: could not open temporary scene '" + tempScene.string() +
-                        "'.");
-            } else {
-                Log("Startup scene: could not write temporary scene: " + saveError);
-            }
-        } else {
-            Log("Startup scene: could not locate temporary directory: " + tempError.message());
-        }
     }
 
+    if (m_tcpConfig.port) {
+        std::string error;
+        if (!m_tcp.start(m_tcpConfig, error)) {
+            std::cerr << "Editor TCP startup failed: " << error << "\n";
+            m_discardOnExit = true;
+            return false;
+        }
+        std::fill(m_tcpConfig.token.begin(), m_tcpConfig.token.end(), '\0');
+        m_tcpConfig.token.clear();
+        std::fprintf(stderr, "TOURMALINE_EDITOR_TCP v1 127.0.0.1 %u\n", unsigned(m_tcp.port()));
+        std::fflush(stderr);
+    }
     Log("Tourmaline Editor ready. File > Open scene... to load a scene.");
     return true;
 }
 
-void EditorApp::Shutdown() {
-    StopGamePlay(); // game state dies before authored scene
-    if (!m_discardOnExit && m_brushPressed) {
-        FinishTerrainStroke();
-        if (m_scatterStrokeDirty)
-            AutosaveTour();
+// Explicit scratch documents retain Save As and crash recovery. Project
+// startup by itself must leave the world and terrain renderer unallocated.
+void EditorApp::OpenScratchScene() {
+    if (m_world)
+        return;
+    if (!m_startupTempTour.empty()) {
+        OpenTourFile(m_startupTempTour);
+        return;
     }
+    std::error_code tempError;
+    const auto tempDir = std::filesystem::temp_directory_path(tempError);
+    if (!tempError) {
+        const auto tempScene = tempDir / ("tourmaline-editor-" + tour::GenerateUuid() + ".tour");
+        tour::Doc emptyScene;
+        std::string saveError;
+        if (tour::SaveTour(tempScene.string(), emptyScene, saveError)) {
+            if (OpenTourFile(tempScene.string()))
+                m_startupTempTour = tempScene.string();
+            else
+                Log("Startup scene: could not open temporary scene '" + tempScene.string() + "'.",
+                    console::Level::Error);
+        } else {
+            Log("Startup scene: could not write temporary scene: " + saveError,
+                console::Level::Error);
+        }
+    } else {
+        Log("Startup scene: could not locate temporary directory: " + tempError.message(),
+            console::Level::Error);
+    }
+}
+
+void EditorApp::Shutdown() {
+    m_tcp.stop();
+    if (m_terrainExchange.worker.valid()) {
+        m_terrainExchange.worker.wait();
+        PollTerrainExchange();
+    }
+    if (m_terrainCopy.worker.valid()) {
+        m_terrainCopy.worker.wait();
+        PollTerrainCopy();
+    }
+    m_tcpClip = {}; // Join any outstanding parse and discard its staging file.
+    StopGamePlay(); // game state dies before authored scene
+    EndBrush(m_discardOnExit ? tour::brush::StrokeEnd::Cancel : tour::brush::StrokeEnd::Commit);
     // Flush the working tour to the project .tour on exit (per-edit
     // saves went to the %APPDATA% autosave) — same contract as
     // CloseScene, so closing the editor never loses edits. The explicit
@@ -446,15 +561,16 @@ void EditorApp::Shutdown() {
     // scratch preservation below — a deliberate discard leaves nothing
     // behind.
     const bool preserveScratch = !m_startupTempTour.empty() && TourTarget() == m_startupTempTour &&
-                                 m_tourDirty && !m_discardOnExit;
-    if (!m_discardOnExit && m_world && !TourTarget().empty())
+                                 TourDirty() && !m_discardOnExit;
+    if (!m_discardOnExit && m_world && TourDirty() && !TourTarget().empty())
         SaveTour();
     // An untouched startup scratch is disposable. If it contains unsaved
     // edits and was not saved into the project, retain the flushed file
     // rather than silently destroying the user's work on shutdown.
     if (!m_startupTempTour.empty()) {
         if (preserveScratch)
-            Log("Unsaved temporary scene preserved for recovery: " + m_startupTempTour);
+            Log("Unsaved temporary scene preserved for recovery: " + m_startupTempTour,
+                console::Level::Warning);
         else {
             std::error_code ec;
             std::filesystem::remove(m_startupTempTour, ec);
@@ -462,18 +578,22 @@ void EditorApp::Shutdown() {
         m_startupTempTour.clear();
     }
     if (!m_discardOnExit && m_ecotopes.dirty() && !m_ecotopes.save())
-        Log("Ecotope shutdown save failed: " + m_ecotopes.message);
+        Log("Ecotope shutdown save failed: " + m_ecotopes.message, console::Level::Error);
     SavePrefs(); // save editor pr on close
     // Same shutdown contract as the parent scene: flush unsaved prefab
     // source edits before destroying the second world. Explicit Revert
     // is available in the prefab pane before closing the application.
-    if (m_prefab.world && m_prefab.dirty && !SavePrefab())
-        Log("Prefab: automatic shutdown save failed: " + m_prefab.error);
+    if (!m_discardOnExit && m_prefab.world && m_prefab.dirty && !SavePrefab())
+        Log("Prefab: automatic shutdown save failed: " + m_prefab.error, console::Level::Error);
     // The secondary .tour world and its renderer share the RHI:
     // tear them down before device resources and ImGui are destroyed.
     ClosePrefabWorld();
+    StopWysiwyg();
     WaitForDeviceIdle();
     // ImGui owns the descriptor; release it while the backend still lives.
+    DropParticleStage();
+    DropPrefabTexture(m_matBallPreviewTex);
+    m_thumbnails.reset();
     DropLegacyStageTexture();
     if (!m_legacyStageLogical.empty()) {
         m_rendergraph->FreeImageView(m_legacyStageLogical);
@@ -481,6 +601,15 @@ void EditorApp::Shutdown() {
     }
     m_legacyStageView = {};
     m_legacyStageImage = {};
+    for (auto& patch : m_lightGround) {
+        if (!patch.logical.empty())
+            m_rendergraph->FreeBuffer(patch.logical);
+        patch = {};
+    }
+    m_clayProgram = smvk::ShaderProgram();
+    m_clayGroundProgram = smvk::ShaderProgram();
+    m_clayFs = {};
+    m_clayGroundVs = {};
     m_textureStreamer.reset();
     // Fibers shutdown: deliver any queued completions, wait for
     // in-flight jobs (workers drain them), deliver the rest — all
@@ -538,6 +667,7 @@ void EditorApp::Shutdown() {
 }
 
 void EditorApp::LoadPrefs() {
+    m_theme = 0;
     // Tool/project prefs only: dock geometry lives in editor.imgui.ini
     // (the old custom splitter widths and bottom-dock height are retired).
     m_selMode = SelMode::Mesh;
@@ -568,12 +698,25 @@ void EditorApp::LoadPrefs() {
             // TOOLBAR MODES PERSIST: the select level, the gizmo mode and
             // the editor mode restore across sessions (the toolbar's
             // sections are the state's UI — same keys the letters show).
-            if (section == "tools" && key == "sel")
+            if (section == "appearance" && key == "theme") {
+                m_theme = 0;
+                for (size_t i = 0; i < std::size(kThemes); ++i)
+                    if (val == themeNames[i] || val == kThemes[i].name)
+                        m_theme = i;
+            } else if (section == "tools" && key == "sel")
                 m_selMode = SelMode(std::clamp(std::stoi(val), 0, 2));
             else if (section == "tools" && key == "gizmo")
                 m_gizmoMode = GizmoMode(std::clamp(std::stoi(val), 0, 2));
             else if (section == "tools" && key == "mode")
                 m_mode = std::stoi(val) == 1 ? EditorMode::Lighting : EditorMode::Layout;
+            else if (section == "tools" && key == "gridCell") {
+                const float cell = std::stof(val);
+                if (std::isfinite(cell))
+                    m_gridSize = std::clamp(cell, .05f, 50.f);
+            } else if (section == "tools" && key == "gridExtent")
+                m_gridExtent = uint32_t(std::clamp(std::stoi(val), 2, 512));
+            else if (section == "tools" && key == "gridVisible")
+                m_showGrid = std::stoi(val) != 0;
             // [scratch] dir retired: no scratch disk anymore (the cache
             // is project-owned) — a stale entry is ignored.
             else if (section == "project" && key == "dir")
@@ -606,8 +749,10 @@ void EditorApp::SavePrefs() {
     if (!out)
         return;
     out << "# Tourmaline Editor prefs (dock layout: editor.imgui.ini)\n";
+    out << "[appearance]\ntheme=" << themeNames[m_theme] << "\n";
     out << "[tools]\nsel=" << int(m_selMode) << "\ngizmo=" << int(m_gizmoMode)
-        << "\nmode=" << int(m_mode) << "\n";
+        << "\nmode=" << int(m_mode) << "\ngridCell=" << m_gridSize
+        << "\ngridExtent=" << m_gridExtent << "\ngridVisible=" << int(m_showGrid) << "\n";
 
     if (!m_projectRoot.empty())
         out << "[project]\ndir=" << m_projectRoot << "\n";
@@ -635,14 +780,15 @@ bool EditorApp::OpenCacheDb() {
     root = smvk::cache::EnsureRegistryRoot(root);
     if (root.empty()) {
         Log("Artifact cache unavailable (cannot create '" + ProjectArtifactDir() +
-            "') — cache disabled for this "
-            "session.");
+                "') — cache disabled for this "
+                "session.",
+            console::Level::Warning);
         return false;
     }
     const std::filesystem::path dbPath = std::filesystem::path(root) / "cache.db";
     std::string err;
     if (!m_cacheDb.Open(dbPath.generic_string(), err)) {
-        Log("Artifact cache db open failed: " + err);
+        Log("Artifact cache db open failed: " + err, console::Level::Warning);
         return false;
     }
     m_store = std::make_unique<smvk::cache::ArtifactStore>(root, m_cacheDb);
@@ -650,7 +796,8 @@ bool EditorApp::OpenCacheDb() {
     std::string cerr;
     const uint64_t count = m_cacheDb.Count(cerr);
     Log("Artifact cache: " + root + " (cache.db ready, " + std::to_string(count) +
-        " artifact(s) registered)" + " [project '" + m_projectName + "']");
+            " artifact(s) registered)" + " [project '" + m_projectName + "']",
+        console::Level::Trace);
     // Editor VFS: register the registry class paks (the cooked-resource
     // overlay the display path resolves through). ONLY tour + registry
     // mount here — never the release content tree (editor -> release
@@ -671,12 +818,16 @@ bool EditorApp::OpenCacheDb() {
         const std::string name = std::string("registry-") + klass;
         m_editorVfs.Unmount(name);
         m_editorVfs.Mount(backend, 20, name);
-        Log("Editor VFS: '" + name + "' registered (cooked " + std::string(klass) + " artifacts).");
+        Log("Editor VFS: '" + name + "' registered (cooked " + std::string(klass) + " artifacts).",
+            console::Level::Trace);
     }
     return true;
 }
 
 void EditorApp::CloseScene() {
+    if (!AllowHullReplacement())
+        return;
+    EndBrush(tour::brush::StrokeEnd::Commit);
     RestoreIsolation();
     CancelReferenceRender();
     m_referenceHaveImage = false;
@@ -691,11 +842,19 @@ void EditorApp::CloseScene() {
     RestorePrefabPreview();
     // Commit the live scene BEFORE clearing its world. Previously this
     // save ran after m_world.reset(), making SaveTourTo a no-op.
-    if (!TourTarget().empty())
+    if (TourDirty() && !TourTarget().empty())
         SaveTour();
     m_bakeGiCookGuid.clear();
     m_bakeCubemapGuid.clear();
+    m_recoverRequested = m_recoverArmed = false;
+    ++m_tcpScene;
     m_world.reset();
+    m_probeNames = {};
+    m_probeContact.reset();
+    m_probeStatus = nullptr;
+    if (m_tool == Tool::Probe)
+        m_tool = Tool::Select;
+    m_workspace = Workspace::Assets;
     // The material-page thumbnails' bindings reference the cluster's
     // texture views — the pool dies with the world (see TextureThumb).
     DropTextureThumbs();
@@ -715,9 +874,14 @@ void EditorApp::CloseScene() {
     m_nextOverrideId = 1;
     m_refPlaceholders.clear();
     m_refPlaceholders.shrink_to_fit();
+    m_referenceLayout = {};
+    m_pendingReference.reset();
     m_references.clear();
-    m_materialAssets.clear();   // session pool-import records (fresh scene)
-    m_textureAssets.clear();    // cookie/.texture pool imports (fresh scene)
+    m_materialAssets.clear(); // session pool-import records (fresh scene)
+    m_textureAssets.clear();  // cookie/.texture pool imports (fresh scene)
+    m_cookieRequest.reset();
+    m_cookieDraft = {};
+    m_cookieStatus.clear();
     m_lightCookieBakes.clear(); // fixture-cookie recipes (fresh scene)
     m_refPhCluster.clear();
     m_envCurrent = UINT32_MAX;
@@ -726,6 +890,8 @@ void EditorApp::CloseScene() {
     ClearNonDagSelection();
     m_imageFocus = UINT32_MAX;
     m_sourceSlots.clear();
+    m_placement.finishPaint(true);
+    m_placement.forgetRayInputs();
     m_placement.paintStamps.clear();
     m_placement.graphs.clear();
     m_placement.active = 0;
@@ -745,13 +911,20 @@ void EditorApp::CloseScene() {
     m_landscape = {};
     m_terrainRefreshPending = false;
     m_tool = Tool::Select;
-    m_scatterStrokeDirty = m_brushPressed = false;
+    m_brushPressed = false;
     m_dragVp = -1;
     m_transposeDrag = 0;
     m_transposeOwner = UINT32_MAX;
     m_terrainGroups.clear();
     m_map = {};
+    m_mapSceneFocused = m_mapPainting = false;
+    m_brushPath.count = 0;
     m_worldMapGroup = UINT32_MAX;
+    m_outliner = {};
+    m_pickBounds = {};
+    m_textureDemand = {};
+    m_multiPivot = {};
+    m_revealNode = UINT32_MAX;
     m_deletedNodes.clear();
     m_images.clear();
     m_nextImageId = 1;
@@ -760,11 +933,16 @@ void EditorApp::CloseScene() {
     m_defaultMatWorld = UINT32_MAX;
     ClearSelection();
     ClearHistory();
-    m_tourDirty = false;
+    SetTourDirty(false);
     Log("Scene closed.");
 }
 
-bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& tourOverride) {
+bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
+                                  const std::string& tourOverride,
+                                  tour::Doc* definition,
+                                  bool keepReferenceLayout) {
+    if (!AllowHullReplacement())
+        return false;
     StopGamePlay(); // all load funnels invalidate active gameplay
     // Empty path = sourceless tour (DEPRECATED source mechanism): no
     // source to import — an empty world whose geometry comes entirely
@@ -807,6 +985,8 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     // system — per source, nested included); the editor never holds the
     // parsed model, its CPU geometry rides the clusters' retained uploads
     // and its image rows the importer records (m_importImages).
+    if (m_worldBoundary)
+        StopWysiwyg();
     WaitForDeviceIdle();
     // Fresh streamer per load: entries view the old cluster's stashed
     // payload bytes, so drop them before the world (and its clusters)
@@ -848,7 +1028,18 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     // the prefab boundary applies unsaved source poses to the new world.
     RestorePrefabPreview();
     RestoreIsolation(); // node ids and saved flags belong to the old scene
+    m_recoverRequested = m_recoverArmed = false;
+    SetTourDirty(false);
+    ++m_tcpScene;
     m_world = tour::MakeProcess<tour::World>();
+    // Destruction queues the old images and geometry ranges for later
+    // frames. A full replacement must be able to reuse them immediately.
+    if (m_worldBoundary)
+        WaitIdleAndCollectRetiredResources();
+    m_workspace = Workspace::World;
+    // Asset-only sessions skip the static geometry heap. Allocate it
+    // before any scene or prefab import can reach WorldPage::UploadMesh.
+    tour::AllocateStaticVertexFmt(*m_context);
     tour::WorldPage& cluster = m_world->LoadPage(*m_context);
     // CPU geometry mirror (the editor's picking/UV/placement source):
     // every mesh this import lands keeps a retained MeshData
@@ -864,9 +1055,12 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     // source); empty means the opened tour carries the source.
     addNode(cluster.m_hierarchy, -1, 0); // empty scene root
     Log(std::string("Binding scene definition (textures: ") +
-        (m_textureStreamer ? (m_texMode == TexMode::Coarse ? "coarsest-only" : "streaming")
-                           : "full") +
-        ")...");
+            (m_textureStreamer ? (m_texMode == TexMode::Coarse ? "coarsest-only" : "streaming")
+                               : "full") +
+            ")...",
+        console::Level::Trace);
+    if (!keepReferenceLayout)
+        m_referenceLayout = {};
     m_references.clear();
     m_materialAssets.clear(); // rebuilt from the tour's records below
     m_textureAssets.clear();  // cookie/.texture imports (rebuilt below)
@@ -876,7 +1070,8 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     m_refResolved.clear();
     std::string rootSource; // bound source ("" = sourceless scene)
     {
-        tour::Doc refDoc;
+        tour::Doc localDoc;
+        auto& refDoc = definition ? *definition : localDoc;
         std::string refErr;
         std::vector<std::string> refWarns;
         // The tour FILE (never the autosave): recovery from an autosave
@@ -890,11 +1085,11 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
         if (tourOverride.empty())
             masterTour.replace_extension(".tour");
         const std::string latestTour = masterTour.string();
-        const bool haveDoc =
-            !latestTour.empty() && tour::LoadTour(latestTour, refDoc, refErr, &refWarns);
+        const bool haveDoc = definition || (!latestTour.empty() &&
+                                            tour::LoadTour(latestTour, refDoc, refErr, &refWarns));
         if (haveDoc)
             for (auto& w : refWarns)
-                Log(w);
+                Log(w, console::Level::Warning);
         // The root reference leads the definition. Direct opens carry
         // the source (the file the user opened wins over any recorded
         // variant); tour opens take the doc's root reference as-is.
@@ -942,30 +1137,35 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
             // referenced image (loaded AND failed, users included) —
             // the path editor's texture rows replace the parsed model.
             m_importImages.clear();
-            const size_t applied =
-                ApplySceneReferences(cluster,
-                                     refDoc,
-                                     std::filesystem::path(loadPath).parent_path().generic_string(),
-                                     m_context.get(),
-                                     m_textureStreamer.get(),
-                                     nullptr /* host files — cook-parity resolution */,
-                                     importMeshOpt,
-                                     importMeshlets,
-                                     0,
-                                     &m_refPhCluster,
-                                     &m_refIssues,
-                                     &m_refResolved,
-                                     /*autoKtx=*/true,
-                                     /*fileNodes=*/nullptr,
-                                     /*artifactCache=*/m_texCacheAdapter.get(),
-                                     /*guidResolver=*/&m_guidResolver,
-                                     /*outImages=*/&m_importImages,
-                                     // Content root: project-relative tour sources resolve
-                                     // against the PROJECT tree first (the editor's own
-                                     // convention — "a relative marker resolves against the
-                                     // project root"), never the editor's CWD (the build dir
-                                     // carries its own synced content/ copy that would win).
-                                     /*contentRoot=*/m_projectRoot);
+            const size_t applied = ApplySceneReferences(
+                cluster,
+                refDoc,
+                (loadPath.empty() ? masterTour : std::filesystem::path(loadPath))
+                    .parent_path()
+                    .generic_string(),
+                m_context.get(),
+                m_textureStreamer.get(),
+                nullptr /* host files — cook-parity resolution */,
+                importMeshOpt,
+                importMeshlets,
+                0,
+                &m_refPhCluster,
+                &m_refIssues,
+                &m_refResolved,
+                /*autoKtx=*/true,
+                /*fileNodes=*/nullptr,
+                /*artifactCache=*/m_texCacheAdapter.get(),
+                /*guidResolver=*/&m_guidResolver,
+                /*outImages=*/&m_importImages,
+                // Content root: project-relative tour sources resolve
+                // against the PROJECT tree first (the editor's own
+                // convention — "a relative marker resolves against the
+                // project root"), never the editor's CWD (the build dir
+                // carries its own synced content/ copy that would win).
+                /*contentRoot=*/m_projectRoot,
+                nullptr,
+                nullptr,
+                &m_referenceLayout);
             Log("Definition: bound " + std::to_string(applied) + " reference subtree(s) (" +
                 std::to_string(refDoc.references.size()) + " top-level).");
             // Editor-side mirror of the definition (save round-trip).
@@ -984,6 +1184,8 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     // inside ApplySceneReferences.)
     m_context->FlushUploads();
     Log("Resolving world...");
+    if (m_world->pages.size() == 1 && !cluster.isDynamic)
+        ReserveAuthoringSlots(m_world->m_hierarchy, cluster.m_hierarchy);
     m_world->ResolveAndFixup_pages();
     // (No LOD world-error finalize here anymore: sibling simplifyError
     // stays MESH-LOCAL (scale-free) in the cluster + the artifact, and the
@@ -1041,25 +1243,33 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     // reference source.
     m_gltfPath = path.empty() ? rootSource : path;
     m_gltfHostPath = loadPath;
+    m_hullIssue = nullptr;
     m_tourPath = TourPath(); // fresh scene: default target (save-as changes it)
     m_hasSglm = false;
     m_sglm = tour::SgLightmapAtlas{};
     m_sglmPath.clear();
     ClearSglmLayers();
     m_sglmStatus = "no atlas loaded (glTF source has no bake)";
-    ClearTexPreview();
     m_selected = UINT32_MAX;
     ClearHistory();
     m_landscape = {};
     m_terrainRefreshPending = false;
     m_tool = Tool::Select;
-    m_scatterStrokeDirty = m_brushPressed = false;
+    m_placement.finishPaint(true);
+    m_brushPressed = false;
     m_dragVp = -1;
     m_transposeDrag = 0;
     m_transposeOwner = UINT32_MAX;
     m_terrainGroups.clear(); // fresh world: stale group grids die with it
     m_map = {};
+    m_mapSceneFocused = m_mapPainting = false;
+    m_brushPath.count = 0;
     m_worldMapGroup = UINT32_MAX;
+    m_outliner = {};
+    m_pickBounds = {};
+    m_textureDemand = {};
+    m_multiPivot = {};
+    m_revealNode = UINT32_MAX;
     m_deletedNodes.clear(); // fresh world: deletes die with it
     m_images.clear();       // fresh world: image defs die with it
     m_nextImageId = 1;
@@ -1088,14 +1298,20 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     }
     if (!m_refPhCluster.empty()) {
         m_refPlaceholders.clear();
+        const auto& merged = m_world->pageMergedNodes.front();
         for (int cn : m_refPhCluster)
-            m_refPlaceholders.push_back(cn < 0 ? UINT32_MAX : PageToWorld(uint32_t(cn)));
+            m_refPlaceholders.push_back(size_t(cn) < merged.size() ? merged[size_t(cn)]
+                                                                   : UINT32_MAX);
         m_refPhCluster.clear();
     }
     // Node indexing died with the kept glTF (picking resolves through the
     // world's asset registry + retained uploads); the tour replays next.
     Log("Loading tour...");
-    if (!tourOverride.empty() && directOpen) {
+    if (definition) {
+        m_tourPath = tourOverride;
+        if (!ReplayTourDoc(*definition, m_gltfPath))
+            return false;
+    } else if (!tourOverride.empty()) {
         // Temp-doc reload (reference Reload): the snapshot — not the
         // on-disk file — is the document. No autosave offer either:
         // the temp already IS the latest working state.
@@ -1104,17 +1320,14 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
         std::vector<std::string> tmpWarns;
         if (tour::LoadTour(tourOverride, tmpDoc, tmpErr, &tmpWarns)) {
             for (auto& w : tmpWarns)
-                Log(w);
+                Log(w, console::Level::Warning);
             ReplayTourDoc(tmpDoc, path);
         } else {
-            Log("reload snapshot unreadable (" + tmpErr + ") — falling back to the tour file.");
+            Log("reload snapshot unreadable (" + tmpErr + ") — falling back to the tour file.",
+                console::Level::Warning);
             LoadTour();
             CheckAutosaveOffer();
         }
-    } else if (!tourOverride.empty()) {
-        // Opened definition tour: OpenTourFile replays its own doc
-        // right after this build — nothing loads here (a second load
-        // would double-apply the commands).
     } else {
         LoadTour(); // replays <stem>.tour into the undo stack when present
         // Auto-seed the exportSettings singleton (idempotent; a replayed
@@ -1160,10 +1373,12 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
         const size_t stagedCount = m_store->StagedCount();
         std::string flushErr;
         if (m_store->Flush(flushErr))
-            Log("Artifact cache: " + std::to_string(stagedCount) + " texture artifact(s) flushed.");
+            Log("Artifact cache: " + std::to_string(stagedCount) + " texture artifact(s) flushed.",
+                console::Level::Trace);
         else
             Log("Artifact cache flush failed: " + flushErr +
-                " (artifacts stay staged; nothing is lost).");
+                    " (artifacts stay staged; nothing is lost).",
+                console::Level::Warning);
     }
     char buf[512];
     std::snprintf(buf,
@@ -1274,7 +1489,7 @@ bool EditorApp::LoadSglm(const std::string& sglmPath) {
     if (!tour::SgLightmapAtlas::ReadFile(sglmPath, atlas, err)) {
         m_hasSglm = false;
         m_sglmStatus = "sglm load failed: " + err;
-        Log("Lightmap atlas load failed '" + sglmPath + "': " + err);
+        Log("Lightmap atlas load failed '" + sglmPath + "': " + err, console::Level::Error);
         return false;
     }
     m_sglm = std::move(atlas);
@@ -1368,7 +1583,7 @@ bool EditorApp::TryLoadGiVolumes() {
     std::string discoveryError;
     if (m_projectRoot.empty() ||
         !content.AddLooseOverride("editor-project", m_projectRoot, discoveryError)) {
-        Log("GI content discovery unavailable: " + discoveryError);
+        Log("GI content discovery unavailable: " + discoveryError, console::Level::Warning);
         return false;
     }
     // Stage an entire new generation before changing the borrowed
@@ -1385,16 +1600,17 @@ bool EditorApp::TryLoadGiVolumes() {
         std::string err;
         const std::optional<std::vector<uint8_t>> bytes = content.ReadPath(b.path, err);
         if (!bytes) {
-            Log("Convex volume discovery failed '" + b.path + "': " + err);
+            Log("Convex volume discovery failed '" + b.path + "': " + err, console::Level::Error);
             continue;
         }
         tour::GiVolume vol;
         if (!vol.ReadFromMemory(*bytes, err)) {
-            Log("Convex volume load failed '" + volPath.string() + "': " + err);
+            Log("Convex volume load failed '" + volPath.string() + "': " + err,
+                console::Level::Error);
             continue;
         }
         if (vol.bc6hFormat && vol.coeffs.empty() && !vol.DecodeBc6hCoeffs(err)) {
-            Log("Convex volume decode failed '" + b.path + "': " + err);
+            Log("Convex volume decode failed '" + b.path + "': " + err, console::Level::Error);
             continue;
         }
         GiVolumePreview pv;
@@ -1599,7 +1815,8 @@ void EditorApp::UploadSglmLayers() {
             m_lmLayers[l] =
                 m_context->CreateTexture(ci, m_sglm.bc6hBlocks.data() + size_t(l) * blockBytes);
             if (m_lmLayers[l].empty()) {
-                Log("Lightmap BC6H upload failed at lobe " + std::to_string(l));
+                Log("Lightmap BC6H upload failed at lobe " + std::to_string(l),
+                    console::Level::Error);
                 ClearSglmLayers();
                 return;
             }
@@ -1619,7 +1836,8 @@ void EditorApp::UploadSglmLayers() {
             ci.name = "editor sglm atlas layer";
             m_lmLayers[t] = m_context->CreateTexture(ci, layers[t].data());
             if (m_lmLayers[t].empty()) {
-                Log("Lightmap GPU upload failed at layer " + std::to_string(t));
+                Log("Lightmap GPU upload failed at layer " + std::to_string(t),
+                    console::Level::Error);
                 ClearSglmLayers();
                 return;
             }
@@ -1640,6 +1858,7 @@ void EditorApp::UploadSglmLayers() {
 }
 
 void EditorApp::UpdateTextureStreaming(smvk::Extent2D renderExtent) {
+    brush_trace::Span stream(&brush_trace::Sample::streaming);
     if (!m_textureStreamingEnabled || !m_textureStreamer || !m_world)
         return;
     const uint32_t streamFrame = static_cast<uint32_t>(m_frameCounter);
@@ -1650,37 +1869,8 @@ void EditorApp::UpdateTextureStreaming(smvk::Extent2D renderExtent) {
     // files no demand so Update() decays everything to the 1-mip floor.
     if ((m_frameCounter & 3u) == 0u && m_texMode == TexMode::Streaming &&
         !m_texHandleBySlot.empty()) {
-        std::unordered_map<uint32_t, float> minDist;
-        minDist.reserve(256);
-        const glm::vec3 eye = EditorCamEye(ActiveCam());
-        auto note = [&](int slot, float dist) {
-            if (slot < 0)
-                return;
-            const uint32_t s = static_cast<uint32_t>(slot);
-            auto it = minDist.find(s);
-            if (it == minDist.end() || dist < it->second)
-                minDist[s] = dist;
-        };
-        m_world->forEachRenderItem(
-            tour::IteratorFlagBit_Renderable, [&](const tour::World::RenderItem& item) {
-                if (item.material == tour::World::kInvalidIndex)
-                    return;
-                const tour::Material* mat = m_world->GetMaterial(item.material);
-                if (!mat)
-                    return;
-                const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
-                // The node origin can coincide with the camera while clipping.
-                // Avoid turning a near-zero heuristic distance into a mip-0
-                // request for every texture on the intersected object.
-                constexpr float kMinStreamingDistance = 1.0f;
-                const float dist =
-                    std::max(kMinStreamingDistance, glm::distance(eye, glm::vec3(model[3])));
-                note(mat->values.textures.x, dist);
-                note(mat->values.textures.y, dist);
-                note(mat->values.textures.z, dist);
-                note(mat->values.textures.w, dist);
-                note(mat->values.textures2.x, dist);
-            });
+        brush_trace::Span demand(&brush_trace::Sample::demand);
+        const auto minDist = m_textureDemand.BySlot(*m_world, EditorCamEye(ActiveCam()));
         // Per-entry chain shape for the mip math (fresh each demand tick;
         // entries only change on retarget, ~15 Hz scan over a few hundred).
         std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> chain;
@@ -1818,8 +2008,8 @@ void EditorApp::UpdateCamera(float dt) {
     // the transform inspector — the view tracks it). A lost node falls
     // back to orbit, where navigation works again.
     {
-        const int b = m_viewports[m_activeVp].boundNode;
-        if (b >= 0 && m_world && FindNodeCamera(uint32_t(b)) != nullptr)
+        BoundCameraPose locked{};
+        if (BoundCameraPoseFor(m_activeVp, locked))
             return;
     }
     EditorCam& cam = ActiveCam();
@@ -1892,139 +2082,116 @@ void EditorApp::UpdateCamera(float dt) {
     }
 }
 
-bool EditorApp::SelectionBounds(glm::vec3& outCenter, float& outRadius) {
-    if (!m_world || m_selected == UINT32_MAX || m_selected >= m_world->m_hierarchy.hierarchy.size())
+bool EditorApp::FrameBounds(const tour::Aabb& bounds) {
+    const auto& vp = m_viewports[m_activeVp];
+    BoundCameraPose bound;
+    if (bounds.mx.x < bounds.mn.x || BoundCameraPoseFor(m_activeVp, bound) ||
+        vp.viewMode == ViewMode::FlatUv0 || vp.viewMode == ViewMode::FlatUv1)
         return false;
-    // Union AABB over the selected subtree's mesh nodes (same union the
-    // gizmo highlight draws in editor_gizmo.cpp).
-    glm::vec3 mn(FLT_MAX), mx(-FLT_MAX);
-    bool has = false;
-    std::vector<uint32_t> stack{m_selected};
-    while (!stack.empty()) {
-        const uint32_t n = stack.back();
-        stack.pop_back();
-        if (n >= m_world->m_hierarchy.hierarchy.size())
-            continue;
-        for (int c = m_world->m_hierarchy.hierarchy[n].firstChild; c != -1;
-             c = m_world->m_hierarchy.hierarchy[c].nextSibling)
-            stack.push_back(uint32_t(c));
-        const ::tour::MeshRow* meshRow = FindMesh(m_world->m_hierarchy, n);
-        if (!meshRow)
-            continue;
-        tour::StaticMesh* mesh = m_world->GetMesh(meshRow->mesh);
-        if (!mesh)
-            continue;
-        const glm::mat4& model = m_world->m_hierarchy.globalTransform[n];
-        for (int k = 0; k < 8; ++k) {
-            const glm::vec3 corner((k & 1) ? mesh->geometry.aabbMax.x : mesh->geometry.aabbMin.x,
-                                   (k & 2) ? mesh->geometry.aabbMax.y : mesh->geometry.aabbMin.y,
-                                   (k & 4) ? mesh->geometry.aabbMax.z : mesh->geometry.aabbMin.z);
-            const glm::vec3 w = glm::vec3(model * glm::vec4(corner, 1.0f));
-            mn = glm::min(mn, w);
-            mx = glm::max(mx, w);
-            has = true;
-        }
-    }
-    if (!has) {
-        // No mesh under the selection: pivot on the node origin.
-        outCenter = glm::vec3(m_world->m_hierarchy.globalTransform[m_selected][3]);
-        outRadius = 0.5f;
-        return true;
-    }
-    outCenter = (mn + mx) * 0.5f;
-    outRadius = glm::length(mx - mn) * 0.5f;
+    SetupDefaultCameras();
+    auto& cam = ActiveCam();
+    const float aspect = vp.rect.w > 0 && vp.rect.h > 0 ? float(vp.rect.w) / vp.rect.h : 1.f;
+    const bool ortho = cam.type == EditorCam::Type::Orthographic;
+    // Use a unit orbit for the basis so a previously distant target cannot
+    // round away a short eye offset.
+    auto basis = cam;
+    basis.target = glm::vec3(0.f);
+    basis.dist = 1.f;
+    const auto fit = gizmo::FitBox((bounds.mx - bounds.mn) * .5f,
+                                   glm::mat3(EditorCamView(basis)),
+                                   aspect,
+                                   cam.fovYDeg,
+                                   cam.nearClip,
+                                   cam.farClip,
+                                   ortho);
+    cam.target = bounds.centroid();
+    cam.dist = fit.distance;
+    cam.farClip = fit.farClip;
+    if (ortho)
+        cam.orthoHalfH = fit.halfHeight;
     return true;
 }
 
-void EditorApp::FrameSelection() {
-    glm::vec3 center{0.0f};
-    float radius = 0.0f;
-    SetupDefaultCameras();
-    EditorCam& cam = ActiveCam();
-    if (SelectionBounds(center, radius)) {
-        cam.target = center;
-        if (cam.type == EditorCam::Type::Orthographic)
-            cam.orthoHalfH = std::max(radius * 1.2f, 0.5f);
-        else
-            cam.dist = std::max(radius * 2.2f, 1.0f);
-    } else {
-        FrameAll();
-    }
+bool EditorApp::FrameSelection() {
+    if (!m_world)
+        return false;
+    tour::Aabb bounds;
+    return SelectionBox(bounds) ? FrameBounds(bounds) : FrameAll();
 }
 
-bool EditorApp::SelectionPivotCenter(glm::vec3& outCenter) {
-    // The MULTI-SELECT pivot: the combined world AABB center over
-    // EVERY selected node's subtree meshes (Maya-style — the local
-    // pivot the gizmo transforms about). Single selection = the
-    // primary's subtree bounds (SelectionBounds semantics); nothing
-    // selected = false.
-    if (!m_world || m_selected == UINT32_MAX || m_selected >= m_world->m_hierarchy.hierarchy.size())
+tour::Aabb EditorApp::NodeBox(uint32_t node) const {
+    auto bounds = m_world->ComputeSubtreeBounds(node).world;
+    if (bounds.mx.x < bounds.mn.x && node < m_world->m_hierarchy.globalTransform.size())
+        bounds.expand(glm::vec3(m_world->m_hierarchy.globalTransform[node][3]));
+    return bounds;
+}
+
+bool EditorApp::SelectionBox(tour::Aabb& bounds) {
+    if (!m_world || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
         return false;
     if (m_selection.size() <= 1) {
-        glm::vec3 c;
-        float r = 0.0f;
-        if (SelectionBounds(c, r)) {
-            outCenter = c;
-            return true;
-        }
-        return false;
+        bounds = NodeBox(m_selected);
+        return bounds.mn.x <= bounds.mx.x;
     }
-    glm::vec3 mn(FLT_MAX), mx(-FLT_MAX);
-    bool has = false;
-    std::unordered_set<uint32_t> seen;
-    for (uint32_t root : m_selection) {
-        if (root >= m_world->m_hierarchy.hierarchy.size() || !seen.insert(root).second)
-            continue;
-        std::vector<uint32_t> stack{root};
-        while (!stack.empty()) {
-            const uint32_t n = stack.back();
-            stack.pop_back();
-            if (n >= m_world->m_hierarchy.hierarchy.size() || !seen.insert(n).second)
+    const auto& scene = m_world->m_hierarchy;
+    auto& pivot = m_multiPivot;
+    if (pivot.topology != m_world->gpuSceneTopologyRevision ||
+        pivot.geometry != m_world->meshBoundsRevision ||
+        pivot.transforms != scene.globalTransformRevision || pivot.roots != m_selection) {
+        // Overlapping selections share descendants. Mark on visit, including
+        // each root itself, and visit every mesh at most once.
+        constexpr uint8_t visited = 1, hasGeometry = 2;
+        std::vector<uint8_t> seen(scene.hierarchy.size());
+        std::vector<uint32_t> pending(m_selection);
+        pivot.bounds = tour::Aabb::empty();
+        while (!pending.empty()) {
+            const uint32_t n = pending.back();
+            pending.pop_back();
+            if (!tour::IsLiveSlot(scene, n) || (seen[n] & visited))
                 continue;
-            for (int c = m_world->m_hierarchy.hierarchy[n].firstChild; c != -1;
-                 c = m_world->m_hierarchy.hierarchy[c].nextSibling)
-                stack.push_back(uint32_t(c));
-            const ::tour::MeshRow* meshRow = FindMesh(m_world->m_hierarchy, n);
-            if (!meshRow)
-                continue;
-            tour::StaticMesh* mesh = m_world->GetMesh(meshRow->mesh);
-            if (!mesh)
-                continue;
-            const glm::mat4& model = m_world->m_hierarchy.globalTransform[n];
-            for (int k = 0; k < 8; ++k) {
-                const glm::vec3 corner(
-                    (k & 1) ? mesh->geometry.aabbMax.x : mesh->geometry.aabbMin.x,
-                    (k & 2) ? mesh->geometry.aabbMax.y : mesh->geometry.aabbMin.y,
-                    (k & 4) ? mesh->geometry.aabbMax.z : mesh->geometry.aabbMin.z);
-                const glm::vec3 w = glm::vec3(model * glm::vec4(corner, 1.0f));
-                mn = glm::min(mn, w);
-                mx = glm::max(mx, w);
-                has = true;
+            seen[n] |= visited;
+            for (int c = scene.hierarchy[n].firstChild; c >= 0; c = scene.hierarchy[c].nextSibling)
+                pending.push_back(uint32_t(c));
+            const auto* row = FindMesh(scene, n);
+            const auto* mesh = row ? m_world->GetMesh(row->mesh) : nullptr;
+            if (mesh && n < scene.globalTransform.size()) {
+                const auto& g = mesh->geometry;
+                const tour::Aabb box{g.aabbMin, g.aabbMax};
+                const auto transformed = box.transformed(scene.globalTransform[n]);
+                if (transformed.mn.x > transformed.mx.x)
+                    continue;
+                pivot.bounds.expand(transformed);
+                // A selected locator without mesh descendants contributes its
+                // origin even in a mixed selection. Avoid dragging a populated
+                // group's distant parent origin into its actual geometry.
+                for (uint32_t p = n; p < seen.size() && !(seen[p] & hasGeometry);
+                     p = uint32_t(scene.hierarchy[p].parent))
+                    seen[p] |= hasGeometry;
             }
         }
+        for (auto node : m_selection)
+            if (node < scene.globalTransform.size() && tour::IsLiveSlot(scene, node) &&
+                !(seen[node] & hasGeometry))
+                pivot.bounds.expand(glm::vec3(scene.globalTransform[node][3]));
+        pivot.roots = m_selection;
+        pivot.topology = m_world->gpuSceneTopologyRevision;
+        pivot.geometry = m_world->meshBoundsRevision;
+        pivot.transforms = scene.globalTransformRevision;
     }
-    if (!has)
-        return false;
-    outCenter = (mn + mx) * 0.5f;
-    return true;
+    bounds = pivot.bounds;
+    return bounds.mn.x <= bounds.mx.x;
 }
 
-void EditorApp::FrameAll() {
-    if (!m_world)
-        return;
-    const ::tour::Aabb bounds = m_world->ComputeSceneBounds();
-    if (bounds.mx.x < bounds.mn.x)
-        return;
-    SetupDefaultCameras();
-    EditorCam& cam = ActiveCam();
-    cam.target = (bounds.mn + bounds.mx) * 0.5f;
-    if (cam.type == EditorCam::Type::Orthographic)
-        cam.orthoHalfH = std::max(glm::length(bounds.mx - bounds.mn) * 0.5f * 1.2f, 0.5f);
-    else
-        cam.dist = std::max(glm::length(bounds.mx - bounds.mn) * 0.5f * 2.2f, 1.0f);
+bool EditorApp::FrameAll() {
+    return m_world && FrameBounds(m_world->ComputeLiveSceneBounds());
 }
 
 void EditorApp::DrawFrame() {
+    if (m_tcpActions) {
+        m_tcpPreview = {};
+        m_tcpGpuRetired = {};
+    }
+    brush_trace::Frame brushFrame(m_frameCounter);
     // Optick: the editor frame's own orchestration split (update /
     // acquire / render / present / boundary wait / job pump) — the host
     // App::MainLoop owns the frame marker; these scopes break the
@@ -2201,8 +2368,12 @@ void EditorApp::DrawFrame() {
     // instead of the old mid-frame discovery. The boundary quiesce
     // below then drains the frames that were submitted under the old
     // swap before the next frame's chain re-ensure.
-    if (m_swapchain->FramebufferResized()) {
+    // Compare requests, not the driver's active fallback. An unavailable
+    // mode must not trigger a rebuild every frame. Coalesce with a resize.
+    if (m_swapchain->FramebufferResized() || GetPresentMode() != m_swapchain->GetPresentMode()) {
+        brush_trace::Span recreate(&brush_trace::Sample::recreate);
         SMVK_PROFILE_SCOPE_COLOR("Editor_SwapchainRecreate", Optick::Color::OrangeRed);
+        m_swapchain->SetPresentMode(GetPresentMode());
         m_swapchain->Recreate();
         m_swapchain->ClearFramebufferResized();
         if (m_worldLayer) {
@@ -2213,15 +2384,54 @@ void EditorApp::DrawFrame() {
     smvk::Framebuffer fb{};
     {
         SMVK_PROFILE_SCOPE_COLOR("Editor_Acquire", Optick::Color::SteelBlue);
-        fb = m_swapchain->AcquireFramebuffer();
+        brush_trace::Span acquire(&brush_trace::Sample::acquire);
+        bool detailed = brush_trace::level() >= 2;
+#if defined(DS_DEBUG_VIZ)
+        detailed |= m_lightReport.active() && m_lightReport.performance;
+#endif
+        if (detailed != m_brushTimers) {
+            m_swapchain->SetDetailedGpuPassTiming(detailed);
+            m_brushTimers = detailed;
+        }
+        smvk::FrameAcquireTimings timings;
+        fb = m_swapchain->AcquireFramebuffer(brush_trace::current ? &timings : nullptr);
+        if (auto* sample = brush_trace::current) {
+            sample->fence = timings.fenceMs;
+            sample->readback = timings.readbackMs;
+            sample->image = timings.imageMs;
+        }
     }
     {
+        if (fb.imageIndex >= 0 && brush_trace::current) {
+            const auto gpu = m_swapchain->GetRetiredGpuTimings();
+            brush_trace::current->retiredGpu = gpu.frameMs;
+            if (brush_trace::level() >= 2 && m_frameCounter % 60 == 0) {
+                for (const auto& pass : gpu.passes)
+                    if (pass.valid)
+                        std::fprintf(stderr,
+                                     "[BrushPass] retiredAt=%llu ms=%.4f %s\n",
+                                     static_cast<unsigned long long>(m_frameCounter),
+                                     pass.milliseconds,
+                                     pass.name.c_str());
+            }
+        }
         SMVK_PROFILE_RENDER("Editor_Render");
-        if (fb.imageIndex >= 0)
+        if (fb.imageIndex >= 0) {
             RenderFrame(fb);
+            if (m_tcpActions && fb.frameIndex < m_tcpGpuFlights.size()) {
+                auto& slot = m_tcpGpuFlights[fb.frameIndex];
+                m_tcpGpuRetired = slot;
+                slot = {m_tcpPreview.scene, m_frameCounter, m_tcpPreview.mode};
+                if (LiveViewViewport() == 0 && m_wysiwyg) {
+                    slot.profile = m_previewUnlit ? "editing" : "full";
+                    slot.scale = m_previewScale;
+                }
+            }
+        }
     }
     {
         SMVK_PROFILE_SCOPE_COLOR("Editor_Present", Optick::Color::SteelBlue);
+        brush_trace::Span present(&brush_trace::Sample::present);
         m_swapchain->EndAndPresentFramebuffer(fb);
         // ImGui's Vulkan backend owns independent swapchains for detached
         // tools. Render/present them after the main rendergraph submission.
@@ -2235,6 +2445,15 @@ void EditorApp::DrawFrame() {
             }();
             const auto start = std::chrono::steady_clock::now();
             m_imgui->RenderPlatformWindows();
+            if (m_sdlInput) {
+                // SDL3 stores the window ID in PlatformHandle. Wait until
+                // UpdatePlatformWindows has created the native host.
+                const auto* host = StageHost();
+                m_sdlInput->SetSceneWindow(
+                    m_uiMode && m_dockViewportVisible && m_dockStageDetached
+                        ? SDL_WindowID(reinterpret_cast<uintptr_t>(host->PlatformHandle))
+                        : 0);
+            }
             if (timing) {
                 const auto ms = std::chrono::duration<double, std::milli>(
                                     std::chrono::steady_clock::now() - start)
@@ -2245,6 +2464,8 @@ void EditorApp::DrawFrame() {
             }
         }
     }
+    if (m_fixtureCapture)
+        FinishFixtureCookie();
     // BOUNDARY QUIESCE (the frame-boundary-aware extent-change wait):
     // any frame that recreated (or queued a recreate of) the world
     // layer's inline target — the boundary half's extent drift, the
@@ -2263,7 +2484,11 @@ void EditorApp::DrawFrame() {
         SMVK_PROFILE_SCOPE_COLOR("Editor_BoundaryWait", Optick::Color::Red);
         m_wysiwygBoundaryQuiesce = false;
         const auto start = std::chrono::steady_clock::now();
-        WaitForDeviceIdle();
+        // The completed frame can leave a whole set of superseded render
+        // targets in the retirement queue. A second resize before the
+        // timeline margin elapses can otherwise exhaust the view shard.
+        WaitIdleAndCollectRetiredResources();
+        DropPrefabTexture(m_retiredPrefabTexture);
         if (const char* e = std::getenv("TOURMALINE_WINDOW_TIMING")) {
             if (std::atoi(e) != 0) {
                 const auto ms = std::chrono::duration<double, std::milli>(
@@ -2280,14 +2505,18 @@ void EditorApp::DrawFrame() {
         m_fibers.Pump();
         PollCookProcess();
         PollBakeProcess();
+        PollTerrainCopy();
     }
+    if (m_tcpConfig.port)
+        PumpTcp();
 }
 
-void EditorApp::Log(const std::string& s) {
-    m_consoleLines.push_back(s);
-    if (m_consoleLines.size() > 400)
-        m_consoleLines.erase(m_consoleLines.begin());
-    std::cerr << "[Editor] " << s << "\n";
+void EditorApp::Log(const std::string& s, console::Level severity) {
+    m_console.append(severity, s);
+    // Keep trace collection available to the authenticated editor client
+    // without forcing every trace through a flushed stream.
+    if (severity <= m_console.level)
+        std::fprintf(stderr, "[Editor] %s\n", s.c_str());
 }
 
 } // namespace editor

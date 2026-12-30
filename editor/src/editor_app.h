@@ -2,11 +2,22 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include "ThumbnailGenerator.h"
+#include "editor_brush_path.h"
 #include "editor_day_night.h"
 #include "editor_isolate_visibility.h"
+#include "editor_outliner.h"
+#include "editor_pick_bounds.h"
+#include "editor_prefab_layers.h"
+#include "editor_presence.h"
+#include "editor_stroke.h"
+#include "editor_tcp.h"
+#include "editor_texture_demand.h"
+#include "editor_world_notes.h"
 #include "scene_terrain.h"
 #include <Engine/App/RunConfig.h>
 #include <Engine/ImGui/RenderScaleEdit.h>
+#include <Engine/Placement/brush_interaction.h>
 #include <Engine/Scene/atmosphere_settings.h>
 // GltfEditor: inspect + cook glTF scenes with a .tour overlay.
 //
@@ -43,11 +54,13 @@
 
 #include <glm/glm.hpp>
 
+#include "editor_asset_index.h"
 #include "editor_asset_inspect.h"
 #include "editor_asset_ops.h" // browser delete planning (pending plan member)
 #include "editor_content_server.h"
 #include "editor_fibers.h" // EDITOR-ONLY job pool (see editor_fibers.cpp)
 #include "editor_live_preview_policy.h"
+#include "editor_play_v1.h"
 #include <Engine/App/Element.h> // the synchronized-tick element contract (WorldLayer)
 #include <Engine/App/app.h>
 #include <Engine/App/world.h>
@@ -72,7 +85,6 @@
 #include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/tonemap.h>
 #include <Engine/Vfs/vfs.h>
-#include <TourmalineEditorEntry.h>
 #include <artifact_cache/artifact_cache.h>
 #include <artifact_cache/assetdb.h>
 #include <artifact_cache/store_adapter.h>
@@ -83,6 +95,7 @@
 #include <source_import/source_formats.h> // the mesh-source gate (.gltf/.glb/.obj)
 
 // ABI-checked shared structs (offsets asserted against common.hlsli).
+#include "editor_light_report.h"
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/WorldPartition/SceneChangeJournal.h>
@@ -92,13 +105,18 @@
 #include <imgui.h> // menu-bar gem mark + inspector pages
 
 #include "editor_commands.h"
-#include <Engine/Particles/source_graph.h>
+#include "editor_gizmo_transform.h"
+#include "editor_particle_asset.h"
 #include <Engine/Placement/placement_terrain.h>
 
+#include "editor_animation.h"
+#include "editor_cue_edits.h"
 #include "editor_ecotope_panel.h"
 #include "editor_placement.h"
 #include "editor_state_machine.h"
 #include "editor_surface_brush.h"
+#include "editor_terrain_exchange.h"
+#include "ui/panel_windows.h"
 
 namespace editor {
 namespace ui {
@@ -230,6 +248,7 @@ enum class ViewMode : int {
     Cascades = 9,     // shadow cascade coverage (F4)
     Lods = 10,        // LOD index by color (F5)
     Pom = 11,         // parallax occlusion mapping (F11)
+    MatCap = 12,      // view-space terrain relief (Shift+F2)
 };
 inline const char* ViewModeName(ViewMode m) {
     switch (m) {
@@ -255,6 +274,8 @@ inline const char* ViewModeName(ViewMode m) {
         return "Cascade coverage";
     case ViewMode::Lods:
         return "LODs";
+    case ViewMode::MatCap:
+        return "MatCap";
     case ViewMode::Pom:
         return "POM";
     }
@@ -387,10 +408,18 @@ class EditorApp : public tour::App {
     // boundary, before the host's acquire), onResize (the pump's
     // recreate boundary), onRender (the between-rounds record position).
     friend class WorldLayer;
+    friend struct CommandPersistenceFixture;
 
   public:
     EditorApp();
     ~EditorApp() override;
+
+    void SetGameEntry(CPlayEntry game) {
+        m_playEntry = game;
+    }
+    void SetGameEntry(CppGameEntry game) {
+        m_cppEntry = game;
+    }
 
     // Source-scene open (paks are refused — they run in the App; the
     // editor is the WYSIWYG authoring tool over sources/assets).
@@ -401,6 +430,22 @@ class EditorApp : public tour::App {
     void RequestFullPrefabEdit(const std::string& path);
     void RequestReturnFromPrefab(bool save);
     bool LoadSglm(const std::string& sglmPath); // manual lightmap atlas inspect
+    void SetEditorGpuProfile(bool editor) {
+        m_editorGpuProfile = editor;
+    }
+    void ConfigureTcp(tcp::Config config) {
+        m_tcpActions = !config.token.empty();
+        m_tcpConfig = std::move(config);
+    }
+    bool ConfigureBrushReplay(const char* count);
+    bool BrushReplaySucceeded() const {
+        return !m_replay.cycles || m_replay.passed;
+    }
+    void StartEditingView(std::optional<tour::TerrainMatCap::Finish> finish) {
+        m_viewports[0].viewMode = finish ? ViewMode::MatCap : ViewMode::Unlit;
+        if (finish)
+            m_matCap.finish = *finish;
+    }
     void SetOutPak(const std::string& p) {
         m_cook.outPak = p;
     }
@@ -418,6 +463,7 @@ class EditorApp : public tour::App {
     bool AllowEscQuit() const override {
         return false;
     }
+    bool AllowWindowClose() override;
     void Shutdown() override;
     void DrawFrame() override;
     void EarlyUpdate() override {
@@ -439,7 +485,10 @@ class EditorApp : public tour::App {
     void UploadMaterials(uint32_t flight);
 
     // ---- scene ----
-    bool LoadGltfIntoWorld(const std::string& path, const std::string& tourOverride = {});
+    bool LoadGltfIntoWorld(const std::string& path,
+                           const std::string& tourOverride = {},
+                           tour::Doc* definition = nullptr,
+                           bool keepReferenceLayout = false);
     // Baked-atlas probe for the open SOURCE scene (SceneIdForHost stem,
     // project content first / bundled content second): the F8 baked view
     // on a definition with a lightmap bake.
@@ -470,6 +519,7 @@ class EditorApp : public tour::App {
                                         const glm::vec3& s);
     // Structural world-scene edits (index-preserving; no Resolve needed).
     void ReparentNode(uint32_t node, uint32_t newParent);
+    bool ChangeHierarchy(const std::vector<uint32_t>& nodes, uint32_t destination);
     void RefreshNodeDrawState(uint32_t node); // material-driven flags/drawItems
     void RefreshMaterialNodes(uint32_t mat);  // after shared material edits
     void RenameNode(uint32_t node, const std::string& name);
@@ -540,7 +590,8 @@ class EditorApp : public tour::App {
                         bool maskedPhase,
                         bool selectedOnly,
                         bool shadowPass,
-                        bool bakedOnly = false); // bakedOnly: skip unbaked meshes (F8 view)
+                        bool bakedOnly = false,
+                        const std::vector<uint32_t>* draws = nullptr);
     // True when the world holds anything to draw (guards vertex bindings).
     bool HasDrawItems() const;
 
@@ -572,6 +623,13 @@ class EditorApp : public tour::App {
         uint32_t node = UINT32_MAX;
         float t = 0.0f;
     };
+    using PickBounds = picking::PickBounds;
+    mutable PickBounds m_pickBounds;
+    std::optional<PickHit> PickRay(glm::vec3 origin,
+                                   glm::vec3 dir,
+                                   const std::optional<glm::mat4>& main = {},
+                                   bool trianglesOnly = false) const;
+    const PickBounds& PickCandidates() const;
     std::optional<PickHit> PickNode(int vpIdx,
                                     float mouseX,
                                     float mouseY,
@@ -601,7 +659,8 @@ class EditorApp : public tour::App {
     // tests in that viewport's dims/viewProj. Shift = snapping (translate
     // snaps to the grid cell, rotate to m_snapRotateDeg, scale to
     // m_snapScaleStep).
-    bool GizmoHandleInput();     // returns true while dragging
+    bool GizmoHandleInput(); // returns true while dragging
+    bool GizmoHandlePointer(float mx, float my, bool shiftHeld);
     bool TransposeHandleInput(); // optional classic three-handle action line
 
     // ---- viewports + editor cameras (editor_render.cpp) ----
@@ -631,16 +690,70 @@ class EditorApp : public tour::App {
         float pressure = 1.0f;
         bool pen = false;
         bool eraser = false;
+        bool shift = false, ctrl = false;
         bool inViewport = false;
         bool pressed = false, held = false, released = false;
     };
+    BrushPressure TipPressure(float pressure) const {
+        if (m_tool == Tool::Channels)
+            return BrushPressure::scales(
+                pressure, m_ecotopes.pressureStrength, m_ecotopes.pressureSize);
+        return (m_tool == Tool::Scatter ? m_scatterPen : m_sculptPen).scales(pressure);
+    }
+    BrushPath m_brushPath;
+    void LocateBrushPointer(BrushPointerInput& out) const;
     BrushPointerInput GetBrushPointerInput() const;
+    void ApplyBrushInput(const BrushPointerInput& brushPointer, bool brushAllowed);
+    void ReplayMarquee();
+    bool ReplayBrush(BrushPointerInput& pointer);
+    struct {
+        int cycles{}, step{}, tick{}, wait{}, failures{};
+        bool passed{}, tcpFollowup{}, penPath{}, checkBox{}, windows{};
+        size_t before{}, after{};
+        bool restored{};
+    } m_replay;
     std::vector<EditorCam> m_editorCams; // Persp + Top + Side + Front defaults
     EditorViewport m_viewports[kMaxViewports];
-    int m_vpLayout = 0; // 0 = single, 1 = quad (four panels)
+    // Owned until graph recording completes. An empty culled list draws nothing.
+    struct HelperDraws {
+        glm::mat4 camera{1.f};
+        std::optional<glm::mat4> main;
+        bool valid = false;
+        std::vector<uint32_t> indices;
+    };
+    mutable std::array<HelperDraws, kMaxViewports> m_helperDraws;
+    bool m_helpersMainOnly = false;
+    bool CullHelper(const EditorViewport& vp) const {
+        if (m_vpLayout == 2 && &vp == &m_viewports[1])
+            return true;
+        return &vp != &m_viewports[0] && vp.frame.proj[3][3] > .5f &&
+               vp.viewMode != ViewMode::Meshlets && vp.viewMode != ViewMode::Uv0 &&
+               vp.viewMode != ViewMode::Uv1 && vp.viewMode != ViewMode::FlatUv0 &&
+               vp.viewMode != ViewMode::FlatUv1;
+    }
+    std::optional<glm::mat4> HelperMain(const EditorViewport& vp) const {
+        if (m_vpLayout != 2 && m_helpersMainOnly && CullHelper(vp) && LiveViewViewport() == 0)
+            return m_viewports[0].viewProj;
+        return {};
+    }
+    int m_vpLayout = 0;  // 0 single, 1 quad, 2 live + light clay
+    int m_lightFace = 3; // point light, initially down (-Y)
+    static constexpr const char* kLightFaces[] = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+    bool SetViewportLayout(int layout);
+    void DrawLightViewControls();
+    struct LightGround {
+        smvk::Holder<smvk::BufferHandle> data;
+        smvk::LogicalBufferHandle logical{};
+        glm::vec4 bounds{};
+        uint64_t scene{}, revision{};
+    };
+    std::array<LightGround, smvk::limits::MaxFramesInFlight> m_lightGround{};
+    uint64_t PrepareLightGround(smvk::RenderPass&, uint32_t flight);
+    smvk::Holder<smvk::ShaderModuleHandle> m_clayFs, m_clayGroundVs;
+    smvk::ShaderProgram m_clayProgram{}, m_clayGroundProgram{};
     int m_activeVp = 0; // hovered/last-active viewport index
     int ViewportCount() const {
-        return m_vpLayout == 1 ? kMaxViewports : 1;
+        return m_vpLayout == 1 ? kMaxViewports : m_vpLayout == 2 ? 2 : 1;
     }
     EditorCam& ActiveCam() {
         return m_editorCams[m_viewports[m_activeVp].camIdx];
@@ -690,6 +803,11 @@ class EditorApp : public tour::App {
     // m_selMode switches Mesh/Face/Vertex HIGHLIGHT (selection only, never
     // edits): Face stores (node, triangle), Vertex stores (node, vert).
     std::vector<uint32_t> m_selection;
+    struct MultiPivot {
+        std::vector<uint32_t> roots;
+        tour::Aabb bounds = tour::Aabb::empty();
+        uint64_t topology = 0, transforms = 0, geometry = 0;
+    } m_multiPivot;
     // Transient Isolate Select visibility; never serialized or undoable.
     IsolateVisibility m_isolateVisibility;
     void RestoreIsolation();
@@ -709,11 +827,11 @@ class EditorApp : public tour::App {
     void AddToSelection(uint32_t node);
     void ToggleSelection(uint32_t node); // ctrl-click add/remove
     void SelectRange(uint32_t node);     // shift-click visible range
-    void ClearSelection();
-    // Visible outliner row order this frame (DAG tree + filter rows;
-    // non-DAG rows excluded): shift-range addressing. Rebuilt every
-    // DrawSceneOutliner.
-    std::vector<uint32_t> m_outlinerOrder;
+    enum class InspectorPage { Empty, World, Node, Asset, Material };
+    InspectorPage ActiveInspectorPage() const;
+    void ResetInspectorFocus(InspectorPage next);
+    void ClearSelection(InspectorPage next = InspectorPage::Empty);
+    OutlinerRows m_outliner;
     void ClearSubSelection(); // clears face/vertex highlight only
     // World pseudo-selection: the Outliner's "World" entry (global render
     // settings) is NOT a hierarchy node — it never enters m_selection /
@@ -777,8 +895,19 @@ class EditorApp : public tour::App {
     bool m_vpBoxDragging = false;
     bool m_vpBoxAdditive = false; // Shift = add to current selection
     float m_vpBoxX0 = 0, m_vpBoxY0 = 0, m_vpBoxX1 = 0, m_vpBoxY1 = 0;
-    int m_vpBoxVp = 0;         // viewport the box started in
-    void FinishBoxSelect();    // apply on release
+    int m_vpBoxVp = 0;      // viewport the box started in
+    void FinishBoxSelect(); // apply on release
+    std::span<const uint32_t> CollectBoxNodes(const EditorViewport& vp,
+                                              glm::vec2 start,
+                                              glm::vec2 end) const;
+    void ApplyBoxSelect(const EditorViewport& vp, glm::vec2 start, glm::vec2 end, bool additive);
+    Presence m_presence;
+    ReviewNotes m_notes;
+    tour::notes::Reading m_noteReading[kMaxViewports];
+    void BindWorldNotes(bool reload = false);
+    tcp::Result TcpNotes(const tcp::Action& action);
+    bool m_showNotes = false, m_showMarkers = true, m_showPointers = true;
+    void DrawWorldNotesPanel();
     void DrawViewportChrome(); // borders + labels + box rect (ImGui)
 
     // ---- modal operation (editor_modal.cpp + modal_bindings.h) ----
@@ -797,6 +926,7 @@ class EditorApp : public tour::App {
     void ModalModeLighting();
     void ModalViewLit();
     void ModalViewUnlit();
+    void ModalViewMatCap();
     // Toggle the live frame-time histogram (View menu only; F12 stays
     // unbound) — the shared profiler state + bottom strip (see
     // ::tour::profiler::SetFrameHistogramEnabled).
@@ -857,11 +987,36 @@ class EditorApp : public tour::App {
     // ---- UI (editor_ui.cpp) ----
     void DrawUI(smvk::Extent2D targetExtent);
     void DrawMenuBar();
+    void DrawThemeMenu();
+    void SetEditorTheme(size_t index);
+    void ApplyEditorColors();
+    bool IsLightTheme() const;
+    void DrawMenuDialogs();
+    void DrawAssetWorkspace();
+    void OpenScratchScene();
+    bool SetWorkspace(Workspace next);
+    bool OpenWorkspaceAsset(const std::string& path);
+    Workspace m_workspace = Workspace::Assets;
     void DrawCommandPalette();
     void RunCommandPaletteAction(ui::PaletteAction action);
     const char* CommandUnavailable(ui::PaletteAction action);
     void DrawToolSettings();
     void DrawPanelMenu();
+    struct PanelBinding {
+        const char* key;
+        const char* title;
+        bool& open;
+        const char* shortcut = nullptr;
+    };
+    std::array<PanelBinding, 25> WorkspacePanels();
+    ui::PanelWindows m_panelWindows;
+    void SetPanelSeparate(const PanelBinding& panel, bool separate);
+    ImGuiID m_stagePlatformId{};
+    ImGuiViewport* StageHost() const;
+    ImVec2 OverlayScreenPx(float x, float y) const;
+    ImVec2 OverlayPx(const glm::vec4& clip, const ViewportRect& rect) const;
+    void SetPanelOpen(const PanelBinding& panel, bool open);
+    tcp::Result TcpPanel(const tcp::Action& a);
     void ResetWorkspace();
     std::vector<ui::PaletteAction> m_recentCommands;
     std::string_view m_requestedPanel;
@@ -875,7 +1030,7 @@ class EditorApp : public tour::App {
     // The toolbar shares actions with the command palette.
     void DrawToolTabs(ui::Rect bar);
     void DrawOutliner();
-    void DrawOutlinerNode(uint32_t node, const std::unordered_set<uint32_t>* expandSet = nullptr);
+    void DrawOutlinerNode(uint32_t node, bool filtering);
     void DrawInspector();
     void DrawComponentTable(); // scene-wide undoable component data grid
     bool m_showComponentTable = false;
@@ -885,29 +1040,10 @@ class EditorApp : public tour::App {
     void DrawMaterialFocusPage();
     void DrawCameraSection(); // active viewport's editor camera settings
     void DrawLightmapPanel(); // .sglm atlas inspection (bake output)
-    // Diffuse (baseColor) texture thumbnail: CPU KTX2 decode of the
-    // material's textures.x slot, drawn as an ImDrawList mosaic over a
-    // checkerboard (no Vulkan/ImGui-texture interop needed). Tinted by
-    // the baseColor factor like the lit shader multiplies them.
-    struct TexPreview {
-        tour::WorldPage* cluster = nullptr;
-        int slot = -1;
-        size_t srcBytes = 0;
-        bool ok = false;
-        std::string uri;
-        std::string status;          // dims line or the reason there is no preview
-        uint32_t imgW = 0, imgH = 0; // decoded mip dims
-        uint32_t gridW = 0, gridH = 0;
-        std::vector<uint32_t> rgba; // gridW*gridH packed RGBA8 (sRGB bytes)
-    };
-    const TexPreview& ResolveDiffusePreview(uint32_t matWorld);
-    void DrawDiffusePreview(uint32_t matWorld, const glm::vec4& tint);
-    void ClearTexPreview() {
-        m_texPreview = TexPreview{};
-    }
     void DrawConsolePanel();
     void DrawInsetTag(); // UV inset label (the legend window is gone)
-    void Log(const std::string& s);
+    void Log(const std::string& s, console::Level severity = console::Level::Info);
+    ui::PaletteAction NextSelectionAction() const;
 
     // ---- commands + tour (editor_commands.cpp) ----
     // Execute a command forward (do/redo) or backward (undo) against the
@@ -927,7 +1063,7 @@ class EditorApp : public tour::App {
     // Append an ordered scene change to the shared journal (the editor is the
     // session owner; providers hold independent cursors). Maps a command verb
     // to a SceneChangeKind and, for transforms, emits old/new world bounds.
-    void RecordSceneChange(const EditCmd& c);
+    void RecordSceneChange(const EditCmd& c, bool undo = false);
     // Global environment (sun/sky) edits: an unbounded change, no source id.
     void RecordEnvironmentChange();
     // Collapse the history to the current state: for every collapsible
@@ -1025,7 +1161,6 @@ class EditorApp : public tour::App {
     // Outliner helpers: disabled reference trees are not shown/read —
     // the placeholder row stays as the re-enable anchor.
     bool InDisabledRefSubtree(uint32_t node) const;
-    size_t RefSubtreeSizeForOutliner(uint32_t root) const;
     // ---- created terrain groups (live editor state) ----
     // One entry per created terrain group, keyed by the GROUP world id.
     // The global grid is authoritative: painting edits it, tile meshes
@@ -1052,8 +1187,8 @@ class EditorApp : public tour::App {
                              uint32_t z1);
     // TerrainPaint execution (ExecCmd cases): stamp + tile rebuild.
     // Forward captures the before-patch on first execution (redos reuse).
-    void ExecTerrainPaint(EditCmd& c, bool rebuild = true);
-    void ExecUnterrainPaint(EditCmd& c);
+    void ExecTerrainPaint(EditCmd& c, bool forward);
+    brush::GroupStroke m_groupStroke;
     // Creation-order index of a live created light (-1 when the node is
     // not a history create): the -ref value CmdToTour emits.
     int CreatedLightIndex(uint32_t worldNode) const;
@@ -1098,13 +1233,6 @@ class EditorApp : public tour::App {
     // parenting and Parent verbs on created children are redundant).
     // -1 (detached) reads as the world root (0).
     static uint32_t CreateEmitParent(const EditorApp& app, const EditCmd& h);
-    // True when this world node is the child of a history create (any of
-    // the six create verbs): its Parent verbs never persist as Parent
-    // lines (the child owns no cluster id to address one by) — when the
-    // create emits, the create line carries the live parent (see
-    // CreateEmitParent); when it doesn't, the child isn't in the file
-    // at all. Save skips such Parent lines silently either way.
-    static bool IsCreatedChild(const EditorApp& app, uint32_t childNode);
     // Tour-stable default parent for new lights: the primary cluster's
     // root (WorldToCluster maps it to cluster id 0), else world root.
     uint32_t DefaultCreateParent() const;
@@ -1113,7 +1241,15 @@ class EditorApp : public tour::App {
     // Unique "GIVolume_N" name over the live world GI volume nodes.
     std::string UniqueGiVolumeName() const;
     // Unique "Cube_N" name over the live world cubemap captures.
-    std::string UniqueCubemapName() const;
+    struct ProbeNameIndex {
+        size_t scanned{};
+        uint32_t next{1};
+        std::unordered_set<uint32_t> reserved;
+    } m_probeNames;
+    std::string UniqueCubemapName();
+    bool ProbeToolsVisible() const {
+        return m_mode == EditorMode::Lighting || m_tool == Tool::Probe || m_showGiVizWindow;
+    }
     // Unique "Camera_N" name over the live world cameras.
     std::string UniqueCameraName() const;
     // Unique "Locator_N" name over the live world node names.
@@ -1218,9 +1354,13 @@ class EditorApp : public tour::App {
     std::string TourPath() const;   // default <stem>.tour next to the source
     std::string TourTarget() const; // live save target (save-as aware)
     bool SaveTour();                // -> current target
+    bool BuildTourDoc(tour::Doc& doc, const SceneTerrain* terrainCopy = nullptr);
     bool SaveTourTo(const std::string& path,
                     bool becomeTarget = true,
-                    bool allowExternal = false); // allowExternal: internal temp
+                    bool allowExternal = false,
+                    tour::HeightEncoding heights = tour::HeightEncoding::Individual,
+                    const SceneTerrain* terrainCopy = nullptr);
+    // allowExternal: internal temp
     // snapshots (cook/reload) may land outside the project; user
     // saves into a foreign dir are refused (scenes live in-project)
     // becomeTarget = false: snapshot write only (cook temp tour) — the
@@ -1229,26 +1369,27 @@ class EditorApp : public tour::App {
     bool SaveTourIncremental(); // Maya-style <stem>.NNNN.tour, becomes target
     bool LoadTour();            // replay file into the stack (undoable)
     // Per-edit autosave: the working state lands in
-    // %APPDATA%/tourmalineEditor/autosave/<stem>.tour — the project's
+    // %APPDATA%/tourmalineEditor/autosave/<path-key>/<stem>.tour — the project's
     // .tour is only written by explicit saves (save/save-as/incremental)
     // and scene close. Recovery from an autosave is NEVER silent: a
     // newer (or orphan) autosave arms the recovery dialog instead
     // (CheckAutosaveOffer, drawn by DrawRecoverDialog).
     std::string AutosavePath() const;
     bool AutosaveTour();
+    bool AutosaveHistory();
     void ClearAutosave(); // drop the autosave (after an explicit save)
-    std::string LatestTourPath(const std::string& tourPath) const;
+    void ProcessAutosaveRecovery();
     void CheckAutosaveOffer();
     void DrawRecoverDialog(); // "recover the autosave?" modal
-    bool m_showRecoverDialog = false;
+    bool m_recoverRequested = false;
     bool m_recoverArmed = false;   // modal open (armed by the offer check)
     std::string m_recoverAutosave; // autosave offered for recovery
     std::string m_recoverTour;     // tour file it would replace
     std::string m_recoverStamp;    // autosave timestamp (display)
-    // Open an arbitrary .tour file (File menu): loads its source scene
-    // when it differs, replays the commands into a fresh stack, adopts
-    // the cook block. The opened file becomes the save target.
-    bool OpenTourFile(const std::string& path);
+    // Rebuild the world from one parsed definition. Only an ordinary open
+    // checks for a newer recovery file. Private snapshots never prompt.
+    enum class TourOpen { Document, Snapshot, Recovery };
+    bool OpenTourFile(const std::string& path, TourOpen intent = TourOpen::Document);
     // Close the current scene (reset to empty state), saving prefs.
     void CloseScene();
     // Editor preferences: Documents/tourmalineEditor/editor.prefs
@@ -1323,6 +1464,18 @@ class EditorApp : public tour::App {
     bool m_showImportWindow = false;
     char m_importSourceBuf[1024]{};
     bool m_importOpenAfter = false;
+    bool m_editorGpuProfile = false;
+    bool m_showGpuMemory = false;
+    tcp::MemoryInfo m_memorySample{};
+    double m_nextMemorySample = 0;
+    tcp::MemoryInfo ReadGpuMemory(bool uploadsOnly = false);
+    void DrawGpuMemoryPanel();
+    struct LevelPanel;
+    std::shared_ptr<LevelPanel> m_levelPanel;
+    bool m_showLevelPages = false;
+    bool HasLevelPages() const;
+    void DrawLevelPagesPanel();
+    tcp::Result TcpLevelPages(const tcp::Action&);
     void DrawImportWindow();
     std::string m_projectExportRecipeName = "game.tourrecipe";
     char m_projectExportRecipeNameBuf[256] = "game.tourrecipe";
@@ -1349,7 +1502,7 @@ class EditorApp : public tour::App {
     // When on, LMB in a 3D viewport paints the SELECTED terrain group
     // (group or any tile selects it) instead of picking. One stamp per
     // click; drag stamps at radius-spaced intervals.
-    enum class Tool { Select, Transpose, Sculpt, Scatter, Channels, Volume };
+    enum class Tool { Select, Transpose, Sculpt, Scatter, Channels, Volume, Probe };
     Tool m_tool = Tool::Select;
     Tool m_lastBrush = Tool::Sculpt;
     bool BrushActive() const {
@@ -1357,25 +1510,54 @@ class EditorApp : public tour::App {
     }
     void ActivateTool(Tool tool);
     void ChooseTransform(GizmoMode mode);
+    void ChooseGizmoSpace(GizmoSpace space);
+    void ChooseGizmoPivot(GizmoPivot pivot);
+    bool LocalGizmoAxes() const {
+        return m_gizmoMode == GizmoMode::Scale || m_gizmoSpace == GizmoSpace::Local;
+    }
     void DrawBrushSettings();
     void DrawTerrainHelpers(ImDrawList* dl);
+    bool BrushOnLandscape() const;
+    float BrushRadius(float radiusScale) const;
+    float LandscapeRadius(float requested) const;
     bool BrushHit(int vp, float x, float y, glm::vec3& point) const;
     bool FocusTerrain(int vp, float x, float y, float nearest);
+    struct BrushContact {
+        glm::vec3 hit;
+        float strength, radius;
+        bool eraser;
+        bool smooth{};
+    };
+    using SurfaceInteraction = tour::brush::StrokeInteraction<EditorApp, BrushContact>;
+    using SurfaceTargets = tour::brush::Interactions<SurfaceInteraction>;
+    static const SurfaceTargets& BrushTargets();
+    const SurfaceInteraction* m_interaction = nullptr;
+    uint32_t m_strokeGroup = UINT32_MAX;
+    brush::Stroke m_sculptStroke{}, m_scatterStroke{};
+    brush::Gesture<BrushContact> m_gesture;
+    float m_gestureRadius = 1.f;
+    void BeginBrush(Tool tool, uint32_t group);
+    void SampleBrush(const BrushContact& contact);
+    void BrushGap();
+    void ReleaseBrush();
+    void EndBrush(tour::brush::StrokeEnd reason);
     void CancelGesture();
     bool m_brushPressed = false;
     int m_dragVp = -1;
     int m_paintOp = 0; // 0 raise, 1 lower, 2 flatten, 3 smooth, 4 rake
+    bool m_showSculptSamples = true;
+    bool m_showSculptChanges = true;
+    bool m_fitSculptGrid = true;
     float m_paintRadius = 8.0f;
     float m_paintStrength = 0.5f;
     float m_paintStrokeSpacing = 0.5f; // radius fraction between stamps
-    bool m_penPressureToStrength = true;
-    bool m_penPressureToRadius = true;
+    PenSettings m_sculptPen, m_scatterPen;
     bool m_eraseScatter = false;
     float m_scatterBrushRadius = 10.0f;
     float m_scatterBrushStrength = 0.8f;
     float m_scatterBrushSpacing = 0.25f;
+    glm::vec2 m_brushDirection{}; // last emitted sculpt or scatter segment, for the tip guide
     glm::vec2 m_scatterPaintLast{-1e9f, -1e9f};
-    bool m_scatterStrokeDirty = false;
     bool PaintScatterAt(const glm::vec3& hit,
                         float strengthScale = 1.0f,
                         float radiusScale = 1.0f,
@@ -1383,11 +1565,13 @@ class EditorApp : public tour::App {
     void StampScatterHit(const glm::vec3& hit, float strengthScale, float radiusScale, bool eraser);
 
     void EnsureScatterMaskGraph();
-    char m_terrainPresetName[64] = "Custom Terrain";
-    char m_scatterPresetName[64] = "Custom Scatter";
+    brush::PresetMenu m_terrainPresets{"Custom Terrain", {}};
+    brush::PresetMenu m_scatterPresets{"Custom Scatter", {}};
+    bool ApplyBrushPreset(const brush::Preset& preset);
     // Shared .brushpreset asset picker for sculpting and PlacementGraph.
     void DrawBrushPresetControls(bool scatter);
     glm::vec2 m_paintLast{-1e9f, -1e9f}; // world XZ of last drag stamp
+    bool m_brushTimers = false;
     tour::brush::Tip m_terrainTip, m_scatterTip;
     void StampTerrainHit(uint32_t group,
                          glm::vec2 hit,
@@ -1712,6 +1896,23 @@ class EditorApp : public tour::App {
     // Create menu: pinned cubemap capture at the active camera target
     // (influence radius 1.5 m; baked as a 'pin' row by the cook).
     void DraftCreateCubemap();
+    // Fast reflection capture placement uses a world-space contact, never
+    // the previous selection as parent. Lift and influence are in metres.
+    float m_probeLift = 1.6f, m_probeRadius = 8.0f;
+    std::optional<glm::vec3> m_probeContact;
+    const char* m_probeStatus = nullptr;
+    std::optional<glm::vec3> ProbeSurface(int vp, float x, float y) const;
+    void ProbePointer(float x, float y, bool hover, bool pressed);
+    const char* DropProbe(std::optional<glm::vec3> contact, bool camera);
+    void DrawProbeTool();
+    tcp::PagePlan m_pagePlan;
+    const char* m_pageIssue = nullptr;
+    std::string m_pageExport;
+    tcp::PageInfo PageAction(tcp::PageOp op, const tcp::PagePlan& plan, float hour = 0);
+    void DrawPageBakeTool();
+    tcp::Result TcpPages(const tcp::Action& action);
+    tcp::Result TcpProbe(const tcp::Action& action);
+    tcp::Result TcpLighting(const tcp::Action& action);
     // Created-GI-volume execution (ExecCmd cases): append/remove the world
     // node + node-local ::tour::SceneGiVolume definition. ExecCreateGiVolume records
     // the assigned id back into the command (c.node).
@@ -1794,16 +1995,31 @@ class EditorApp : public tour::App {
         // temporal/exposure state and resumes when the mode changes.
         if (m_mode == EditorMode::Lighting && m_giVolumePreviewMode == 4)
             return -1;
+        // The clay pane never owns the full renderer. The left pane
+        // still needs its indexed path for UVs and vertex colors.
         return SelectLivePreviewViewport(
-            ViewportCount(),
+            m_vpLayout == 2 ? 1 : ViewportCount(),
             m_activeVp,
             [this](int vp) { return m_viewports[vp].viewMode; },
             ViewMode::Lit,
-            ViewMode::Baked);
+            ViewMode::Baked,
+            ViewMode::Unlit,
+            ViewMode::MatCap,
+            ViewMode::Lods);
     }
     bool LiveViewActive() const {
         return LiveViewViewport() >= 0;
     }
+    // F2 changes only session preview policy. Retain the attached
+    // renderer and its lit configuration across mode changes.
+    tour::WorldRendererConfig m_litPasses{};
+    tour::TerrainMatCap m_matCap;
+    bool m_unlitDetail = false;
+    float m_unlitScale = .75f;
+    bool m_previewUnlit = false;
+    float m_previewScale = 1.f;
+    void DrawPreviewSettings();
+    void ApplyPreviewQuality();
     bool m_wysiwygValid = false;           // onAttach succeeded (else the hint shows)
     tour::World* m_wysiwygWorld = nullptr; // relaunch witness (the world object swapped)
     std::string m_wysiwygSceneId;          // relaunch witness (the scene stem swapped)
@@ -1844,8 +2060,7 @@ class EditorApp : public tour::App {
     // panel; ImGui's own Vulkan backend presents it in the detached
     // window's swapchain. The descriptor is rebuilt when the inline
     // target view changes (a recreate) and released like the thumbnail
-    // cache. Diagnostic view modes (the legacy editor passes) remain
-    // main-window-only; the detached panel shows a hint for those.
+    // cache. Diagnostic views sample the shared legacy target.
     bool m_dockStageDetached =
         false; // captured per frame in DrawUI (the Viewport window's host viewport)
     ImTextureID m_wysiwygDetachedTex = 0; // the ImGui descriptor set (0 = none built)
@@ -1902,17 +2117,52 @@ class EditorApp : public tour::App {
     smvk::LogicalImageViewHandle m_wysiwygComposeLogical{};
     smvk::ImageViewHandle m_wysiwygComposePhysical{}; // the view the logical import was made from
                                                       // (re-import on recreate)
+    void PublishLandscapeMasks();
     void LaunchWysiwyg();
     bool BindTerrain(const std::string& guid, const tour::Doc* scene = nullptr);
     void AttachTerrainAsset(const std::string& path);
-    void FinishTerrainStroke();
+    void FinishTerrainStroke(bool cancel = false);
     void SculptTerrain(glm::vec3 point,
                        float strengthScale,
-                       float radiusScale,
+                       float radius,
                        bool eraser,
                        const tour::brush::Tip& tip);
     void ReplayTerrainStroke(const EditCmd& cmd, bool forward);
     SceneTerrain m_landscape;
+    struct ExchangeJob {
+        uint64_t project{};
+        std::string source, folderId, error;
+        TerrainExchange request;
+        TerrainExchangeReport report;
+        std::future<TerrainExchangeReport> worker;
+        bool exporting{};
+        bool current(uint64_t generation, const std::string& guid) const {
+            return generation == project && source == guid && !source.empty();
+        }
+    } m_terrainExchange;
+    bool m_exchangeMetres{}, m_exchangeMasks{}, m_exchangeFlip{};
+    void DrawTerrainExchange();
+    void DrawTerrainCopyStatus();
+    bool StartExchange(bool exporting, bool metres, bool masks, bool flipZ);
+    void PollTerrainExchange();
+    tcp::Result TcpExchange(const tcp::Action& action);
+    struct TerrainCopy {
+        bool exchange{};
+        uint64_t project{};
+        std::string source, terrainGuid, sceneGuid, error;
+        std::filesystem::path terrain, scene;
+        std::future<void> worker;
+        const char* status() const {
+            if (worker.valid())
+                return "building";
+            if (!error.empty())
+                return "error";
+            return terrain.empty() ? "idle" : "ready";
+        }
+    } m_terrainCopy;
+    bool StartTerrainCopy(bool exchange = false);
+    void PollTerrainCopy();
+    tcp::Result TcpResolution(const tcp::Action& action);
     bool m_terrainRefreshPending = false;
     void StopWysiwyg();
     // The synchronized-tick halves (WorldLayer's phases drive these —
@@ -1922,9 +2172,24 @@ class EditorApp : public tour::App {
     // extent-change flag) and the LAYER half (onRender: between acquire
     // and present at the between-rounds position — the record only).
     void ApplyGamePlayRequest();
+    void TickGamePlay(float dt);
     void StopGamePlay();
+    void DrawPlayMenu();
+    PlayTarget GameTarget(uint64_t instance) const;
+    bool QueueGamePlay(uint64_t instance,
+                       bool restart = false,
+                       const std::filesystem::path* recording = nullptr,
+                       std::span<const uint8_t> bytes = {});
+    void ReportPlay(std::string text);
     GameSessionRunner m_gameSession;
-    std::optional<bool> m_gamePlayRequest;                                 // true=start, false=stop
+    PlayBridge m_playBridge;
+    PlayQueue m_playQueue;
+    CPlayEntry m_playEntry = nullptr;
+    CppGameEntry m_cppEntry = nullptr;
+    uint64_t m_playDocument = 1;
+    uint64_t m_playChoice = 1;
+    PlayTarget m_playActive;
+    std::string m_playMessage;
     void UpdateWysiwygBoundary(float dt);                                  // WorldLayer::onUpdate
     void RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent); // WorldLayer::onRender
     void RecordLiveViewComposePass(
@@ -2040,7 +2305,10 @@ class EditorApp : public tour::App {
     std::string m_tourPath;        // live target, reset to TourPath() on scene load
     std::string m_startupTempTour; // transient empty scene opened at startup
     void DrawSaveDialog();
-    static bool CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command& out);
+    static bool CmdToTour(const EditorApp& app,
+                          const EditCmd& c,
+                          tour::Command& out,
+                          const std::unordered_set<uint32_t>* uniqueParents = nullptr);
     static bool TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out);
 
     // ---- cook (editor_cook.cpp) ----
@@ -2058,7 +2326,8 @@ class EditorApp : public tour::App {
     // overlay.
     void CookToPak(
         bool quickBakes = false,
-        bool cubemapsOnly = false); // save tour + cooker on a worker (cubemapsOnly skips GiBaker)
+        bool cubemapsOnly = false,
+        bool candidate = false); // save tour + cooker on a worker (cubemapsOnly skips GiBaker)
     void PollCookProcess();
     // TEMP tour snapshot shared by the cooker/baker subprocesses (see
     // editor_cook.cpp): outTempTour + definition fingerprint.
@@ -2170,12 +2439,35 @@ class EditorApp : public tour::App {
     // nothing was removed.
     bool RemoveSceneReferencesAt(std::vector<size_t> idxs);
     bool SetSceneReferenceEnabled(size_t idx, bool enabled);
-    // Reference reload WITHOUT touching the real tour file: snapshots
-    // the working doc to a temp tour, rebinds through it (fresh import
-    // + replay), then restores cameras/selection/save-target. A plain
-    // OpenScene would replay the stale on-disk file and lose unsaved
-    // edits — the temp snapshot is the reload's document instead.
-    bool ReloadReferencesViaTemp();
+    // Session load state is independent of the authored visibility bit.
+    // Rebuild at the world boundary, never inside a UI or TCP traversal.
+    enum class RefAction { Rebind, Load, Unload, Reload, Layer };
+    struct RefRequest {
+        uint64_t scene;
+        size_t index;
+        RefAction action;
+        std::unique_ptr<tour::Doc> working;
+    };
+    tour::ReferenceLayout m_referenceLayout;
+    std::optional<RefRequest> m_pendingReference;
+    size_t ReferenceForNode(uint32_t node) const;
+    std::string PrefabSource(size_t index) const;
+    bool QueueReference(size_t index = SIZE_MAX, RefAction action = RefAction::Rebind);
+    void ProcessReferenceRequest();
+    prefab::Inspector m_prefabInspector;
+    bool InspectPrefab(size_t index,
+                       prefab::Layers& layers,
+                       std::string& error,
+                       tour::Doc* snapshot = nullptr);
+    bool ChangePrefab(size_t index,
+                      prefab::Action action,
+                      const prefab::Selection& selected,
+                      size_t layer,
+                      std::string_view name,
+                      std::string& error);
+    void ShowPrefabOverrides(size_t index);
+    void DrawPrefabOverrides();
+
     // Reference displacement placeholders (Maya unload stand-ins):
     // created content under a disabled reference moves to a root
     // placeholder transform (original parent's local values); re-enable
@@ -2185,9 +2477,7 @@ class EditorApp : public tour::App {
     void DisplaceCreatedUnderRef(size_t refIdx);
     void RestoreRefPlaceholders(size_t refIdx); // + rebind
     bool IsRefPlaceholder(uint32_t node) const;
-    // Placeholder world node for list entry idx (name match, index
-    // fallback; UINT32_MAX when unbound). The index-parallel assumption
-    // breaks when a bind fails, so the panel never relies on it alone.
+    // Parallel by construction, including a sentinel for every failed import.
     uint32_t RefPlaceholderNode(size_t idx) const;
     void DrawReferenceSection(uint32_t node); // Inspector block
     // Maya-style Reference Editor (editor_references.cpp): list/status
@@ -2254,14 +2544,11 @@ class EditorApp : public tour::App {
     // and Alt-navigation act on the ACTIVE viewport's camera.
     // Maya-style framing: F moves the orbit pivot to the selection
     // center and fits the distance; Shift+F fits the whole scene.
-    bool SelectionBounds(glm::vec3& outCenter, float& outRadius);
-    // MULTI-SELECT pivot: the combined world AABB center over every
-    // selected node's subtree meshes (the local-pivot feature: gizmo
-    // transforms act about it). Single selection = the primary's
-    // subtree bounds. False = nothing to pivot on.
-    bool SelectionPivotCenter(glm::vec3& outCenter);
-    void FrameSelection(); // frames the ACTIVE viewport's camera
-    void FrameAll();
+    tour::Aabb NodeBox(uint32_t node) const;
+    bool SelectionBox(tour::Aabb& bounds);
+    bool FrameBounds(const tour::Aabb& bounds);
+    bool FrameSelection(); // frames the ACTIVE viewport's camera
+    bool FrameAll();
 
     // ---- environment (scene definition, NEVER a render setting) ----
     // The authored look lives in the SCENE (smvktour::SceneEnv, see
@@ -2341,7 +2628,7 @@ class EditorApp : public tour::App {
     // like every other editorSet line.
     void DrawPlacementGraph(); // canvas window (View menu toggle)
     void DrawPlacementParams(placement::GraphDoc& doc, placement::PNode& n);
-    void DrawPlacementOverlay(); // viewport point preview
+    void DrawPlacementOverlay(ImDrawList* dl); // viewport point preview
     void SavePlacementToDoc(tour::Doc& doc) const;
     void LoadPlacementFromDoc(const tour::Doc& doc);
     void MarkPlacementDirty();
@@ -2353,8 +2640,10 @@ class EditorApp : public tour::App {
     void CheckSurfaceBrushPlacementChanges();
     uint64_t m_surfacePoseSignature = 0;
     void RefreshPlacementPreview();
-    void PushPlacementUndo();    // snapshot placement doc (undo)
-    void DirtyPlacementOnEdit(); // MarkPlacementDirty when active item edited
+    void EvaluatePlacement(uint64_t graph,
+                           placement::PreviewCache& preview,
+                           std::vector<tour::RenderInstance>* offline);
+    bool PlacementSourceAvailable(int source) const;
     // Extracts a world-space mesh (kept glTF primitive) for Mesh-domain
     // nodes. False for pak scenes (no CPU geometry kept) and oversized
     // meshes (>200k tris).
@@ -2365,9 +2654,29 @@ class EditorApp : public tour::App {
     std::vector<surface::Stroke> m_surfaceStrokes;
     // Typed particle sources, filters and emitter sink. The model is shared
     // with runtime consumers; source-point resolution remains editor-owned.
-    tour::Graph m_particleSourceGraph = tour::Graph::Default();
-    uint32_t m_particleSourceSelected = 1;
-    std::string m_particleSourceError;
+    particles::Lab m_particleLab;
+    particles::Effect m_effect;
+    particles::Lab& ActiveParticleLab() {
+        return m_workspace == Workspace::Particles ? m_effect.lab : m_particleLab;
+    }
+    const char* EffectAction(particles::FileOp op);
+    bool OpenParticleAsset(const std::string& path);
+    void DrawEffectWorkspace();
+    void DrawParticleGraphBody();
+    std::unique_ptr<particles::Stage> m_particleStage;
+    bool m_particleStageWanted{};
+    ImTextureID RegisterPreviewImage(smvk::ImageViewHandle view);
+    ImTextureID PrepareParticleStage();
+    void DrawParticleStage(ImVec2 anchor = {}, ImVec2 area = {});
+    void RecordParticleStage(uint32_t flight);
+    void DropParticleStage();
+    tcp::Result TcpParticleStage(const particles::Command&);
+    const char* ParticleAction(const particles::Command& request,
+                               particles::Info& reply,
+                               bool continuation = false,
+                               bool dragging = false);
+    void SaveParticleRecovery();
+    void ParticleShortcut(particles::Op op);
     bool m_showParticleSourcePanel = false;
     void DrawParticleSourcePanel();
     void UpdateParticleSourcePreview();
@@ -2399,10 +2708,24 @@ class EditorApp : public tour::App {
         char filter[128]{};
         glm::vec3 focus{0.0f};
         float yaw = 0.6f, pitch = -0.3f, distance = 7.0f;
+        bool orthographic = false;
         bool dirty = false;
         std::string error;
     };
     PrefabWorldSession m_prefab;
+    struct LayerBrush {
+        std::unordered_map<uint32_t, std::string> original;
+        uint32_t strokeNode = UINT32_MAX, changed = 0, layer = 1;
+        float radius = .42f, strength = .85f;
+        glm::vec3 previous{};
+        bool enabled = false;
+        std::string hint;
+    } m_layerBrush;
+    const char* PaintPrefab(std::span<const tcp::PenContact> path, bool write, float& pixels);
+    void RestorePrefabColors();
+    void DrawLayerBrush();
+    void DrawLayerCursor(ImVec2 origin, ImVec2 size);
+    tcp::Result TcpLayerPaint(const tcp::Action&);
     std::string m_prefabRequestedPath;
     // Full-editor prefab mode snapshots the parent into a temporary .tour
     // and restores its session target/dirty state on return.
@@ -2428,10 +2751,7 @@ class EditorApp : public tour::App {
     bool m_prefabRectFresh = false;
     // Non-destructive animation playback in the separate prefab world.
     bool m_prefabAnimationPreview = false;
-    bool m_prefabAnimationPlaying = false;
-    bool m_prefabAnimationLoop = true;
-    float m_prefabAnimationSpeed = 1.0f;
-    float m_prefabAnimationTime = 0.0f;
+    ClipTimeline m_prefabTimeline;
     // Accumulated shader clock for the prefab preview (the #423 refactor
     // moved world timing out of WorldRenderer::Tick; the preview now owns
     // its clock and publishes it via SetNextRenderTiming).
@@ -2440,7 +2760,12 @@ class EditorApp : public tour::App {
     std::string m_prefabAnimationSource;
     size_t m_prefabAnimationClusterIndex = 0;
     std::vector<glm::mat4> m_prefabAnimationRest;
-    smvk::UiComposite m_prefabComposite;
+    std::vector<uint32_t> m_posedJoints;
+    bool m_followPreviewMotion = true;
+    glm::vec3 m_previewBindCenter{0};
+    void RestorePreviewJoints();
+    void SamplePrefabAnimation();
+    ImTextureID m_prefabTexture = 0, m_retiredPrefabTexture = 0;
     smvk::LogicalImageViewHandle m_prefabComposeLogical{};
     smvk::ImageViewHandle m_prefabComposePhysical{};
     void RequestOpenPrefab(const std::string& path);
@@ -2449,7 +2774,12 @@ class EditorApp : public tour::App {
     void UpdatePrefabBoundary(float dt);
     void RenderPrefabLayer(smvk::Framebuffer& fb, smvk::Extent2D extent);
     void DrawPrefabWindow();
-    void RecordPrefabComposePass(smvk::LogicalImageViewHandle swapView);
+    tcp::Result OrientCamera(orientation::Target target,
+                             int viewport,
+                             orientation::Command command);
+    bool DrawCameraCompass(orientation::Target target, int viewport, ImVec2 origin, ImVec2 size);
+    void DrawPrefabImage(ImVec2 origin, ImVec2 size);
+    void DropPrefabTexture(ImTextureID& texture);
     void SyncPrefabPreview();
     void RestorePrefabPreview();
     void CapturePrefabUndo();
@@ -2473,9 +2803,13 @@ class EditorApp : public tour::App {
     // fingerprinting (equal to m_gltfPath for local files).
     std::string m_gltfPath;
     std::string m_gltfHostPath;
-    std::string m_pendingGltf; // --gltf path queued before Initialize
+    std::string m_pendingGltf; // CLI or UI open queued for a safe scene boundary
+    bool m_worldBoundary = false;
+    size_t m_theme = 0;
+    bool m_palettePending = false;
     std::string m_prefsPath;   // Documents/tourmalineEditor/editor.prefs
     std::string m_dockIniPath; // Layout persistence, separate from .tour
+    ImGuiID m_labelFontId = 0;
     // Scene id (the open scene's stem): names the gi/ bake files
     // the cooks/bakes write and the bake flows read back
     // (gi/<stem>.*, textures/cubemaps/<stem>.cubemanifest - see
@@ -2509,6 +2843,53 @@ class EditorApp : public tour::App {
     // CLI before Run; Initialize opens it (a failed open fails the
     // launch — the editor cannot run project-less).
     std::string m_bootProject;
+    tcp::Config m_tcpConfig;
+    tcp::Endpoint m_tcp;
+    uint64_t m_tcpScene = 1;
+    bool m_tcpActions = false;
+    bool AcceptLiveInput(const tour::Event& e) override;
+    uint64_t m_tcpOwner{};
+    bool m_tcpInterrupt{};
+    void SetTcpOwner(uint64_t owner);
+    uint64_t m_projectGeneration{};
+    AssetUpdates m_assetChanges;
+    std::string m_assetUpdateGuid;
+    double m_assetNoticeUntil{};
+    void NotifyAssetChanged(const std::string& path,
+                            AssetUpdates::Kind kind,
+                            AssetUpdates::Source source,
+                            uint64_t version);
+    tcp::Result TcpProject(const tcp::Action& a);
+    struct ClipWork;
+    std::future<std::shared_ptr<ClipWork>> m_tcpClip;
+    const char* ResolveProjectClip(const tcp::Action& action, std::string& path);
+    tcp::Result FinishProjectClip();
+    tour::TerrainChannelView m_previewTerrainView = tour::TerrainChannelView::Material;
+    // Valid only until the end of this frame on the editor thread.
+    struct TcpPreview {
+        smvk::ImageHandle image{};
+        smvk::Extent2D extent{};
+        ViewportRect viewport{};
+        ViewMode mode{};
+        uint64_t scene = 0;
+    } m_tcpPreview;
+    // The acquired flight retired an earlier camera. Tag it with that
+    // submission's primary preview, even across a view or scale change.
+    struct TcpGpuStamp {
+        uint64_t scene = 0, frame = 0;
+        ViewMode mode{};
+        const char* profile = "helper";
+        float scale = 1.f;
+    };
+    std::array<TcpGpuStamp, smvk::limits::MaxFramesInFlight> m_tcpGpuFlights{};
+    TcpGpuStamp m_tcpGpuRetired{}, m_tcpGpuSnapshot{};
+    std::vector<tcp::GpuPassInfo> m_tcpGpuPasses;
+    void PumpTcp();
+    tcp::Result RunTcpAction(const tcp::Action& action);
+    const char* TcpStroke(const tcp::Action& action);
+    tcp::Result TcpAnimation(const tcp::Action& action);
+    tcp::Result TcpInspect(const tcp::Action& action);
+    void ToolHistory(bool redo, Tool tool);
     tour::RunConfig m_runConfig;
     // Creates the project tree when the marker is missing, then opens
     // it (an existing project dir just opens).
@@ -2623,6 +3004,18 @@ class EditorApp : public tour::App {
         BrushStroke,
         BrushPoints,
         BrushTrees,
+        Material,
+        SpriteSet,
+        Particles,
+        StateMachine,
+        Terrain,
+        Prefab,
+        Spot,
+        ToolSave,
+        ToolUndo,
+        ToolRedo,
+        BrushInactive,
+        TransposeInactive,
         Count
     };
     struct IconTex {
@@ -2656,7 +3049,16 @@ class EditorApp : public tour::App {
     // import; non-.texture paths are refused with a log (raw images are
     // not cluster-registered — import them as .texture first). No-op
     // during tour replay (the tour's records replay there).
-    void ImportCookieTexture(const std::string& cookieRef);
+    bool ImportCookieTexture(const std::string& cookieRef, bool refresh = false);
+    void DrawFixtureCookie(uint32_t node);
+    struct FixtureCapture;
+    std::shared_ptr<FixtureCapture> m_fixtureCapture;
+    void RecordFixtureCookie();
+    void FinishFixtureCookie();
+    void ReportCookie(std::string message);
+    tour::LightCookieBake m_cookieDraft;
+    std::optional<tour::LightCookieBake> m_cookieRequest;
+    std::string m_cookieStatus;
     // GUID of a derived asset file (its glTF manifest entry; "" when
     // unknown). Scans the sibling .gltf.meta manifests.
     std::string DerivedAssetGuid(const std::string& assetPath);
@@ -2678,9 +3080,35 @@ class EditorApp : public tour::App {
     // .tourAnim documents may exceed the generic 64 KiB text-preview cap.
     std::optional<tour::AnimDoc> m_animationInspectDoc;
     std::string m_animationInspectError;
+    bool m_animationSourceChanged{};
     std::vector<std::string> m_animationInspectWarnings;
     int m_animationInspectClip = 0;
-    int m_animationInspectTrack = 0;
+    std::string m_animationSourceText;
+    struct CueDraft : ClipTimeline {
+        int kind = 0;
+        int selected = -1;
+        char tag[256]{};
+        std::string error;
+    } m_cueDraft;
+    std::map<std::string, CueChanges> m_cueEdits;
+    bool LoadInspectedAnimation(bool discard = false);
+    bool ValidCueSource() const;
+    const char* EditClipTag(tcp::CueEdit action,
+                            int index,
+                            tour::CueKind kind,
+                            std::string_view name);
+    bool SaveCueChanges(const std::string& path);
+    bool SaveAllCueChanges();
+    bool CueEditsPending(const std::string& path) const;
+    void DrawCueEditor(const tour::Clip& clip, int picked);
+    void InspectClip(int index);
+    void InspectCue(const tour::Clip& clip, int index);
+    bool PrefabPlayingClip() const;
+    void SyncClipTransport();
+    bool StartPrefabAnimation(const tour::Clip& clip, bool graph);
+    void StopPrefabAnimation();
+    bool m_graphPose = false;
+    int m_previewClipIndex = -1;
     std::string m_assetInspectPath;
     std::optional<smvk::assets::MaterialAsset> m_assetInspectMat;
     std::optional<smvk::assets::MeshAsset> m_assetInspectMesh;
@@ -2822,6 +3250,7 @@ class EditorApp : public tour::App {
     // SourceAssetDB analog). Open while a project is open with its
     // cache online; closed otherwise (global runs stay path-based).
     smvk::cache::AssetDatabase m_assetDb;
+    AssetBrowserIndex m_assetIndex;
     // ---- the project-scoped WATCHER (item 10's editor leg) -------
     // One FileWatcher over the project root (the ProjectDefault
     // policy + the editor's own output trees ignored: artifacts/,
@@ -2844,7 +3273,7 @@ class EditorApp : public tour::App {
     // rewires every material slot off the old GLOBAL RHI index — the
     // per-frame pool->bindless remap publishes, NO scene reload. The
     // GEOMETRY leg: when the scene's OWN .gltf re-derived, the world
-    // rebinds through ReloadReferencesViaTemp (the temp-tour snapshot
+    // rebinds through QueueReference (the working document snapshot
     // PRESERVES unsaved edits — cameras/selection/dirty flag restored).
     // Both defined beside ConsumeWatchedProjectChanges.
     void LiveRefreshTextureAsset(const std::string& changedImagePath);
@@ -2898,8 +3327,6 @@ class EditorApp : public tour::App {
     bool m_lmGpu = false;
     void UploadSglmLayers();
     void ClearSglmLayers();
-    // ---- diffuse preview cache (single entry; cleared on scene load) ----
-    TexPreview m_texPreview;
     // ---- importer data (see source_import's SourceImportImage): one row per
     // referenced image across the definition's imports (loaded AND failed),
     // collected by ApplySceneReferences. THE replacement for the old kept
@@ -2941,11 +3368,20 @@ class EditorApp : public tour::App {
     uint32_t m_revealNode = UINT32_MAX; // outliner reveal request (viewport pick)
     bool m_wireOverlay = true;
     bool m_uiMode = true; // false = fullscreen viewport (camera control)
-    // Tour dirty flag (window-title "*" + save prompts): set whenever
-    // the working tour doc moves ahead of the last explicit save
-    // (AutosaveTour fires exactly on those paths), cleared by explicit
-    // saves, clean loads and scene close.
-    bool m_tourDirty = false;
+    // The applied command prefix identifies the last explicit save until an
+    // edit forks history or changes the document outside the command log.
+    std::optional<size_t> m_tourSavedCursor = 0;
+    bool TourDirty() const {
+        return m_tourSavedCursor != m_historyCursor;
+    }
+    void SetTourDirty(bool dirty) {
+        if (dirty)
+            m_tourSavedCursor.reset();
+        else
+            m_tourSavedCursor = m_historyCursor;
+    }
+    // Only retire a recovery file that this document successfully replaced.
+    std::string m_writtenRecovery;
     // Set by InvalidateBakeForEdit (the Do/PushDone/Undo/Redo precise path) so
     // AutosaveTour's coarse invalidate-all skips this edit — the direct
     // AutosaveTour sites (env/brush/overrides) still fall back to coarse.
@@ -2953,6 +3389,7 @@ class EditorApp : public tour::App {
     // Shared scene-change journal (scene_multirepresentation RFC phase 2): the
     // editor owns it; producers append, providers read at their own cursor.
     tour::worldpartition::SceneChangeJournal m_sceneChanges{1024};
+    uint64_t m_lightRevision = 0, m_previewLights = 0, m_lightTransforms = 0;
     uint64_t m_sceneChangeRevision = 0; // global monotonic sourceRevision seed
     bool m_showExitPrompt = false;      // Esc after unsaved scene changes
     bool m_discardOnExit = false;       // bypass automatic shutdown save on Discard
@@ -2963,11 +3400,25 @@ class EditorApp : public tour::App {
     // graph's own Del handler (node/wire removal) instead of the world
     // selection. Updated by DrawPlacementGraph, reset in DrawUI.
     bool m_imguiFocusInPlacementGraph = false;
+    RayInspection m_raySettings;
+    bool m_rayPanel{}, m_showHullPrompt{};
+    // Keep the original payload key even after Save As or closing the panel.
+    std::string m_pendingHullFile;
+    bool AllowHullReplacement();
+    const char* m_hullIssue{};
+    const char* HullAction(tcp::Action::RayOp op);
+    void SetRayInspection(const RayInspection* next);
+    tcp::RayInspectionInfo RayInspectionStatus() const;
+    void DrawRayInspection();
     bool m_showLightGizmos = true; // viewport markers for light nodes
 #if defined(DS_DEBUG_VIZ)
     // Editor-session-only diagnostics: shared engine DS tile visualizers,
     // not part of the .tour authoring log. Off by default to avoid
     // instrumentation/read costs until explicitly requested.
+    lighting::Report m_lightReport;
+    void SetLightingMode(lighting::Mode mode);
+    void DrawLightingReport();
+    void DrawLightingLegend(ImDrawList* dl, const ViewportRect& rect);
     tour::DsDebugViz m_dsTileVizMode = tour::DsDebugViz::Off;
     bool m_dsTileVizOverlay = true;
     int m_dsTileVizCountCeil = 32;
@@ -3023,9 +3474,9 @@ class EditorApp : public tour::App {
     // The editor's injected per-volume content paths in the source
     // cluster; discarded on rebake/reopen (the registry resolves bytes).
     std::vector<std::string> m_editorGiInjectedPaths;
-    void DrawGiVolumePreviewOverlay(); // editor_viewports.cpp (ImGui foreground)
+    void DrawGiVolumePreviewOverlay(ImDrawList* dl); // editor_viewports.cpp
     // Capture balls + App-parity probe overlay (editor_viewports.cpp,
-    // ImGui foreground, LIGHTING mode only): the scene's LOADED probe
+    // viewport layer, LIGHTING mode only): the scene's LOADED probe
     // rows (the cubemap bake manifest - see CubemapProbeRowsFromFile)
     // drawn exactly like the App's probe-location overlay (dot + C<idx>
     // + influence/fade rings, camera-distance colored), plus black balls
@@ -3033,7 +3484,7 @@ class EditorApp : public tour::App {
     // rendered here yet"). Honors m_showProbeOverlay (loaded rows) and
     // m_showCubemapGizmos (pins); m_showProbeOctahedra swaps the dot for
     // a shaded octahedron marker (same rows, same colors).
-    void DrawCaptureBallOverlay();
+    void DrawCaptureBallOverlay(ImDrawList* dl);
     // One loaded probe row (the bake manifest's placement half).
     struct CubemapProbeRow {
         glm::vec3 center{0.0f};
@@ -3072,15 +3523,15 @@ class EditorApp : public tour::App {
     std::vector<OctreeTile> m_octreeTiles;
     glm::vec3 m_octreeMn{0.0f};
     glm::vec3 m_octreeMx{0.0f};
-    void UpdateOctreePreview();      // recompute tiles from the live scene
-    void DrawOctreePreviewOverlay(); // wire tiles + world bounds
-    void MarkOctreeDirty();          // scene edit -> all tiles dirty
+    void UpdateOctreePreview();                    // recompute tiles from the live scene
+    void DrawOctreePreviewOverlay(ImDrawList* dl); // wire tiles + world bounds
+    void MarkOctreeDirty();                        // scene edit -> all tiles dirty
     // ---- bake-DENSITY visualization (LIGHTING GI authoring overlays) ----
     // The density view answering "do the bake density settings fit the
     // scene" WITHOUT baking: the cubemap probe set the current cook
     // settings would place (octree placement, or the 8 m grid mirror
     // when the octree is off - same code + same BVH occlusion as the
-    // cooker). Draws in the ImGui foreground per viewport (no depth
+    // cooker). Draws in the viewport window (no depth
     // test, like the App's probe overlays). Refresh is MANUAL (GI panel
     // buttons, same contract as "Update precook") plus auto-refresh when
     // the mode is toggled on with an empty cache. (The baked .sggi
@@ -3100,9 +3551,9 @@ class EditorApp : public tour::App {
     // (The SGGI density overlay — m_sggiDensity, RefreshSggiDensity, the
     // loaded .sggi lattice dots — is RETIRED with the octree: stage 3 of
     // the octree retirement. Cubemap density above is the live half.)
-    void DrawBakeDensityOverlay(); // ImGui foreground markers + captions
-    bool m_wireframeAll = false;   // Z: whole-scene wireframe (wire program)
-    int m_debugMeshletMode = 0;    // F4 color mode: 0 random, 1 cone heat
+    void DrawBakeDensityOverlay(ImDrawList* dl); // viewport markers + captions
+    bool m_wireframeAll = false;                 // Z: whole-scene wireframe (wire program)
+    int m_debugMeshletMode = 0;                  // F4 color mode: 0 random, 1 cone heat
     // ---- dockable editor workspace -----------------------------------
     // ImGui owns user positioning/tabbing. The Vulkan renderer reads the
     // last completed Viewport client rectangle (one-frame drag latency).
@@ -3116,7 +3567,24 @@ class EditorApp : public tour::App {
     // Each dock tool has a close button; View > Panels can reopen it.
     bool m_showViewportPanel = true;
     bool m_showWorldMapPanel = true;
-    bool m_showWorldChannels = false;
+    bool m_showLeftSide = true, m_showRightSide = true;
+    bool MapChannels() const {
+        return m_showWorldMapPanel && m_worldMapVisible && m_ecotopes.mapActive();
+    }
+    bool SceneMapBrush() const {
+        return m_showWorldMapPanel && m_worldMapVisible && !m_ecotopes.mapActive() &&
+               m_map.tool == tour::worldmap::Tool::Sculpt;
+    }
+    bool ChannelHistory() const {
+        if (m_uiMode && m_showWorldMapPanel && m_worldMapVisible)
+            return m_ecotopes.mapActive();
+        return m_tool == Tool::Channels && m_ecotopes.bound(m_landscape.directory);
+    }
+    void ShowBrushInspector();
+    void SelectMapSource(bool channels);
+    tour::worldmap::Command m_mapCommand = tour::worldmap::Command::None;
+    std::string m_mapReadout;
+    bool m_mapHasTerrain = false;
     void DrawWorldChannels();
     bool m_showIntersectionToolsPanel = false;
     uint32_t m_worldMapGroup = UINT32_MAX;
@@ -3124,7 +3592,8 @@ class EditorApp : public tour::App {
     ecotope::Panel m_ecotopes;
     bool m_focusWorldMap = false, m_worldMapVisible = false;
     void ModalWorldMap();
-    glm::vec2 m_worldMapLastStamp{-1e9f};
+    bool m_mapPainting = false, m_mapSceneFocused = false;
+    void FinishMapStroke();
     void DrawWorldMapPanel();
     bool m_showOutlinerPanel = true;
     // The Reference panel does NOT autostart: it used to open as a
@@ -3171,8 +3640,8 @@ class EditorApp : public tour::App {
     // First directional wins as the viewport sun (App parity). Aim is the
     // node's G*(0,0,-1): the glTF -Z convention — raw locals (the
     // coordFix basis rides the imported chain's top node; see
-    // GltfPunctualAimAxis). Points/spots are counted and
-    // logged; the editor has no forward+ path, so only the sun renders.
+    // GltfPunctualAimAxis). Live Lit renders dynamic local lights.
+    // Positioning views use the sun or a simplified material.
     bool m_hasCookedSun = false;
     std::string m_cookedSunName;
     uint32_t m_cookedDirs = 0, m_cookedPoints = 0, m_cookedSpots = 0;
@@ -3275,42 +3744,32 @@ class EditorApp : public tour::App {
     bool m_gizmoDragging = false;
     int m_gizmoAxis = -1; // 0/1/2 = X/Y/Z axes; 3/4/5 = YZ/XZ/XY planes
                           // (translate/scale two-axis handles); 6 =
-                          // rotate arcball (free rotation inside the sphere)
+                          // rotate arcball, 7 = free move or uniform scale
     glm::vec3 m_dragGrabPoint{0.0f};
     glm::vec3 m_dragNodeOrigin{0.0f};
-    // Pivot (Q quick menu, GizmoPivot::BoundsCenter): the drag-start
-    // pivot in the NODE's local frame + whether it differs from the node
-    // origin (rotate/scale compensate the translate about it; zero +
-    // false = no compensation, the node-origin behavior).
-    glm::vec3 m_dragPivotL{0.0f};
-    bool m_dragHasPivot = false;
-    // MULTI-SELECT drag snapshots (every selected node except the
-    // primary — Maya-style multi-transform): the same WORLD transform
-    // applies to each (translate delta, rotation delta or uniform
-    // scale ratio), converted per node into its parent frame with its
-    // own pivot compensation. Per-axis scale stays single-select.
-    struct GizmoMultiSnap {
-        uint32_t node = 0;
-        glm::mat4 baseMat{1.0f};
-        glm::vec3 t{0.0f};
-        glm::vec3 r{0.0f};
-        glm::vec3 s{1.0f};
-        glm::mat4 parentWorld{1.0f}; // the node's parent world matrix
-        glm::vec3 pivotP{0.0f};      // the drag pivot in the parent frame
-    };
-    std::vector<GizmoMultiSnap> m_dragMulti;
-    bool m_dragMultiLogged = false; // the per-axis unsupported note fires once
-    void ApplyMultiDragTranslate();
-    void ApplyMultiDragRotate();
-    void ApplyMultiDragScaleUniform(float ratio);
-    glm::mat4 m_dragBaseMat{1.0f}; // baseline local matrix (undo)
-    glm::vec3 m_dragBaseT{0.0f};
-    glm::vec3 m_dragBaseR{0.0f};
-    glm::vec3 m_dragBaseS{1.0f};
-    glm::vec3 m_dragCurT{0.0f}; // live triple during the drag
-    glm::vec3 m_dragCurR{0.0f};
-    glm::vec3 m_dragCurS{1.0f};
+    std::vector<gizmo::Snapshot> m_dragRoots;
+    glm::mat3 m_dragParent{1.f};
+    glm::quat m_dragParentRotation{1.f, 0.f, 0.f, 0.f};
+    glm::vec3 m_dragBaseT{}, m_dragBaseR{};
+    bool BeginTransformSelection(glm::vec3 pivot, bool primaryOnly);
+    bool PreviewTransformSelection(GizmoMode mode, glm::vec3 value, glm::quat rotation);
+    bool ApplyPendingTransforms();
+    const char* TerrainContact(uint32_t node,
+                               GroundOptions options,
+                               ContactBudget& budget,
+                               glm::vec3& point,
+                               float& height,
+                               float* span = nullptr,
+                               glm::vec3* normal = nullptr) const;
+    const char* SnapToTerrain(GroundOptions options, float clearance, float embedPercent);
+    bool m_snapRawField = false;
+    float m_terrainClearance = 0.f;
+    float m_terrainEmbedPercent = 0.f;
+    void FinishTransformSelection(GizmoMode mode);
+    void CancelTransformSelection();
     glm::vec3 m_dragPlaneN{0.0f, 1.0f, 0.0f};
+    glm::vec2 m_dragCursor{}; // last processed viewport sample, including button release
+    bool m_dragSnap = false;
     float m_dragLastX = 0.0f;
     float m_dragLastY = 0.0f;                     // arcball previous mouse (viewport-local)
     glm::quat m_dragArcQ{1.0f, 0.0f, 0.0f, 0.0f}; // arcball accumulator
@@ -3339,6 +3798,9 @@ class EditorApp : public tour::App {
                                const smvk::FrameContext&,
                                const smvk::PassData&);
     struct MainPassFrame {
+        uint64_t lightGround{};
+        bool clay{};
+        const std::vector<uint32_t>* draws = nullptr;
         tour::IRenderer::PushConstants pc{};
         bool selectedWireOverlay = false;
         bool bakedOnly = false;
@@ -3375,6 +3837,7 @@ class EditorApp : public tour::App {
     TexMode m_texMode = TexMode::Streaming;
     tour::LinearPtr<tour::TextureStreamer> m_textureStreamer;
     bool m_textureStreamingEnabled = true;
+    TextureDemand m_textureDemand;
     // RHI pool index (what MaterialValues::textures stores) -> live RHI
     // handle for demand requests. Rebuilt on every scene load; empty for
     // pak scenes (full-resident, no streamer).
@@ -3391,7 +3854,9 @@ class EditorApp : public tour::App {
 
     // ---- cook ----
     CookSettings m_cook{};
-    std::vector<std::string> m_consoleLines;
+    console::History m_console;
+    std::string m_consoleSnapshot;
+    bool m_consoleSelecting = false;
     bool m_cookRunning = false;
     bool m_bakeRunning = false; // on-demand GiBaker worker (see above)
     // Cook/bake job result: the stage-exit tail (self-describing
@@ -3539,55 +4004,38 @@ class EditorApp : public tour::App {
     void StartReferenceRender();
     void CancelReferenceRender();
     void DrawReferencePanel();
-    // ---- LIVE MATERIAL PRIMITIVE PREVIEW (editor_matball.cpp) -----------
-    // An offscreen 256x256 pass — a unit sphere wearing the material's
-    // PBR look under a FIXED default sky (matball.vert/frag.hlsl — one
-    // program, a fullscreen sky tri + the sphere, the kDefaultEnv block
-    // in the FS) — read back post-submit and written as a display-ready
-    // PNG beside the material's SOURCE .material asset (the sidecar:
-    // <file>.png). The queue: QueueMaterialBallPreview sets the material
-    // index + the out path; RenderFrame's record position (the
-    // lightmap-export slot) records the pass; the post-submit wait +
-    // ExportMatBallPng lands the bytes. Resources build once
-    // (EnsureMatBallResources — the target, the sphere/sky geometry, the
-    // program).
-    bool m_matBallReady = false;
-    smvk::Holder<smvk::ImageHandle> m_matBallImage;
-    smvk::Holder<smvk::ImageViewHandle> m_matBallView;
-    smvk::LogicalImageViewHandle m_matBallLogical{};
-    smvk::Holder<smvk::BufferHandle> m_matBallSphereVB;
-    smvk::Holder<smvk::BufferHandle> m_matBallSphereIB;
-    smvk::Holder<smvk::BufferHandle> m_matBallSkyVB;
-    smvk::Holder<smvk::BufferHandle> m_matBallCubeVB;
-    smvk::Holder<smvk::BufferHandle> m_matBallCubeIB;
-    uint32_t m_matBallCubeIdx = 0;
-    uint32_t m_matBallSphereIdx = 0;
-    smvk::Holder<smvk::ShaderModuleHandle> m_matBallVsModule;
-    smvk::Holder<smvk::ShaderModuleHandle> m_matBallFsModule;
-    smvk::ShaderProgram m_matBallProgram{};
-    glm::mat4 m_matBallViewProj{1.0f};
-    glm::vec3 m_matBallEye{0.0f};
+    std::optional<app::ThumbnailGenerator> m_thumbnails;
     uint32_t m_matBallQueuedMat = UINT32_MAX; // live preview material
     bool m_showMaterialPreview = false;
     int m_materialPreviewPrimitive = 0; // 0 sphere, 1 cube
     ImTextureID m_matBallPreviewTex = 0;
+    bool RecordMaterialPreview();
+    const tour::Material* PreviewMaterial() const;
+    void OpenMaterialPreview(uint32_t mat);
+    void CloseMaterialPreview();
+    bool QueueMaterialThumbnail();
+    tcp::Result TcpThumbnail(const tcp::Action& request);
+    uint64_t m_previewTopology = 0;
+    std::string m_previewGuid;
+    const char* m_thumbnailSave = "none";
+    bool m_previewReady = false;
+    bool m_thumbnailSidecar = false;
     void DrawMaterialPreview();
     ImTextureID MaterialPreviewTexture();
     std::string m_matBallOutPath;
-    bool EnsureMatBallResources();
-    void RecordMatBallPass(); // the frame's record position
-    void ExportMatBallPng();  // the post-submit readback + write
-    bool QueueMaterialBallPreview(uint32_t matWorld, const std::string& pngPath);
+    void ExportMatBallPng();
     // ---- material editor texture thumbnails -------------------------------
-    // ImGui bindings for ENGINE textures (the cubeface pattern:
-    // GetTextureVkImageView + ImGui_ImplVulkan_AddTexture, cached by
-    // handle key). The bindings reference the cluster's texture views —
-    // DropTextureThumbs() releases them whenever the texture pool can
-    // churn (scene close/open, the tour relaunch).
-    ImTextureID TextureThumb(const smvk::TextureHandle& h);
+    // A streaming retarget replaces the backing view under a stable handle.
+    struct MaterialThumb {
+        smvk::TextureHandle texture{};
+        const void* view = nullptr;
+        ImTextureID id = 0;
+        uint32_t width = 0, height = 0;
+    };
+    MaterialThumb TextureThumb(smvk::TextureHandle texture);
+    void DrawDiffusePreview(const MaterialThumb& preview, const glm::vec4& tint);
     void DropTextureThumbs();
-    // (keyed entries; linear — the material page shows ~5 at a time)
-    std::vector<std::pair<uint64_t, ImTextureID>> m_matThumbs;
+    std::vector<MaterialThumb> m_matThumbs;
     // ---- asset browser SIDECAR thumbnails (the .material ball previews) --
     // The <file>.material.png sidecars rendered by the matball pass, shown
     // as the .material tiles' image. Cached by path + mtime (a refreshed
@@ -3622,6 +4070,7 @@ class EditorApp : public tour::App {
 bool NativeOpenFile(std::string& outPath, bool images = false, bool allFiles = false);
 bool NativeOpenExternalDocument(const std::string& file, std::string& err);
 bool NativeSaveFile(std::string& outPath, const std::string& suggestedName = {});
+bool NativeSaveThumbnail(std::string& outPath);
 bool NativeSaveTourFile(std::string& outPath, const std::string& suggestedPath);
 bool NativePickFolder(std::string& outPath);
 

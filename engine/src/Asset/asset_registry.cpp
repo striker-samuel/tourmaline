@@ -4,6 +4,9 @@
 #include <Engine/App/world.h>
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/asset_registry.h>
+#include <Engine/Asset/mesh_optimizer.h>
+#include <Engine/Asset/vertex_colors.h>
+#include <unordered_map>
 // GetMeshHeapVertexBase reads StaticMeshAllocation::vertexBase through the
 // forward-declared pointer — the heap header carries the full definition.
 #include <Engine/Renderer/static_vertex_heap.h>
@@ -210,6 +213,10 @@ void WorldPage::UnregisterUri(StringViewT uri) {
     if (world)
         ++world->materialTextureRegistryRevision;
     textureSamplers_.Erase(n);
+    if (!textureStreams_.expired()) {
+        if (const auto* old = textureSources_.Find(n); old && !old->empty())
+            UnregisterStreamedTextures(old->data());
+    }
     textureSources_.Erase(n);
     meshLods_.Erase(n);
     meshMeshlets_.Erase(n);
@@ -352,6 +359,12 @@ void WorldPage::SetTextureSource(StringViewT uri, std::vector<uint8_t> bytes) {
     const StringViewT n = NormalizeAssetUri(uri, uriArena_);
     if (n.empty())
         return;
+    // A replacement may already have rebound the URI to its new image.
+    // Match the backing bytes, including any aliases of the old source.
+    if (!textureStreams_.expired()) {
+        if (const auto* old = textureSources_.Find(n); old && !old->empty())
+            UnregisterStreamedTextures(old->data());
+    }
     textureSources_.Insert(uriArena_.AllocateString(n), std::move(bytes));
 }
 
@@ -363,6 +376,18 @@ const std::vector<uint8_t>* WorldPage::GetTextureSource(StringViewT uri) const {
 }
 
 void WorldPage::ReleaseTextureSources() {
+    if (!textureStreams_.expired() && textureSources_.Size()) {
+        // A cooked page can also own loose replacements. Leave the unrelated
+        // image-backed registrations alone when dropping authoring sources.
+        if (pakImagePin_) {
+            textureSources_.ForEach([&](auto, const auto& bytes) {
+                if (!bytes.empty())
+                    UnregisterStreamedTextures(bytes.data());
+            });
+        } else {
+            UnregisterStreamedTextures();
+        }
+    }
     textureSources_.Clear();
 }
 
@@ -393,6 +418,69 @@ const MeshData* WorldPage::GetRetainedUpload(WorldPageStaticMeshHandle handle) c
     if (it == retainedUploads_.end())
         return nullptr;
     return &it->second;
+}
+
+bool WorldPage::SetVertexColors(WorldPageStaticMeshHandle handle, std::string_view encoded) {
+    if (!handle.valid() || staticMeshes.getHandle(handle.index()) != handle)
+        return false;
+    const auto it = retainedUploads_.find(handle.index());
+    if (it == retainedUploads_.end())
+        return false;
+    auto& base = it->second;
+
+    // Meshoptimizer simplifies indices, then compacts the surviving vertices.
+    // Reconstruct that correspondence without assuming identical vertex order.
+    // Validate every raster sibling BEFORE changing any level. Shadow boxes are
+    // generated geometry, unrelated to the surface carrying the blend.
+    struct Remap {
+        WorldPageStaticMeshHandle handle;
+        MeshData* mesh;
+        std::vector<size_t> source;
+    };
+    std::vector<Remap> levels;
+    std::unordered_map<vertex_colors::VertexKey, size_t, vertex_colors::VertexHash> index;
+    const auto uri = GetMeshUri(handle);
+    for (uint32_t level = 1; !uri.empty() && level < 16; ++level) {
+        const auto sibling = LodSiblingUri(uri, level);
+        const auto meta = GetMeshLod(sibling);
+        if (!meta)
+            break;
+        if (meta->shadowOnly)
+            continue;
+        const auto h = FindMeshByUri(sibling);
+        if (!h || !h->valid() || *h == handle || staticMeshes.getHandle(h->index()) != *h)
+            return false;
+        const auto other = retainedUploads_.find(h->index());
+        if (other == retainedUploads_.end() || !other->second.skin.empty())
+            return false;
+        if (index.empty()) {
+            index.reserve(base.vertices.size());
+            for (size_t i = 0; i < base.vertices.size(); ++i)
+                index.emplace(vertex_colors::key(base.vertices[i]), i);
+        }
+        auto& remap = levels.emplace_back(Remap{*h, &other->second, {}});
+        remap.source.reserve(remap.mesh->vertices.size());
+        for (const auto& vertex : remap.mesh->vertices) {
+            const auto match = index.find(vertex_colors::key(vertex));
+            if (match == index.end())
+                return false;
+            remap.source.push_back(match->second);
+        }
+    }
+    if (!vertex_colors::apply(base, encoded))
+        return false;
+    const auto publish = [&](auto h) {
+        if (!offlineMode_ &&
+            std::find(shadingEdits_.begin(), shadingEdits_.end(), h) == shadingEdits_.end())
+            shadingEdits_.push_back(h);
+    };
+    publish(handle);
+    for (const auto& remap : levels) {
+        for (size_t i = 0; i < remap.source.size(); ++i)
+            remap.mesh->vertices[i].color = base.vertices[remap.source[i]].color;
+        publish(remap.handle);
+    }
+    return true;
 }
 
 uint32_t WorldPage::GetMeshHeapVertexBase(WorldPageStaticMeshHandle handle) const {

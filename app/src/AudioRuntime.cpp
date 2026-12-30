@@ -102,21 +102,34 @@ class AudioRuntimeElement final : public tour::IAppElement {
                         std::shared_ptr<tour::World*> worldHandle,
                         tour::WorldRenderer* renderer)
         : m_host(host), m_tappPath(std::move(tappPath)), m_session(std::move(session)),
-          m_worldHandle(std::move(worldHandle)), m_renderer(renderer) {
-        // Singleton install (the imperative surface below). One audio
-        // layer per process — a second construction replaces the first
-        // (the host owns the elements; the raw pointer the free
-        // functions use is only read between the element's attach and
-        // detach, where the element is alive by definition).
-        std::lock_guard<std::mutex> lock(SingletonMutex());
-        Instance() = this;
-    }
+          m_worldHandle(std::move(worldHandle)), m_renderer(renderer) {}
 
   public:
+    static std::shared_ptr<AudioRuntimeElement> Register(
+        std::shared_ptr<AudioRuntimeElement> owner) {
+        std::lock_guard lock(SingletonMutex());
+        if (!Instance().expired()) {
+            std::cerr << "[Audio] rejected second runtime. Detach the active audio host first.\n";
+            return {};
+        }
+        Instance() = owner;
+        owner->m_registered = true;
+        return owner;
+    }
+
     ~AudioRuntimeElement() override {
-        std::lock_guard<std::mutex> lock(SingletonMutex());
-        if (Instance() == this)
-            Instance() = nullptr;
+        ReleaseClips();
+    }
+
+    void onDetach() override {
+        std::lock_guard lock(SingletonMutex());
+        if (Instance().lock().get() == this)
+            Instance().reset();
+        ReleaseClips();
+    }
+
+    bool Owns(const tour::World& world) const {
+        return m_worldHandle && *m_worldHandle == &world;
     }
 
     const char* ElementName() const override {
@@ -127,6 +140,8 @@ class AudioRuntimeElement final : public tour::IAppElement {
     void onRender(tour::ElementFrame&) override {}
 
     bool onAttach() override {
+        if (!m_registered)
+            return false;
         if (!m_host.m_audio.IsInitialized())
             std::cerr << "[Audio] runtime layer over a DISABLED mixer ("
                          "no audio device) — bookkeeping only, voices no-op\n";
@@ -136,7 +151,7 @@ class AudioRuntimeElement final : public tour::IAppElement {
     void onUpdate(float dt) override {
         (void)dt;
         tour::World* world = m_worldHandle ? *m_worldHandle : nullptr;
-        if (!world)
+        if (!m_registered || !world)
             return;
         if (!EnsureScenes())
             return;
@@ -315,9 +330,9 @@ class AudioRuntimeElement final : public tour::IAppElement {
     void Stop(tour::VoiceHandle voice) {
         if (!voice.valid())
             return;
-        m_host.m_audio.Stop(voice);
         for (auto it = m_voices.begin(); it != m_voices.end(); ++it)
             if (it->voice.id == voice.id) {
+                m_host.m_audio.Stop(voice);
                 m_voices.erase(it);
                 break;
             }
@@ -642,6 +657,22 @@ class AudioRuntimeElement final : public tour::IAppElement {
         return true;
     }
     bool m_sceneInitFailed = false;
+    // Detach runs before the host shuts down the mixer. Standalone users
+    // can instead drop their element while the host is still alive.
+    void ReleaseClips() {
+        if (!m_registered)
+            return;
+        m_registered = false;
+        for (const auto& [id, cached] : m_clips)
+            if (cached.clip.valid())
+                m_host.m_audio.UnloadClip(cached.clip);
+        m_clips.clear();
+        m_emitters.clear();
+        m_voices.clear();
+        m_scenes.reset();
+    }
+
+    bool m_registered = false;
     tour::App& m_host;
     std::shared_ptr<tour::World*> m_worldHandle;
     tour::WorldRenderer* m_renderer;
@@ -653,8 +684,8 @@ class AudioRuntimeElement final : public tour::IAppElement {
 
   public:
     // The singleton plumbing (the free functions below).
-    static AudioRuntimeElement*& Instance() {
-        static AudioRuntimeElement* inst = nullptr;
+    static std::weak_ptr<AudioRuntimeElement>& Instance() {
+        static std::weak_ptr<AudioRuntimeElement> inst;
         return inst;
     }
     static std::mutex& SingletonMutex() {
@@ -669,28 +700,29 @@ std::shared_ptr<tour::IAppElement> MakeAudioRuntime(tour::App& host,
                                                     const std::string& tappPath,
                                                     std::shared_ptr<tour::World*> worldHandle,
                                                     tour::WorldRenderer* renderer) {
-    return std::make_shared<AudioRuntimeElement>(host, tappPath, std::move(worldHandle), renderer);
+    return AudioRuntimeElement::Register(
+        std::make_shared<AudioRuntimeElement>(host, tappPath, std::move(worldHandle), renderer));
 }
 
 std::shared_ptr<tour::IAppElement> MakeAudioRuntime(tour::App& host,
                                                     std::shared_ptr<ProjectRuntime> session,
                                                     std::shared_ptr<tour::World*> worldHandle,
                                                     tour::WorldRenderer* renderer) {
-    return std::make_shared<AudioRuntimeElement>(
-        host, std::move(session), std::move(worldHandle), renderer);
+    return AudioRuntimeElement::Register(std::make_shared<AudioRuntimeElement>(
+        host, std::move(session), std::move(worldHandle), renderer));
 }
 
 // ---- the imperative surface (the singleton forwarders) ----------------
 
 bool PrefetchSound(uint64_t soundId, std::string& err) {
     std::lock_guard<std::mutex> lock(AudioRuntimeElement::SingletonMutex());
-    AudioRuntimeElement* inst = AudioRuntimeElement::Instance();
+    auto inst = AudioRuntimeElement::Instance().lock();
     return inst ? inst->Prefetch(soundId, err) : false;
 }
 
 bool ReleaseSound(uint64_t soundId) {
     std::lock_guard<std::mutex> lock(AudioRuntimeElement::SingletonMutex());
-    AudioRuntimeElement* inst = AudioRuntimeElement::Instance();
+    auto inst = AudioRuntimeElement::Instance().lock();
     return inst ? inst->Release(soundId) : false;
 }
 
@@ -700,26 +732,31 @@ tour::VoiceHandle PlaySound(tour::World& world,
                             float gain,
                             std::string* err) {
     std::lock_guard<std::mutex> lock(AudioRuntimeElement::SingletonMutex());
-    AudioRuntimeElement* inst = AudioRuntimeElement::Instance();
-    return inst ? inst->Play(world, emitterNode, soundId, gain, err) : tour::VoiceHandle{};
+    auto inst = AudioRuntimeElement::Instance().lock();
+    if (!inst || !inst->Owns(world)) {
+        if (err)
+            *err = "no active audio host for this world";
+        return {};
+    }
+    return inst->Play(world, emitterNode, soundId, gain, err);
 }
 
 void StopSound(tour::VoiceHandle voice) {
     std::lock_guard<std::mutex> lock(AudioRuntimeElement::SingletonMutex());
-    AudioRuntimeElement* inst = AudioRuntimeElement::Instance();
+    auto inst = AudioRuntimeElement::Instance().lock();
     if (inst)
         inst->Stop(voice);
 }
 
 bool SetAudioSourceVolume(tour::World& world, uint32_t emitterNode, float volume) {
     std::lock_guard<std::mutex> lock(AudioRuntimeElement::SingletonMutex());
-    AudioRuntimeElement* inst = AudioRuntimeElement::Instance();
-    return inst ? inst->SetVolume(world, emitterNode, volume) : false;
+    auto inst = AudioRuntimeElement::Instance().lock();
+    return inst && inst->Owns(world) && inst->SetVolume(world, emitterNode, volume);
 }
 
 void SetListener(const glm::vec3& position, const glm::vec3& forward, const glm::vec3& up) {
     std::lock_guard<std::mutex> lock(AudioRuntimeElement::SingletonMutex());
-    AudioRuntimeElement* inst = AudioRuntimeElement::Instance();
+    auto inst = AudioRuntimeElement::Instance().lock();
     if (inst)
         inst->SetListener(position, forward, up);
 }

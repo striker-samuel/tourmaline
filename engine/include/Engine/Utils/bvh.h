@@ -50,6 +50,20 @@ struct Aabb {
         mx = maxVec(mx, b.mx);
     }
 
+    // Affine boxes, including mirrored scales and shear. Each source axis
+    // contributes an independent interval per output component. Keep GLM's
+    // (X + Y) + (Z + translation) pairing so endpoints round like the
+    // transformed corners even at kilometre-scale world coordinates.
+    Aabb transformed(const glm::mat4& model) const {
+        if (mn.x > mx.x || mn.y > mx.y || mn.z > mx.z)
+            return empty();
+        const auto x0 = model[0] * mn.x, x1 = model[0] * mx.x;
+        const auto y0 = model[1] * mn.y, y1 = model[1] * mx.y;
+        const auto z0 = model[2] * mn.z, z1 = model[2] * mx.z;
+        return {glm::vec3((glm::min(x0, x1) + glm::min(y0, y1)) + (glm::min(z0, z1) + model[3])),
+                glm::vec3((glm::max(x0, x1) + glm::max(y0, y1)) + (glm::max(z0, z1) + model[3]))};
+    }
+
     glm::vec3 centroid() const {
         return {(mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f, (mn.z + mx.z) * 0.5f};
     }

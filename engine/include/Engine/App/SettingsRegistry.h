@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <span>
 #include <sstream>
@@ -55,6 +56,8 @@ struct SettingsRegistry {
     std::map<std::string, Reflections> reflections;
     std::map<std::string, Quality> quality;
     std::string active;
+    std::string source = "defaults";
+    std::string digest = "defaults";
     std::vector<std::string> giCycle, qualityCycle;
 
     static std::string Next(const std::vector<std::string>& cycle, const std::string& current) {
@@ -132,9 +135,12 @@ struct SettingsRegistry {
                     auto& g = result.gi[name];
                     if (key == "source") {
                         static const std::map<std::string, GiSource> modes{
-                            {"auto", GiSource::Automatic}, {"hybrid", GiSource::Hybrid},
-                            {"pages", GiSource::Pages},    {"live", GiSource::Live},
-                            {"baked", GiSource::Baked},    {"sky", GiSource::Sky},
+                            {"auto", GiSource::Automatic},
+                            {"hybrid", GiSource::Hybrid},
+                            {"pages", GiSource::Pages},
+                            {"live", GiSource::Live},
+                            {"baked", GiSource::Baked},
+                            {"sky", GiSource::Sky},
                             {"off", GiSource::Off}};
                         auto it = modes.find(value);
                         if (it == modes.end())
@@ -197,7 +203,17 @@ struct SettingsRegistry {
         if (bytes.empty() || std::find(bytes.begin(), bytes.end(), 0) != bytes.end())
             throw std::runtime_error("empty or invalid settings payload");
         std::istringstream input(std::string(bytes.begin(), bytes.end()));
-        return Parse(input);
+        auto result = Parse(input);
+        // Fingerprint exactly the bytes accepted by this load. Reopening a
+        // loose path later can observe a different file.
+        uint64_t hash = 14695981039346656037ULL;
+        for (auto byte : bytes)
+            hash = (hash ^ byte) * 1099511628211ULL;
+        char text[32];
+        std::snprintf(text, sizeof(text), "fnv1a64:%016llx", static_cast<unsigned long long>(hash));
+        result.digest = text;
+        result.source = "memory";
+        return result;
     }
 
     static SettingsRegistry Load() {
@@ -212,9 +228,12 @@ struct SettingsRegistry {
         if (!custom)
             path = "settings.ini";
         try {
-            std::ifstream input(path);
+            std::ifstream input(path, std::ios::binary);
             if (input) {
-                result = Parse(input);
+                std::vector<uint8_t> bytes(std::istreambuf_iterator<char>(input), {});
+                result = ParseBytes(bytes);
+                result.source =
+                    "loose:" + std::filesystem::absolute(path).lexically_normal().generic_string();
                 return true;
             }
             if (custom || std::filesystem::exists(path))

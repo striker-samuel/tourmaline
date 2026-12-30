@@ -12,6 +12,7 @@
 // the live import) + the packed SoA GPU heap streams (the exact layout the
 // pak cooker stores — direct upload, no per-vertex work at load).
 
+#include "import_manifest.h"
 #include <source_import/asset_export.h>
 
 #include <algorithm>
@@ -34,6 +35,7 @@
 #include <set>
 
 #include <Engine/Asset/impostor_depth_bake.h>
+#include <Engine/Asset/ktx_write.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/meshlet.h>
 #include <Engine/Asset/tour.h>
@@ -391,97 +393,38 @@ void WriteTourAnimAsset(const std::filesystem::path& path,
 // gltf.meta manifest (ASCII, stable-GUID registry)
 // ---------------------------------------------------------------------------
 
-// Key=value lines; sections by kind:
-//   guid=<32hex>            the glTF asset GUID
-//   source=<file name>      the glTF (display/reimport)
-//   sourcedigest=<32hex>     the ORIGINAL SOURCE content identity (from-zero
-//                           re-imports reproduce it; see SourceAssetGuid)
-//   fingerprint=<32hex>     the IMPORT fingerprint (settings + revisions —
-//                           see ImportFingerprintFor; a settings/revision
-//                           change re-derives on byte-identical sources)
-//   geometry=<file> <guid> <name>   (legacy "mesh=" rows still parse —
-//                                   pre-10/6 manifests wrote that key)
-//   material.<idx>=<file> <guid> <name>
-//   anim.<idx>=<file> <guid> <name>
-bool ParseManifestLine(const std::string& key, const std::string& val, AssetManifest& m) {
-    if (key == "guid") {
-        m.guid = val;
-        return true;
-    }
-    if (key == "source") {
-        m.source = val;
-        return true;
-    }
-    if (key == "sourcedigest") {
-        m.sourceDigest = val;
-        return true;
-    }
-    if (key == "fingerprint") {
-        m.importFingerprint = val;
-        return true;
-    }
-    if (key == "stem") {
-        m.stem = val;
-        return true;
-    }
-    AssetEntry e{};
-    bool have = false;
-    if (key == "geometry" || key == "mesh") {
-        // ".geometry" is the data blob's name now (the pre-10/6 ".mesh"
-        // derived asset renamed; ".mesh" is the higher placeable asset).
-        // Both keys parse; only "geometry" is written. A partitioned family
-        // (P1) writes "geometry.<part>" per part.
-        e.kind = AssetKind::Geometry;
-        have = true;
-    } else if (key.rfind("geometry.", 0) == 0) {
-        e.kind = AssetKind::Geometry;
-        e.sourceIndex = std::atoi(key.c_str() + 9);
-        have = true;
-    } else if (key.rfind("material.", 0) == 0) {
-        e.kind = AssetKind::Material;
-        e.sourceIndex = std::atoi(key.c_str() + 9);
-        have = true;
-    } else if (key.rfind("anim.", 0) == 0) {
-        e.kind = AssetKind::Anim;
-        e.sourceIndex = std::atoi(key.c_str() + 5);
-        have = true;
-    }
-    if (!have)
-        return false; // unknown key: caller warns
-    std::istringstream is(val);
-    std::string file, guid, name;
-    is >> file >> guid;
-    std::getline(is, name);
-    // trim the name
-    size_t b = name.find_first_not_of(" \t");
-    size_t epos = name.find_last_not_of(" \t\r\n");
-    name = (b == std::string::npos) ? std::string() : name.substr(b, epos - b + 1);
-    e.file = file;
-    e.guid = guid;
-    e.name = name;
-    m.entries.push_back(std::move(e));
-    return true;
-}
-
 } // namespace
 
 bool LoadAssetManifestText(const std::string& text, AssetManifest& out, std::string& err) {
-    out = AssetManifest{};
+    out = {};
     std::istringstream in(text);
-    std::string line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r')
-            line.pop_back();
-        if (line.empty() || line[0] == '#')
-            continue;
-        const size_t eq = line.find('=');
-        if (eq == std::string::npos)
-            continue;
-        ParseManifestLine(line.substr(0, eq), line.substr(eq + 1), out);
-    }
-    if (out.guid.empty()) {
-        err = "manifest carries no guid";
+    tour::sidecar::Manifest m;
+    if (!tour::sidecar::Read(in, m, err))
         return false;
+    out.guid = std::move(m.guid);
+    out.source = std::move(m.source);
+    out.stem = std::move(m.stem);
+    out.sourceDigest = std::move(m.sourceDigest);
+    out.importFingerprint = std::move(m.importFingerprint);
+    out.entries.reserve(m.entries.size());
+    for (auto& row : m.entries) {
+        AssetEntry entry;
+        switch (row.kind) {
+        case tour::sidecar::Kind::Geometry:
+            entry.kind = AssetKind::Geometry;
+            break;
+        case tour::sidecar::Kind::Material:
+            entry.kind = AssetKind::Material;
+            break;
+        case tour::sidecar::Kind::Animation:
+            entry.kind = AssetKind::Anim;
+            break;
+        }
+        entry.file = std::move(row.file);
+        entry.name = std::move(row.name);
+        entry.guid = std::move(row.guid);
+        entry.sourceIndex = row.sourceIndex;
+        out.entries.push_back(std::move(entry));
     }
     return true;
 }
@@ -2385,8 +2328,8 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
             for (AssetEntry& e : manifest.entries)
                 if (e.kind == AssetKind::Anim && e.sourceIndex == ai) {
                     e.file = file;
-                    e.name = clip.name; // the fallback-named key (never
-                                        // empty — the ledger's name group)
+                    e.name = doc.clips.front().name; // the fallback-named key (never
+                                                     // empty — the ledger's name group)
                 }
             ++stats.anims;
         }
@@ -2747,6 +2690,15 @@ std::string ImportFingerprintFor(const DeriveConfig& config) {
     // canon (an engine canon change re-derives every meshlet set).
     s << ";rev=" << kImportPipelineRevision << ";meshletCanon=" << smvk::kMeshletMaxVertices << "v"
       << smvk::kMeshletMaxTriangles << "t";
+    // Meshlets now preserve the four seasonal index ranges. Older mixed
+    // clusters are valid but force every draw to process the entire tree.
+    // Version 3 also bakes sub-threshold canopy prototypes for task
+    // instancing. Imports that skip meshlets still produce identical artifacts.
+    if (config.meshlets)
+        s << ";canopyPartition=3";
+    // Re-derive opaque LODs that previously smoothed away source normals.
+    if (config.lods)
+        s << ";lodNormals=2";
     const std::string text = s.str();
     return GuidHexFromBytes(text.data(), text.size());
 }
@@ -2981,20 +2933,9 @@ smvk::TextureHandle EnsureClusterErrorTexture(tour::WorldPage& cluster,
                 ktxTexture2_Destroy(t);
         }
     } guard{pink};
-    ktx_uint8_t* mem = nullptr;
-    ktx_size_t memLen = 0;
-    if (ktxTexture_WriteToMemory(ktxTexture(pink), &mem, &memLen) != KTX_SUCCESS || !mem ||
-        memLen == 0)
+    std::vector<uint8_t> payload;
+    if (!tour::WriteKtx2Blob(*pink, payload))
         return {};
-    std::vector<uint8_t> payload(mem, mem + memLen);
-    // KTX-Software documents free() for this buffer; the prebuilt KTX
-    // DLL is Release-built, so a Debug CRT free would cross heaps (the
-    // tex_transcode precedent: leak in Debug, free in Release).
-#ifdef _DEBUG
-    (void)mem;
-#else
-    std::free(mem);
-#endif
     smvk::TextureHandle h;
     if (cluster.IsOfflineMode()) {
         // Offline: pool id + stash only (the serializer embeds the pink
@@ -3026,14 +2967,17 @@ smvk::TextureHandle ImportTextureAssetToCluster(tour::WorldPage& cluster,
                                                 smvk::ResourceManager* ctx,
                                                 std::string& err,
                                                 bool force,
-                                                smvk::TextureHandle* replacedHandle) {
+                                                smvk::TextureHandle* replacedHandle,
+                                                const std::string& assetUri) {
     err.clear();
     if (replacedHandle)
         *replacedHandle = {};
     TextureAsset t;
     if (!LoadTextureAsset(assetPath, t, err))
         return {};
-    const std::string uri = assetPath.generic_string();
+    // A project-root-resolved disk path can be absolute. Registry keys must
+    // match the project-relative URI carried by setLightAttr cookie.
+    const std::string uri = assetUri.empty() ? assetPath.generic_string() : assetUri;
     // Repeat import: the pool entry + stash already stand. A settings
     // change applies at the NEXT import (a fresh session, a cook, or a
     // delete + re-create — the URI-keyed reuse never re-imports).
@@ -3131,6 +3075,8 @@ smvk::TextureHandle ImportTextureAssetToCluster(tour::WorldPage& cluster,
     // cook passthrough-embeds these bytes (RGBA8/BCn payloads never need
     // a cook-time transcode; a Basis-family KTX2 source still rides the
     // cook's per-semantic transcode + pink-error fallback).
+    if (force && standing.valid())
+        cluster.UnregisterStreamedTexture(standing);
     cluster.SetTextureSource(uri, std::move(payload));
     // THE FORCE LANE's replace tail: the fresh entry stands (uri +
     // sampler + stash upserted onto it above). Destroy the standing

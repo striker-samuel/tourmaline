@@ -74,6 +74,26 @@ until the pager replaces the preload path.
   permanent shared-mesh store work (Phase 7 residue) — the pager
   already serves every VFS-addressed asset read (see below).
 
+## Independent worlds
+
+Recook existing independent-world paks before deploying this loader. Mesh
+families remain shared. Each independent world's material TOC keys start
+with its world stem and a slash. The material payload retains its source
+URI for lookup. A scene that references an unscoped or foreign material
+fails to load.
+
+Each independent world selects a GI registry at `#gi/world-<id>`. The
+Plan entry at the same path lists its NUL-terminated bake paths, including
+shared capture endpoints. DDGI pages use the world stem in their filenames.
+The loader selects these paths before decompressing the textures. A world
+without bindings inherits none. Partitions of a single scene still share
+the `<cluster-local>#gi` registry.
+
+Procedural skyboxes use kind 44 and support ID, typed path and raw path
+reads. A skybox can set sky, sun, fog, volumetric and scattering values.
+Panorama backdrops and nonzero panorama blends are rejected. Author
+exposure and bloom in the scene's render settings.
+
 ## Compiled mesh plans
 
 `tour::MeshPlanRef` addresses a mesh family by pak mount index, stable

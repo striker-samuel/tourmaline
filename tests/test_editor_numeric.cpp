@@ -8,8 +8,11 @@
 // standalone test target must spell it before the include chain.
 #define GLM_ENABLE_EXPERIMENTAL
 #include "editor_gizmo_rotation.h"
+#include "editor_gizmo_transform.h"
+#include "editor_ground.h"
 #include "editor_isolate_visibility.h"
 #include "editor_numeric.h"
+#include "editor_project_box.h"
 #include "editor_transform_trs.h"
 
 #include <cmath>
@@ -41,6 +44,74 @@ bool Near(float x, float y) {
 } // namespace
 
 int main() {
+    {
+        editor::ContactBudget budget;
+        budget.vertices = 8;
+        budget.indices = 9;
+        std::vector<size_t> seen;
+        const auto inspect = [&](size_t i) -> const char* {
+            seen.push_back(i);
+            return nullptr;
+        };
+        const uint32_t list[] = {2, 3, 1, 1, 3, 4};
+        Check(!budget.Visit(5, list, inspect) && seen == std::vector<size_t>{2, 3, 1, 4},
+              "contact ignores unused vertices and visits referenced vertices once");
+        seen.clear();
+        Check(!budget.Visit(3, {}, inspect) && seen == std::vector<size_t>{0, 1, 2},
+              "contact visits unindexed triangles");
+        Check(budget.Visit(3, {}, inspect) && seen.size() == 3,
+              "contact budget spans the full selection");
+        editor::ContactBudget invalid;
+        Check(invalid.Visit(4, list, inspect) && invalid.Visit(4, {}, inspect) &&
+                  invalid.Visit(0, {}, inspect),
+              "contact rejects out of range indices and incomplete triangles");
+        invalid.indices = 3;
+        Check(invalid.Visit(5, list, inspect) != nullptr, "contact bounds repeated index work");
+        Check(
+            invalid.Visit(
+                3, {}, [](size_t i) -> const char* { return i == 1 ? "outside_map" : nullptr; }) !=
+                nullptr,
+            "contact fails on any out of bounds vertex");
+    }
+    {
+        using editor::picking::ProjectBox;
+        using Clip = editor::picking::ProjectedBox::Clip;
+        // Reversed Z, near 1 m and far 10 m. Y orientation cannot affect
+        // these symmetric boxes.
+        const auto vp = glm::perspectiveRH_ZO(glm::radians(90.f), 1.f, 10.f, 1.f);
+        const auto depth = [&](float back, float front) {
+            return ProjectBox(vp, {-.5f, -.75f, back}, {.5f, .75f, front});
+        };
+        const auto inside = depth(-4, -2);
+        Check(inside.clip == Clip::Inside &&
+                  glm::length(inside.lo - glm::vec2(.375f, .3125f)) < 1e-5f &&
+                  glm::length(inside.hi - glm::vec2(.625f, .6875f)) < 1e-5f,
+              "marquee.inside");
+        Check(depth(-16, -11).clip == Clip::Far && depth(-.9f, -.1f).clip == Clip::Near &&
+                  depth(1, 2).clip == Clip::Behind,
+              "marquee.reject-depth");
+        const auto crossing = depth(-14, 2);
+        Check(crossing.clip == Clip::Partial &&
+                  glm::length(crossing.lo - glm::vec2(.25f, .125f)) < 1e-5f &&
+                  glm::length(crossing.hi - glm::vec2(.75f, .875f)) < 1e-5f,
+              "marquee.clip-both-depth-planes-without-any-original-corners");
+        const auto partial = ProjectBox(vp, {-4, -.25f, -3}, {1, .25f, -2});
+        Check(partial.clip == Clip::Partial && partial.lo.x == 0.f &&
+                  std::abs(partial.hi.x - .75f) < 1e-5f,
+              "marquee.clip-side");
+        Check(ProjectBox(vp, {9, 1, -2}, {10, 2, -1}).clip == Clip::Outside, "marquee.offscreen");
+        const auto flat = glm::orthoRH_ZO(-2.f, 2.f, -2.f, 2.f, 10.f, 1.f);
+        Check(ProjectBox(flat, {-1, -1, -17}, {1, 1, -11}).clip == Clip::Far &&
+                  ProjectBox(flat, {-1, -1, -3}, {1, 1, 1}).clip == Clip::Partial,
+              "marquee.ortho-depth");
+        const auto point = ProjectBox(vp, {0, 0, -2}, {0, 0, -2});
+        Check(point.clip == Clip::Inside && point.lo == point.hi, "marquee.locator");
+        auto invalid = vp;
+        invalid[0][0] = std::numeric_limits<float>::quiet_NaN();
+        Check(ProjectBox(invalid, {0, 0, -2}, {1, 1, -1}).clip == Clip::Invalid &&
+                  ProjectBox(vp, {1, 1, -2}, {0, 0, -1}).clip == Clip::Invalid,
+              "marquee.invalid");
+    }
     using editor::transform::Finite;
     const glm::vec3 originalT(3, -2, 7);
     const glm::vec3 originalR(15, 25, 30);
@@ -136,5 +207,72 @@ int main() {
     Check(!isolated.begin(hidden, parents, {}), "empty selection does not isolate");
     Check(hidden[2] == 1, "empty selection preserves original visibility");
     Check(!isolated.begin(hidden, parents, {999}), "invalid selection does not isolate");
+    {
+        using namespace editor::gizmo;
+        for (auto aspect : {.52f, 1.f, 1.77f})
+            for (auto lens : {29.f, 45.f, 88.f})
+                for (bool ortho : {false, true}) {
+                    const auto view = glm::mat3_cast(glm::quat(glm::vec3(.3f, .8f, -.1f)));
+                    const glm::vec3 half(3500, 60, 1800);
+                    const auto fit = FitBox(half, view, aspect, lens, .2f, 2000, ortho);
+                    for (int i = 0; i < 8; ++i) {
+                        auto v = view *
+                                 (half * glm::vec3(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1));
+                        const auto depth = fit.distance - v.z;
+                        const float h =
+                            ortho ? fit.halfHeight : depth * std::tan(glm::radians(.5f * lens));
+                        Check(depth > .2f && depth < fit.farClip && std::abs(v.x) < h * aspect &&
+                                  std::abs(v.y) < h,
+                              "all rotated island bounds fit the active lens");
+                    }
+                }
+        auto point = FitBox(glm::vec3(0.f), glm::mat3(1.f), 1.f, 45.f, 2.f, 80000.f, false);
+        Check(point.distance > 2 && point.farClip == 80000.f,
+              "point visible without reducing far clip");
+        const auto parent = [](uint32_t i) { return i == 0 ? -1 : int((i - 1) / 2); };
+        const std::vector<uint32_t> group = {7, 3, 5, 1, 21};
+        Check(Roots(group, 32, parent) == std::vector<uint32_t>({5, 1}),
+              "nested selection keeps roots in selection order");
+        std::vector<uint32_t> all;
+        for (uint32_t i = 32; i-- > 0;)
+            all.push_back(i);
+        Check(Roots(all, 32, parent) == std::vector<uint32_t>({0}),
+              "large selection moves descendants once even with parent selected last");
+        Check(UniformScale(0, 0, .3f) == 1 && UniformScale(96, 0, 0) == 2 &&
+                  UniformScale(0, 96, 0) == .5f && UniformScale(-800, 0, 0) == .05f &&
+                  UniformScale(800, 0, 0) == 50,
+              "scale cube has a neutral center and bounded two-way motion");
+        Snapshot snap;
+        snap.before = Compose({3, 2, -1}, {0, 0, 90}, {2, 3, 1});
+        snap.pivot = {1, 2, -1};
+        snap.parentLinear = glm::mat3(Compose({}, {0, 0, 90}, {2, 4, 1}));
+        snap.inverseParent = glm::inverse(snap.parentLinear);
+        snap.parentRotation = Orientation({0, 0, 90});
+        const auto relative = [&](glm::mat4 m) {
+            return snap.parentLinear * (glm::vec3(m[3]) - snap.pivot);
+        };
+        const auto settled = snap.grounded(20.f, 18.f, -.25f);
+        Check(glm::mat3(settled) == glm::mat3(snap.before) &&
+                  glm::distance(relative(settled) - relative(snap.before),
+                                glm::vec3(0, -2.25f, 0)) < 1e-4f,
+              "terrain offset follows world up through a scaled and rotated parent");
+        Check(snap.grounded(17.7501f, 18.f, -.25f) == snap.before,
+              "submillimetre snap roundoff creates no history entry");
+        const auto moved = snap.moved({1, 3, 5});
+        Check(glm::mat3(moved) == glm::mat3(snap.before) &&
+                  glm::distance(relative(moved), glm::vec3(1, 7, 5)) < 1e-4f,
+              "move preserves basis under scaled and rotated parent");
+        Check(glm::distance(relative(snap.rotated(Orientation({0, 0, 90}))), glm::vec3(-4, 0, 0)) <
+                  1e-4f,
+              "turn around a world pivot respects nonuniform parent scale");
+        Check(glm::distance(relative(snap.scaled(glm::vec3(2))), glm::vec3(0, 8, 0)) < 1e-4f &&
+                  glm::distance(relative(snap.scaled({2, 1, 1})), glm::vec3(0, 4, 0)) < 1e-4f,
+              "uniform and local-axis handle offsets use the right frame");
+        snap.before[0] = glm::vec4(0);
+        snap.before[1] *= -1.f;
+        Check(glm::mat3(snap.moved({2, -1, 1})) == glm::mat3(snap.before) &&
+                  Finite(snap.scaled({1, 1, 2})),
+              "zero and mirrored local axes survive moves");
+    }
     return failures ? 1 : 0;
 }

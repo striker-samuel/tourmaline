@@ -4,6 +4,7 @@
 #pragma once
 
 #include <Engine/Memory/linear_vector.h>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -32,6 +33,8 @@ namespace tour {
 // FULLY QUALIFIED (smvk::) - no broad using-directive (R6-gated).
 
 struct World;
+struct TextureStreamRegistry;
+class TextureStreamer;
 
 class PakImage; // pak.h (forward: PinPakImage / pakImagePin_ need only the pointer)
 
@@ -150,12 +153,10 @@ struct WorldPage {
     std::vector<HierarchyInstanceRecord> hierarchyInstances;
 
     WorldPageStaticMeshHandle UploadMesh(const MeshData& data);
-    // Batched UploadMesh: identical semantics per entry (heap
-    // range allocation, pool entry, uri/lod registration happen at the
-    // CALLER), but the AoS->SoA conversion packs ONE blob per heap and
-    // the GPU upload is three BulkCopyBuffer calls (table-driven; the
-    // RHI stages 512 MB blobs — one memcpy pass + one submit + one
-    // barrier set per blob instead of three streamer calls per mesh).
+    // UploadMeshes packs one buffer per populated heap and calls
+    // BulkCopyBuffer for positions, shading and any lightmap or index data.
+    // The RHI selects staging capacity per table. Callers register URIs
+    // and LODs as they do with UploadMesh.
     // Handles return in input order. All-or-nothing: {} when ANY entry
     // fails (degenerate mesh, heap full) — nothing is staged to the GPU
     // in that case. Cook mode / retainUploads mirror the single path.
@@ -164,7 +165,7 @@ struct WorldPage {
     // are packed-SoA stream subranges of ONE blob (`content` — the
     // loaded pak image) addressed by byte offsets, so the upload is
     // pure offset math: per entry heap range allocation + pool entry,
-    // then THREE BulkCopyBuffer calls take the {srcOffset, dstOffset,
+    // then one call per populated heap takes the {srcOffset, dstOffset,
     // size} tables straight from `content`. No AoS parse, no
     // per-vertex CPU conversion, no intermediate packed vectors. The
     // caller attaches cooked meta (sphere, lod, lightmap chunk,
@@ -182,7 +183,9 @@ struct WorldPage {
     // name is GONE — call sites migrated, no compat alias).
     std::vector<WorldPageStaticMeshHandle> UploadStaticMeshesDirect(
         const void* content,
-        std::span<const smvk::StaticGeometrySource> sources);
+        std::span<const smvk::StaticGeometrySource> sources,
+        GeometryCopyQueue* deferred = nullptr,
+        std::span<const WorldPageStaticMeshHandle> decodedRows = {});
     WorldPageMaterialHandle CreateMaterial(smvk::TextureHandle diffuse);
     WorldPageMaterialHandle CreateMaterial(const MaterialCreateInfo& info);
     // Pure value assembly (no texture resolution): shared core of
@@ -266,6 +269,14 @@ struct WorldPage {
     // upload). DestroyMesh drops the retained copy.
     void SetRetainUploads(bool retain);
     const MeshData* GetRetainedUpload(WorldPageStaticMeshHandle handle) const;
+    // Authoring-only changes. Offline cooking consumes the CPU copy directly.
+    // The editor publishes dirty streams on the graphics queue before drawing.
+    bool SetVertexColors(WorldPageStaticMeshHandle handle, std::string_view encoded);
+    std::vector<WorldPageStaticMeshHandle> TakeShadingEdits() {
+        std::vector<WorldPageStaticMeshHandle> result;
+        result.swap(shadingEdits_);
+        return result;
+    }
 
     // ------------------------------------------------------------------
     // Skeletal skin (the Northlight data path, touranim.h + mesh.h).
@@ -348,6 +359,13 @@ struct WorldPage {
         uint32_t heapVertexBase = 0; // the bind-pose heap range base (vertex units)
         uint32_t skinBase = 0;       // offset into the skinned stream buffer (vertex units)
     };
+    // Renderers share one output across all pages in a view. Only the
+    // input streams and range table belong to each participating page.
+    [[nodiscard]] bool HasSkinInputs() const {
+        return !skinStreams_.empty();
+    }
+    bool EnsureSkinnedInputs(smvk::ResourceManager& ctx);
+    // Standalone single-page consumers may still request a private output.
     // Builds + uploads the skinned-stream buffer (concatenated per
     // mesh, static data - once) + allocates the deformed buffer
     // covering the skinned meshes' heap span. Idempotent; false when
@@ -409,6 +427,9 @@ struct WorldPage {
     // Same pose update with frame-backed output storage for renderer use.
     bool SampleAnimation(float dt, tour::FrameVector<glm::mat4>& outPalette);
     bool SampleAnimationPose(float dt);
+    // Evaluate a borrowed clip at an absolute time without replacing the
+    // attached clip, advancing its clock, wrapping the endpoint or emitting cues.
+    bool SampleAnimationAt(const tour::Clip& clip, double seconds);
     // ANIMATOR-DRIVEN pose (World::Update flushes a live animator's
     // evaluated joint locals into this scene and sets this): the
     // renderer's skinning leg must NOT advance its own clip on a
@@ -436,6 +457,10 @@ struct WorldPage {
     // semantic otherwise: resolve folds it into the merged scene like
     // any other cluster.
     bool isDynamic = false;
+    // Immutable district materials are translated to world slots on each fold.
+    // Always start with the cooked local indices, including on a cache hit.
+    bool streamedDistrict = false;
+    std::unordered_map<uint32_t, glm::ivec4> districtLayerSources;
     // Empty for legacy paks and partitioned pages sharing one lighting field.
     std::string independentWorldStem;
     // STABLE FOLD ID (assigned once by World::RegisterPage, monotonic,
@@ -588,6 +613,8 @@ struct WorldPage {
     void SetTextureSource(smvk::StringViewT uri, std::vector<uint8_t> bytes);
     const std::vector<uint8_t>* GetTextureSource(smvk::StringViewT uri) const;
     void ReleaseTextureSources();
+    // Call before replacing an image. Page destruction drops the remaining registrations.
+    void UnregisterStreamedTexture(smvk::TextureHandle handle);
     // Pins the loaded pak image for BORROWED texture payloads (the v4
     // fast-load path: the texture streamer registers ktx spans owned
     // by the pak image instead of per-texture owned copies). The pin
@@ -689,6 +716,9 @@ struct WorldPage {
     smvk::UriMap<WorldPageDecalHandle> decalByUri_;
     smvk::UriMap<smvk::TextureHandle> textureByUri_;
     smvk::UriMap<smvk::TextureSamplerDesc> textureSamplers_;
+    friend class TextureStreamer;
+    std::weak_ptr<TextureStreamRegistry> textureStreams_;
+    void UnregisterStreamedTextures(const void* source = nullptr);
     smvk::UriMap<std::vector<uint8_t>> textureSources_;
     smvk::UriMap<smvk::LodInfo> meshLods_;
     smvk::UriMap<smvk::CookedMeshlets> meshMeshlets_;
@@ -722,6 +752,7 @@ struct WorldPage {
     std::vector<std::pair<WorldPageDecalHandle, smvk::StringViewT>> decalUriLedger_;
     bool retainUploads_ = false;
     std::unordered_map<uint32_t, MeshData> retainedUploads_;
+    std::vector<WorldPageStaticMeshHandle> shadingEdits_;
     // Impostor RT proxies keyed by the BASE mesh pool index (sparse — only
     // meshes with a baked proxy get a record; the value is the proxy's heap
     // offsets, see RegisterImpostorProxy). Load-time only.

@@ -102,8 +102,12 @@ struct ProceduralFrame {
                 auto layer = out.surface;
                 layer.SetSite(paletteSlot, out.roadDeposit, out.shoreBoost, out.meadowPockets);
                 if (route.producer == ProceduralProgram::Op::TerrainScatter)
-                    surfaces.meshes[surfaces.meshCount++] = {
-                        layer, route.mesh, out.siteSeed, out.patchiness, out.floor};
+                    surfaces.meshes[surfaces.meshCount++] = {layer,
+                                                             route.mesh,
+                                                             out.siteSeed,
+                                                             out.patchiness,
+                                                             out.floor,
+                                                             out.cardDensity};
                 else
                     surfaces.foam[surfaces.foamCount++] = layer;
                 continue;

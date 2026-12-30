@@ -79,6 +79,7 @@ inline constexpr uint8_t kCatalogKindSound = 100;
 inline constexpr uint8_t kCatalogKindAudioGraph = 101;
 inline constexpr uint8_t kCatalogKindStateMachine = 121;
 inline constexpr uint8_t kCatalogKindNavMesh = 122;
+inline constexpr uint8_t kCatalogKindParticleEffect = 123;
 // The kind string <-> byte mapping ("scene"/"texture"/"mesh"/"sound"/
 // "shader"/"gi"/"audiograph"; false for any other spelling).
 [[nodiscard]] bool CatalogKindFromString(const std::string& kind, uint8_t& out);

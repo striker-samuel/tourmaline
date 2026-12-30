@@ -140,6 +140,11 @@ class App {
     virtual bool AllowEscQuit() const {
         return true;
     }
+    // Give document hosts a chance to prompt before live OS close
+    // events latch the input quit flag. Explicit RequestClose still wins.
+    virtual bool AllowWindowClose() {
+        return true;
+    }
     void SetRelativeMouseMode(bool enabled);
     bool GetRelativeMouseMode() const {
         return relativeMouseMode_;
@@ -184,7 +189,7 @@ class App {
     bool GetVrrEnabled() const {
         return m_vrrEnabled;
     }
-    // Exclusive fullscreen at startup (--fullscreen). Must be set before
+    // Desktop fullscreen at startup (--fullscreen). Must be set before
     // Initialize()/InitializePlatform() creates the SDL window — the flag is
     // applied to the window at creation.
     void SetFullscreen(bool enabled) {
@@ -192,6 +197,15 @@ class App {
     }
     bool GetFullscreen() const {
         return fullscreenRequested_;
+    }
+    // One-based SDL display order. Zero leaves placement to the OS.
+    void SetStartupDisplay(uint32_t display) {
+        startupDisplay_ = display;
+    }
+    // Place a hidden native window before its first show. Returning false
+    // aborts startup without exposing it on the wrong workspace.
+    void SetWindowPlacement(std::function<bool(SDL_Window*)> place) {
+        windowPlacement_ = std::move(place);
     }
     // True while the measured window runs (post warmup) — element-side
     // bench accounting (WorldRenderer's [perf] phase split) keys on it.
@@ -266,6 +280,11 @@ class App {
     static void FatalErrorCallback(smvk::Error code, const char* message);
 
   protected:
+    // Structural replacement only. Call between frames with all recording
+    // stopped and old owners released. Ordinary idle waits keep retirement
+    // margins for work still being recorded.
+    void WaitIdleAndCollectRetiredResources();
+
 #pragma region ===[ App / Core State ]===
     RandomService m_random{};
     float delta_time_s = .0f;
@@ -347,9 +366,11 @@ class App {
     bool benchHidden_ = false;
     bool diskPipelineCacheEnabled_ = true;
     bool fullscreenRequested_ = false; // SDL_WINDOW_FULLSCREEN at window creation
-    int frameBudget_ = 0;              // benchmark frame budget (0 = interactive)
-    int benchFrames_ = 0;              // measured frames (post warmup)
-    int benchWarmup_ = 0;              // warmup frames skipped from stats
+    uint32_t startupDisplay_ = 0;
+    std::function<bool(SDL_Window*)> windowPlacement_;
+    int frameBudget_ = 0; // benchmark frame budget (0 = interactive)
+    int benchFrames_ = 0; // measured frames (post warmup)
+    int benchWarmup_ = 0; // warmup frames skipped from stats
     double benchAccum_ = 0.0;
     // Drains the SDL queue through the input bridge into m_input; returns
     // false when quit requested. Also forwards raw events to the ImGui SDL3
@@ -369,6 +390,11 @@ class App {
     // events — e.g. the editor's OS drag-and-drop (tour::EventType::FileDrop)
     // — override this instead of duplicating the pump. Default: no-op.
     virtual void OnInputEvent(const tour::Event&) {}
+    // A host can reserve local interaction while still servicing resize,
+    // close and rendering. Leave deterministic tape playback unchanged.
+    virtual bool AcceptLiveInput(const tour::Event&) {
+        return true;
+    }
 #pragma endregion
 };
 

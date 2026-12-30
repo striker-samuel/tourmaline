@@ -73,6 +73,14 @@ int StrCaseCmp(const char* a, const char* b) {
 }
 #endif
 
+constexpr struct {
+    const char* name;
+    PlacementFieldMode mode;
+} fieldModes[] = {{"baseline", PlacementFieldMode::Baseline},
+                  {"schedule", PlacementFieldMode::Schedule},
+                  {"direct", PlacementFieldMode::DirectMask},
+                  {"combined", PlacementFieldMode::Combined}};
+
 bool IsOnOff(const std::string& s, bool& out) {
     if (s == "1" || StrCaseCmp(s.c_str(), "on") == 0) {
         out = true;
@@ -236,6 +244,7 @@ RunConfig RunConfig::Parse() {
         c.terrain = std::atoi(v) != 0;
     }
     c.terrainRelief = std::clamp(ToInt(Get("TOURMALINE_TERRAIN_RELIEF"), 3), 0, 3);
+    c.terrainScatterMesh = EnvBoolAtoi(Get("TOURMALINE_TERRAIN_SCATTER_MESH"));
     c.terrainGrass = ToInt(Get("TOURMALINE_TERRAIN_GRASS"), 1) != 0;
     if ((v = Get("TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE")) != nullptr) {
         const auto raw = Trimmed(v);
@@ -360,6 +369,18 @@ RunConfig RunConfig::Parse() {
     }
     if ((v = Get("TOURMALINE_DDGI_BAKE_SOLAR")) != nullptr)
         c.ddgiSolarBakeDir = Trimmed(v);
+    if ((v = Get("TOURMALINE_DDGI_BAKE_PLAN")) != nullptr)
+        c.ddgiBakePlan = Trimmed(v);
+    if ((v = Get("TOURMALINE_DDGI_STREAM_RADIUS")) != nullptr) {
+        const auto text = Trimmed(v);
+        float radius = 0;
+        const auto end = text.data() + text.size();
+        const auto result = std::from_chars(text.data(), end, radius);
+        if (result.ec == std::errc{} && result.ptr == end && radius >= 0 && radius <= 2048)
+            c.ddgiStreamRadius = radius;
+        else
+            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_DDGI_STREAM_RADIUS (0..2048 m)\n");
+    }
     if ((v = Get("TOURMALINE_DDGI")) != nullptr) {
         bool on = true;
         const auto value = Trimmed(v);
@@ -678,20 +699,28 @@ RunConfig RunConfig::Parse() {
             std::fprintf(
                 stderr, "[RunConfig] bad TOURMALINE_GEOMETRY_STREAMING (want 1|on|0|off): %s\n", v);
     }
+    // Preserve the presence-based coarse-only switch, including "0".
+    c.coarseOnly = std::getenv("TOURMALINE_COARSE_ONLY") != nullptr;
+    const auto geometryPin =
+        [](const char* text, uint32_t low, uint32_t high) -> std::optional<uint32_t> {
+        const std::string_view raw(text);
+        uint32_t value{};
+        const auto end = raw.data() + raw.size();
+        const auto parsed = std::from_chars(raw.data(), end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || value < low || value > high)
+            return std::nullopt;
+        return value;
+    };
     if ((v = Get("TOURMALINE_GEOMETRY_BUDGET_MB")) != nullptr) {
-        const long mb = std::atol(v);
-        if (mb > 0 && mb <= 4096)
-            c.geometryBudgetMb = uint32_t(mb);
-        else
+        c.geometryBudgetMb = geometryPin(v, 1, 4096);
+        if (!c.geometryBudgetMb)
             std::fprintf(stderr,
                          "[RunConfig] TOURMALINE_GEOMETRY_BUDGET_MB out of range (1..4096): %s\n",
                          v);
     }
     if ((v = Get("TOURMALINE_GEOMETRY_EVICT_IDLE")) != nullptr) {
-        const long f = std::atol(v);
-        if (f >= 0 && f <= 100000)
-            c.geometryEvictIdle = uint32_t(f);
-        else
+        c.geometryEvictIdle = geometryPin(v, 0, 100000);
+        if (!c.geometryEvictIdle)
             std::fprintf(
                 stderr,
                 "[RunConfig] TOURMALINE_GEOMETRY_EVICT_IDLE out of range (0..100000): %s\n",
@@ -783,6 +812,9 @@ RunConfig RunConfig::Parse() {
         std::fprintf(stderr, "[RunConfig] bad %s: %s\n", key, text);
         return 0.0f;
     };
+    c.rayHulls = ToInt(Get("TOURMALINE_RAY_HULLS"), 0) == 1;
+    if (const float v = nonnegative("TOURMALINE_RAY_SUN_DISTANCE"); v > 0.f)
+        c.raySunDistance = std::clamp(v, 1.f, 2000.f);
     c.shadowMinCasterTexels = nonnegative("TOURMALINE_SHADOW_MIN_CASTER_TEXELS");
     c.gpuSceneMinPixels = nonnegative("TOURMALINE_GPU_SCENE_MIN_PIXELS");
     if ((v = Get("TOURMALINE_SHADOW_RECEIVER_CULL")) != nullptr) {
@@ -850,7 +882,31 @@ RunConfig RunConfig::Parse() {
         c.nightProbes.clear();
     }
     c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
+    if (Get("TOURMALINE_CANOPY_MIN_PIXELS"))
+        c.canopyMinPixels = nonnegative("TOURMALINE_CANOPY_MIN_PIXELS");
+    if (const char* full = Get("TOURMALINE_CANOPY_FULL"))
+        c.canopyFull = EnvBoolAtoi(full);
+    if (const char* shadows = Get("TOURMALINE_RAYTRACED_SHADOWS"))
+        c.rayTracedSunShadows = EnvBoolAtoi(shadows);
+    c.canopyCpuCull = ToInt(Get("TOURMALINE_CANOPY_CPU_CULL"), 1) != 0;
+    c.canopyBatch = ToInt(Get("TOURMALINE_CANOPY_BATCH"), 1) != 0;
+    if (const auto* depth = Get("TOURMALINE_CANOPY_DEPTH_PREPASS"))
+        c.canopyDepthPrepass = EnvBoolAtoi(depth);
+    c.placementOpaqueMesh = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_OPAQUE_MESH"));
+    c.placementCardMesh = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_CARD_MESH"));
+    c.placementMesh = ToInt(Get("TOURMALINE_PLACEMENT_MESH"), 1) != 0;
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
+    if ((v = Get("TOURMALINE_PLACEMENT_FIELDS"))) {
+        const auto mode = Trimmed(v);
+        for (const auto& entry : fieldModes)
+            if (StrCaseCmp(entry.name, mode.c_str()) == 0)
+                c.placementFields = entry.mode;
+        if (!c.placementFields)
+            std::fprintf(stderr,
+                         "[RunConfig] bad TOURMALINE_PLACEMENT_FIELDS "
+                         "(want baseline|schedule|direct|combined): %s\n",
+                         v);
+    }
     c.bistroTerrain = EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
     if ((v = Get("TOURMALINE_PROBE_SWEEP")) && *v)
         c.probeSweep = v;
@@ -916,6 +972,15 @@ RunConfig RunConfig::Parse() {
                 stderr,
                 "[RunConfig] TOURMALINE_BENCH_OUTPUT expects WIDTHxHEIGHT, ignoring '%s'\n",
                 v);
+    }
+    if ((v = Get("TOURMALINE_TEXVIEW_REPRO")) != nullptr) {
+        uint32_t first = 0;
+        const char* end = v + std::strlen(v);
+        const auto result = std::from_chars(v, end, first);
+        if (result.ec == std::errc{} && result.ptr == end)
+            c.textureViewerReplayFrame = first;
+        else
+            std::fprintf(stderr, "[RunConfig] TOURMALINE_TEXVIEW_REPRO expects a frame number\n");
     }
     c.benchHidden = ToInt(Get("TOURMALINE_BENCH_HIDDEN"), 0) == 1;
     c.statsHud = ToInt(Get("TOURMALINE_STATS_HUD"), 0) == 1;
@@ -1024,11 +1089,32 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " DETAIL_RADIUS=%g", *detailRadius);
     if (bistroLiveDetail)
         std::fprintf(stderr, " BISTRO_LIVE_DETAIL=1");
+    if (!canopyCpuCull)
+        std::fprintf(stderr, " CANOPY_CPU_CULL=0");
+    if (canopyFull.has_value() || !canopyBatch)
+        std::fprintf(stderr,
+                     " CANOPY_FULL=%u CANOPY_BATCH=%u",
+                     unsigned(canopyFull.value_or(true)),
+                     unsigned(canopyBatch));
+    if (canopyDepthPrepass)
+        std::fprintf(stderr, " CANOPY_DEPTH_PREPASS=%u", unsigned(*canopyDepthPrepass));
+    if (placementOpaqueMesh)
+        std::fprintf(stderr, " PLACEMENT_OPAQUE_MESH=1");
+    if (placementCardMesh)
+        std::fprintf(stderr, " PLACEMENT_CARD_MESH=1");
+    if (!placementMesh)
+        std::fprintf(stderr, " PLACEMENT_MESH=0");
+    if (placementFields)
+        for (const auto& entry : fieldModes)
+            if (entry.mode == *placementFields)
+                std::fprintf(stderr, " PLACEMENT_FIELDS=%s", entry.name);
     if (bistroTerrain)
         std::fprintf(
             stderr, " BISTRO_TERRAIN=1 BISTRO_TERRAIN_SHADOWS=%d", int(bistroTerrainShadows));
     if (bistroTerrainZones)
         std::fprintf(stderr, " BISTRO_TERRAIN_ZONES=1");
+    if (terrainScatterMesh)
+        std::fprintf(stderr, " TERRAIN_SCATTER_MESH=1");
     if (bistroTerrainZones || !terrainGrass || terrainGrassAlphaSize)
         std::fprintf(stderr,
                      " TERRAIN_GRASS=%d TERRAIN_GRASS_ALPHA_SIZE=%u",
@@ -1075,6 +1161,10 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " GPU_SCENE_MIN_PIXELS=%g", gpuSceneMinPixels);
     if (!shadowReceiverCull)
         std::fprintf(stderr, " SHADOW_RECEIVER_CULL=0");
+    if (rayHulls)
+        std::fprintf(stderr, " RAY_HULLS=1");
+    if (raySunDistance > 0.f)
+        std::fprintf(stderr, " RAY_SUN_DISTANCE=%g", raySunDistance);
     if (shadowFarLodScale > 1.0f)
         std::fprintf(stderr, " SHADOW_FAR_LOD_SCALE=%g", shadowFarLodScale);
     if (shadowMinCasterTexels > 0.0f)
@@ -1096,7 +1186,7 @@ void RunConfig::Log() const {
     if (geometryStreaming)
         std::fprintf(stderr, " GEO_STREAMING=%s", onOffStr(*geometryStreaming));
     if (geometryBudgetMb)
-        std::fprintf(stderr, " GEO_BUDGET=%uMB", *geometryBudgetMb);
+        std::fprintf(stderr, " GEO_ENV_LIMIT=%uMiB", *geometryBudgetMb);
     if (geometryEvictIdle)
         std::fprintf(stderr, " GEO_EVICT_IDLE=%u", *geometryEvictIdle);
     if (normalFix)
@@ -1157,11 +1247,19 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_MOTION_BLUR",
         "TOURMALINE_LODBUDGET",
         "TOURMALINE_SHADOW_LODBUDGET",
+        "TOURMALINE_RAY_HULLS",
+        "TOURMALINE_RAY_SUN_DISTANCE",
         "TOURMALINE_RAYTRACED_SHADOWS", // WorldRenderer hardware sunlight override
         "TOURMALINE_CULL_DUMP",
         "TOURMALINE_TERRAIN_HFSHADOW",
         "TOURMALINE_CANOPY_FOG",
+        "TOURMALINE_CANOPY_MIN_PIXELS",
+        "TOURMALINE_CANOPY_FULL",
+        "TOURMALINE_CANOPY_BATCH",
+        "TOURMALINE_CANOPY_DEPTH_PREPASS",
+        "TOURMALINE_CANOPY_CPU_CULL",
         "TOURMALINE_TERRAIN_RELIEF",
+        "TOURMALINE_TERRAIN_SCATTER_MESH",
         "TOURMALINE_TERRAIN_GRASS",
         "TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE",
         "TOURMALINE_TERRAIN_SOLID",
@@ -1205,9 +1303,12 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_DDGI_HYSTERESIS",
         "TOURMALINE_DDGI_RELOCATE",
         "TOURMALINE_DDGI_FREEZE",
+        "TOURMALINE_SETTINGS",
         "TOURMALINE_DDGI_BAKE",
         "TOURMALINE_DDGI_PAGE_CASCADES",
         "TOURMALINE_DDGI_BAKE_SOLAR",
+        "TOURMALINE_DDGI_BAKE_PLAN",
+        "TOURMALINE_DDGI_STREAM_RADIUS",
         "TOURMALINE_BLOOM_THRESHOLD",
         "TOURMALINE_BLOOM_INTENSITY",
         "TOURMALINE_BLOOM_FFT",
@@ -1232,6 +1333,10 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_DETAIL_RADIUS",
         "TOURMALINE_BISTRO_LIVE_DETAIL",
         "TOURMALINE_PLACEMENT_DIAG",
+        "TOURMALINE_PLACEMENT_OPAQUE_MESH",
+        "TOURMALINE_PLACEMENT_CARD_MESH",
+        "TOURMALINE_PLACEMENT_MESH",
+        "TOURMALINE_PLACEMENT_FIELDS",
         "TOURMALINE_BISTRO_TERRAIN",
         "TOURMALINE_BISTRO_TERRAIN_SHADOWS",
         "TOURMALINE_PROBE_SWEEP",
@@ -1275,6 +1380,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_CONTACT_SHADOWS_THICKNESS",
         "TOURMALINE_CONTACT_SHADOWS_RES",
         "TOURMALINE_GEOMETRY_STREAMING",
+        "TOURMALINE_COARSE_ONLY",
         "TOURMALINE_GEOMETRY_BUDGET_MB",
         "TOURMALINE_GEOMETRY_EVICT_IDLE",
         "TOURMALINE_LIGHT_CROWD",
@@ -1308,6 +1414,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_LEAN",
         "TOURMALINE_BENCH_OUTPUT",
         "TOURMALINE_BENCH_HIDDEN",
+        "TOURMALINE_TEXVIEW_REPRO",
         "TOURMALINE_STATS_HUD",
         "TOURMALINE_NORMAL_FIX",
         "TOURMALINE_NORMAL_FIX_DEBUG",
@@ -1365,6 +1472,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_MEM_STREAMER_MB",
         "TOURMALINE_MEM_STAGING_RING_MB",
         "TOURMALINE_MEM_BULK_RING_MB",
+        "TOURMALINE_MEM_BULK_INITIAL_MB",
         "TOURMALINE_MEM_FLUSH_MB",
         "TOURMALINE_MEM_READBACK_MIN_KB",
         "TOURMALINE_MEM_READBACK_MAX_MB",

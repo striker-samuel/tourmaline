@@ -609,17 +609,18 @@ def stage_scree(folder, source):
     surface = folder / "effects" / (surface_id + ".procedural")
     if plant_grid(source) == 4 and surface.is_file() and read(surface) == read(template):
         graph = read(surface)
-        # Spend the existing crossed-card budget on fuller meadow clumps.
-        # The dry strand still has a separate, sparse response.
+        # Give the meadow more distinct roots, keeping the sprite scale
+        # and the sparser response of the dry strand independent.
         for node in graph["nodes"]:
             if node["type"] == "TerrainScatter":
-                node["values"]["heath"] = .16
+                node["values"]["heath"] = .22
             elif node["type"] == "GpuMeshInstances":
                 # The last 250 m below the ceiling are a density fade.
                 # Keep the 780-1020 m meadow walk below that band.
-                node["values"].update(width=1.19, siteSeed=1929380, ceiling=1270)
+                node["values"].update(width=1.19, siteSeed=1929380, ceiling=1270,
+                                      meadowPockets=.87, cardDensity=6.)
             elif node.get("name") == "grassCover":
-                node["values"]["value"] = 1.78
+                node["values"]["value"] = 3.25
             elif node.get("name") == "bladeScale":
                 node["values"]["value"] = 1.23
         write(surface, json.dumps(graph, indent=2)+"\n")

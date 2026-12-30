@@ -45,7 +45,12 @@
 // of it forward.
 //
 // THREADING: main/render thread only (the element pump); the mixer
-// commands are internally thread-safe.
+// commands are internally thread-safe. One registered audio element per
+// process. Both factories return nullptr and report a second registration
+// until onDetach or final release. The host must outlive the attached element.
+// Detach is terminal. It queues clip retirement on the mixer, and frees the
+// route immediately, even when a caller retains a detached element.
+// Emitter operations require the exact world in the registered handle.
 
 #include "ProjectRuntime.h"
 #include "ProjectScenes.h"
@@ -124,10 +129,10 @@ bool ReleaseSound(uint64_t soundId);
 // scene/spawn lifetime. Returns the mixer voice handle (invalid +
 // err on an unknown node/clip).
 tour::VoiceHandle PlaySound(tour::World& world,
-                                   uint32_t emitterNode,
-                                   uint64_t soundId,
-                                   float gain = 1.0f,
-                                   std::string* err = nullptr);
+                            uint32_t emitterNode,
+                            uint64_t soundId,
+                            float gain = 1.0f,
+                            std::string* err = nullptr);
 // Stops a voice started by PlaySound (the mixer handle).
 void StopSound(tour::VoiceHandle voice);
 // Sets an emitter's master volume (both row copies — the merged scene

@@ -33,15 +33,9 @@
 // holds it at). The hdr's env-spec slice after this pass = ambientSpec
 // * occ * aoEff, so the export must carry the SAME aoEff for the SSR
 // composite to subtract exactly what its base holds:
-//     envSpec' = envSpec * aoEff   (outEnvSpec, target2)
-// Sky passthrough: the export holds Main's value (envSpec carries no
-// AO-sensitive... no — the aoEff applies to target2 ONLY on non-sky
-// pixels; the sky early-out passes the export through UNCHANGED (the
-// lit never ran there — the export is the 0 clear; aoEff on 0 is 0,
-// but the passthrough keeps the contract total and branch-free).
-// A 0xffffffff envSpecTextureIndex (the SSR feature off / the target
-// absent) passes the input through — the compose stays usable for the
-// plain AO chain without the export.
+//     envSpec' = envSpec * aoEff   (outEnvSpec, target1)
+// The sky path preserves the original export. With only HDR attached,
+// the shader has no specular output and never reads the export.
 //
 // PAIRED DIFFUSE-AMBIENT BASELINE (the diffuse SSGI replacement
 // contract, the THIRD MRT output — ssgi_diffuse.h's chain): Main's
@@ -53,8 +47,7 @@
 // diffuse SSGI composite REPLACES that slice with its screen-space
 // trace wherever confident (result = base + s*c*(ssgi - baseline)),
 // so it needs the exact post-AO baseline as an input — this output is
-// it, one store, bound only while diffuse SSGI is on (the push's
-// diffuseAmbientOn; unwritten when off, exactly the envSpec pattern).
+// it, one store, bound only while diffuse SSGI is on (AO_OUTPUTS=3).
 //
 // Loads per full-res pixel (7, + the HDR read the pass exists to modify —
 // the old chain spent 9 with a corner-texel depth guess per tap):
@@ -72,25 +65,10 @@ struct PSIn
     float2 uv : TEXCOORD0;
 };
 
-struct PSOut
-{
-    float4 outColor : SV_Target0; // RGBA16F: HDR - aoTerm*(1-aoEff)
-    // Paired env-spec export (the SSR replacement contract, see the
-    // header note): envSpec * aoEff — the export at the exact depth
-    // the hdr's env-spec slice holds post-AO. The pass-through variant
-    // (no envSpec bound) leaves this unwritten — bound ONLY when the
-    // second attachment is attached (see ssgi.h's compose wiring).
-    float4 outEnvSpec : SV_Target1;
-    // Diffuse-ambient baseline (the diffuse SSGI replacement contract,
-    // see the header note): max(aoTerm - envSpec, 0) * aoEff. Bound
-    // ONLY while the third attachment is attached + the push's
-    // diffuseAmbientOn is set.
-    float4 outDiffuseAmbient : SV_Target2;
-};
+#include "ao_compose.hlsli"
 
 // Must match Engine/Rendergraph/ssgi.h SsgiAoComposePush (72 bytes):
-// the envSpec field consumed the old pad0; the diffuseAmbient pair
-// (the third-output gate + pad) lands the block back on a multiple of
+// Two reserved words keep the push size aligned to a multiple of
 // 8. uint64 BDAs lead (see SsrClassifyPush's note); scalars after.
 struct SsgiAoComposePush
 {
@@ -108,7 +86,7 @@ struct SsgiAoComposePush
     float sharpness; // depth edge weight
     float intensity; // aoEff = lerp(1, ao, intensity) (the old hot.aoIntensity)
     float maxDistance; // rep-dist decode (matches raw/blur)
-    uint diffuseAmbientOn; // 1 = write outDiffuseAmbient (target2)
+    uint reserved;
     uint pad0;
 };
 
@@ -116,23 +94,12 @@ GPU_PUSH(SsgiAoComposePush, cp);
 
 PSOut mainPS(PSIn IN)
 {
-    PSOut OUT;
+    PSOut OUT = (PSOut)0;
     FrameUniforms frame = cp.frameUniforms.Get();
     float nearPlane = max(frame.nearPlane, 1e-4f);
     Texture2D aoTex = textures[NonUniformResourceIndex(cp.aoTextureIndex)];
     Texture2D aoTermTex = textures[NonUniformResourceIndex(cp.aoTermTextureIndex)];
     Texture2D hdrTex = textures[NonUniformResourceIndex(cp.hdrTextureIndex)];
-    // Paired env-spec export (see the header note): read Main's export,
-    // write it back at the aoEff depth the hdr's env-spec slice holds.
-    // 0xffffffff = the pass-through variant (no second attachment
-    // bound): the output stays unwritten (the attachment is absent).
-    const bool envSpecOn = cp.envSpecTextureIndex != 0xffffffffu;
-    // Diffuse-ambient baseline (the third output, see the header): the
-    // diffuse SSGI composite's replacement slice. Requires the envSpec
-    // read (the subtraction isolates the diffuse part of aoTerm), so
-    // the baseline implies envSpecOn at the wiring site.
-    const bool diffuseAmbientOn = cp.diffuseAmbientOn != 0u && envSpecOn;
-
     int2 fullPx = int2(IN.pos.xy);
     // Center depth from HZB mip0 (the exact 1:1 depth copy the build pass
     // made) — no depth image attachment/sampling anywhere in this pass.
@@ -146,19 +113,7 @@ PSOut mainPS(PSIn IN)
     if (AoIsBackground(d))
     {
         OUT.outColor = float4(hdrTex.Load(int3(fullPx, 0)).rgb, 1.0f);
-        if (envSpecOn) {
-            Texture2D envSpecTex =
-                textures[NonUniformResourceIndex(cp.envSpecTextureIndex)];
-            OUT.outEnvSpec = envSpecTex.Load(int3(fullPx, 0));
-        }
-        if (diffuseAmbientOn) {
-            Texture2D envSpecTex =
-                textures[NonUniformResourceIndex(cp.envSpecTextureIndex)];
-            OUT.outDiffuseAmbient = float4(max(
-                aoTermTex.Load(int3(fullPx, 0)).rgb
-                    - envSpecTex.Load(int3(fullPx, 0)).rgb,
-                float3(0.0f, 0.0f, 0.0f)), 1.0f);
-        }
+        WriteAoSlices(OUT, fullPx, cp.envSpecTextureIndex, aoTermTex.Load(int3(fullPx, 0)).rgb, 1.0f, true);
         return OUT;
     }
     float centerDist = AoViewDist(d, nearPlane);
@@ -239,30 +194,6 @@ PSOut mainPS(PSIn IN)
     // fp noise on static scenes) could push a dark tap minutely negative.
     float3 outC = hdr - term * (1.0f - aoEff);
     OUT.outColor = float4(SanitizeHdr(outC), 1.0f);
-    // Paired env-spec scaling (the SSR replacement contract, see the header
-    // note): the hdr's env-spec slice now holds envSpec * aoEff, so the
-    // export writes the SAME aoEff — the SSR composite then subtracts
-    // exactly what its base holds.
-    if (envSpecOn) {
-        Texture2D envSpecTex =
-            textures[NonUniformResourceIndex(cp.envSpecTextureIndex)];
-        float3 envSpecVal = envSpecTex.Load(int3(fullPx, 0)).rgb;
-        // Paired env-spec scaling (the SSR replacement contract, see the
-        // header note): the hdr's env-spec slice now holds envSpec *
-        // aoEff, so the export writes the SAME aoEff — the SSR
-        // composite then subtracts exactly what its base holds.
-        OUT.outEnvSpec = float4(envSpecVal * aoEff, 1.0f);
-        // Diffuse-ambient baseline (the diffuse SSGI replacement
-        // contract, the third output): the diffuse slice of the term,
-        // at the SAME aoEff this pass just moved the hdr's ambient to
-        // (hdr' = hdr - aoTerm*(1-aoEff) applies to the whole term —
-        // diffuse and specular slices alike — so the diffuse slice
-        // post-AO is (aoTerm - envSpec) * aoEff exactly).
-        if (diffuseAmbientOn) {
-            OUT.outDiffuseAmbient = float4(
-                max(term - envSpecVal, float3(0.0f, 0.0f, 0.0f)) * aoEff,
-                1.0f);
-        }
-    }
+    WriteAoSlices(OUT, fullPx, cp.envSpecTextureIndex, term, aoEff, false);
     return OUT;
 }

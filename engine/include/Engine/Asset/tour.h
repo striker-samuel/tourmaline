@@ -70,6 +70,7 @@
 // compatibility = edit compatibility across versions).
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -216,7 +217,8 @@ enum class Verb : uint8_t {
     TerrainPaint,        // node = kCreateTerrainRefBase | k (k-th createTerrain);
                          // text = raise/lower/flatten/smooth/rake; vec4 =
                          // (worldX, worldZ, radius, flattenTarget); number =
-                         // strength (m for raise/lower/rake, 0..1 blend otherwise)
+                         // strength (m for raise/lower/rake, 0..1 blend otherwise).
+                         // flag continues the preceding stamp for editor undo.
     Delete,              // Maya delete: file-stable node identity —
                          // uuid PRIMARY (see SetUuid), name secondary,
                          // numeric id as legacy fallback/disambiguator:
@@ -385,6 +387,7 @@ enum class Verb : uint8_t {
     SetHlodRecipe,        // node target; text = versioned HLOD recipe value
     SetSchema,            // transform ref, stable schema id, f32 fields and optional terminal str
     SetEnvVolume,         // transform ref, priority, blend radius and extinction
+    SetVertexColors,      // mesh node, text = topology key and packed RGBA8 stream
 };
 
 // Node-type table for createNode -at (Maya node types): whether the
@@ -456,8 +459,7 @@ struct ReferenceCmd {
     glm::vec3 scale{1.0f};
     bool hasRotate = false;
     bool hasScale = false;
-    bool enabled = true; // false = unloaded (kept in the list, not
-                         // bound; Maya-style load/unload)
+    bool enabled = true; // Authored visibility. An editor's temporary unload state is separate.
     // ROOT reference: the scene's OWN source glTF, kept in the document
     // as reference #0 (the definition is self-contained — no separate
     // `source` line). Inlined directly under the scene root with NO
@@ -535,6 +537,9 @@ struct Command {
                                       // "image")
     brush::Tip terrainTip;
     std::vector<float> schemaFields;
+    // parent -type "affine" -t <four columns of xyz>. Optional absolute local
+    // basis and position after a world-preserving move, including any shear.
+    std::shared_ptr<const glm::dmat4> parentLocal;
 };
 
 // SetLightAttr addressing for lights created by an earlier CreateLight
@@ -626,9 +631,11 @@ struct LightCookieBake {
     std::vector<std::string> occluderUuids;
     std::string output;
     uint32_t resolution = 256;
+    // Preserve legacy trace parameters on load/save. EVSM uses softnessPixels.
     uint32_t samples = 64;
-    float emitterRadius = 0.01f;  // meters, controls soft penumbrae
+    float emitterRadius = 0.01f;
     float captureDistance = 2.0f; // meters, reference receiver distance
+    float softnessPixels = 4.0f;  // EVSM filter radius in output texels
 };
 
 struct Doc {
@@ -708,7 +715,15 @@ struct Doc {
 // file is missing.
 std::string Fingerprint(const std::string& path);
 
-bool SaveTour(const std::string& path, const Doc& doc, std::string& err);
+// Explicit saves retain one decimal record per sample for source diffs.
+// Recovery files may group adjacent R16 samples on a single text line.
+enum class HeightEncoding { Individual, Runs };
+bool SaveTour(const std::string& path,
+              const Doc& doc,
+              std::string& err,
+              HeightEncoding encoding = HeightEncoding::Individual,
+              // Keep the intended scene name in a staged file's header.
+              const std::string& publishedName = {});
 bool LoadTour(const std::string& path,
               Doc& doc,
               std::string& err,
@@ -723,6 +738,10 @@ bool LoadTourFromString(const std::string& text,
                         Doc& doc,
                         std::string& err,
                         std::vector<std::string>* warnings = nullptr);
+
+// Apply a resolved setSchema/setEnvVolume to its live transform. Apply
+// environment components after resolving the scene's default look.
+bool ApplyTransformComponent(TransformHierarchy& scene, uint32_t node, const Command& command);
 
 // Replay node/material commands onto a freshly imported cook WorldPage
 // (cluster-space ids apply directly). Runs BEFORE meshopt/LOD/bake so pool
@@ -830,6 +849,15 @@ bool ResolveDeleteTarget(const ::tour::TransformHierarchy& scene,
                          const std::string& name,
                          uint32_t idFallback,
                          uint32_t& out);
+
+// Shared logical target rules for imported nodes. The editor maps the
+// document slot into its live hierarchy before supplying idFallback.
+// Typed attribute names are payload, never an identity. Handle created
+// family references and symbolic parents separately.
+bool ResolveCommandTarget(const ::tour::TransformHierarchy& scene,
+                          const Command& command,
+                          uint32_t idFallback,
+                          uint32_t& out);
 
 // Override helpers: attr name mapping + ECMAScript regex match over node
 // names (false on empty/bad patterns, never throws).

@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -40,11 +41,31 @@ struct StateTransition {
     StateCompare compare = StateCompare::Equal;
     double threshold = 0.0;
 };
+// Optional data binding. The owning project resolves the clip GUID.
+// The state machine never loads a skeleton or advances a pose by itself.
+struct StateMotion {
+    std::string guid;
+    uint32_t clip = 0;
+    bool loop = true;
+    double speed = 1;
+    [[nodiscard]] bool Valid() const {
+        return guid.size() == 32 &&
+               guid.find_first_not_of("0123456789abcdef") == std::string::npos &&
+               guid != "00000000000000000000000000000000" && std::isfinite(speed) && speed > 0 &&
+               speed <= 100;
+    }
+    bool operator==(const StateMotion&) const = default;
+};
 struct StateMachineAsset {
     std::vector<std::string> states;
     std::vector<StateParameter> parameters;
     std::vector<StateTransition> transitions; // authored priority order
     uint32_t entry = UINT32_MAX;
+    std::map<std::string, StateMotion, std::less<>> motions;
+    [[nodiscard]] const StateMotion* Motion(std::string_view state) const {
+        const auto it = motions.find(state);
+        return it == motions.end() ? nullptr : &it->second;
+    }
 
     [[nodiscard]] uint32_t State(std::string_view name) const {
         for (uint32_t i = 0; i < states.size(); ++i)
@@ -148,6 +169,7 @@ inline bool Comparison(const std::string& text, StateCompare& out) {
 //   state idle
 //   state move
 //   entry idle
+//   motion move 0123456789abcdef0123456789abcdef 0 loop 1
 //   transition idle move speed > 0.1
 //   transition * idle jump fired
 // First eligible transition wins; at most one transition per Tick.
@@ -222,6 +244,17 @@ inline bool ParseStateMachineText(std::string_view source,
                     return fail("invalid numeric default");
             }
             parsed.parameters.push_back(std::move(param));
+        } else if (t[0] == "motion") {
+            if (t.size() != 6 || !state_detail::Name(t[1]) || (t[4] != "loop" && t[4] != "once"))
+                return fail("motion syntax: state clip_guid clip_index loop|once speed");
+            StateMotion motion{t[2], 0, t[4] == "loop"};
+            const auto* end = t[3].data() + t[3].size();
+            const auto idx = std::from_chars(t[3].data(), end, motion.clip);
+            if (idx.ec != std::errc{} || idx.ptr != end ||
+                !state_detail::Number(t[5], motion.speed) || !motion.Valid() ||
+                parsed.motions.size() >= 65535 ||
+                !parsed.motions.emplace(t[1], std::move(motion)).second)
+                return fail("invalid or duplicate motion");
         } else if (t[0] == "entry") {
             if (entered || t.size() != 2 || !state_detail::Name(t[1]))
                 return fail("invalid or duplicate entry");
@@ -277,6 +310,9 @@ inline bool ParseStateMachineText(std::string_view source,
     const auto topologyCheck = ::tour::Validate(StateMachineTopology(parsed), {true, true});
     if (!topologyCheck.ok)
         return fail("invalid state topology: " + topologyCheck.error);
+    for (const auto& [state, motion] : parsed.motions)
+        if (parsed.State(state) == UINT32_MAX)
+            return fail("unknown motion state " + state);
     out = std::move(parsed); // failed loads leave caller's asset intact
     return true;
 }
@@ -298,6 +334,9 @@ class StateMachineInstance {
         if (current_ < graph_->states.size())
             return graph_->states[current_];
         return {};
+    }
+    [[nodiscard]] const StateMotion* CurrentMotion() const {
+        return graph_->Motion(CurrentName());
     }
     [[nodiscard]] bool SetBool(std::string_view name, bool value) {
         return Set(name, StateParamKind::Bool, value ? 1.0 : 0.0);

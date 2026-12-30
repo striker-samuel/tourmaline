@@ -99,82 +99,83 @@ void MeadowMoss(inout TerrainSurface surface, float3 world, float footprint,
     surface.normal = normalize(surface.normal + amount*float3(slopes.x,0.f,slopes.y)*.65f);
 }
 
+// The cutout prepass runs on many overlapping layers of cards. Give it
+// its own entry point so it does not reserve the ground POM register set.
+TerrainSurface TerrainScatterSurface(VSOut IN)
+{
+    TerrainSurface blade;
+    blade.normal = normalize(IN.normal);
+    blade.shadowNormal = blade.normal;
+    blade.albedo = IN.color.rgb;
+    blade.roughness = .86f;
+    blade.ambientVisibility = 1.f;
+    if (IN.color.a < 1.5f)
+        blade.albedo *= ClipGrass(IN.reliefSlope, IN.pos.xy, IN.crownArea.x);
+    else
+        ClipScatter(IN.pos.xy, IN.crownArea.x);
+    if (IN.color.a >= 1.5f && pcT.firstVisible != 0xffffffffu)
+    {
+        // Inline detail geometry can share a terrain material. World
+        // projection keeps it independent of the mesh's lack of UVs.
+        float3 p = IN.worldPos * 1.37f;
+        float3 n = blade.normal;
+        float3 w = pow(abs(n), 4.f);
+        w /= max(1.e-5f,w.x+w.y+w.z);
+        uint slot = pcT.firstVisible >> 16u;
+        float4 texel = textures[NonUniformResourceIndex(slot)].Sample(samplers[0],p.zy)*w.x
+                     + textures[NonUniformResourceIndex(slot)].Sample(samplers[0],p.xz)*w.y
+                     + textures[NonUniformResourceIndex(slot)].Sample(samplers[0],p.xy)*w.z;
+        blade.albedo *= texel.rgb;
+        blade.roughness = texel.a;
+        // Same packed detail pair as the ground. Project each
+        // tangent slope in the basis used for the colour above.
+        // Keep the geometric normal for the receiver bias.
+        uint relief = pcT.firstVisible & 65535u;
+        float4 side = textures[NonUniformResourceIndex(relief)].Sample(samplers[0], p.zy);
+        float4 top = textures[NonUniformResourceIndex(relief)].Sample(samplers[0], p.xz);
+        float4 end = textures[NonUniformResourceIndex(relief)].Sample(samplers[0], p.xy);
+        float2 a = 2.f*side.rg-1.f, b = 2.f*top.rg-1.f, c = 2.f*end.rg-1.f;
+        float3 slope = float3(0.f,a.y,a.x)*w.x + float3(b.x,0.f,b.y)*w.y + float3(c,0.f)*w.z;
+        blade.normal = normalize(n + .76f*(slope - n*dot(n, slope)));
+        blade.ambientVisibility = dot(w, float3(side.a,top.a,end.a));
+    }
+    blade.cortaoExclusion = IN.color.a < 1.5f ? .60f : 0.f;
+    blade.moss = 0.f;
+    blade.sandShadow = 0.f;
+    blade.snow = 0;
+    blade.scatter = 0;
+    blade.trackDepth = 0;
+    blade.film = 0.f;
+    blade.wet = pcT.frameUniforms.Get().clouds.rain * saturate(blade.normal.y);
+    if (IN.color.a > 1.5f)
+    {
+        blade.wet = max(blade.wet, .92f*IN.reliefSlope.x);
+        blade.albedo *= lerp(1.f.xxx, float3(.64f,.89f,1.23f), IN.reliefSlope.y);
+    }
+    // Ground scatter can share a terrain layer. Exposed ledges catch
+    // powder, while the sides and the wet undersides stay mineral.
+    if (IN.color.a > 1.5f && pcT.firstVisible != 0xffffffffu)
+    {
+        float snowLine = pcT.frameUniforms.Get().snowLine;
+        float up = lerp(blade.normal.y, blade.shadowNormal.y, .35f);
+        float cap = TerrainSnowCover(snowLine, IN.worldPos.y, up) * smoothstep(.34f, .90f, up);
+        blade.snow = cap;
+        blade.scatter = .35f * cap;
+        blade.wet *= 1.f - cap;
+        blade.albedo = lerp(blade.albedo, TerrainPowder, .93f * cap);
+        blade.roughness = lerp(blade.roughness, .88f, cap);
+    }
+    blade.albedo *= 1.f - .32f*blade.wet;
+    blade.roughness = lerp(blade.roughness, .24f, blade.wet);
+    return blade;
+}
+
 // Main and the camera prepass evaluate the same LOD blend, soil grain,
 // ecotopes and damp shoreline. Compute derivatives before discarding holes.
 TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
 {
     if (pcT.surfaceMode == 1u)
-    {
-        // Dither dissolve replaces geometry scaling for the distance fade:
-        // the vertex shader packs the fade weight into crownArea.x, and the
-        // depth/gbuffer/lit passes discard the same pixels (GrassDither over
-        // the screen position) so a fading site dissolves without popping.
-        if (IN.crownArea.x < 1.f && GrassDither(IN.pos.xy) > IN.crownArea.x)
-            discard;
-        TerrainSurface blade;
-        blade.normal = normalize(IN.normal);
-        blade.shadowNormal = blade.normal;
-        blade.albedo = IN.color.rgb;
-        blade.roughness = .86f;
-        blade.ambientVisibility = 1.f;
-        if (IN.color.a < 1.5f)
-            blade.albedo *= ClipGrass(IN.reliefSlope);
-        else if (pcT.firstVisible != 0xffffffffu)
-        {
-            // Inline detail geometry can share a terrain material. World
-            // projection keeps it independent of the mesh's lack of UVs.
-            float3 p = IN.worldPos * 1.37f;
-            float3 n = blade.normal;
-            float3 w = pow(abs(n), 4.f);
-            w /= max(1.e-5f,w.x+w.y+w.z);
-            uint slot = pcT.firstVisible >> 16u;
-            float4 texel = textures[NonUniformResourceIndex(slot)].Sample(samplers[0],p.zy)*w.x
-                         + textures[NonUniformResourceIndex(slot)].Sample(samplers[0],p.xz)*w.y
-                         + textures[NonUniformResourceIndex(slot)].Sample(samplers[0],p.xy)*w.z;
-            blade.albedo *= texel.rgb;
-            blade.roughness = texel.a;
-            // Same packed detail pair as the ground. Project each
-            // tangent slope in the basis used for the colour above.
-            // Keep the geometric normal for the receiver bias.
-            uint relief = pcT.firstVisible & 65535u;
-            float4 side = textures[NonUniformResourceIndex(relief)].Sample(samplers[0], p.zy);
-            float4 top = textures[NonUniformResourceIndex(relief)].Sample(samplers[0], p.xz);
-            float4 end = textures[NonUniformResourceIndex(relief)].Sample(samplers[0], p.xy);
-            float2 a = 2.f*side.rg-1.f, b = 2.f*top.rg-1.f, c = 2.f*end.rg-1.f;
-            float3 slope = float3(0.f,a.y,a.x)*w.x + float3(b.x,0.f,b.y)*w.y + float3(c,0.f)*w.z;
-            blade.normal = normalize(n + .76f*(slope - n*dot(n, slope)));
-            blade.ambientVisibility = dot(w, float3(side.a,top.a,end.a));
-        }
-        blade.cortaoExclusion = IN.color.a < 1.5f ? .60f : 0.f;
-        blade.moss = 0.f;
-        blade.sandShadow = 0.f;
-        blade.snow = 0;
-        blade.scatter = 0;
-        blade.trackDepth = 0;
-        blade.film = 0.f;
-        blade.wet = pcT.frameUniforms.Get().clouds.rain * saturate(blade.normal.y);
-        if (IN.color.a > 1.5f)
-        {
-            blade.wet = max(blade.wet, .92f*IN.reliefSlope.x);
-            blade.albedo *= lerp(1.f.xxx, float3(.64f,.89f,1.23f), IN.reliefSlope.y);
-        }
-        // Ground scatter can share a terrain layer. Exposed ledges catch
-        // powder, while the sides and the wet undersides stay mineral.
-        if (IN.color.a > 1.5f && pcT.firstVisible != 0xffffffffu)
-        {
-            float snowLine = pcT.frameUniforms.Get().snowLine;
-            float up = lerp(blade.normal.y, blade.shadowNormal.y, .35f);
-            float cap = TerrainSnowCover(snowLine, IN.worldPos.y, up) * smoothstep(.34f, .90f, up);
-            blade.snow = cap;
-            blade.scatter = .35f * cap;
-            blade.wet *= 1.f - cap;
-            blade.albedo = lerp(blade.albedo, TerrainPowder, .93f * cap);
-            blade.roughness = lerp(blade.roughness, .88f, cap);
-        }
-        blade.albedo *= 1.f - .32f*blade.wet;
-        blade.roughness = lerp(blade.roughness, .24f, blade.wet);
-        return blade;
-    }
+        return TerrainScatterSurface(IN);
     float2 xz = IN.worldPos.xz;
     float3 dxWorld = ddx(IN.worldPos), dyWorld = ddy(IN.worldPos);
     float footprint = max(length(dxWorld.xz), length(dyWorld.xz));
@@ -265,12 +266,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                 // Preserve scanned near-field relief. The shore band still
                 // darkens the authored sand at the waterline.
                 bool scanned = pcT.reliefSettings.z != 0xffffffffu;
-                float ripple = sin(dot(xz, float2(2.4f, 4.6f)) + grain.x * 6.0f);
-                float wind = (1.0f - smoothstep(.1f, .5f, footprint)) * ripple;
-                float4 soil = WorldPaletteSample(pcT.frameUniforms, PALETTE_GROUND,
-                    PaletteWeights(IN.color.rb), material);
                 float grassDetail = MeadowGrowth(xz) * (1.f - smoothstep(2.f, 12.f, footprint));
-                float3 grass = soil.rgb * (1.f + .14f * grain.x + .31f * grassDetail);
                 // Pale windblown sand above a darker, smoother intertidal strip.
                 // Both bands follow the actual terrain and the configured ocean.
                 float pale = 1.f - smoothstep(34.f, 158.f, shore + 15.f * grain.x);
@@ -278,9 +274,6 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                 // patches. Keep the sand saturated at the waterline itself.
                 float wetReach = 1.f + .85f * broad.x;
                 float beachDry = smoothstep(1.25f, 7.5f, shore / wetReach + clamp(grain.x, -1.f, 1.f));
-                float3 dune = lerp(soil.rgb * 1.16f, lerp(soil.rgb, float3(.97f,.81f,.55f), .76f), pale);
-                float3 sand = lerp(soil.rgb * float3(.24f,.21f,.18f), dune, beachDry)
-                            * (1.f + .10f * grain.x + .05f * wind);
                 if (scanned)
                 {
                     // Wet sand holds a thin film where the water recedes.
@@ -367,6 +360,15 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                         MeadowMoss(surface, IN.worldPos, footprint, pasture*ridge*(1.f-petal),
                                    roots.yz + .34f*pad.yz);
                     }
+                    // Integrate grass colour into the ground as individual
+                    // stems fall below pixel size. Keep the same damp field
+                    // boundaries and filtered growth bands as the cards.
+                    float sward = DampMeadowWeight(IN.color.rgb, N.y, shore) * meadow
+                                * smoothstep(2.f,8.f,aboveRiver) * smoothstep(.013f,.094f,pastureWidth);
+                    float straw = smoothstep(-.31f,.29f, .72f*grassDetail + .68f*bars.x
+                                                       + .50f*pockets.x + .39f*broad.x);
+                    float3 crown = lerp(float3(.068f,.083f,.024f),float3(.215f,.176f,.071f),straw);
+                    surface.albedo = lerp(surface.albedo, crown, .54f*sward);
                     cover.y = soilMask.x * (1.f - smoothstep(680.f,930.f,IN.worldPos.y));
                     float damp = 1.f - beachDry;
                     swashWet = cover.y * damp;
@@ -423,16 +425,26 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                     surface.roughness = lerp(surface.roughness, .26f, swashWet);
                     // Scanned ground keeps its pigment but still carries turf and sand relief.
                     surface.cortaoExclusion = lerp(.60f * meadowTurf, .90f, cover.y);
-                    cover = 0.f;
+                    surface.normal = normalize(surface.normal);
                 }
                 else
+                {
+                    float ripple = sin(dot(xz, float2(2.4f, 4.6f)) + grain.x * 6.0f);
+                    float wind = (1.0f - smoothstep(.1f, .5f, footprint)) * ripple;
+                    float4 soil = WorldPaletteSample(pcT.frameUniforms, PALETTE_GROUND,
+                        PaletteWeights(IN.color.rb), material);
+                    float3 grass = soil.rgb * (1.f + .14f * grain.x + .31f * grassDetail);
+                    float3 dune = lerp(soil.rgb * 1.16f, lerp(soil.rgb, float3(.97f,.81f,.55f), .76f), pale);
+                    float3 sand = lerp(soil.rgb * float3(.24f,.21f,.18f), dune, beachDry)
+                                * (1.f + .10f * grain.x + .05f * wind);
                     surface.cortaoExclusion = dot(cover, float2(.60f, .90f));
-                surface.albedo = surface.albedo * saturate(1.0f - cover.x - cover.y)
-                               + grass * cover.x + sand * cover.y;
-                surface.roughness = lerp(surface.roughness,soil.a,cover.x);
-                surface.roughness = lerp(surface.roughness,lerp(.26f,soil.a,beachDry),cover.y);
-                surface.normal = normalize(lerp(surface.normal,N,cover.x + cover.y)
-                                         + float3(.025f,0,.048f) * wind * cover.y);
+                    surface.albedo = surface.albedo * saturate(1.0f - cover.x - cover.y)
+                                   + grass * cover.x + sand * cover.y;
+                    surface.roughness = lerp(surface.roughness,soil.a,cover.x);
+                    surface.roughness = lerp(surface.roughness,lerp(.26f,soil.a,beachDry),cover.y);
+                    surface.normal = normalize(lerp(surface.normal,N,cover.x + cover.y)
+                                             + float3(.025f,0,.048f) * wind * cover.y);
+                }
             }
             // The 19.5 m overview carries the broad root-bed colour. Keep
             // smaller pockets of dried turf on exposed inland benches after

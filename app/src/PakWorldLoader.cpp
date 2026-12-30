@@ -163,6 +163,37 @@ void PostLoadTail(tour::World& world, const std::string& pakStem, app::ProjectRu
         // the viewer-side freeze + on-load BVH rebuild.
         if (const char* lsf = std::getenv("TOURMALINE_LEGACY_STATIC_FALLBACK"))
             world.legacyStaticFallback = std::atoi(lsf) != 0;
+        // Resolve the source looks before folding pages. Rebuilding the
+        // merged world (including additive load/removal) must keep the sky.
+        const auto resolveSky = [&](tour::SceneEnv& look) {
+            if (look.skyboxUri.empty() || look.skyboxAtmosphere)
+                return;
+            std::string why;
+            auto bytes = session.ReadAssetByPath(smvk::kCatalogKindSkybox, look.skyboxUri, why);
+            if (!bytes || bytes->empty()) {
+                std::cerr << "[App] skybox '" << look.skyboxUri << "' unresolved: " << why << "\n";
+                return;
+            }
+            try {
+                auto sky = tour::ReadSkyboxAsset(nlohmann::json::parse(*bytes));
+                sky.environment.skyboxUri = look.skyboxUri;
+                sky.environment.skyboxAtmosphere = sky.atmosphere;
+                sky.environment.zonePriority = look.zonePriority;
+                look = std::move(sky.environment);
+            } catch (const std::exception& ex) {
+                std::cerr << "[App] skybox '" << look.skyboxUri
+                          << "' failed to parse: " << ex.what() << "\n";
+            }
+        };
+        for (auto& page : world.pages) {
+            if (!page)
+                continue;
+            auto& scene = page->m_hierarchy;
+            resolveSky(scene.environment);
+            resolveSky(scene.defaultEnvironment);
+            for (auto& row : scene.tables.envs)
+                resolveSky(row.environment);
+        }
         ApplyCookedStaticFlags(world, pakStem);
         world.ResolveAndFixup_pages();
     }
@@ -215,36 +246,6 @@ void PostLoadTail(tour::World& world, const std::string& pakStem, app::ProjectRu
                 break;
         }
         std::cerr << "[KD] skinned draw nodes: " << n << "\n";
-    }
-    // SKYBOX RESOLUTION (SceneEnv::skyboxUri -> the reusable .skybox
-    // asset): the scene's authored skybox URI names a .skybox blob in the
-    // content session. Load + parse it and OVERRIDE the scene's inline
-    // sky/sun/fog look (the resolved environment) and the physical
-    // scattering profile (the world effects' atmosphere). A missing or
-    // malformed skybox is a loud, soft failure — the inline env stands
-    // (the author sees the error and the scene still renders).
-    {
-        const std::string& uri = world.m_hierarchy.environment.skyboxUri;
-        if (!uri.empty()) {
-            std::string rErr;
-            std::optional<std::vector<uint8_t>> bytes =
-                session.ReadAssetByPath(smvk::kCatalogKindSkybox, uri, rErr);
-            if (!bytes || bytes->empty()) {
-                std::cerr << "[App] skybox '" << uri << "' unresolved: " << rErr << "\n";
-            } else {
-                try {
-                    tour::SkyboxAsset skybox = tour::ReadSkyboxAsset(nlohmann::json::parse(
-                        std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size())));
-                    skybox.environment.skyboxUri.clear(); // a definition never self-references
-                    world.m_hierarchy.environment = skybox.environment;
-                    if (world.terrainSource.effects)
-                        world.terrainSource.effects->atmosphere = skybox.atmosphere;
-                } catch (const std::exception& ex) {
-                    std::cerr << "[App] skybox '" << uri << "' failed to parse: " << ex.what()
-                              << "\n";
-                }
-            }
-        }
     }
 }
 
@@ -314,7 +315,8 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
                                           smvk::OverlayVfs& contentVfs,
                                           tour::TextureStreamer* sceneStreamer,
                                           app::ProjectRuntime& session,
-                                          size_t nodeBudget) {
+                                          size_t nodeBudget,
+                                          const tour::GeometryBudget& geometry) {
     // Optick: the synchronous scene-load path (startup / scene-switch
     // latency, not steady frame cost) — stage scopes below.
     SMVK_PROFILE_IO("PakWorld_Load");
@@ -348,11 +350,11 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
                 return nullptr;
             }
             world->ResolveAndFixup_pages();
+            if (!session.AdoptPakBackend(pre.scenePak, pre.backend)) {
+                std::cerr << "[App] unknown terrain provider '" << pre.scenePak << "'\n";
+                return nullptr;
+            }
             contentVfs.Mount(pre.backend, 10, pre.scenePak);
-            // The shared-image lane: the backend adopts into the
-            // session's registry too (every later read rides the same
-            // image + the same provider selection).
-            session.AdoptPakBackend(pre.scenePak, pre.backend);
             return world;
         }
         std::cerr << "[App] no loadable scenes: " << lerr << "\n";
@@ -407,29 +409,17 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
                                                                   pre.backend,
                                                                   ctx,
                                                                   sceneStreamer,
-                                                                  pre.image,
                                                                   nullptr,
                                                                   manifest,
                                                                   uint32_t(sceneIndex),
                                                                   pre.cameraPos,
                                                                   pre.viewDir);
-        // Bound streaming to the GPU-scene mesh budget so a dense area never
-        // oversubscribes the GPU-driven path (and spills to the legacy direct).
-        // TOURMALINE_COARSE_ONLY=1 (correctness-first): load only the entry
-        // scene's coarse LOD - no fine pages stream in - so the island renders
-        // at coarse detail while the representation issues are worked through.
-        const uint32_t budget = std::getenv("TOURMALINE_COARSE_ONLY")
-                                    ? uint32_t(world->meshLocations.size())
-                                    : tour::kMaxMeshes;
-        streamer->SetMaxLoadedMeshes(budget);
-        // Configurable geometry memory budget (resident VERTICES). 0 = auto
-        // (85% of the static vertex arena). The vertex stride is 16 B (the
-        // shading stream is the binding constraint), so MB -> vertices / 16.
-        if (const char* gEnv = std::getenv("TOURMALINE_GEOMETRY_BUDGET_MB")) {
-            const long long mb = std::atoll(gEnv);
-            if (mb > 0)
-                streamer->SetMaxLoadedVertices(uint64_t(mb) * 1024ull * 1024ull / 16ull);
-        }
+        ConfigurePageStreamer(*streamer,
+                              geometry,
+                              smvk::staticVertexFmtHeap.m_staticVertexBlock.Capacity(),
+                              uint32_t(world->meshLocations.size()),
+                              tour::kMaxMeshes,
+                              std::cerr);
         world->SetPageStreamer(std::move(streamer));
     }
     std::cerr << "[App] entry scene loaded (" << (scenes.size() - 1)
@@ -440,8 +430,11 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
     // the shared-image lane. The anim resolution + every later
     // read ride the session's provider selection; the overlay is
     // no longer a content source on any runtime path.
+    if (!session.AdoptPakBackend(pre.scenePak, pre.backend)) {
+        std::cerr << "[App] unknown scene provider '" << pre.scenePak << "'\n";
+        return nullptr;
+    }
     contentVfs.Mount(pre.backend, 10, pre.scenePak);
-    session.AdoptPakBackend(pre.scenePak, pre.backend);
     PostLoadTail(*world, StemOf(pre.scenePak), session);
     // Prespecified baked placement instancers: the authored PointInstancer
     // clouds the cook embedded as BakedPlacement blobs. The renderer
@@ -457,7 +450,8 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
                                               smvk::OverlayVfs& contentVfs,
                                               tour::TextureStreamer* sceneStreamer,
                                               app::ProjectRuntime* session,
-                                              size_t nodeBudget) {
+                                              size_t nodeBudget,
+                                              const tour::GeometryBudget& geometry) {
     SMVK_PROFILE_IO("ProjectWorld_Load");
     // EVERY listed pak must have preloaded clean — one missing or
     // corrupt archive fails the launch, NAMED, before anything loads
@@ -480,9 +474,11 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
     // the audio element's sound decodes, game ReadAsset calls)
     // serves through the same images + the same provider selection.
     for (const PakPreload& p : preloads) {
+        if (session && !session->AdoptPakBackend(p.scenePak, p.backend)) {
+            std::cerr << "[App] unknown project provider '" << p.scenePak << "'\n";
+            return nullptr;
+        }
         contentVfs.Mount(p.backend, 10, p.scenePak);
-        if (session)
-            session->AdoptPakBackend(p.scenePak, p.backend);
     }
 
     const PakPreload& entry = preloads[entryPakIndex];
@@ -528,17 +524,20 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
     // its original URI. v1 note: the cross-pak path takes the
     // DEFAULT sampler (the pak-served path's payload filters stay
     // with the owning pak's own loads).
-    smvk::ExternalTextureResolver resolver =
-        [&ctx, session](tour::WorldPage& c, const std::string& uri) -> smvk::TextureHandle {
+    tour::DistrictTextureReader readTexture = [session](const std::string& uri) {
         const std::string norm = smvk::NormalizeAssetUri(uri).Str();
-        const std::string probe = norm.empty() ? uri : norm;
-        std::string rErr;
-        std::optional<std::vector<uint8_t>> bytes =
-            session->ReadAssetByPath(smvk::kCatalogKindTexture, probe, rErr);
-        if (!bytes || bytes->empty()) {
+        std::string err;
+        auto bytes =
+            session->ReadAssetByPath(smvk::kCatalogKindTexture, norm.empty() ? uri : norm, err);
+        if (!bytes || bytes->empty())
             std::cerr << "[App] cross-pak texture unresolved: " << uri << "\n";
+        return bytes;
+    };
+    smvk::ExternalTextureResolver resolver =
+        [&ctx, &readTexture](tour::WorldPage& c, const std::string& uri) -> smvk::TextureHandle {
+        auto bytes = readTexture(uri);
+        if (!bytes || bytes->empty())
             return {};
-        }
         std::vector<smvk::KtxMemoryJob> jobs;
         jobs.push_back(smvk::KtxMemoryJob{0, bytes->data(), bytes->size(), uri});
         smvk::ParallelTextureStats stats;
@@ -610,29 +609,17 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
                                                                   entry.backend,
                                                                   ctx,
                                                                   sceneStreamer,
-                                                                  entry.image,
-                                                                  &resolver,
+                                                                  readTexture,
                                                                   manifest,
                                                                   uint32_t(entryIdx),
                                                                   entry.cameraPos,
                                                                   entry.viewDir);
-        // Bound streaming to the GPU-scene mesh budget so a dense area never
-        // oversubscribes the GPU-driven path (and spills to the legacy direct).
-        // TOURMALINE_COARSE_ONLY=1 (correctness-first): load only the entry
-        // scene's coarse LOD - no fine pages stream in - so the island renders
-        // at coarse detail while the representation issues are worked through.
-        const uint32_t budget = std::getenv("TOURMALINE_COARSE_ONLY")
-                                    ? uint32_t(world->meshLocations.size())
-                                    : tour::kMaxMeshes;
-        streamer->SetMaxLoadedMeshes(budget);
-        // Configurable geometry memory budget (resident VERTICES). 0 = auto
-        // (85% of the static vertex arena). The vertex stride is 16 B (the
-        // shading stream is the binding constraint), so MB -> vertices / 16.
-        if (const char* gEnv = std::getenv("TOURMALINE_GEOMETRY_BUDGET_MB")) {
-            const long long mb = std::atoll(gEnv);
-            if (mb > 0)
-                streamer->SetMaxLoadedVertices(uint64_t(mb) * 1024ull * 1024ull / 16ull);
-        }
+        ConfigurePageStreamer(*streamer,
+                              geometry,
+                              smvk::staticVertexFmtHeap.m_staticVertexBlock.Capacity(),
+                              uint32_t(world->meshLocations.size()),
+                              tour::kMaxMeshes,
+                              std::cerr);
         world->SetPageStreamer(std::move(streamer));
     }
     std::cerr << "[App] project entry scene loaded (" << (scenes.size() - 1)

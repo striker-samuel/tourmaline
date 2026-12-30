@@ -84,6 +84,18 @@ class WorldChannels {
         channels_.emplace(d.id, std::move(channel));
         return true;
     }
+    // Atomically adopt a detached set (e.g. authored weather). Validate
+    // both keys first. Existing registrations and provider pointers survive.
+    bool Adopt(WorldChannels& staged) {
+        if (&staged == this || staged.world_ != world_)
+            return false;
+        for (const auto& [id, channel] : staged.channels_)
+            if (channels_.count(id) || names_.count(channel->Descriptor().name))
+                return false;
+        channels_.merge(staged.channels_);
+        names_.merge(staged.names_);
+        return true;
+    }
     IWorldChannel* Find(ChannelId id) const noexcept {
         auto it = channels_.find(id);
         return it == channels_.end() ? nullptr : it->second.get();

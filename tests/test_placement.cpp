@@ -18,6 +18,7 @@
 #include <Engine/Placement/baked_placement_pak.h>
 #include <Engine/Placement/baked_placement_runtime.h>
 #include <Engine/Placement/placement_cache.h>
+#include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/placement_domain.h>
 #include <Engine/Placement/placement_draw.h>
 #include <Engine/Placement/placement_eval.h>
@@ -2576,6 +2577,38 @@ void TestTerrainBrush() {
                   alpha->sample(0, 0) == .5f,
               "bilinear mask sampling");
     }
+    {
+        auto field = g;
+        auto at = [&](int x) -> float& { return field.heights.heights[32 * 65 + 32 + x]; };
+        brush::Tip tip;
+        tip.profile = brush::Profile::Crease;
+        TerrainBrushStamp(field, TerrainBrushOp::Lower, 32, 32, 10, 1, 0, tip);
+        Check(at(0) == -1 && at(6) > 0 && at(10) == 0, "crease cuts a groove with raised banks");
+        Check(brush::TipSampler(tip).falloff(.6f) == 0, "unsigned destinations never reverse");
+        field = g;
+        tip.profile = brush::Profile::Plateau;
+        tip.depth = 2;
+        at(1) = -4;
+        TerrainBrushStamp(field, TerrainBrushOp::Raise, 32, 32, 10, 1, 0, tip);
+        Check(at(0) == 1 && at(1) == -4, "depth mask protects the far side of the ledge");
+        tip.imbed = 5;
+        TerrainBrushStamp(field, TerrainBrushOp::Raise, 32, 32, 10, 1, 0, tip);
+        Check(at(0) == 1 && at(1) == -3, "positive imbed moves the band down");
+        auto stripe = std::make_shared<brush::Alpha>();
+        for (int i = 0; i < stripe->side * stripe->side; ++i)
+            stripe->pixels[i] = i % stripe->side < stripe->side / 2 ? 0 : 255;
+        tip = {};
+        tip.texture = stripe;
+        tip.textureMeters = 8;
+        tip.textureMix = 1;
+        Check(stripe->repeat(-.25f, 0) == 1 && stripe->repeat(.25f, 0) == 0 &&
+                  stripe->repeat(0, 0) == .5f,
+              "texture wraps bilinearly at negative world coordinates");
+        field = g;
+        TerrainBrushStamp(field, TerrainBrushOp::Raise, 32, 32, 10, 1, 0, tip);
+        TerrainBrushStamp(field, TerrainBrushOp::Raise, 34, 32, 10, 1, 0, tip.oriented(0, 1));
+        Check(at(2) == 0 && at(-2) > 1, "overlapping rotated dabs share world texture coordinates");
+    }
     // Raise at center: center rises by strength, far samples untouched.
     ::tour::TerrainBrushStamp(g, ::tour::TerrainBrushOp::Raise, 32.0f, 32.0f, 4.0f, 1.0f, 0.0f);
     Check(g.heights.heights[32 * 65 + 32] == 1.0f, "place.brush.raise-center");
@@ -2788,6 +2821,41 @@ void TestWorldBridge() {
     // The bridge derives texel = gBlock/tileRes from the META, so give
     // the meta the matching gBlock (production: 256/256).
     field.meta.gBlock = 8.0f;
+    {
+        // Four 4 m generation tiles per side. Other painted channels
+        // cannot activate the canopy. A corner texel reaches the three
+        // neighboring tiles through the bilinear sampling halo.
+        auto pixels = sTiles;
+        tour::WorldMaskGrid density{&pixels, 2, sRes};
+        std::vector<glm::vec4> rects;
+        Check(tour::CollectCanopyTiles(field.meta, density, 0.f, rects) && rects.size() == 16 &&
+                  rects.front() == glm::vec4(-8, -8, -4, -4) &&
+                  rects.back() == glm::vec4(4, 4, 8, 8),
+              "place.canopy-full-negative-origin");
+        for (auto& tile : pixels)
+            for (size_t i = 1; i < tile.size(); i += 4)
+                tile[i] = 0;
+        Check(tour::CollectCanopyTiles(field.meta, density, 0.f, rects) && rects.empty(),
+              "place.canopy-full-skip-zero-density");
+        pixels[3][1] = 255;
+        Check(tour::CollectCanopyTiles(field.meta, density, 0.f, rects) &&
+                  rects ==
+                      std::vector<glm::vec4>{
+                          {-4, -4, 0, 0}, {0, -4, 4, 0}, {-4, 0, 0, 4}, {0, 0, 4, 4}},
+              "place.canopy-full-cross-mask-halo");
+        Check(tour::CanopyConfig::ResidentLimit(8ull << 30, 512) == 128 &&
+                  tour::CanopyConfig::ResidentLimit(16ull << 30, 512) == 512 &&
+                  tour::CanopyConfig::ResidentLimit(8ull << 30, 64) == 64,
+              "canopy.device-tier-budget");
+        std::vector<glm::vec4> painted{{1, 0, 2, 1}, {-1, 0, 0, 1}, {0, 0, 1, 1}};
+        tour::PrioritizeCanopyTiles(painted, {.5f, .5f}, 2);
+        Check(painted.size() == 3 && painted[0].x == 0 && painted[1].x == -1,
+              "canopy.nearest-painted-stable-tie");
+        tour::PrioritizeCanopyTiles(painted, {2.f, .5f}, 2);
+        Check(painted[0].x == 1 && painted[1].x == 0, "canopy.nearest-revisit");
+        Check(!tour::CollectCanopyTiles(field.meta, {}, 0.f, rects) && rects.empty(),
+              "place.canopy-full-invalid-source");
+    }
     ::tour::EcotopeMaskData eco;
     Check(::tour::HarvestWorldEcotope(
               field.meta, grid, glm::vec2(-2.0f, 0.0f), glm::vec2(4.0f, 6.0f), eco),
@@ -3008,6 +3076,12 @@ void TestWorldResidency() {
         Check(sysE.PublishActivation(::tour::TileKey{::tour::TileID{0, 0, 0}, 101}, genE),
               "place.res.edits-new-publish");
         Check(sysE.residentTileCount() == 1, "place.res.edits-resident");
+        sysE.InvalidateRegion(101, 64.f, {2, 2}, {4, 4}, 2.f);
+        sysE.UpdateResidency(101, 64.f, nullptr, 0, deps, 0, actsE);
+        Check(!sysE.findTile(101, {0, 0, 0}), "place.res.no-stale-slot-after-last-mask-erased");
+        sysE.UpdateResidency(101, 64.f, rectE, 1, deps, 1, actsE);
+        Check(actsE.size() == 1 && actsE[0].generation > genE && !actsE[0].regenerate,
+              "place.res.return-after-unseen-edit");
     }
 
     // Region invalidation + the neighbor HALO: a stamp at the exact
@@ -3571,6 +3645,25 @@ void TestTerrainTracks() {
     Check(continuous, "terrain-tracks.profile-phase-survives-split-strokes");
 }
 
+static void TestCanopyColumn() {
+    using namespace tour;
+    glm::vec4 planes[6]{};
+    planes[0] = {1, 0, 0, -11};
+    const glm::vec2 half(10, 5);
+    Check(!CanopyColumnVisible({}, half, planes), "canopy.column-x-outside");
+    Check(CanopyColumnVisible({1, 0}, half, planes), "canopy.column-touch-kept");
+    // No single plane excludes an infinite column, but y >= 100 - x
+    // and y <= 80 + z have no common solution on this tile.
+    planes[0] = {1, 1, 0, -100};
+    planes[1] = {0, -1, 1, 80};
+    Check(!CanopyColumnVisible({}, half, planes), "canopy.column-disjoint-y");
+    Check(CanopyColumnVisible({5, 0}, half, planes), "canopy.column-grazing-corner");
+    planes[1] = {};
+    Check(CanopyColumnVisible({-10000, 0}, half, planes), "canopy.column-open-y");
+    planes[0].y = std::numeric_limits<float>::quiet_NaN();
+    Check(CanopyColumnVisible({}, half, planes), "canopy.column-invalid-plane");
+}
+
 static void TestCanopyAnchor() {
     using namespace tour;
     const auto forest = [](int x, uint32_t mix) {
@@ -3586,6 +3679,69 @@ static void TestCanopyAnchor() {
         return data;
     };
     constexpr uint32_t stand = (76u << 24) | 7u;
+    // A non-power-of-two texel pitch puts cell 5499 on opposite sides
+    // of a density bin for reciprocal multiply and single-step division.
+    // The gameplay lookup must find the tree emitted by the GPU.
+    {
+        auto stripe = forest(7, stand);
+        auto& mask = stripe.eco;
+        mask.width = mask.height = 129;
+        mask.origin = stripe.domain.extentMin;
+        mask.spacing = glm::vec2(7.8125f);
+        mask.weights.resize(mask.width * mask.height);
+        for (size_t i = 0; i < mask.weights.size(); ++i)
+            mask.weights[i] = float((i % mask.width) & 1u);
+        std::vector<TreeCylinder> hits;
+        const TrunkShape shape[] = {{.3f, 10.f}};
+        QueryCanopy(stripe, {7, 0, 0}, shape, {7645, 146}, {7646, 147}, hits);
+        Check(hits.size() == 1 && hits[0].id.w[0] == 0xa03bcbfbu,
+              "canopy.anchor-reciprocal-density-boundary");
+    }
+    {
+        auto source = forest(-1, stand);
+        const TileID tile{-1, 0, 0};
+        CanopyDecision decision;
+        constexpr uint32_t cells = CanopyConfig::Side * CanopyConfig::Side;
+        Check(!InspectCanopyCell(source, tile, 0, 0, decision) &&
+                  !InspectCanopyCell(source, tile, 2, cells, decision),
+              "canopy.inspect-invalid-input");
+        const TrunkShape shape[] = {{.3f, 10.f}, {.15f, 5.f}};
+        std::vector<TreeCylinder> hits;
+        source.eco.weights.assign(4, .5f);
+        QueryCanopy(source, tile, shape, {-1000, 0}, {0, 1000}, hits);
+        size_t next = 0;
+        bool match = true;
+        for (uint32_t i = 0; i < cells; ++i) {
+            if (!InspectCanopyCell(source, tile, 2, i, decision) ||
+                decision.accepted != (decision.draw < decision.threshold)) {
+                match = false;
+                break;
+            }
+            if (!decision.accepted)
+                continue;
+            if (next >= hits.size() || hits[next].id != decision.id ||
+                hits[next].species != decision.species || hits[next].scale != decision.scale ||
+                hits[next].root.x != decision.xz.x || hits[next].root.z != decision.xz.y) {
+                match = false;
+                break;
+            }
+            ++next;
+        }
+        Check(match && next && next < cells && next == hits.size(), "canopy.inspect-query-parity");
+        source.eco.weights.assign(4, 0.f);
+        Check(InspectCanopyCell(source, tile, 2, 0, decision) && !decision.accepted &&
+                  decision.threshold == 0.f,
+              "canopy.inspect-rejection");
+        source.eco.channels = 4;
+        source.eco.weights.assign(16, 0.f);
+        std::fill_n(source.eco.weights.begin() + 4, 4, 1.f);
+        source.stands.clear();
+        Check(InspectCanopyCell(source, tile, 2, 0, decision) && decision.accepted &&
+                  decision.channel == 1 && decision.stand == 0,
+              "canopy.inspect-green-fallback");
+        source.stands.push_back(1);
+        Check(!InspectCanopyCell(source, tile, 2, 0, decision), "canopy.inspect-malformed-stands");
+    }
     auto left = forest(-1, stand);
     auto right = forest(0, stand);
     const CanopyAnchor sample{{0, 62, 500}, 1u, 76u, 94u, 35.f};
@@ -3629,6 +3785,7 @@ static void TestCanopyAnchor() {
 }
 
 int main() {
+    TestCanopyColumn();
     TestCanopyAnchor();
     TestTerrainTracks();
     TestSplineProducer();

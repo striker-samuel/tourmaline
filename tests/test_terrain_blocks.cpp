@@ -13,6 +13,7 @@
 #include <iostream>
 #include <vector>
 
+#include <Engine/Renderer/ray_ground_bake.h>
 #include <Engine/Rendergraph/terrain.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_fog_shadow.h>
@@ -94,9 +95,91 @@ smvk::terrain::MaskSet CheckerMasks() {
     return m;
 }
 
+// Model cooker input one tile at a time and compare every byte with
+// independent CPU terrain sampling, including extent clamps and seams.
+bool RayGroundAgreement(bool packed) {
+    namespace t = smvk::terrain;
+    using namespace tour::worldchannels;
+    using namespace tour::ray_hulls;
+    t::TerrainHField field;
+    auto& m = field.meta;
+    m.worldSize = 3072.f;
+    m.originX = -237.5f;
+    m.originZ = 875.f;
+    m.gBlock = 512.f;
+    m.hTileSize = 1024.f;
+    m.heightR16 = packed;
+    if (packed) {
+        m.resolution.world = Resolution::Quarter;
+        m.resolution.overrides[size_t(Surface::Coverage)] = Resolution::Half;
+        m.resolution.overrides[size_t(Surface::Density)] = Resolution::Full;
+    }
+    m.hRes = m.resolution.Cells(Surface::Height, 1024);
+    GroundBake samples(m);
+    std::vector<uint8_t> result;
+    if (samples.Finish(result) || samples.Height(0, 0, {}))
+        return false;
+    const auto nh = field.tilesPerAxis(), ns = t::BlocksPerAxis(m);
+    field.tiles.resize(nh * nh);
+    for (unsigned z = 0; z < nh; ++z)
+        for (unsigned x = 0; x < nh; ++x) {
+            auto& tile = field.tiles[z * nh + x];
+            tile.resize(m.HeightBytes());
+            for (size_t i = 0; i < tile.size(); ++i)
+                tile[i] = uint8_t(i * 123u + (i >> 11) + 71 * x + 47 * z);
+            if (!samples.Height(x, z, tile))
+                return false;
+        }
+    std::vector<std::vector<uint8_t>> masks(ns * ns);
+    for (unsigned z = 0; z < ns; ++z)
+        for (unsigned x = 0; x < ns; ++x) {
+            auto& tile = masks[z * ns + x];
+            tile.resize(m.resolution.MaskBytes(t::kMaskTileRes));
+            for (size_t i = 0; i < tile.size(); ++i)
+                tile[i] = uint8_t((i * 97u) ^ (i >> 8) ^ (53 * x + 91 * z));
+            // Guarantee all three palette rows and a hole at cell centres.
+            // A periodic byte pattern alone can alias the quarter-res plane.
+            constexpr unsigned step = t::kMaskTileRes / t::kBlockLods[2];
+            for (unsigned k = 0; k < 4; ++k) {
+                const auto o =
+                    m.resolution.MaskOffsets(step / 2 + k * step, step / 2, t::kMaskTileRes);
+                tile[o[0]] = k == 1 ? 255 : 0;
+                tile[o[2]] = k == 2 ? 255 : 0;
+                tile[o[3]] = k == 3 ? 0 : 255;
+            }
+            if (!samples.Mask(x, z, tile))
+                return false;
+        }
+    const t::MaskSet grid{&masks, ns, t::kMaskTileRes, {}};
+    const auto cell = [&](float x, float z) {
+        const auto v = t::SampleMaskRGBA(grid, m, m.worldSize, x, z);
+        const auto w = WorldPalette::Weights(v.r, v.b);
+        return v.a < .5f ? -1 : w.x >= std::max(w.y, w.z) ? 0 : (w.y >= w.z ? 1 : 2);
+    };
+    Asset ref;
+    std::vector<unsigned> slots;
+    const unsigned n = ns * t::kBlockLods[2];
+    std::vector<uint8_t> expected;
+    if (!samples.Finish(result) ||
+        !Ground(
+            ref,
+            slots,
+            m.originX,
+            m.originZ,
+            m.worldSize,
+            n,
+            [&](float x, float z) { return t::SampleHeight(field, x, z); },
+            cell) ||
+        slots.size() != 3 || ref.indices.size() >= 6 * n * n ||
+        !WriteGround(ref, slots, n, expected))
+        return false;
+    return result == expected && !samples.Finish(result, true) && !samples.Mask(0, 0, masks[0]);
+}
 } // namespace
 
 int main() {
+    Check(RayGroundAgreement(false), "terrain.ray-ground-rgba-seams");
+    Check(RayGroundAgreement(true), "terrain.ray-ground-r16-mixed-resolution");
     {
         using tour::terrain_rivers::Decode;
         std::vector<uint8_t> data{'T', 'R', 'V', '1'};
@@ -362,8 +445,11 @@ int main() {
         Refinements refined;
         Check(refined.Instances(65) == 65 && refined.parents[0] == UINT32_MAX,
               "relief.no-refinement");
-        Check(refined.Add(0) && refined.Add(1) && refined.Add(63) && refined.Add(64) &&
-                  !refined.Add(65),
+        // Four refined leaves meeting at the corner of four different roots.
+        Check(refined.Add(0, 7, 7) && refined.Boundary(0) == 15 && refined.Add(1, 8, 7) &&
+                  refined.Boundary(0) == 13 && refined.Boundary(1) == 14 && refined.Add(63, 7, 8) &&
+                  refined.Add(64, 8, 8) && !refined.Add(65, 9, 8) && refined.Boundary(0) == 5 &&
+                  refined.Boundary(1) == 6 && refined.Boundary(2) == 9 && refined.Boundary(3) == 10,
               "relief.four-parent-limit");
         std::vector<uint32_t> ids;
         refined.DrawRanges(65, [&](uint32_t base, uint32_t count) {
@@ -523,11 +609,13 @@ int main() {
         Check(crowns.firstX == -5 && crowns.firstZ == -5 && crowns.cellSize < crowns.pitch &&
                   crowns.cellSize * 254.f >= 1450,
               "fog.canopy-negative-tile-and-coverage");
-        Check(crowns.SetTile(-5, -5, 0) && crowns.SetTile(-2, -5, 63) && crowns.SetTile(2, 2, 62) &&
-                  crowns.slots[0] == 0x40000001u && crowns.slots[15] == 0x3f000000u,
+        Check(crowns.SetTile(-5, -5, 0) && crowns.SetTile(-4, -5, 511) &&
+                  crowns.SetTile(2, 2, 255) && crowns.slots[0] == 0x02000001u &&
+                  crowns.slots[31] == 0x01000000u,
               "fog.canopy-packed-window");
-        Check(!crowns.SetTile(3, 2, 0) && !crowns.SetTile(-6, 1, 0) && !crowns.SetTile(1, 1, 255) &&
-                  crowns.SetTile(-5, -5, 2) && crowns.slots[0] == 0x40000003u,
+        Check(!crowns.SetTile(3, 2, 0) && !crowns.SetTile(-6, 1, 0) &&
+                  !crowns.SetTile(1, 1, 65535) && crowns.SetTile(-5, -5, 2) &&
+                  crowns.slots[0] == 0x02000003u,
               "fog.canopy-replacement-and-bounds");
         const auto p = make(3, 5, 4, 0);
         Check(p.heightSlot == 5 && p.steps == 32 && Near(p.reach, 800.0f) && Near(p.dirX, 0.6f) &&
@@ -595,6 +683,26 @@ int main() {
                 samples[j * Side + i].height = float(i + 2 * j);
         auto measure = [&] { return Measure(std::span<const Sample, Side * Side>{samples}); };
         Check(measure()[0].error == 0, "lod.planar");
+        auto live = measure();
+        const auto update = [&](unsigned x, unsigned z, float dy, uint32_t mask) {
+            auto& cell = samples[z * Side + x];
+            ChangedSamples dirty;
+            dirty.update(cell, {cell.height + dy, mask}, x, z);
+            Remeasure(live, std::span<const Sample, Side * Side>{samples}, dirty);
+            const auto full = measure();
+            for (size_t i = 0; i < live.size(); ++i)
+                Check(live[i].lo == full[i].lo && live[i].hi == full[i].hi &&
+                          live[i].error == full[i].error,
+                      "lod.partial-equals-full");
+            return !dirty.empty();
+        };
+        Check(!update(32, 32, 0, 0x7fffffffu), "lod.ignore-material-only-edits");
+        Check(update(32, 32, 0, 0xffffffffu) && live[0].error == 1, "lod.hole-intersection");
+        Check(update(32, 32, 0, 0) && !live[0].error, "lod.fill-hole");
+        Check(update(64, 64, 17, 0) && update(64, 64, -17, 0), "lod.undo-shared-peak");
+        Check(update(Side - 1, Side - 1, -12, 0) && update(Side - 1, Side - 1, 12, 0),
+              "lod.corner");
+
         samples[Side + 1].height += 30;
         const auto m = measure();
         Check(m[0].error == 30 && m[Index(0, 0, 2)].error == 30 && m[Index(4, 4, 4)].error == 0,
@@ -634,6 +742,7 @@ int main() {
                 const float y = j == -2 ? 110.f : j <= -4 ? -8.f : 2.f;
                 terrain.blocks.push_back({{100 * i - 50.f, y, 100 * j - 50.f},
                                           {100 * i + 50.f, y + 7.f, 100 * j + 50.f}});
+                terrain.blocks.back().solid = true;
             }
         const glm::vec3 eye(0.f, 20.f, 0.f);
         const auto vp = glm::perspective(glm::radians(50.f), 1.2f, .1f, 2000.f) *
@@ -641,6 +750,10 @@ int main() {
         tour::TerrainGeometry view;
         terrain.SelectBlocks(view, vp, eye, true);
         Check(view.waterBehindRidge && !view.wetBlocks.empty(), "mirror.dry-ridge");
+        terrain.blocks[38].solid = false;
+        terrain.SelectBlocks(view, vp, eye, true);
+        Check(!view.waterBehindRidge, "mirror.root-coverage-hole");
+        terrain.blocks[38].solid = true;
         terrain.SelectBlocks(view, vp, eye, true, -1, 1500.f);
         Check(!view.waterBehindRidge, "mirror.limited-draws");
         auto& root = terrain.blocks[60];
@@ -660,6 +773,56 @@ int main() {
         terrain.blocks[38].min.y = 110.f;
         terrain.SelectBlocks(view, vp, eye, false);
         Check(!view.waterBehindRidge, "mirror.reset");
+
+        // No entire root clears the eye, but a continuous strip inside
+        // the facing roots is high enough to hide the distant sea.
+        for (auto& b : terrain.blocks) {
+            b.min.y = b.min.z < -350.f ? -8.f : 10.f;
+            b.max.y = 95.f;
+            b.solid = true;
+            b.waterPad = 8.f;
+            b.waterMin.fill(b.min.y);
+            if (b.min.z == -150.f)
+                std::fill_n(b.waterMin.begin() + 4, 8, 70.f);
+        }
+        terrain.SelectBlocks(view, vp, eye, true);
+        Check(view.waterBehindRidge && !view.wetBlocks.empty(), "mirror.sub-block-ridge");
+        auto& barrier = terrain.blocks[49];
+        barrier.solid = false;
+        terrain.SelectBlocks(view, vp, eye, true);
+        Check(!view.waterBehindRidge, "mirror.mask-hole");
+        barrier.solid = true;
+        barrier.waterMin[5] = barrier.waterMin[9] = 10.f;
+        terrain.SelectBlocks(view, vp, eye, true);
+        Check(!view.waterBehindRidge, "mirror.narrow-gap");
+    }
+
+    {
+        tour::TerrainGeometry::MeshDraw draw{};
+        draw.vertices = tour::SurfaceMesh::MaxVertices;
+        draw.candidates = 11;
+        Check(draw.TaskGroups() == 0, "scatter.no-batches");
+        draw.batches = 3;
+        Check(draw.Sites() == 33 && draw.TaskGroups() == 2, "scatter.partial-task");
+        draw.candidates = 64;
+        draw.batches = tour::terrain_surfaces::GrassCapacity;
+        smvk::MeshShaderLimits caps{};
+        constexpr auto fullGroups = 2u * tour::terrain_surfaces::GrassCapacity;
+        caps.maxTaskWorkGroupCount[0] = caps.maxTaskWorkGroupTotalCount = fullGroups;
+        Check(draw.TaskGroups() == fullGroups && draw.Fits(caps), "scatter.task-full-capacity");
+        --caps.maxTaskWorkGroupCount[0];
+        Check(!draw.Fits(caps), "scatter.task-axis-fallback");
+        ++caps.maxTaskWorkGroupCount[0];
+        --caps.maxTaskWorkGroupTotalCount;
+        Check(!draw.Fits(caps), "scatter.task-total-fallback");
+        TerrainField field;
+        field.scatterMesh = true;
+        Check(!field.ScatterMeshReady() && field.GroundStages() == smvk::PipelineStageBit_Vertex,
+              "scatter.no-modules-fallback");
+        tour::TerrainGeometry terrain;
+        terrain.meshDraws[0] = draw;
+        terrain.meshCount = 1;
+        Check(!field.UsesScatterMesh(terrain), "scatter.report-vertex-without-modules");
     }
 
     // A single main view drives Main, depth and Hi-Z. A submerged block
@@ -682,7 +845,20 @@ int main() {
         Check(mirror.wetBlocks.empty() && mirror.lodBlocks[3] == std::vector<uint32_t>{0, 1} &&
                   mainView.lodBlocks[3] == std::vector<uint32_t>{3},
               "blocks.mirror-independent-budget");
+        const smvk::DepthSettings depth{.depthFunc = smvk::CompareOp::GreaterEqual};
+        const auto writes = [&](tour::TerrainPass pass, bool solid = false) {
+            const auto state = mainView.GroundDepth(pass, solid, depth);
+            return state.depthFunc == depth.depthFunc && state.writeEnable && state.depthTestEnable;
+        };
+        Check(writes(tour::TerrainPass::Main), "ground.unprimed-or-msaa-writes");
         mainView.mainLoadsTerrainDepth = true;
+        const auto shaded = mainView.GroundDepth(tour::TerrainPass::Main, false, depth);
+        Check(shaded.depthFunc == smvk::CompareOp::Equal && !shaded.writeEnable &&
+                  shaded.depthTestEnable,
+              "ground.replay-exact-depth");
+        Check(writes(tour::TerrainPass::Depth) && writes(tour::TerrainPass::Gbuffer) &&
+                  writes(tour::TerrainPass::Reflection) && writes(tour::TerrainPass::Main, true),
+              "ground.other-passes-preserve-depth-state");
         mainView.ocean = true;
         mainView.riverCount = 1;
         mainView.riverAddress = 1234;
@@ -848,10 +1024,26 @@ int main() {
     {
         using namespace tour::terrain_lod;
         std::vector<uint32_t> indices;
-        BuildBlockIndices(Quads, indices);
-        Check(indices.size() == PatchIndices &&
-                  *std::max_element(indices.begin(), indices.end()) == 356,
-              "lod.patch-vertex-id");
+        BuildSurfaceIndices(Quads, indices);
+        Check(indices.size() == PatchIndices && PatchIndices == 1536 &&
+                  *std::max_element(indices.begin(), indices.end()) == 288,
+              "lod.surface-only-patch");
+        // Surround a resident root with coarse streaming fallbacks. Each
+        // quadrant should stitch exactly its two exterior edges after balance.
+        Tree center{};
+        center.block = 4;
+        center.Select([](auto, auto, auto) { return 12.f; });
+        int lookup[9]{-1, -1, -1, -1, 0, -1, -1, -1, -1};
+        Forest forest{3, std::span<Tree>{&center, 1}, lookup};
+        forest.Balance();
+        unsigned leaves = 0;
+        center.Leaves([&](unsigned x, unsigned z, unsigned span) {
+            ++leaves;
+            const unsigned expected = (x ? 2u : 1u) | (z ? 8u : 4u);
+            Check(span * 2 == Cells && forest.Edges(center, x, z, span) == expected,
+                  "lod.stitch-coarse-root-corner");
+        });
+        Check(leaves == 4, "lod.balanced-center-quadrants");
         Check((1600ull * 290 + PageCount * Side * Side) * sizeof(Sample) < 12ull * 1024 * 1024,
               "lod.40km-resident-samples");
     }
@@ -960,6 +1152,33 @@ int main() {
         const auto fit = ts::FitPlantCards(atlas, 4);
         Check(fit[6] == (40u | (60u << 8) | (30u << 16)), "grass.opacity-margins");
         Check(fit[5] == 96u && fit[7] == 0, "grass.minimum-width-and-empty-cell");
+        Check(ts::GroundCardRadius(320.f) == 240.f && ts::GroundCardRadius(44.f) == 33.f,
+              "scatter.ground-card-dissolve-range");
+        // Even a full circle of the island's finest cells fits at the
+        // new range, including all 64-site near-density batches.
+        for (float dx : {0.f, .25f, .5f, .75f}) {
+            unsigned batches = 0;
+            constexpr float pitch = 1000.f / 128.f;
+            for (int z = -51; z <= 51; ++z)
+                for (int x = -51; x <= 51; ++x) {
+                    const auto edge = [](float q) { return std::max(0.f, std::abs(q) - .5f); };
+                    const float u = edge(float(x) - dx), v = edge(float(z) - dx);
+                    const float d2 = (u * u + v * v) * pitch * pitch;
+                    if (d2 < 384.f * 384.f)
+                        batches += unsigned(std::ceil(ts::ScatterDemand(pitch, d2)));
+                }
+            Check(batches > 10000 && batches <= ts::GrassCapacity, "scatter.full-circle-capacity");
+        }
+        Check(ts::ScatterDemand(7.8125f, 90.f * 90.f) > 2.f &&
+                  ts::ScatterDemand(7.8125f, 130.f * 130.f) > 1.f &&
+                  ts::ScatterDemand(7.8125f, 135.f * 135.f) == 1.f,
+              "scatter.dense-vegetation-reach");
+        Check(ts::ScatterDemand(7.8125f, 35.f * 35.f) >
+                  3.f * ts::ScatterDemand(7.8125f, 35.f * 35.f, true),
+              "scatter.mid-range-vegetation-density");
+        Check(ts::ScatterFirst(0, 1.f) == 0xffff0000u && ts::ScatterFirst(63, 1.f) == 63u * 64u &&
+                  ts::ScatterFirst(3, 3.5f) == 0x800000c0u,
+              "scatter.rigid-layer-has-separate-growth");
         for (uint32_t cell = 0; cell < 256; ++cell) {
             const auto code = [&](unsigned i, float n) {
                 return ts::ScatterCell(cell % 16, cell / 16, i, n);

@@ -279,8 +279,8 @@ endif()
 # per-Shadow-Tile light counts (see engine/shaders/deferredshadow.hlsli +
 # the "DS visualizers" ImGui block). Compiled in via DS_DEBUG_VIZ for the
 # App target (app/CMakeLists.txt) and for DXC (CompileShaders.cmake).
-#   top-level editor builds (except shipping profile) -> always available
-#   embedded/game-only builds -> auto: Debug unless overridden
+#   editor and game builds -> auto: Debug unless overridden
+#   shipping profile -> always disabled
 #   runtime compute shaders use clean base variants when visualization is off
 #   -DTOURMALINE_DS_VIZ=ON  -> force ON at any optimization level
 #                     (the x64-Release-DSViz CMakeSettings preset: release
@@ -530,6 +530,7 @@ if(TOURMALINE_IS_TOP_LEVEL OR TOURMALINE_ENABLE_GAME_HOST)
   # The full stage-tool spawn set Project.exe build uses (Cook/GiBaker/Pak):
   # an embedded game project without Cook.exe or GiBaker.exe fails its own
   # recipe build at the first Cook stage (bake gi on needs GiBaker).
+  add_subdirectory(tools/common)
   add_subdirectory(tools/cook)
   add_subdirectory(tools/gi_baker)
   # pak_cooker BEFORE the hosts: it owns the ENGINE SHADER PACKAGE target
@@ -544,6 +545,7 @@ endif()
 if(TOURMALINE_IS_TOP_LEVEL)
   add_subdirectory(tools/import)
   add_subdirectory(tools/tourinit)
+  add_subdirectory(tools/world_repository)
   add_subdirectory(tools/reference_scene) # CPU TinyBVH reference scene renderer for Material Lab
   # Demo content fetch: downloads the rolling 'demo-content' GitHub
   # release (the cooked sponza_10 project - .tapp manifest + its
@@ -593,6 +595,7 @@ if(TOURMALINE_IS_TOP_LEVEL)
   add_subdirectory(tools/cubemap_plan) # cascaded world-tile cubemap capture scoping aid (the #338 planner)
   add_subdirectory(tools/gi_decal_audit) # GI bake BVH occlusion audit (decal overlay classification)
   add_subdirectory(tools/pak_append) # append-grow merge of one PakAssetKind from a source pak into another
+  add_subdirectory(tools/pak_sql)
   add_subdirectory(samples/01_triangle)
   add_subdirectory(samples/02_blur)
   add_subdirectory(samples/03_fuzz) # the target-recreate/deferred-destroy hard fuzzer (see its .cpp header)
@@ -631,4 +634,8 @@ endif()
 # this tree as a submodule call tourmaline_assert_no_vulkan_import(<their exe>)
 # at their own target's site; see the module header.
 tourmaline_assert_vulkan_link_guard()
+if(TARGET world_repository)
+    include(cmake/AuthoringLinkGuard.cmake)
+    tourmaline_check_runtime_dependencies(engine tourmaline_apphost App Benchmark CpuBenchmark)
+endif()
 

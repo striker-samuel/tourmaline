@@ -28,22 +28,30 @@ GpuTrace::Lane PassLane(std::string_view name) {
         name == "PlacementShadowCull" || name == "GpuSceneHierarchyShadow" ||
         name == "GPUSceneCascadeBuild" || name == "GpuSceneCascadeBuildFused")
         return GpuTrace::Shadows;
+    if (name == "TerrainDepth")
+        return GpuTrace::TerrainDepth;
+    if (name == "PlacementMaskZ" || name == "PlacementDepth")
+        return GpuTrace::PlacementDepth;
+    if (name == "MotionCameraSeed" || name == "MotionVectors")
+        return GpuTrace::Motion;
     if (name.starts_with("MainDepth") || name == "ForwardPlusDepth" || name == "OccluderDepth" ||
         name == "GpuSceneDepth" || name == "GpuSceneTaskMeshDepth" ||
         name == "GpuSceneTaskTemporalSeed" || name == "GpuSceneHizSeed" ||
         name == "GpuSceneMeshletHizSeed")
         return GpuTrace::Depth;
     if (name.starts_with("Ssgi") || name.starts_with("GiVolume") || name.starts_with("GiProbe") ||
-        name.starts_with("Ddgi") || name.starts_with("Cortao"))
+        name.starts_with("Ddgi") || name.starts_with("DDGI") || name.starts_with("Cortao"))
         return GpuTrace::GI;
     if (name.find("Cull") != std::string_view::npos || name.starts_with("GpuSceneHierarchy") ||
         name.starts_with("GpuSceneLeaf") || name.starts_with("GpuSceneHiz") ||
-        name.starts_with("GfxHiz") || name.starts_with("Hzb") || name.starts_with("HiZ"))
+        name.starts_with("TerrainHiz") || name.starts_with("GfxHiz") || name.starts_with("Hzb") ||
+        name.starts_with("HiZ"))
         return GpuTrace::Culling;
     if (name.starts_with("Bloom") || name.starts_with("Tonemap") || name.starts_with("Dof") ||
         name.starts_with("MotionBlur") || name.starts_with("Smaa") || name.starts_with("Taa") ||
         name.starts_with("Dlss") || name.starts_with("DLSS") || name.starts_with("Exposure") ||
-        name.starts_with("GodRays") || name.starts_with("Distortion"))
+        name.starts_with("GodRays") || name.starts_with("Godrays") ||
+        name.starts_with("Distortion"))
         return GpuTrace::Post;
     return GpuTrace::Other;
 }
@@ -111,9 +119,8 @@ std::vector<GpuTrace::Pass> GpuTrace::GroupedPasses(bool slowestFirst) const {
             rows[it->second].ms += pass.ms;
     }
     if (slowestFirst)
-        std::stable_sort(rows.begin(), rows.end(), [](const Pass& a, const Pass& b) {
-            return a.ms > b.ms;
-        });
+        std::stable_sort(
+            rows.begin(), rows.end(), [](const Pass& a, const Pass& b) { return a.ms > b.ms; });
     return rows;
 }
 

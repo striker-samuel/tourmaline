@@ -284,6 +284,18 @@ void WorldRenderer::ExportBenchmarkScenario() {
     pin("TOURMALINE_GPU_SCENE_RASTER", m_gpuSceneRasterEnabled);
     pin("TOURMALINE_GPU_SCENE_TASK_MESH", m_gpuSceneTaskMeshRequested);
     pin("TOURMALINE_GPU_SCENE_INDEXED_MESHLETS", m_gpuSceneIndexedMeshletsRequested);
+    // Scenario replay scrubs the environment. Preserve the procedural
+    // controls separately so an indexed-scene comparison remains valid.
+    pin("TOURMALINE_RAYTRACED_SHADOWS", m_rayTracedSunShadowsEnabled);
+    if (m_headlessPins.canopyFull)
+        pin("TOURMALINE_CANOPY_FULL", *m_headlessPins.canopyFull);
+    pin("TOURMALINE_PLACEMENT_MESH", m_headlessPins.placementMesh);
+    pin("TOURMALINE_PLACEMENT_OPAQUE_MESH", m_headlessPins.placementOpaqueMesh);
+    pin("TOURMALINE_PLACEMENT_CARD_MESH", m_headlessPins.placementCardMesh);
+    pin("TOURMALINE_CANOPY_BATCH", m_headlessPins.canopyBatch);
+    if (m_headlessPins.canopyDepthPrepass)
+        pin("TOURMALINE_CANOPY_DEPTH_PREPASS", *m_headlessPins.canopyDepthPrepass);
+    pin("TOURMALINE_TERRAIN_SCATTER_MESH", m_terrain.scatterMesh);
     pin("TOURMALINE_TERRAIN", m_passes.terrain && m_terrainEnabled);
     // Scenario replay scrubs the shell, so preserve the host's scene setup
     // as well as the renderer switches. An unset zone path stays absent.

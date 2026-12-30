@@ -15,6 +15,19 @@ void check(bool pass, const char* message) {
     }
 }
 
+void shading() {
+    check(wm::reliefLight(0, 0) == 1.f, "flat land keeps its color");
+    check(wm::reliefLight(.2f, .2f) > 1.f && wm::reliefLight(-.2f, -.2f) < 1.f,
+          "northwest light separates opposing slopes");
+    check(wm::reliefLight(1, -1) < 1.f, "cross-light slopes still show relief");
+    check(wm::reliefLight(-80, -80) >= .6f, "cliffs retain ambient light");
+    const auto base = wm::ecotopeColor(0, 0);
+    const auto heath = wm::ecotopeColor(1, 0);
+    const auto wet = wm::ecotopeColor(0, 1);
+    check(base.g > base.r && heath.r > heath.b && wet.b > wet.g, "distinct ecotope hues");
+    check(wm::ecotopeColor(1, 1) == (heath + wet) * .5f, "normalize overlapping channels");
+}
+
 void navigation() {
     wm::View v;
     const wm::Bounds valley{{-20000, -20000}, {20000, 20000}};
@@ -33,6 +46,129 @@ void navigation() {
           "pan breaks follow");
     check(wm::division(1890) == 1000 && wm::division(.26f) == .2f, "metric bar");
     check(!valley.contains({0, -20001}) && valley.contains({-20000, 20000}), "height domain");
+}
+
+void reliefCache() {
+    wm::State state;
+    state.view.scale = 2.f;
+    wm::ReliefSource source{1, 2, 0};
+    wm::Bounds bounds{{-200, -200}, {200, 200}};
+    float level = 0.f;
+    int width = 300;
+    const wm::Bounds stroke{{-8.f, -4.f}, {6.f, 8.f}};
+    bool painted = false;
+    bool raised = false;
+    const auto draw = [&](bool hit,
+                          bool immutable = true,
+                          bool local = false,
+                          wm::ReliefChange kind = wm::ReliefChange::Paint) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({float(width), 240});
+        ImGui::Begin("Relief", nullptr, ImGuiWindowFlags_NoDecoration);
+        wm::Canvas canvas{state};
+        int reads = 0, colors = 0;
+        const auto shade = [&](glm::vec2 p, glm::vec3 color, float) {
+            ++colors;
+            return painted && stroke.contains(p) ? glm::vec3(200.f, 25.f, 80.f) : color;
+        };
+        const auto interval = wm::relief(
+            canvas,
+            bounds,
+            -40,
+            40,
+            level,
+            [&](glm::vec2 p) {
+                ++reads;
+                return p.x * .2f + (raised && stroke.contains(p) ? 50.f : 0.f);
+            },
+            [&](glm::vec2 p, glm::vec3 color) { return shade(p, color, 0.f); },
+            shade,
+            immutable ? &source : nullptr,
+            local ? &stroke : nullptr,
+            kind);
+        if (local && hit && kind == wm::ReliefChange::Height) {
+            check(reads > 0 && size_t(reads) < state.heights.size() / 4 && colors > reads,
+                  "local sculpt refreshes samples and the gradient halo");
+        } else if (local && hit) {
+            check(reads == 0 && colors > 0 && size_t(colors) < state.colors.size() / 4,
+                  "local paint only recolors affected relief vertices");
+        } else {
+            check((reads == 0) == hit && (!hit || colors == 0), "relief cache lookup");
+        }
+        check(state.heights.size() <= 161 * 161 && state.colors.size() <= 161 * 161,
+              "only the visible relief grid is retained");
+        check((interval > 0) == state.contours, "contours follow the live switch");
+        check(canvas.dl->VtxBuffer.Size > 100, "cache hits still emit geometry");
+        ImGui::End();
+        ImGui::Render();
+    };
+    draw(false);
+    draw(true);
+    state.pin = glm::vec2{1, 2};
+    state.tiles = false;
+    state.contours = false;
+    draw(true);
+    ++source.maskPages;
+    draw(false);
+    ++source.heightPages;
+    draw(false);
+    ++source.revision;
+    draw(false);
+    ++source.palette.words[0];
+    draw(false);
+    level += 2.f;
+    draw(false);
+    state.water = false;
+    draw(false);
+    state.ecotopes = true;
+    draw(false);
+    const auto original = state.colors;
+    painted = true;
+    ++source.revision;
+    draw(true, true, true);
+    const auto partial = state.colors;
+    check(partial != original, "paint changes visible samples");
+    draw(false, false);
+    check(partial == state.colors, "bounded paint is pixel-identical to full relief");
+    draw(false);
+    ++source.heightPages;
+    draw(false, true, true);
+    painted = false;
+    ++source.revision;
+    draw(false);
+    check(state.colors == original, "undo invalidates the previously painted area");
+    state.contours = true;
+    draw(true);
+    const auto previous = state.contourSegments;
+    const auto oldTop = state.top;
+    check(state.contoursReady && !previous.empty(), "contours enabled on existing grid");
+    raised = true;
+    ++source.revision;
+    draw(true, true, true, wm::ReliefChange::Height);
+    const auto raisedColors = state.colors;
+    const auto raisedContours = state.contourSegments;
+    check(raisedContours != previous && state.top > oldTop, "sculpt moves contours");
+    draw(false, false);
+    check(state.contourSegments == raisedContours && state.colors == raisedColors,
+          "local sculpt matches full contours and shading");
+    draw(false);
+    raised = false;
+    ++source.revision;
+    draw(true, true, true, wm::ReliefChange::Height);
+    check(state.top == oldTop && state.colors == original && state.contourSegments == previous,
+          "undo restores interval, contour endpoints and shaded samples");
+    state.view.pan({1, 0});
+    draw(false);
+    state.view.scale *= 2;
+    draw(false);
+    width += 40;
+    draw(false);
+    draw(true);
+    draw(false, false);
+    draw(false, false);
+    draw(false);
+    draw(true);
 }
 
 void gestures() {
@@ -134,11 +270,42 @@ void gestures() {
     }
     ImGui::End();
     ImGui::Render();
+    // A host toolbar dispatches the same operations with no extra row.
+    ImGui::NewFrame();
+    ImGui::SetNextWindowSize({540, 420});
+    ImGui::Begin("Host toolbar", nullptr, ImGuiWindowFlags_NoDecoration);
+    const auto top = ImGui::GetCursorPosY();
+    const auto action = [&](wm::Command c, bool terrain = true) {
+        wm::toolbar(state, bounds, {5, 6}, terrain, true, [] {}, [] {}, "Paint", c);
+    };
+    action(wm::Command::Clear);
+    check(!state.start && !state.end && !state.pin, "host clears pin and ruler");
+    action(wm::Command::Paint);
+    check(state.tool == wm::Tool::Sculpt, "host enters paint");
+    action(wm::Command::Paint, false);
+    check(state.tool == wm::Tool::Navigate, "host cannot paint without terrain");
+    action(wm::Command::Fit);
+    check(state.frame && state.frame->lo == bounds.lo && state.frame->hi == bounds.hi, "host fit");
+    action(wm::Command::Ruler);
+    action(wm::Command::None);
+    check(state.tool == wm::Tool::Ruler && ImGui::GetCursorPosY() == top,
+          "toolbar consumes no map space");
+    wm::Canvas full{state};
+    std::string readout;
+    if (full.begin(bounds, {5, 6}))
+        full.finish(
+            {5, 6}, [](glm::vec2) { return std::optional<float>(33); }, "Active layer", &readout);
+    check(readout.find("H 33.0 m") != std::string::npos && readout.ends_with("Active layer"),
+          "host receives coordinates and sample details");
+    ImGui::End();
+    ImGui::Render();
+    reliefCache();
     ImGui::DestroyContext();
 }
 } // namespace
 
 int main() {
+    shading();
     navigation();
     gestures();
     return failures ? 1 : 0;

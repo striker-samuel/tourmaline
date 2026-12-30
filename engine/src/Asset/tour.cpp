@@ -5,6 +5,7 @@
 // See Engine/Asset/tour.h for the format contract.
 
 #include <Engine/Asset/tour.h>
+#include <Engine/Asset/vertex_colors.h>
 #include <Engine/Placement/brush_tip_io.h>
 #include <Engine/Renderer/gpu_scene_hlod_recipe.h>
 
@@ -12,17 +13,19 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
-#include <cstring>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <iterator>
 #include <limits>
 #include <random>
 #include <regex>
 #include <sstream>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -55,7 +58,7 @@ std::string Quote(const std::string& s) {
 // quoted empty string ("") yields one empty token (so cook lines with
 // empty quoted values, e.g. -lmExcludeKw "" / -cubemapName "", round-trip
 // instead of swallowing the next flag).
-std::vector<std::string> Tokenize(const std::string& line) {
+std::vector<std::string> Tokenize(std::string_view line) {
     std::vector<std::string> toks;
     std::string cur;
     bool inQ = false;
@@ -79,10 +82,10 @@ std::vector<std::string> Tokenize(const std::string& line) {
             tokActive = true;
             continue;
         }
-        // editorSet values are opaque, including any semicolons INSIDE
-        // quotes. Keep the statement terminator out of the value. Otherwise
-        // each save appends another byte to references and brush data.
-        if (!inQ && c == ';' && !toks.empty() && toks.front() == "editorSet")
+        // Metadata and editor settings are opaque, including semicolons
+        // inside quotes. Never append the statement terminator on reload.
+        if (!inQ && c == ';' && !toks.empty() &&
+            (toks.front() == "editorSet" || toks.front() == "fileInfo"))
             break;
         if (!inQ && c == '/' && i + 1 < line.size() && line[i + 1] == '/')
             break;
@@ -211,7 +214,7 @@ static bool IsGenericNodeVerb(Verb v) {
            v == Verb::SetLightmap || v == Verb::SetDitherCloseup ||
            v == Verb::SetCastsVolumetricShadow || v == Verb::SetIgnoreSdfBake ||
            v == Verb::SetStatic || v == Verb::SetVisibility || v == Verb::Parent ||
-           v == Verb::SetHlodRecipe;
+           v == Verb::SetHlodRecipe || v == Verb::SetVertexColors;
 }
 static bool IsAttrNodeVerb(Verb v) {
     return v == Verb::AttachTriggerVolume || v == Verb::RemoveTriggerVolume ||
@@ -235,10 +238,19 @@ static void WriteCommandLine(std::ostream& f,
     // float bits at SaveTour, so the pak's replayed-volume hash differed
     // from the first bake. Emit all GI-volume float operands with enough
     // digits to round-trip binary32 geometry and double scalar attributes.
+    // Terrain coordinates and strengths also need round-trip precision.
+    // Quantizing a single stamp changes the input of all later smooths.
     const auto previousPrecision = f.precision();
     if (c.verb == Verb::CreateGiVolume || c.verb == Verb::SetGiVolumeAttr ||
-        c.verb == Verb::SetCamAttr)
+        c.verb == Verb::SetCamAttr || c.verb == Verb::TerrainPaint ||
+        c.verb == Verb::CreateTerrain || (c.verb == Verb::CreateNode && c.nodeType == "terrain"))
         f << std::setprecision(std::numeric_limits<double>::max_digits10);
+    // Keep creation and subsequent gizmo edits at the same precision.
+    // Six significant digits can shift a kilometre-scale pivot on reload.
+    else if (c.verb == Verb::SetTranslate || c.verb == Verb::SetRotate ||
+             c.verb == Verb::SetScale || c.verb == Verb::CreateTransform ||
+             (c.verb == Verb::CreateNode && c.nodeType == "transform"))
+        f << std::setprecision(std::numeric_limits<float>::max_digits10);
     f << indent;
     switch (c.verb) {
     case Verb::Rename:
@@ -264,6 +276,12 @@ static void WriteCommandLine(std::ostream& f,
         WriteNodeToken(f, c);
         WriteTargetKeys(f, c, true);
         f << " -at scale -type \"double3\" -t " << c.vec.x << " " << c.vec.y << " " << c.vec.z;
+        break;
+    case Verb::SetVertexColors:
+        f << "setVertexColors";
+        WriteNodeToken(f, c);
+        WriteTargetKeys(f, c, true);
+        f << " -at " << c.text;
         break;
     case Verb::AssignMaterial:
         f << "assignMaterial";
@@ -355,6 +373,8 @@ static void WriteCommandLine(std::ostream& f,
               << c.vec4.y << " " << c.vec4.z << " -s " << c.svec.x << " " << c.svec.y << " "
               << c.svec.z;
         } else if (c.nodeType == "pointLight" || c.nodeType == "spotLight") {
+            if (!c.uuid.empty())
+                f << " -uuid " << Quote(c.uuid);
             f << " -t " << c.vec.x << " " << c.vec.y << " " << c.vec.z << " " << c.vec4.y << " "
               << c.vec4.z << " " << c.vec4.w << " " << c.number << " " << (c.flag ? 1 : 0) << " "
               << c.node2;
@@ -388,8 +408,8 @@ static void WriteCommandLine(std::ostream& f,
     }
     case Verb::SetSchema:
     case Verb::SetEnvVolume:
-        f << (c.verb == Verb::SetSchema ? "setSchema" : "setEnvVolume")
-          << " -ref " << (c.node & ~kCreateTransformRefBase);
+        f << (c.verb == Verb::SetSchema ? "setSchema" : "setEnvVolume") << " -ref "
+          << (c.node & ~kCreateTransformRefBase);
         if (c.verb == Verb::SetSchema) {
             f << " -at " << c.text;
             if (c.flag)
@@ -424,6 +444,13 @@ static void WriteCommandLine(std::ostream& f,
             f << " -p " << Quote(c.parentRef);
         else
             f << " -p " << c.node2;
+        if (c.parentLocal) {
+            f << " -type \"affine\" -t"
+              << std::setprecision(std::numeric_limits<double>::max_digits10);
+            for (int col = 0; col < 4; ++col)
+                for (int row = 0; row < 3; ++row)
+                    f << ' ' << (*c.parentLocal)[col][row];
+        }
         break;
     case Verb::CreateLight: {
         // -t packs position + every scalar: x y z intensity range
@@ -434,6 +461,8 @@ static void WriteCommandLine(std::ostream& f,
             f << Quote(c.parentRef);
         else
             f << c.node;
+        if (!c.uuid.empty())
+            f << " -uuid " << Quote(c.uuid);
         f << " -name " << Quote(c.text) << " -at " << (c.vec4.x >= 1.5f ? "spot" : "point")
           << " -t " << c.vec.x << " " << c.vec.y << " " << c.vec.z << " " << c.vec4.y << " "
           << c.vec4.z << " " << c.vec4.w << " " << c.number << " " << (c.flag ? 1 : 0) << " "
@@ -506,7 +535,7 @@ static void WriteCommandLine(std::ostream& f,
         // createCamera, else -n cluster id). Scalars ride -v; name
         // rides -v as a string; projection rides -v as 0/1.
         f << "setCamAttr ";
-        if ((c.node & kCreateCameraRefBase) != 0 && c.node != UINT32_MAX)
+        if ((c.node & kCreateRefFamilyMask) == kCreateCameraRefBase)
             f << "-ref " << (c.node & ~kCreateCameraRefBase);
         else if (c.node != UINT32_MAX)
             f << "-n " << c.node;
@@ -543,7 +572,7 @@ static void WriteCommandLine(std::ostream& f,
         // ride -type "bool" -v on|off; name rides -v as a string;
         // position rides -t as a triple; scalars ride -v.
         f << "setAudioAttr ";
-        if ((c.node & kCreateAudioSourceRefBase) != 0 && c.node != UINT32_MAX)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase)
             f << "-ref " << (c.node & ~kCreateAudioSourceRefBase);
         else if (c.node != UINT32_MAX)
             f << "-n " << c.node;
@@ -565,7 +594,7 @@ static void WriteCommandLine(std::ostream& f,
         // slot's loop default (always emitted — the explicit, exact
         // round-trip form).
         f << "addAudioSound ";
-        if ((c.node & kCreateAudioSourceRefBase) != 0 && c.node != UINT32_MAX)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase)
             f << "-ref " << (c.node & ~kCreateAudioSourceRefBase);
         else if (c.node != UINT32_MAX)
             f << "-n " << c.node;
@@ -576,7 +605,7 @@ static void WriteCommandLine(std::ostream& f,
     }
     case Verb::RemoveAudioSound: {
         f << "removeAudioSound ";
-        if ((c.node & kCreateAudioSourceRefBase) != 0 && c.node != UINT32_MAX)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase)
             f << "-ref " << (c.node & ~kCreateAudioSourceRefBase);
         else if (c.node != UINT32_MAX)
             f << "-n " << c.node;
@@ -675,16 +704,16 @@ static void WriteCommandLine(std::ostream& f,
     case Verb::TerrainPaint: {
         // -t packs: worldX worldZ radius flattenTarget (4 values);
         // -v carries strength; -ref names the k-th createTerrain.
-        f << "terrainPaint -ref " << (c.node & ~kCreateTerrainRefBase) << " -at " << c.text
-          << " -t " << c.vec4.x << " " << c.vec4.y << " " << c.vec4.z << " " << c.vec4.w << " -v "
-          << c.number;
-        if (c.terrainTip.alpha || c.text == "rake")
+        f << "terrainPaint " << (c.flag ? "-continue " : "") << "-ref "
+          << (c.node & ~kCreateTerrainRefBase) << " -at " << c.text << " -t " << c.vec4.x << " "
+          << c.vec4.y << " " << c.vec4.z << " " << c.vec4.w << " -v " << c.number;
+        if (c.terrainTip.patterned() || c.text == "rake")
             f << " -pattern " << Quote(tips.encode(c.terrainTip));
         break;
     }
     case Verb::SetLightAttr: {
         f << "setLightAttr ";
-        if ((c.node & kCreateLightRefBase) != 0 && c.node != UINT32_MAX)
+        if ((c.node & kCreateRefFamilyMask) == kCreateLightRefBase)
             f << "-ref " << (c.node & ~kCreateLightRefBase);
         else if (c.node != UINT32_MAX)
             f << "-n " << c.node;
@@ -734,10 +763,11 @@ static void WriteCommandLine(std::ostream& f,
         // createCubemap, else -n cluster id). Position rides -t;
         // name rides -v as a string; radius rides -v.
         f << "setCubemapAttr ";
-        if ((c.node & kCreateCubemapRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateCubemapRefBase)
             f << "-ref " << (c.node & ~kCreateCubemapRefBase);
-        else
+        else if (c.node != UINT32_MAX)
             f << "-n " << c.node;
+        WriteTargetKeys(f, c, false);
         f << " -at " << c.text;
         if (c.text == "position")
             f << " -type \"double3\" -t " << c.vec4.x << " " << c.vec4.y << " " << c.vec4.z;
@@ -754,7 +784,7 @@ static void WriteCommandLine(std::ostream& f,
         // "string" -v quoted; scalars ride -v (the field set is
         // ::tour::SceneExportSettings — the WorldSettings-style export config).
         f << "setExportAttr ";
-        if ((c.node & kCreateExportRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateExportRefBase)
             f << "-ref " << (c.node & ~kCreateExportRefBase);
         else
             f << "-n " << c.node;
@@ -924,7 +954,8 @@ bool ExportSettingsFromDoc(const Doc& doc, ::tour::SceneExportSettings& out, std
             }
             ++createCount;
         } else if (c.verb == Verb::SetExportAttr) {
-            if ((c.node & kCreateExportRefBase) != 0 && (c.node & ~kCreateExportRefBase) == 0) {
+            if ((c.node & kCreateRefFamilyMask) == kCreateExportRefBase &&
+                (c.node & ~kCreateExportRefBase) == 0) {
                 std::string w;
                 if (!ApplyExportAttr(out, c, &w) && warnOut) {
                     if (!warnOut->empty())
@@ -1046,7 +1077,13 @@ std::string SerializeShapePlacements(const Doc& doc) {
     return out.str();
 }
 
-bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
+static constexpr size_t kHeightRunLimit = 128;
+
+bool SaveTour(const std::string& path,
+              const Doc& doc,
+              std::string& err,
+              HeightEncoding encoding,
+              const std::string& publishedName) {
     // Validate before truncating the destination; invalid authored names
     // are an error, never a request to generate a fallback identity.
     for (const Command& c : doc.commands) {
@@ -1080,10 +1117,12 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
     // Maya-style header: scene name + last-modified stamp (the old
     // source-asset/cluster-space comment lines are gone).
     {
-        std::string name = path;
+        std::string name = publishedName.empty() ? path : publishedName;
         const size_t slash = name.find_last_of("/\\");
         if (slash != std::string::npos)
             name = name.substr(slash + 1);
+        std::replace_if(
+            name.begin(), name.end(), [](char c) { return c == '\r' || c == '\n'; }, ' ');
         std::time_t now = std::time(nullptr);
         char stamp[64] = {};
         if (std::tm* lt = std::localtime(&now))
@@ -1212,15 +1251,64 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
     for (const LightCookieBake& bake : doc.lightCookieBakes) {
         f << "lightCookieBake -light " << Quote(bake.lightUuid) << " -output " << Quote(bake.output)
           << " -resolution " << bake.resolution << " -samples " << bake.samples << " -radius "
-          << bake.emitterRadius << " -distance " << bake.captureDistance;
+          << bake.emitterRadius << " -distance " << bake.captureDistance << " -softness "
+          << bake.softnessPixels;
         for (const auto& uuid : bake.occluderUuids)
             f << " -occluder " << Quote(uuid);
         f << ";\n";
     }
     if (!doc.terrainGuid.empty()) {
         f << "terrainAsset -guid " << doc.terrainGuid << " -width " << doc.terrainWidth << " ;\n";
-        for (auto [index, height] : doc.terrainHeights)
-            f << "terrainHeight -n " << index << " -v " << height << " ;\n";
+        // A sculpt session can leave thousands of sparse overrides in each
+        // recovery save. Group contiguous overrides in scratch files only.
+        // Each run stores its count and exactly four hex digits per sample,
+        // most significant first. Isolated samples keep the decimal form.
+        if (!doc.terrainHeights.empty()) {
+            constexpr std::string_view prefix = "terrainHeight -n ";
+            constexpr std::string_view suffix = " ;\n";
+            constexpr size_t maxRow = prefix.size() + 10 + 10 + 4 * kHeightRunLimit + suffix.size();
+            std::string batch(64 * 1024, '\0');
+            auto* next = batch.data();
+            const auto end = next + batch.size();
+            auto append = [&](std::string_view word) {
+                next = std::copy(word.begin(), word.end(), next);
+            };
+            const auto& samples = doc.terrainHeights;
+            for (size_t i = 0; i < samples.size();) {
+                const auto [index, height] = samples[i];
+                size_t count = 1;
+                if (encoding == HeightEncoding::Runs) {
+                    const auto limit = std::min(kHeightRunLimit, samples.size() - i);
+                    while (count < limit && samples[i + count].first == uint64_t(index) + count)
+                        ++count;
+                }
+                if (size_t(end - next) < maxRow) {
+                    f.write(batch.data(), next - batch.data());
+                    next = batch.data();
+                }
+                append(prefix);
+                next = std::to_chars(next, end, index).ptr;
+                if (count == 1) {
+                    append(" -v ");
+                    next = std::to_chars(next, end, height).ptr;
+                } else {
+                    append(" -run ");
+                    next = std::to_chars(next, end, count).ptr;
+                    *next++ = ' ';
+                    constexpr char hex[] = "0123456789abcdef";
+                    for (size_t j = 0; j < count; ++j) {
+                        auto v = samples[i + j].second;
+                        *next++ = hex[v >> 12];
+                        *next++ = hex[(v >> 8) & 15];
+                        *next++ = hex[(v >> 4) & 15];
+                        *next++ = hex[v & 15];
+                    }
+                }
+                append(suffix);
+                i += count;
+            }
+            f.write(batch.data(), next - batch.data());
+        }
     }
 
     // GI-asset bindings (ordered; see GiAssetCmd): the scene's baked-GI
@@ -1385,6 +1473,9 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
     // (The cook block is GONE: the export settings are the scene's
     // exportSettings NODE — createNode -at exportSettings + setExportAttr
     // commands above carry them.)
+    // A buffered write can fail at close (for example on a full disk).
+    // Only report success when the caller can publish a complete file.
+    f.close();
     if (!f.good()) {
         err = "write failed: " + path;
         return false;
@@ -1415,6 +1506,7 @@ struct Flags {
     uint32_t ref = 0; // createLight creation-order index
     std::string pattern;
     bool hasPattern = false;
+    bool continueStroke = false;
     bool enabled = true;
     bool hasEnabled = false;
     std::string source;
@@ -1515,6 +1607,9 @@ static bool ParseFlags(const std::vector<std::string>& toks,
             f.hasRoot = true;
             f.root = true;
             ++i;
+        } else if (k == "-continue" && toks.front() == "terrainPaint" && !f.continueStroke) {
+            f.continueStroke = true;
+            ++i;
         } else if (k == "-instance") {
             f.hasInstance = true;
             f.instance = true;
@@ -1526,7 +1621,8 @@ static bool ParseFlags(const std::vector<std::string>& toks,
                        w == "-v" || w == "-s" || w == "-pattern" || w == "-enabled" ||
                        w == "-fingerprint" || w == "-ref" || w == "-uuid" || w == "-source" ||
                        w == "-name" || w == "-type" || w == "-root" || w == "-kind" ||
-                       w == "-hash" || w == "-loop" || w == "-namespace" || w == "-instance";
+                       w == "-hash" || w == "-loop" || w == "-namespace" || w == "-instance" ||
+                       w == "-continue";
             };
             while (i < toks.size() && !isFlag(toks[i])) {
                 std::string v = toks[i];
@@ -1547,7 +1643,8 @@ static bool ParseFlags(const std::vector<std::string>& toks,
                        w == "-v" || w == "-s" || w == "-pattern" || w == "-enabled" ||
                        w == "-fingerprint" || w == "-ref" || w == "-uuid" || w == "-source" ||
                        w == "-name" || w == "-type" || w == "-root" || w == "-kind" ||
-                       w == "-hash" || w == "-loop" || w == "-namespace" || w == "-instance";
+                       w == "-hash" || w == "-loop" || w == "-namespace" || w == "-instance" ||
+                       w == "-continue";
             };
             while (i < toks.size() && !isFlag(toks[i])) {
                 std::string v = toks[i];
@@ -1730,14 +1827,27 @@ bool LoadTour(const std::string& path,
               Doc& doc,
               std::string& err,
               std::vector<std::string>* warnings) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) {
         err = "cannot open: " + path;
         return false;
     }
-    std::stringstream ss;
-    ss << f.rdbuf();
-    return LoadTourFromString(ss.str(), doc, err, warnings);
+    // Read once into the parser's backing storage. In particular, a short
+    // read of a recovery file must not look like a valid shorter document.
+    const std::streamoff length = f.tellg();
+    std::string text;
+    if (length < 0 || uintmax_t(length) > text.max_size() ||
+        length > std::numeric_limits<std::streamsize>::max()) {
+        err = "invalid scene length: " + path;
+        return false;
+    }
+    text.resize(size_t(length));
+    if (!f.seekg(0).read(text.data(), std::streamsize(length)) ||
+        f.peek() != std::char_traits<char>::eof() || f.bad()) {
+        err = "cannot read complete scene: " + path;
+        return false;
+    }
+    return LoadTourFromString(text, doc, err, warnings);
 }
 
 bool LoadTourFromString(const std::string& text,
@@ -1749,19 +1859,80 @@ bool LoadTourFromString(const std::string& text,
         if (warnings)
             warnings->push_back(w);
     };
+    auto terrainNumber = [](std::string_view token, uint32_t& result) {
+        const auto end = token.data() + token.size();
+        const auto parsed = std::from_chars(token.data(), end, result);
+        return parsed.ec == std::errc{} && parsed.ptr == end;
+    };
+    auto appendHeight = [&](std::string_view sample, std::string_view height) {
+        uint32_t index, value;
+        if (!terrainNumber(sample, index) || index >= doc.terrainWidth * doc.terrainWidth ||
+            (!doc.terrainHeights.empty() && index <= doc.terrainHeights.back().first) ||
+            !terrainNumber(height, value) || value > 65535)
+            return false;
+        doc.terrainHeights.emplace_back(index, uint16_t(value));
+        return true;
+    };
+    auto appendRun =
+        [&](std::string_view sample, std::string_view length, std::string_view digits) {
+            uint32_t first, count;
+            const auto limit = doc.terrainWidth * doc.terrainWidth;
+            if (!terrainNumber(sample, first) || first >= limit ||
+                (!doc.terrainHeights.empty() && first <= doc.terrainHeights.back().first) ||
+                !terrainNumber(length, count) || count < 2 || count > kHeightRunLimit ||
+                count > limit - first || digits.size() != count * 4)
+                return false;
+            uint16_t values[kHeightRunLimit];
+            for (uint32_t i = 0; i < count; ++i) {
+                const char* p = digits.data() + 4 * i;
+                const auto parsed = std::from_chars(p, p + 4, values[i], 16);
+                if (parsed.ec != std::errc{} || parsed.ptr != p + 4)
+                    return false;
+            }
+            for (uint32_t i = 0; i < count; ++i)
+                doc.terrainHeights.emplace_back(first + i, values[i]);
+            return true;
+        };
     brush::TipStream tips;
-    std::istringstream f(text);
+    std::string_view remaining(text);
     int lineNo = 0;
-    std::string line;
-    while (std::getline(f, line)) {
+    while (!remaining.empty()) {
         ++lineNo;
+        const auto end = remaining.find('\n');
+        auto line = remaining.substr(0, end);
+        remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
         if (!line.empty() && line.back() == '\r')
-            line.pop_back();
+            line.remove_suffix(1);
+        // A recovery file can contain hundreds of thousands of height samples.
+        // Consume the writer's exact form without allocating a token vector.
+        // Other spellings and errors keep the normal grammar and diagnostics.
+        constexpr std::string_view prefix = "terrainHeight -n ";
+        constexpr std::string_view separator = " -v ";
+        if (line.starts_with(prefix) && line.size() >= prefix.size() + separator.size() + 4 &&
+            line.ends_with(" ;")) {
+            const auto body = line.substr(prefix.size(), line.size() - prefix.size() - 2);
+            const auto split = body.find(' ');
+            if (split != std::string_view::npos) {
+                const auto first = body.substr(0, split);
+                auto args = body.substr(split);
+                if (args.starts_with(separator) &&
+                    appendHeight(first, args.substr(separator.size())))
+                    continue;
+                constexpr std::string_view run = " -run ";
+                if (args.starts_with(run)) {
+                    args.remove_prefix(run.size());
+                    const auto pos = args.find(' ');
+                    if (pos != std::string_view::npos &&
+                        appendRun(first, args.substr(0, pos), args.substr(pos + 1)))
+                        continue;
+                }
+            }
+        }
         auto toks = Tokenize(line);
         if (toks.empty())
             continue;
         // strip trailing ';' token
-        if (toks.front() != "editorSet" && toks.back() == ";")
+        if (toks.front() != "editorSet" && toks.front() != "fileInfo" && toks.back() == ";")
             toks.pop_back();
         if (toks.empty())
             continue;
@@ -2188,7 +2359,7 @@ bool LoadTourFromString(const std::string& text,
                         bake.resolution = uint32_t(number);
                     else
                         bake.samples = uint32_t(number);
-                } else if (field == "-radius" || field == "-distance") {
+                } else if (field == "-radius" || field == "-distance" || field == "-softness") {
                     char* end = nullptr;
                     const float number = std::strtof(value.c_str(), &end);
                     if (end == value.c_str() || *end != '\0' || !std::isfinite(number)) {
@@ -2197,6 +2368,8 @@ bool LoadTourFromString(const std::string& text,
                     }
                     if (field == "-radius")
                         bake.emitterRadius = number;
+                    else if (field == "-softness")
+                        bake.softnessPixels = number;
                     else
                         bake.captureDistance = number;
                 } else {
@@ -2207,9 +2380,10 @@ bool LoadTourFromString(const std::string& text,
             }
             if (!hasLight || !hasOutput || bake.lightUuid.empty() || bake.output.empty() ||
                 bake.output.find("..") != std::string::npos || bake.output[0] == '/' ||
-                bake.output.find('\\\\') != std::string::npos || bake.resolution < 16 ||
+                bake.output.find('\\') != std::string::npos || bake.resolution < 16 ||
                 bake.resolution > 4096 || (bake.resolution & (bake.resolution - 1)) ||
                 bake.samples < 1 || bake.samples > 4096 || bake.emitterRadius < 0.0f ||
+                bake.softnessPixels < 0 || bake.softnessPixels > 32 ||
                 bake.captureDistance <= 0.0f || bake.occluderUuids.empty() ||
                 bake.occluderUuids.size() > 4096 || doc.lightCookieBakes.size() >= 4096) {
                 err = "line " + std::to_string(lineNo) + ": invalid lightCookieBake recipe";
@@ -2224,29 +2398,23 @@ bool LoadTourFromString(const std::string& text,
             continue;
         }
         if (verb == "terrainAsset" || verb == "terrainHeight") {
-            auto number = [](const std::string& token, uint32_t& result) {
-                const auto end = token.data() + token.size();
-                const auto parsed = std::from_chars(token.data(), end, result);
-                return parsed.ec == std::errc{} && parsed.ptr == end;
-            };
             if (!toks.back().empty() && toks.back().back() == ';')
                 toks.back().pop_back();
-            uint32_t index = 0, value = 0;
+            uint32_t value = 0;
             if (verb == "terrainAsset" && doc.terrainGuid.empty() && toks.size() == 5 &&
                 toks[1] == "-guid" && toks[2].size() == 32 &&
                 toks[2].find_first_not_of("0123456789abcdefABCDEF") == std::string::npos &&
-                toks[3] == "-width" && number(toks[4], value) && value && value <= 65535) {
+                toks[3] == "-width" && terrainNumber(toks[4], value) && value && value <= 65535) {
                 doc.terrainGuid = toks[2];
                 doc.terrainWidth = value;
                 continue;
             }
-            if (verb == "terrainHeight" && toks.size() == 5 && toks[1] == "-n" &&
-                number(toks[2], index) && index < doc.terrainWidth * doc.terrainWidth &&
-                (doc.terrainHeights.empty() || index > doc.terrainHeights.back().first) &&
-                toks[3] == "-v" && number(toks[4], value) && value <= 65535) {
-                doc.terrainHeights.emplace_back(index, uint16_t(value));
+            if (verb == "terrainHeight" && toks.size() == 5 && toks[1] == "-n" && toks[3] == "-v" &&
+                appendHeight(toks[2], toks[4]))
                 continue;
-            }
+            if (verb == "terrainHeight" && toks.size() == 6 && toks[1] == "-n" &&
+                toks[3] == "-run" && appendRun(toks[2], toks[4], toks[5]))
+                continue;
             err = "line " + std::to_string(lineNo) + ": invalid or duplicate " + verb;
             return false;
         }
@@ -2422,6 +2590,15 @@ bool LoadTourFromString(const std::string& text,
                      "' (skipped)");
                 continue;
             }
+        } else if (effVerb == "setVertexColors") {
+            if (!(fl.hasN || fl.hasUuid || fl.hasName) || !fl.hasAt ||
+                !vertex_colors::valid(fl.at)) {
+                err = "line " + std::to_string(lineNo) + ": invalid vertex colours";
+                return false;
+            }
+            c.verb = Verb::SetVertexColors;
+            c.node = fl.n;
+            c.text = fl.at;
         } else if (effVerb == "assignMaterial" && (fl.hasN || fl.hasUuid || fl.hasName) &&
                    fl.hasM) {
             c.verb = Verb::AssignMaterial;
@@ -2691,6 +2868,23 @@ bool LoadTourFromString(const std::string& text,
             c.node2 = fl.hasP ? fl.p : 0;
             if (fl.hasPStr)
                 c.parentRef = fl.pStr;
+            if (fl.hasType || !fl.t.empty()) {
+                if (fl.type != "affine" || fl.t.size() != 12) {
+                    err = "line " + std::to_string(lineNo) + ": expected 12 affine parent values";
+                    return false;
+                }
+                glm::dmat4 local(1.0);
+                for (int i = 0; i < 12; ++i) {
+                    double value;
+                    if (!ParseDouble(fl.t[i], value) || !std::isfinite(value) ||
+                        std::abs(value) > std::numeric_limits<float>::max()) {
+                        err = "line " + std::to_string(lineNo) + ": bad affine parent value";
+                        return false;
+                    }
+                    local[i / 3][i % 3] = value;
+                }
+                c.parentLocal = std::make_shared<const glm::dmat4>(local);
+            }
         } else if (effVerb == "delete" && (fl.hasN || fl.hasName || fl.hasUuid)) {
             // Maya delete: drop the node's live-scene links. Ids stay
             // stable; resources are not reclaimed. Addressing is
@@ -2706,9 +2900,8 @@ bool LoadTourFromString(const std::string& text,
             c.verb = Verb::SetUuid;
             c.node = fl.n;
             c.uuid = fl.v;
-        } else if (effVerb == "createTransform" &&
-                   (fl.hasRoot != (fl.hasP || fl.hasPStr)) && fl.hasName &&
-                   fl.t.size() >= 6 && fl.hasS && fl.svec.size() >= 3) {
+        } else if (effVerb == "createTransform" && (fl.hasRoot != (fl.hasP || fl.hasPStr)) &&
+                   fl.hasName && fl.t.size() >= 6 && fl.hasS && fl.svec.size() >= 3) {
             // -t packs: x y z rx ry rz (rotation in degrees); -s
             // packs: sx sy sz.
             double v[6] = {};
@@ -2747,6 +2940,8 @@ bool LoadTourFromString(const std::string& text,
                     return false;
                 }
             c.verb = Verb::CreateLight;
+            if (fl.hasUuid)
+                c.uuid = fl.uuid;
             c.node = fl.hasP ? fl.p : 0;
             if (fl.hasPStr)
                 c.parentRef = fl.pStr;
@@ -2920,6 +3115,13 @@ bool LoadTourFromString(const std::string& text,
             }
             c.verb = Verb::TerrainPaint;
             c.node = kCreateTerrainRefBase | fl.ref;
+            if (fl.continueStroke && (doc.commands.empty() || doc.commands.back().verb != c.verb ||
+                                      doc.commands.back().node != c.node)) {
+                err = "line " + std::to_string(lineNo) +
+                      ": terrain continuation needs a preceding stamp on the same group";
+                return false;
+            }
+            c.flag = fl.continueStroke;
             c.text = fl.at;
             c.vec4 = glm::vec4(float(v[0]), float(v[1]), float(v[2]), float(v[3]));
             c.number = strength;
@@ -3322,10 +3524,10 @@ bool LoadTourFromString(const std::string& text,
             const bool schema = effVerb == "setSchema";
             uint32_t id = 0;
             if (!fl.hasRef || fl.ref >= kCreateTransformRefBase || fl.hasN || fl.hasUuid ||
-                fl.t.empty() || (schema && (!fl.hasAt || !ParseU32(fl.at, id) || !id ||
-                                           std::to_string(id) != fl.at)) ||
-                (!schema && (fl.hasAt || fl.hasV ||
-                             (fl.t.size() != 3 && fl.t.size() != 14)))) {
+                fl.t.empty() ||
+                (schema &&
+                 (!fl.hasAt || !ParseU32(fl.at, id) || !id || std::to_string(id) != fl.at)) ||
+                (!schema && (fl.hasAt || fl.hasV || (fl.t.size() != 3 && fl.t.size() != 14)))) {
                 err = "line " + std::to_string(lineNo) + ": invalid " + effVerb + " attachment";
                 return false;
             }
@@ -3344,11 +3546,12 @@ bool LoadTourFromString(const std::string& text,
                 c.schemaFields.push_back(float(v));
             }
             const auto& fields = c.schemaFields;
-            if (!schema && (fields[0] <= 0 || fields[1] <= 0 || fields[2] < 0 || fields[2] > 2 ||
-                            (fields.size() == 14 &&
-                             (fields[6] < 0 || fields[6] > 1e6f || fields[10] < 0 ||
-                              fields[10] > 1 || fields[11] < 0 || fields[11] > 4 ||
-                              std::abs(fields[12]) > 1e6f || fields[13] < 0 || fields[13] > 1e6f)))) {
+            if (!schema &&
+                (fields[0] <= 0 || fields[1] <= 0 || fields[2] < 0 || fields[2] > 2 ||
+                 (fields.size() == 14 &&
+                  (fields[6] < 0 || fields[6] > 1e6f || fields[10] < 0 || fields[10] > 1 ||
+                   fields[11] < 0 || fields[11] > 4 || std::abs(fields[12]) > 1e6f ||
+                   fields[13] < 0 || fields[13] > 1e6f)))) {
                 err = "line " + std::to_string(lineNo) + ": invalid environment volume";
                 return false;
             }
@@ -3747,8 +3950,7 @@ bool LoadTourFromString(const std::string& text,
 }
 
 void TourReparent(::tour::TransformHierarchy& scene, uint32_t node, uint32_t newParent) {
-    if (node >= scene.hierarchy.size() || newParent >= scene.hierarchy.size() ||
-        node == newParent || node == 0)
+    if (!IsLiveSlot(scene, node) || !IsLiveSlot(scene, newParent) || node == newParent || node == 0)
         return;
     // Cycle guard.
     for (int n = int(newParent); n >= 0 && n < int(scene.hierarchy.size());) {
@@ -3774,47 +3976,14 @@ void TourReparent(::tour::TransformHierarchy& scene, uint32_t node, uint32_t new
         if (newLevel + maxDepth >= ::tour::MAX_NODE_LEVEL)
             return;
     }
-    // Unlink.
-    if (oldParent >= 0) {
-        NodeLinks& op = scene.hierarchy[size_t(oldParent)];
-        int prev = -1;
-        for (int c = op.firstChild; c != -1; c = scene.hierarchy[c].nextSibling) {
-            if (c == int(node)) {
-                if (prev < 0)
-                    op.firstChild = scene.hierarchy[c].nextSibling;
-                else
-                    scene.hierarchy[size_t(prev)].nextSibling = scene.hierarchy[c].nextSibling;
-                break;
-            }
-            prev = c;
-        }
-        int last = -1;
-        for (int c = op.firstChild; c != -1; c = scene.hierarchy[c].nextSibling)
-            last = c;
-        op.lastSibling = last;
-    }
-    // Link (append).
-    NodeLinks& np = scene.hierarchy[newParent];
-    scene.hierarchy[node].parent = int(newParent);
-    scene.hierarchy[node].nextSibling = -1;
-    if (np.firstChild < 0) {
-        np.firstChild = int(node);
-        np.lastSibling = int(node);
-    } else {
-        int last = (np.lastSibling >= 0) ? np.lastSibling : np.firstChild;
-        for (; scene.hierarchy[size_t(last)].nextSibling >= 0;
-             last = scene.hierarchy[size_t(last)].nextSibling) {
-        }
-        scene.hierarchy[size_t(last)].nextSibling = int(node);
-        np.lastSibling = int(node);
-    }
-    scene.hierarchy[node].lastSibling = int(node);
+    UnlinkNodeFromParent(scene, int(node));
+    AppendChildLink(scene, int(node), int(newParent));
     // Maya DAG sibling-name rule after a move. This only renames on
     // collision; descendants retain local names and inherit the new path.
     const std::string oldName = ::tour::getNodeName(scene, int(node));
     const std::string uniqueName = UniqueSiblingNodeName(scene, int(node), oldName);
     if (uniqueName != oldName)
-        ::tour::setNodeName(scene, int(node), uniqueName);
+        ::tour::setNodeName(scene, int(node), uniqueName, /*dedupe=*/false);
     // Levels.
     {
         std::vector<uint32_t> stack{node};
@@ -3832,6 +4001,10 @@ void TourReparent(::tour::TransformHierarchy& scene, uint32_t node, uint32_t new
 }
 
 static Material* CookMaterial(WorldPage& cluster, uint32_t poolIdx) {
+    // Serialized overrides can name a missing slot or carry the invalid
+    // sentinel. Let the caller apply its missing-material policy.
+    if (poolIdx >= cluster.materials.capacity())
+        return nullptr;
     const WorldPageMaterialHandle h = cluster.materials.getHandle(poolIdx);
     if (!h.valid())
         return nullptr;
@@ -4210,6 +4383,47 @@ TourEnvBlocks ParseTourEnvBlocks(const Doc& doc) {
 }
 } // namespace
 
+bool ApplyTransformComponent(TransformHierarchy& scene, uint32_t node, const Command& c) {
+    if (node >= scene.hierarchy.size())
+        return false;
+    if (c.verb == Verb::SetEnvVolume) {
+        if (c.schemaFields.size() != 3 && c.schemaFields.size() != 14)
+            return false;
+        const auto& fields = c.schemaFields;
+        auto look = scene.defaultEnvironment;
+        EnvVolume volume{};
+        look.zonePriority = volume.priority = fields[0];
+        volume.blendRadius = fields[1];
+        look.volumetricDensity = fields[2];
+        if (fields.size() == 14) {
+            look.skyColor = {fields[3], fields[4], fields[5]};
+            look.skyIntensity = fields[6];
+            look.fogColor = {fields[7], fields[8], fields[9]};
+            look.fogDensity = fields[10];
+            look.volumetrics = fields[11];
+            look.volumetricHeightBase = fields[12];
+            look.volumetricHeightFalloff = fields[13];
+        }
+        return SetEnv(scene, node, look) && SetEnvVolume(scene, node, volume);
+    }
+    uint32_t id = 0;
+    if (c.verb != Verb::SetSchema || c.schemaFields.empty() || !ParseU32(c.text, id) || !id)
+        return false;
+    // NodeSchema layout for contiguous f32 fields and an optional final str.
+    const size_t bytes = c.schemaFields.size() * sizeof(float);
+    std::vector<uint8_t> block(bytes);
+    std::memcpy(block.data(), c.schemaFields.data(), bytes);
+    if (c.flag) {
+        const uint32_t size = uint32_t(c.name.size());
+        block.resize(bytes + sizeof(size));
+        std::memcpy(block.data() + bytes, &size, sizeof(size));
+        block.insert(block.end(), c.name.begin(), c.name.end());
+        while (block.size() % 4)
+            block.push_back(0);
+    }
+    return SetSchemaAssoc(scene, node, id, std::move(block));
+}
+
 bool ApplyTourToCluster(WorldPage& cluster,
                         const Doc& doc,
                         std::vector<std::string>* warnings,
@@ -4245,9 +4459,10 @@ bool ApplyTourToCluster(WorldPage& cluster,
     // commands keep the numeric path bit-identical, verify-warn
     // included. In-out: the resolved id replaces the numeric target.
     auto checkNode = [&](uint32_t& n, const Command& c) {
-        if (IsLogicalNodeVerb(c.verb) && (!c.uuid.empty() || !c.name.empty())) {
+        if (IsLogicalNodeVerb(c.verb) &&
+            (!c.uuid.empty() || (IsGenericNodeVerb(c.verb) && !c.name.empty()))) {
             uint32_t resolved = 0;
-            if (!ResolveDeleteTarget(scene, c.uuid, c.name, n, resolved)) {
+            if (!ResolveCommandTarget(scene, c, n, resolved)) {
                 if (err)
                     *err = "tour: logical target unresolved (uuid '" + c.uuid + "', name '" +
                            c.name + "')";
@@ -4361,11 +4576,16 @@ bool ApplyTourToCluster(WorldPage& cluster,
         if (parentId == UINT32_MAX)
             parentId = 0;
         uint32_t target = 0;
-        if (!resolveNode(parentId, c, target))
+        // The child's logical keys must never resolve its numeric -p slot.
+        const Command numericParent{};
+        if (!resolveNode(parentId, c.verb == Verb::Parent ? numericParent : c, target))
             return false;
         parent = target;
         return true;
     };
+    // An absolute parent-local matrix supersedes earlier TRS edits, but later
+    // component edits still apply in the transform pass.
+    std::unordered_map<uint32_t, const Command*> rebased;
     for (const Command& c : doc.commands) {
         if (!ValidCommandNodeName(c)) {
             if (err)
@@ -4393,6 +4613,18 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // CURRENT local matrix with only this channel replaced. To stay
             // order-independent, stash per-node triples here.
             break; // handled in the second pass below
+        }
+        case Verb::SetVertexColors: {
+            uint32_t target = 0;
+            const auto* row = resolveNode(c.node, c, target) ? FindMesh(scene, target) : nullptr;
+            if (!row ||
+                !cluster.SetVertexColors(cluster.staticMeshes.getHandle(row->mesh), c.text)) {
+                if (err)
+                    *err = "tour: missing mesh or vertex topology changed";
+                if (!failCmd(c))
+                    return false;
+            }
+            break;
         }
         case Verb::AssignMaterial: {
             uint32_t target = 0;
@@ -4558,6 +4790,17 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 break;
             }
             TourReparent(scene, target, newParent);
+            if (c.parentLocal) {
+                if (scene.hierarchy[target].parent != int(newParent) ||
+                    !SetLocalTransform(scene, MakeNodeHandle(scene, target), *c.parentLocal)) {
+                    if (err)
+                        *err = "tour: cannot apply affine parent";
+                    if (!failCmd(c))
+                        return false;
+                    break;
+                }
+                rebased[target] = &c;
+            }
             break;
         }
         case Verb::Delete: {
@@ -4654,6 +4897,11 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 break;
             }
             scene.localTransform[size_t(newId)] = glm::translate(glm::mat4(1.0f), c.vec);
+            if (!c.uuid.empty() && !SetNodeUuid(scene, uint32_t(newId), c.uuid)) {
+                if (err)
+                    *err = "tour: duplicate light UUID";
+                return false;
+            }
             ::tour::SceneLight def{};
             def.type =
                 c.vec4.x >= 1.5f ? ::tour::SceneLight::Type::Spot : ::tour::SceneLight::Type::Point;
@@ -4818,7 +5066,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // line — ::tour::SceneAudioSource). Addressing: -ref k of the k-th
             // createAudioSource, or -n cluster id.
             uint32_t target = 0;
-            if ((c.node & kCreateAudioSourceRefBase) != 0) {
+            if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase) {
                 const uint32_t k = c.node & ~kCreateAudioSourceRefBase;
                 if (k >= createdAudioSources.size()) {
                     if (err)
@@ -4883,7 +5131,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // reordering). The slot is an ASSET REFERENCE, never a playing
             // voice.
             uint32_t target = 0;
-            if ((c.node & kCreateAudioSourceRefBase) != 0) {
+            if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase) {
                 const uint32_t k = c.node & ~kCreateAudioSourceRefBase;
                 if (k >= createdAudioSources.size()) {
                     if (err)
@@ -4924,7 +5172,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         case Verb::RemoveAudioSound: {
             uint32_t target = 0;
-            if ((c.node & kCreateAudioSourceRefBase) != 0) {
+            if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase) {
                 const uint32_t k = c.node & ~kCreateAudioSourceRefBase;
                 if (k >= createdAudioSources.size()) {
                     if (err)
@@ -4991,9 +5239,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         case Verb::SetSchema:
         case Verb::SetEnvVolume: {
             const uint32_t k = c.node & ~kCreateTransformRefBase;
-            uint32_t id = 0;
-            if (k >= createdTransforms.size() || c.schemaFields.empty() ||
-                (c.verb == Verb::SetSchema && (!ParseU32(c.text, id) || !id)) ||
+            if (k >= createdTransforms.size() ||
                 (c.verb == Verb::SetEnvVolume && c.schemaFields.size() != 3 &&
                  c.schemaFields.size() != 14)) {
                 if (err)
@@ -5007,19 +5253,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 environmentRefs.emplace_back(target, &c);
                 break;
             }
-            // NodeSchema layout for contiguous f32 fields and an optional final str.
-            const size_t bytes = c.schemaFields.size() * sizeof(float);
-            std::vector<uint8_t> block(bytes);
-            std::memcpy(block.data(), c.schemaFields.data(), bytes);
-            if (c.flag) {
-                const uint32_t size = uint32_t(c.name.size());
-                block.resize(bytes + sizeof(size));
-                std::memcpy(block.data() + bytes, &size, sizeof(size));
-                block.insert(block.end(), c.name.begin(), c.name.end());
-                while (block.size() % 4)
-                    block.push_back(0);
-            }
-            if (!SetSchemaAssoc(scene, target, id, std::move(block))) {
+            if (!ApplyTransformComponent(scene, target, c)) {
                 if (err)
                     *err = "tour: cannot attach schema " + c.text;
                 if (!failCmd(c))
@@ -5405,7 +5639,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         case Verb::SetLightAttr: {
             uint32_t target = c.node;
-            if ((target & kCreateLightRefBase) != 0) {
+            if ((target & kCreateRefFamilyMask) == kCreateLightRefBase) {
                 const uint32_t k = target & ~kCreateLightRefBase;
                 if (k >= createdLights.size()) {
                     if (err)
@@ -5504,7 +5738,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         case Verb::SetGiVolumeAttr: {
             uint32_t target = c.node;
-            if ((target & kCreateGiVolumeRefBase) != 0) {
+            if ((target & kCreateRefFamilyMask) == kCreateGiVolumeRefBase) {
                 const uint32_t k = target & ~kCreateGiVolumeRefBase;
                 if (k >= createdGiVolumes.size()) {
                     if (err)
@@ -5591,7 +5825,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         case Verb::SetCubemapAttr: {
             uint32_t target = c.node;
-            if ((target & kCreateCubemapRefBase) != 0) {
+            if ((target & kCreateRefFamilyMask) == kCreateCubemapRefBase) {
                 const uint32_t k = target & ~kCreateCubemapRefBase;
                 if (k >= createdCubemaps.size()) {
                     if (err)
@@ -5642,7 +5876,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         case Verb::SetCamAttr: {
             uint32_t target = 0;
-            if ((c.node & kCreateCameraRefBase) != 0) {
+            if ((c.node & kCreateRefFamilyMask) == kCreateCameraRefBase) {
                 const uint32_t k = c.node & ~kCreateCameraRefBase;
                 if (k >= createdCameras.size()) {
                     if (err)
@@ -5722,7 +5956,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // semantic is authoring-side (the first create wins consumers),
             // so attrs apply to whichever node they address.
             uint32_t target = c.node;
-            if ((target & kCreateExportRefBase) != 0) {
+            if ((target & kCreateRefFamilyMask) == kCreateExportRefBase) {
                 const uint32_t k = target & ~kCreateExportRefBase;
                 if (k >= createdExports.size()) {
                     if (err)
@@ -5914,6 +6148,8 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
+            if (auto it = rebased.find(target); it != rebased.end() && &c < it->second)
+                continue;
             Triple& t = triples[target];
             if (c.verb == Verb::SetTranslate) {
                 t.hasT = true;
@@ -5929,6 +6165,13 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 warn("tour: node " + std::to_string(target) + " name mismatch");
         }
         for (auto& [node, t] : triples) {
+            if (t.hasT && !t.hasR && !t.hasS) {
+                // A position-only edit also works for a singular or sheared
+                // imported basis. Decomposition cannot reproduce it.
+                scene.localTransform[node][3] = glm::vec4(t.t, 1.f);
+                ::tour::markAsChanged(scene, int(node));
+                continue;
+            }
             // Decompose current local, replace touched channels, rebuild.
             glm::vec3 skew;
             glm::vec4 persp;
@@ -6174,22 +6417,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         // Resolve after the default look, just like explicit node environments.
         for (const auto& [node, command] : environmentRefs) {
-            const auto& fields = command->schemaFields;
-            auto look = scene.defaultEnvironment;
-            EnvVolume volume{};
-            look.zonePriority = volume.priority = fields[0];
-            volume.blendRadius = fields[1];
-            look.volumetricDensity = fields[2];
-            if (fields.size() == 14) {
-                look.skyColor = {fields[3], fields[4], fields[5]};
-                look.skyIntensity = fields[6];
-                look.fogColor = {fields[7], fields[8], fields[9]};
-                look.fogDensity = fields[10];
-                look.volumetrics = fields[11];
-                look.volumetricHeightBase = fields[12];
-                look.volumetricHeightFalloff = fields[13];
-            }
-            if (!SetEnv(scene, node, look) || !SetEnvVolume(scene, node, volume)) {
+            if (!ApplyTransformComponent(scene, node, *command)) {
                 if (err)
                     *err = "tour: cannot attach environment volume";
                 return false;
@@ -6399,6 +6627,10 @@ std::string Describe(const Command& c) {
         std::snprintf(
             buf, sizeof(buf), "scale %s (%.2f %.2f %.2f)", tgt, c.vec.x, c.vec.y, c.vec.z);
         break;
+    case Verb::SetVertexColors:
+        target(c.node, tgt);
+        std::snprintf(buf, sizeof(buf), "vertex colours %s", tgt);
+        break;
     case Verb::AssignMaterial:
         target(c.node, tgt);
         std::snprintf(buf, sizeof(buf), "material %s -> mat.%u", tgt, c.material);
@@ -6481,7 +6713,7 @@ std::string Describe(const Command& c) {
         break;
     case Verb::SetCamAttr: {
         char tgt[32];
-        if ((c.node & kCreateCameraRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateCameraRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateCameraRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6493,7 +6725,7 @@ std::string Describe(const Command& c) {
         break;
     case Verb::SetAudioAttr: {
         char tgt[32];
-        if ((c.node & kCreateAudioSourceRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateAudioSourceRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6502,7 +6734,7 @@ std::string Describe(const Command& c) {
     }
     case Verb::AddAudioSound: {
         char tgt[32];
-        if ((c.node & kCreateAudioSourceRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateAudioSourceRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6511,7 +6743,7 @@ std::string Describe(const Command& c) {
     }
     case Verb::RemoveAudioSound: {
         char tgt[32];
-        if ((c.node & kCreateAudioSourceRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioSourceRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateAudioSourceRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6523,7 +6755,7 @@ std::string Describe(const Command& c) {
         break;
     case Verb::SetAudioRoomAttr: {
         char tgt[32];
-        if ((c.node & kCreateAudioRoomRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateAudioRoomRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateAudioRoomRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6548,7 +6780,7 @@ std::string Describe(const Command& c) {
     }
     case Verb::SetCubemapAttr: {
         char tgt[32];
-        if ((c.node & kCreateCubemapRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateCubemapRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateCubemapRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6557,7 +6789,7 @@ std::string Describe(const Command& c) {
     }
     case Verb::SetExportAttr: {
         char tgt[32];
-        if ((c.node & kCreateExportRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateExportRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateExportRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6566,7 +6798,7 @@ std::string Describe(const Command& c) {
     }
     case Verb::SetGiVolumeAttr: {
         char tgt[32];
-        if ((c.node & kCreateGiVolumeRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateGiVolumeRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateGiVolumeRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6583,7 +6815,7 @@ std::string Describe(const Command& c) {
         break;
     case Verb::SetLightAttr: {
         char tgt[32];
-        if ((c.node & kCreateLightRefBase) != 0)
+        if ((c.node & kCreateRefFamilyMask) == kCreateLightRefBase)
             std::snprintf(tgt, sizeof(tgt), "create%u", c.node & ~kCreateLightRefBase);
         else
             std::snprintf(tgt, sizeof(tgt), "#%u", c.node);
@@ -6683,19 +6915,29 @@ std::string DagFullPath(const ::tour::TransformHierarchy& scene, uint32_t node) 
     return path;
 }
 
+// Keep comparisons within the name pool. Copying a long instance name for
+// every candidate dominates group saves on heavily instanced scenes.
+static std::string_view DagName(const TransformHierarchy& scene, uint32_t node) {
+    if (scene.namesStripped)
+        return {};
+    const auto index = GetNodeNameIndex(scene, node);
+    return index < scene.nodeNames.size() ? std::string_view(scene.nodeNames[index])
+                                          : std::string_view{};
+}
+
 static bool NodeMatchesSuffix(const ::tour::TransformHierarchy& scene,
                               uint32_t node,
                               const std::vector<std::string>& comps) {
     if (comps.empty())
         return false;
-    if (::tour::getNodeName(scene, int(node)) != comps.back())
+    if (DagName(scene, node) != comps.back())
         return false;
     int cur = int(node);
     for (int k = int(comps.size()) - 2; k >= 0; --k) {
         const int p = (cur >= 0 && size_t(cur) < scene.hierarchy.size())
                           ? scene.hierarchy[size_t(cur)].parent
                           : -1;
-        if (p < 0 || ::tour::getNodeName(scene, p) != comps[size_t(k)])
+        if (p < 0 || DagName(scene, uint32_t(p)) != comps[size_t(k)])
             return false;
         cur = p;
     }
@@ -6713,8 +6955,7 @@ std::string DagShortestUniquePath(const ::tour::TransformHierarchy& scene, uint3
         return {};
     size_t unique = 0;
     for (uint32_t n = 0; n < scene.hierarchy.size(); ++n)
-        if (::tour::IsLiveSlot(scene, n) && ::tour::getNodeName(scene, int(n)) == leaf &&
-            ++unique > 1)
+        if (::tour::IsLiveSlot(scene, n) && DagName(scene, n) == leaf && ++unique > 1)
             break;
     if (unique == 1)
         return leaf;
@@ -6795,6 +7036,26 @@ bool ResolveParentTarget(const ::tour::TransformHierarchy& scene,
     return ResolveDeleteTarget(scene, {}, ref, UINT32_MAX, out);
 }
 
+bool ResolveCommandTarget(const ::tour::TransformHierarchy& scene,
+                          const Command& c,
+                          uint32_t idFallback,
+                          uint32_t& out) {
+    if (IsLogicalNodeVerb(c.verb) || c.verb == Verb::Delete) {
+        if (!c.uuid.empty() && idFallback < scene.metadata.size() &&
+            idFallback < scene.hierarchy.size() && scene.metadata[idFallback].uuid == c.uuid) {
+            out = idFallback;
+            return true;
+        }
+        if (IsAttrNodeVerb(c.verb))
+            return ResolveDeleteTarget(scene, c.uuid, {}, idFallback, out);
+        return ResolveDeleteTarget(scene, c.uuid, c.name, idFallback, out);
+    }
+    if (idFallback >= scene.hierarchy.size())
+        return false;
+    out = idFallback;
+    return true;
+}
+
 bool ResolveDeleteTarget(const ::tour::TransformHierarchy& scene,
                          const std::string& uuid,
                          const std::string& name,
@@ -6812,12 +7073,25 @@ bool ResolveDeleteTarget(const ::tour::TransformHierarchy& scene,
     }
     // 2. NAME: unique full-name match; else a DAG path suffix.
     if (!name.empty()) {
-        std::vector<uint32_t> hits;
-        for (uint32_t n = 0; n < scene.hierarchy.size(); ++n)
-            if (::tour::IsLiveSlot(scene, n) && ::tour::getNodeName(scene, int(n)) == name)
-                hits.push_back(n);
-        if (hits.size() == 1) {
-            out = hits[0];
+        // A matching bare name at the recorded slot wins whether the name
+        // is unique or the slot disambiguates it. Paths still need a search.
+        if (name.find('/') == std::string::npos && IsLiveSlot(scene, idFallback) &&
+            DagName(scene, idFallback) == name) {
+            out = idFallback;
+            return true;
+        }
+        uint32_t hit = UINT32_MAX;
+        for (uint32_t n = 0; n < scene.hierarchy.size(); ++n) {
+            if (!IsLiveSlot(scene, n) || DagName(scene, n) != name)
+                continue;
+            if (hit != UINT32_MAX) {
+                hit = UINT32_MAX;
+                break;
+            }
+            hit = n;
+        }
+        if (hit != UINT32_MAX) {
+            out = hit;
             return true;
         }
         // MDagPath layer: full path or ancestor suffix ("grp/mesh",
@@ -6825,8 +7099,7 @@ bool ResolveDeleteTarget(const ::tour::TransformHierarchy& scene,
         if (ResolveDagPath(scene, name, out))
             return true;
         // 3. id as disambiguator: valid and still naming this node.
-        if (idFallback != UINT32_MAX && idFallback < scene.hierarchy.size() &&
-            ::tour::getNodeName(scene, int(idFallback)) == name) {
+        if (IsLiveSlot(scene, idFallback) && DagName(scene, idFallback) == name) {
             out = idFallback;
             return true;
         }

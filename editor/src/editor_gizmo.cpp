@@ -8,13 +8,14 @@
 #include "editor_app.h"
 #include "editor_gizmo_rotation.h"
 #include "editor_transform_trs.h"
+#include <Engine/Graph/world_effects.h>
+#include <Engine/Placement/terrain_bed.h>
 #include <Engine/Renderer/vertex_layouts.h>
 
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <unordered_set>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -183,87 +184,266 @@ glm::vec3 GizmoOrigin(const ::tour::TransformHierarchy& scene, uint32_t node) {
 } // namespace
 
 glm::vec3 EditorApp::GizmoPivotPoint() {
-    // Per m_gizmoPivot: the node origin (as before), the selection's
-    // subtree AABB center, or — MULTI-SELECT — the combined AABB center
-    // of EVERY selected subtree (the local-pivot feature: transforms
-    // act about the whole selection's bb center; falls back through
-    // the primary's bounds to the origin without mesh bounds).
-    if (m_gizmoPivot == GizmoPivot::BoundsCenter && m_world && m_selected != UINT32_MAX &&
-        m_selected < m_world->m_hierarchy.hierarchy.size()) {
-        glm::vec3 c;
-        if (SelectionPivotCenter(c))
-            return c;
-        if (m_selection.size() > 1) {
-            glm::vec3 pc;
-            float pr = 0.0f;
-            if (SelectionBounds(pc, pr))
-                return pc;
-        }
-    }
+    tour::Aabb bounds;
+    if (m_gizmoPivot == GizmoPivot::BoundsCenter && SelectionBox(bounds))
+        return bounds.centroid();
     return GizmoOrigin(m_world->m_hierarchy, m_selected);
 }
 
-void EditorApp::ApplyMultiDragTranslate() {
-    // Multi-select translate: the SAME world delta rides every other
-    // selected node (the primary's local delta -> world through its
-    // parent, -> each node's parent frame; same inverse-parent
-    // approximation the single-node path uses).
-    if (m_dragMulti.empty() || !m_world)
-        return;
-    const int p = m_world->m_hierarchy.hierarchy[m_selected].parent;
-    const glm::mat4 pw =
-        (p >= 0) ? m_world->m_hierarchy.globalTransform[size_t(p)] : glm::mat4(1.0f);
-    const glm::vec3 dW = glm::vec3(pw * glm::vec4(m_dragCurT - m_dragBaseT, 0.0f));
-    for (const auto& ms : m_dragMulti) {
-        glm::vec3 t = ms.t;
-        const glm::mat3 p3(ms.parentWorld);
-        if (std::fabs(glm::determinant(p3)) > 1e-12f)
-            t = ms.t + glm::vec3(glm::inverse(ms.parentWorld) * glm::vec4(dW, 0.0f));
-        WriteLocalTRS(ms.node, t, ms.r, ms.s);
+// Root-only snapshots let parents carry selected children exactly once.
+// Validate the whole group before touching any local matrix.
+bool EditorApp::BeginTransformSelection(glm::vec3 pivot, bool primaryOnly) {
+    m_dragRoots.clear();
+    if (!m_world || !transform::Finite(pivot))
+        return false;
+    const auto& scene = m_world->m_hierarchy;
+    if (!tour::IsLiveSlot(scene, m_selected))
+        return false;
+    auto parent = [&](uint32_t n) { return scene.hierarchy[n].parent; };
+    auto parentWorld = [&](uint32_t n) {
+        const int p = parent(n);
+        return p >= 0 ? scene.globalTransform[p] : glm::mat4(1.f);
+    };
+    auto orientation = [](const glm::mat4& m) {
+        glm::vec3 t, r, s;
+        transform::ReadLocalTRS(m, t, r, s);
+        return gizmo_rotation::Orientation(r);
+    };
+    m_dragNodeOrigin = pivot;
+    const auto primaryFrame = parentWorld(m_selected);
+    m_dragParent = glm::mat3(primaryFrame);
+    m_dragParentRotation = orientation(primaryFrame);
+    glm::vec3 scale;
+    ReadLocalTRS(m_selected, m_dragBaseT, m_dragBaseR, scale);
+    const auto nodes = primaryOnly || m_selection.empty()
+                           ? std::span<const uint32_t>(&m_selected, 1)
+                           : std::span<const uint32_t>(m_selection);
+    const auto roots = gizmo::Roots(nodes, scene.hierarchy.size(), parent);
+    m_dragRoots.reserve(roots.size());
+    for (auto node : roots) {
+        const glm::mat4 pw = parentWorld(node);
+        const glm::mat3 linear(pw);
+        if (!tour::IsLiveSlot(scene, node) || m_deletedNodes.contains(node) ||
+            !transform::Finite(pw) || !transform::Finite(scene.localTransform[node]) ||
+            !(std::abs(glm::determinant(linear)) > 1e-12f)) {
+            m_dragRoots.clear();
+            return false;
+        }
+        auto& snap = m_dragRoots.emplace_back();
+        snap.node = node;
+        snap.before = scene.localTransform[node];
+        snap.parentLinear = linear;
+        snap.inverseParent = glm::inverse(linear);
+        snap.parentRotation = orientation(pw);
+        snap.pivot = pivot == glm::vec3(scene.globalTransform[node][3])
+                         ? glm::vec3(snap.before[3])
+                         : snap.inverseParent * (pivot - glm::vec3(pw[3]));
     }
+    return !m_dragRoots.empty();
 }
 
-void EditorApp::ApplyMultiDragRotate() {
-    // Multi-select rotate: the SAME world rotation delta rides every
-    // other selected node (the primary's qNew * inv(qBase)); per node
-    // -> its parent frame + its own pivot compensation (the whole
-    // selection rotates about the SHARED pivot).
-    if (m_dragMulti.empty() || !m_world)
-        return;
-    // Convert the primary's parent-local rotation delta into a WORLD
-    // delta, then map it to each other node's parent frame. Do not
-    // quaternion-cast a scaled matrix: that is not a pure rotation.
-    const int primaryParent = m_world->m_hierarchy.hierarchy[m_selected].parent;
-    glm::vec3 pt(0.0f), pr(0.0f), ps(1.0f);
-    if (primaryParent >= 0)
-        transform::ReadLocalTRS(
-            m_world->m_hierarchy.globalTransform[size_t(primaryParent)], pt, pr, ps);
-    const glm::quat primaryParentQ = gizmo_rotation::Orientation(pr);
-    const glm::quat primaryDelta = gizmo_rotation::LocalDelta(m_dragBaseR, m_dragCurR);
-    const glm::quat worldDelta = primaryParentQ * primaryDelta * glm::inverse(primaryParentQ);
-    for (const auto& ms : m_dragMulti) {
-        glm::vec3 parentT, parentR, parentS;
-        transform::ReadLocalTRS(ms.parentWorld, parentT, parentR, parentS);
-        const glm::quat parentQ = gizmo_rotation::Orientation(parentR);
-        const glm::quat delta = gizmo_rotation::InFrame(worldDelta, parentQ);
-        const glm::quat localQ = delta * gizmo_rotation::Orientation(ms.r);
-        const glm::vec3 r = glm::degrees(glm::eulerAngles(localQ));
-        const glm::vec3 t = gizmo_rotation::RotatePosition(ms.t, ms.pivotP, delta);
-        WriteLocalTRS(ms.node, t, r, ms.s);
+const char* EditorApp::TerrainContact(uint32_t node,
+                                      GroundOptions options,
+                                      ContactBudget& budget,
+                                      glm::vec3& point,
+                                      float& height,
+                                      float* span,
+                                      glm::vec3* normal) const {
+    if (!m_world || !m_landscape.loaded() || !m_world->terrainSource.hasTerrain)
+        return "no_terrain";
+    const auto& scene = m_world->m_hierarchy;
+    if (!tour::IsLiveSlot(scene, node) || node >= scene.globalTransform.size() ||
+        !transform::Finite(scene.globalTransform[node]))
+        return "invalid_transform";
+
+    const auto& field = m_world->terrainSource.hfield;
+    const auto& m = field.meta;
+    const auto& fx = m_world->terrainSource.effects;
+    tour::TerrainBed bed{0.f, m_landscape.water};
+    if (fx && fx->ecotopes.altitudeLine > 0) {
+        bed.bumps = fx->bumps;
+        if (!bed.water)
+            bed.water = fx->water;
     }
+    tour::TerrainBed::Triangle triangle;
+    bool found = false;
+    float minGap = 0;
+    const auto consider = [&](glm::vec3 p) -> const char* {
+        if (!transform::Finite(p) || p.x < m.originX || p.x > m.originX + m.worldSize ||
+            p.z < m.originZ || p.z > m.originZ + m.worldSize)
+            return "outside_map";
+        const auto sample =
+            options.rawField
+                ? tour::SurfaceBumps::Sample{smvk::terrain::SampleHeight(field, p.x, p.z), {}}
+                : bed.Sample(field, {p.x, p.z}, triangle);
+        const float gap = p.y - sample.height;
+        if (!std::isfinite(gap))
+            return "invalid_transform";
+        if (!found || gap < minGap) {
+            found = true;
+            minGap = gap;
+            point = p;
+            height = sample.height;
+            if (normal)
+                *normal = options.rawField
+                              ? smvk::terrain::SampleNormal(field, p.x, p.z)
+                              : glm::normalize(glm::vec3(-sample.slope.x, 1.f, -sample.slope.y));
+        }
+        return nullptr;
+    };
+
+    if (options.anchor == GroundAnchor::Contact) {
+        // Traverse just this subtree. Include each child in its own world
+        // transform, even if the selected root is a meshless import group.
+        const auto& links = scene.hierarchy;
+        std::vector<uint32_t> pending{node};
+        while (!pending.empty()) {
+            if (!budget.nodes)
+                return "contact_limit";
+            --budget.nodes;
+            const auto n = pending.back();
+            pending.pop_back();
+            if (!tour::IsLiveSlot(scene, n) || n >= scene.globalTransform.size())
+                return "invalid_transform";
+            if (n != node && links[n].nextSibling >= 0)
+                pending.push_back(links[n].nextSibling);
+            if (links[n].firstChild >= 0)
+                pending.push_back(links[n].firstChild);
+            const auto* row = FindMesh(scene, n);
+            if (!row)
+                continue;
+            const auto* mesh = MeshUploadOf(row->mesh);
+            if (!mesh || !mesh->skin.empty())
+                return "no_static_geometry";
+            const auto& matrix = scene.globalTransform[n];
+            if (!transform::Finite(matrix))
+                return "invalid_transform";
+            if (const auto error =
+                    budget.Visit(mesh->vertices.size(), mesh->indices, [&](size_t i) {
+                        return consider(glm::vec3(matrix * glm::vec4(mesh->vertices[i].pos, 1.f)));
+                    }))
+                return error;
+        }
+        if (!found)
+            return "no_static_geometry";
+    }
+    glm::vec3 anchor = GizmoOrigin(scene, node);
+    if (options.anchor == GroundAnchor::Base || span) {
+        const auto bounds = NodeBox(node); // Meshless locators fall back to their origin.
+        if (!transform::Finite(bounds.mn) || !transform::Finite(bounds.mx) ||
+            glm::any(glm::greaterThan(bounds.mn, bounds.mx)))
+            return "no_bounds";
+        if (span) {
+            *span = bounds.mx.y - bounds.mn.y;
+            if (!std::isfinite(*span))
+                return "no_bounds";
+        }
+        if (options.anchor == GroundAnchor::Base) {
+            anchor = bounds.centroid();
+            anchor.y = bounds.mn.y;
+        }
+    }
+    return found ? nullptr : consider(anchor);
 }
 
-void EditorApp::ApplyMultiDragScaleUniform(float ratio) {
-    // Multi-select uniform scale: the same factor rides every other
-    // selected node, with its own pivot compensation (the whole
-    // selection scales about the SHARED pivot).
-    if (m_dragMulti.empty() || !m_world)
-        return;
-    for (const auto& ms : m_dragMulti) {
-        const glm::vec3 s = ms.s * ratio;
-        const glm::vec3 t = ms.pivotP + ratio * (ms.t - ms.pivotP);
-        WriteLocalTRS(ms.node, t, ms.r, s);
+const char* EditorApp::SnapToTerrain(GroundOptions options, float clearance, float embedPercent) {
+    if (m_tool != Tool::Select || m_selMode != SelMode::Mesh)
+        return "not_selecting";
+    if (!m_world || m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
+        return "no_selection";
+    if (m_gizmoDragging || m_transposeDrag || m_vpBoxDragging || m_interaction)
+        return "busy";
+    if (!std::isfinite(clearance) || !(embedPercent >= 0 && embedPercent <= 100) ||
+        !BeginTransformSelection(GizmoOrigin(m_world->m_hierarchy, m_selected), false))
+        return "invalid_transform";
+
+    ContactBudget budget;
+    // Sample all independent roots before applying any change. An
+    // out-of-map asset must not leave the rest of the selection moved.
+    for (auto& snap : m_dragRoots) {
+        glm::vec3 point;
+        float height, span = 0;
+        // Origin-only alignment doesn't need to traverse any descendants.
+        const auto error =
+            snap.node == 0
+                ? "scene_root"
+                : TerrainContact(
+                      snap.node, options, budget, point, height, embedPercent ? &span : nullptr);
+        if (error) {
+            m_dragRoots.clear();
+            return error;
+        }
+        snap.pending = snap.grounded(point.y, height, clearance - (embedPercent * .01f) * span);
     }
+    if (!ApplyPendingTransforms()) {
+        m_dragRoots.clear();
+        return "invalid_transform";
+    }
+    FinishTransformSelection(GizmoMode::Translate);
+    return nullptr;
+}
+
+bool EditorApp::PreviewTransformSelection(GizmoMode mode, glm::vec3 value, glm::quat rotation) {
+    for (auto& snap : m_dragRoots) {
+        if (mode == GizmoMode::Translate)
+            snap.pending = snap.moved(value);
+        else if (mode == GizmoMode::Scale)
+            snap.pending = snap.scaled(value);
+        else
+            snap.pending = rotation == glm::quat(1, 0, 0, 0) ? snap.before : snap.rotated(rotation);
+    }
+    return ApplyPendingTransforms();
+}
+
+bool EditorApp::ApplyPendingTransforms() {
+    auto& scene = m_world->m_hierarchy;
+    for (const auto& snap : m_dragRoots) {
+        const int parent = scene.hierarchy[snap.node].parent;
+        if (!transform::Finite(snap.pending) ||
+            (parent >= 0 && !transform::Finite(scene.globalTransform[parent] * snap.pending)))
+            return false;
+    }
+    bool changed = false;
+    for (const auto& snap : m_dragRoots) {
+        if (scene.localTransform[snap.node] == snap.pending)
+            continue;
+        scene.localTransform[snap.node] = snap.pending;
+        changed = true;
+        tour::markAsChanged(scene, int(snap.node));
+    }
+    if (changed)
+        tour::recalculateGlobalTransforms(scene);
+    return true;
+}
+
+void EditorApp::CancelTransformSelection() {
+    auto& scene = m_world->m_hierarchy;
+    for (const auto& snap : m_dragRoots) {
+        if (!tour::IsLiveSlot(scene, snap.node) || scene.localTransform[snap.node] == snap.before)
+            continue;
+        scene.localTransform[snap.node] = snap.before;
+        tour::markAsChanged(scene, int(snap.node));
+    }
+    tour::recalculateGlobalTransforms(scene);
+    m_dragRoots.clear();
+}
+
+void EditorApp::FinishTransformSelection(GizmoMode mode) {
+    EditCmd edit{};
+    edit.node = m_selected;
+    edit.verb = EditVerb::TransformGesture;
+    edit.transformVerb = mode == GizmoMode::Translate ? EditVerb::Translate
+                         : mode == GizmoMode::Rotate  ? EditVerb::Rotate
+                                                      : EditVerb::Scale;
+    const auto& scene = m_world->m_hierarchy;
+    for (const auto& snap : m_dragRoots) {
+        const auto& after = scene.localTransform[snap.node];
+        if (after != snap.before)
+            edit.transforms.push_back({snap.node, snap.before, after});
+    }
+    m_dragRoots.clear();
+    if (!edit.transforms.empty())
+        PushDone(std::move(edit));
 }
 
 void EditorApp::RecordGizmo(smvk::CommandBuffer& cmd,
@@ -328,13 +508,14 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
     std::vector<LineBatch> batches;
     // MODAL-MODE GIZMO FOCUS: LIGHTING concentrates the viewport on the
     // light authoring set — light markers (sun/point/spot), convex GI
-    // volumes and cubemap pins show ONLY here, so LAYOUT stays on the
+    // volumes show here. The probe panel can also expose pins in Layout.
+    // Otherwise Layout stays on the
     // object set (meshes/cameras/grid). Cameras and the ground grid step
     // aside in LIGHTING so the light reads dominate the frame; the
     // View-menu toggles stay live in both and gate the kinds inside
     // LIGHTING mode.
     const bool lightingFocus = m_mode == EditorMode::Lighting;
-    // MODAL LIGHT SET: light markers, convex GI volumes and cubemap pins
+    // MODAL LIGHT SET: light markers and convex GI volumes
     // belong to LIGHTING mode (the light-authoring viewport) — LAYOUT
     // stays on the object set (meshes/cameras/grid). The View-menu
     // toggles below are the per-kind master switches INSIDE that mode.
@@ -625,7 +806,8 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
     // Rendergraph/probeball.h + the View menu) — not a gizmo: the App
     // renders it inside Main with the scene's depth/IBL.
     // LIGHTING mode only, like the rest of the light set.
-    if (lightSetVisible && m_showCubemapGizmos && !m_world->m_hierarchy.tables.cubemaps.empty()) {
+    if (ProbeToolsVisible() && m_showCubemapGizmos &&
+        !m_world->m_hierarchy.tables.cubemaps.empty()) {
         const glm::vec3 eye = EditorCamEye(ActiveCam());
         for (const CubemapRow& _row : m_world->m_hierarchy.tables.cubemaps) {
             const ::tour::NodeId node = _row.node;
@@ -742,9 +924,9 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             // frame, then the 8 corners transform back through it (raw
             // locals — no import artifact).
             const glm::mat4 frame = m_world->m_hierarchy.globalTransform[m_selected];
-            const glm::mat4 invFrame = glm::inverse(frame);
-            bool has = false;
-            glm::vec3 mn(FLT_MAX), mx(-FLT_MAX);
+            const auto bounds = m_world->ComputeSubtreeBounds(m_selected);
+            const auto& mn = bounds.local.mn;
+            const auto& mx = bounds.local.mx;
             // [SELBOX] dev trace (TOURMALINE_SELBOX_TRACE=1): the box-vs-mesh
             // rotation diagnostic — prints the OBB's world corner extents +
             // the frame basis next to the subtree cloud's RAW world AABB.
@@ -752,42 +934,9 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             // the other axes crossed) = the frame/AABB basis bug class.
             static const bool selboxTrace = std::getenv("TOURMALINE_SELBOX_TRACE") != nullptr;
             static int selboxPrints = 0;
-            glm::vec3 wMn(FLT_MAX), wMx(-FLT_MAX);
-            std::vector<uint32_t> stack{m_selected};
-            std::unordered_set<uint32_t> inSubtree;
-            while (!stack.empty()) {
-                const uint32_t n = stack.back();
-                stack.pop_back();
-                if (n >= m_world->m_hierarchy.hierarchy.size() || !inSubtree.insert(n).second)
-                    continue;
-                for (int c = m_world->m_hierarchy.hierarchy[n].firstChild; c != -1;
-                     c = m_world->m_hierarchy.hierarchy[c].nextSibling)
-                    stack.push_back((uint32_t)c);
-            }
-            for (const auto& item : m_world->drawItems) {
-                if (!inSubtree.contains(item.node))
-                    continue;
-                tour::StaticMesh* m = m_world->GetMesh(item.mesh);
-                if (!m)
-                    continue;
-                const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
-                for (int k = 0; k < 8; ++k) {
-                    const glm::vec3 corner((k & 1) ? m->geometry.aabbMax.x : m->geometry.aabbMin.x,
-                                           (k & 2) ? m->geometry.aabbMax.y : m->geometry.aabbMin.y,
-                                           (k & 4) ? m->geometry.aabbMax.z : m->geometry.aabbMin.z);
-                    const glm::vec3 w = glm::vec3(model * glm::vec4(corner, 1.0f));
-                    if (selboxTrace) {
-                        wMn = glm::min(wMn, w);
-                        wMx = glm::max(wMx, w);
-                    }
-                    // Frame-local: min/max in the node's own coordinates.
-                    const glm::vec3 q = glm::vec3(invFrame * glm::vec4(w, 1.0f));
-                    mn = glm::min(mn, q);
-                    mx = glm::max(mx, q);
-                    has = true;
-                }
-            }
-            if (has) {
+            const auto& wMn = bounds.world.mn;
+            const auto& wMx = bounds.world.mx;
+            if (mn.x <= mx.x) {
                 // The frame's box corners back to world (bit-encoded:
                 // k&1 = x, k&2 = y, k&4 = z — AddBoxCorners' layout).
                 glm::vec3 c[8];
@@ -877,6 +1026,12 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             // (the snapshot pivot, so rings/handles don't wobble).
             glm::vec3 O =
                 (m_gizmoDragging && m_gizmoAxis >= 0) ? m_dragNodeOrigin : GizmoPivotPoint();
+            // The input plane stays fixed. Only the displayed handle follows the move.
+            if (m_gizmoDragging && m_gizmoMode == GizmoMode::Translate && !m_dragRoots.empty()) {
+                const auto& root = m_dragRoots.front();
+                const auto& local = m_world->m_hierarchy.localTransform[root.node];
+                O += root.parentLinear * glm::vec3(local[3] - root.before[3]);
+            }
             const float dist = glm::distance(EditorCamEye(ActiveCam()), O);
             // Configurable gizmo size (m_gizmoScale, default half the original
             // 0.14 factor); tiny floors keep the handles clickable.
@@ -897,8 +1052,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             // the node's world-rotated axes; World to the scene axes. SCALE is
             // always local (per-axis world scaling of a rotated node has no
             // TRS form).
-            const bool useLocal =
-                (m_gizmoMode == GizmoMode::Scale) || (m_gizmoSpace == GizmoSpace::Local);
+            const bool useLocal = LocalGizmoAxes();
             const glm::vec3* axesG = useLocal ? axesL : axesW;
             const glm::vec4 axisColors[3] = {
                 {1, 0.25f, 0.25f, 1}, {0.3f, 1, 0.3f, 1}, {0.35f, 0.5f, 1, 1}};
@@ -1073,12 +1227,34 @@ bool EditorApp::GizmoHandleInput() {
         return false;
     // ACTIVE viewport-local mouse + dims + viewProj for the hit tests.
     const ViewportRect& vp = m_viewports[m_activeVp].rect;
+    const auto mouse = m_brushPath.mouseDrag(m_input);
+    const auto apply = [&](const editor::BrushContact& p) {
+        const glm::vec2 cursor{p.x - vp.x, p.y - vp.y};
+        if (!GizmoHandlePointer(cursor.x, cursor.y, p.shift))
+            return false;
+        m_dragCursor = cursor;
+        m_dragSnap = p.shift;
+        return true;
+    };
+    // Hit-test at the press even when the frame already contains motion
+    // or a release. Apply the last distinct position before committing.
+    if (!m_gizmoDragging && !apply(mouse.start))
+        return false;
+    const glm::vec2 end{mouse.end.x - vp.x, mouse.end.y - vp.y};
+    if (m_gizmoDragging && (m_dragCursor != end || m_dragSnap != mouse.end.shift))
+        apply(mouse.end);
+    if (m_gizmoDragging && !m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT)) {
+        m_gizmoDragging = false;
+        m_gizmoAxis = -1;
+        FinishTransformSelection(m_gizmoMode);
+    }
+    return true;
+}
+
+bool EditorApp::GizmoHandlePointer(float mx, float my, bool shiftHeld) {
+    const ViewportRect& vp = m_viewports[m_activeVp].rect;
     const smvk::Extent2D extent{uint32_t(vp.w), uint32_t(vp.h)};
     const glm::mat4 viewProj = m_viewports[m_activeVp].viewProj;
-    const float mx = float(m_input.getMouseX()) - vp.x;
-    const float my = float(m_input.getMouseY()) - vp.y;
-    const bool shiftHeld = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
-                           m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
     // Gizmo origin = the PIVOT (Q quick menu): the node origin (as
     // before) or the selection's bounds center. LIVE while idle (the
     // drawn gizmo); the drag-start snapshot below anchors the drag.
@@ -1087,7 +1263,7 @@ bool EditorApp::GizmoHandleInput() {
     const float s = std::max(dist * m_gizmoScale, 1e-4f);
     // Handle orientation (Q quick menu, World default; scale always
     // local — same rule as the draw path).
-    const bool useLocal = (m_gizmoMode == GizmoMode::Scale) || (m_gizmoSpace == GizmoSpace::Local);
+    const bool useLocal = LocalGizmoAxes();
     const glm::mat4& global = m_world->m_hierarchy.globalTransform[m_selected];
     const glm::vec3 axesW[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     // The LOCAL frame = the node's own world basis (raw locals — no
@@ -1188,82 +1364,21 @@ bool EditorApp::GizmoHandleInput() {
         }
         if (best < 0)
             return false;
-        // Begin drag: snapshot the full baseline local matrix + grab data.
-        // The drag writes live values; release pushes ONE undoable command.
+        const bool primaryOnly = m_gizmoMode == GizmoMode::Scale && best != 7;
+        if (!BeginTransformSelection(O, primaryOnly)) {
+            Log("Cannot transform this selection. Check for a singular parent transform.");
+            return true;
+        }
+        if (primaryOnly && m_selection.size() > 1)
+            Log("Scale handles affect the primary node. Drag the center cube to scale the "
+                "selection.");
         m_gizmoDragging = true;
         m_gizmoAxis = best;
-        m_dragBaseMat = m_world->m_hierarchy.localTransform[m_selected];
-        ReadLocalTRS(m_selected, m_dragCurT, m_dragCurR, m_dragCurS);
-        m_dragBaseT = m_dragCurT;
-        m_dragBaseR = m_dragCurR;
-        m_dragBaseS = m_dragCurS;
         m_dragGrabPoint = O;
-        m_dragNodeOrigin = O;
         m_dragLastX = mx;
         m_dragLastY = my;
         m_dragStartDist = s;
         m_dragArcQ = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-        // Pivot in the NODE's local frame (rotate/scale compensate the
-        // translate so they act ABOUT it): the world pivot mapped
-        // through the drag-start parent world matrix. Zero + false when
-        // the pivot IS the node origin (no compensation).
-        m_dragPivotL = glm::vec3(0.0f);
-        m_dragHasPivot = false;
-        if (m_gizmoPivot == GizmoPivot::BoundsCenter) {
-            const int parent = m_world->m_hierarchy.hierarchy[m_selected].parent;
-            const glm::mat4& pw = (parent >= 0)
-                                      ? m_world->m_hierarchy.globalTransform[size_t(parent)]
-                                      : glm::mat4(1.0f);
-            const glm::mat3 rot(pw);
-            const float det = glm::determinant(rot);
-            if (std::fabs(det) > 1e-12f) {
-                // World->parent-local: inverse of the parent's
-                // rotation*scale (a point, not a direction — use the
-                // full inverse, then express in the node's translate
-                // frame: t lives in parent units, so map the pivot
-                // through inv(parent world) directly).
-                const glm::vec3 pLocal = glm::vec3(glm::inverse(pw) * glm::vec4(O, 1.0f));
-                // The node's translate frame == the parent frame: the
-                // compensation offsets (t - p) live there.
-                if (glm::length(pLocal - m_dragBaseT) > 1e-6f) {
-                    m_dragPivotL = pLocal;
-                    m_dragHasPivot = true;
-                }
-            }
-        }
-        // MULTI-SELECT snapshot (Maya-style): every OTHER selected node
-        // rides the same world transform (translate delta / rotation
-        // delta / uniform scale ratio), converted into each node's
-        // parent frame + its own pivot compensation. Per-axis scale
-        // (shaft/plane handles) stays single-select (logged once).
-        m_dragMulti.clear();
-        m_dragMultiLogged = false;
-        if (m_selection.size() > 1) {
-            const bool perAxis = (m_gizmoMode == GizmoMode::Scale && best != 7);
-            if (perAxis)
-                Log("Gizmo: multi-select per-axis scale unsupported "
-                    "(only the primary node scales; uniform cube + "
-                    "translate/rotate are multi).");
-            if (!perAxis) {
-                for (uint32_t n : m_selection) {
-                    if (n == m_selected || n >= m_world->m_hierarchy.hierarchy.size())
-                        continue;
-                    GizmoMultiSnap ms{};
-                    ms.node = n;
-                    ms.baseMat = m_world->m_hierarchy.localTransform[size_t(n)];
-                    ReadLocalTRS(n, ms.t, ms.r, ms.s);
-                    const int p = m_world->m_hierarchy.hierarchy[size_t(n)].parent;
-                    ms.parentWorld = (p >= 0) ? m_world->m_hierarchy.globalTransform[size_t(p)]
-                                              : glm::mat4(1.0f);
-                    const glm::mat3 pr(ms.parentWorld);
-                    if (std::fabs(glm::determinant(pr)) > 1e-12f)
-                        ms.pivotP = glm::vec3(glm::inverse(ms.parentWorld) * glm::vec4(O, 1.0f));
-                    else
-                        ms.pivotP = ms.t;
-                    m_dragMulti.push_back(std::move(ms));
-                }
-            }
-        }
         if (best == 6) {
             // Arcball: sphere-tracked below, no grab plane needed.
             m_dragBaseAngle = 0.0f;
@@ -1296,58 +1411,8 @@ bool EditorApp::GizmoHandleInput() {
         return true;
     }
 
-    // Continue drag (or finish on release).
-    if (!m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT)) {
-        m_gizmoDragging = false;
-        // One undoable command for the whole gesture.
-        EditCmd c{};
-        c.node = m_selected;
-        c.beforeMat = m_dragBaseMat;
-        if (m_gizmoMode == GizmoMode::Translate) {
-            c.verb = EditVerb::Translate;
-            c.afterVec = m_dragCurT;
-        } else if (m_gizmoMode == GizmoMode::Rotate) {
-            c.verb = EditVerb::Rotate;
-            c.afterVec = m_dragCurR;
-        } else {
-            c.verb = EditVerb::Scale;
-            c.afterVec = m_dragCurS;
-        }
-        m_gizmoAxis = -1;
-        PushDone(c);
-        // MULTI-SELECT: one undoable command per additional node (the
-        // live values were already written per frame; PushDone records
-        // them without re-executing).
-        for (const auto& ms : m_dragMulti) {
-            glm::vec3 t, r, s;
-            ReadLocalTRS(ms.node, t, r, s);
-            EditCmd mc{};
-            mc.node = ms.node;
-            mc.beforeMat = ms.baseMat;
-            if (m_gizmoMode == GizmoMode::Translate) {
-                mc.verb = EditVerb::Translate;
-                mc.afterVec = t;
-            } else if (m_gizmoMode == GizmoMode::Rotate) {
-                mc.verb = EditVerb::Rotate;
-                mc.afterVec = r;
-            } else {
-                mc.verb = EditVerb::Scale;
-                mc.afterVec = s;
-            }
-            PushDone(mc);
-        }
-        if (!m_dragMulti.empty())
-            Log("Gizmo edit: " + std::to_string(m_dragMulti.size() + 1) + " node(s) (multi).");
-        m_dragMulti.clear();
-        Log("Gizmo edit (" +
-            std::string(m_gizmoMode == GizmoMode::Translate ? "move"
-                        : m_gizmoMode == GizmoMode::Rotate  ? "rotate"
-                                                            : "scale") +
-            " #" + std::to_string(m_selected) + ")");
-        return true;
-    }
     const int axIdx = m_gizmoAxis;
-    if (axIdx < 0 || axIdx > 6)
+    if (axIdx < 0 || axIdx > 7)
         return true;
     glm::vec3 ax = axesG[std::min(axIdx, 2)];
     if (glm::length(ax) < 1e-9f)
@@ -1362,56 +1427,25 @@ bool EditorApp::GizmoHandleInput() {
             const float t = glm::dot(O - origin, m_dragPlaneN) / denom;
             if (t > 0.0f) {
                 const glm::vec3 cur = origin + ray * t;
-                // World delta -> parent-local delta (rotation part only).
-                const int parent = m_world->m_hierarchy.hierarchy[m_selected].parent;
-                auto toLocal = [&](const glm::vec3& w) {
-                    if (parent < 0)
-                        return w;
-                    const glm::mat3 pw(m_world->m_hierarchy.globalTransform[parent]);
-                    const float det = glm::determinant(pw);
-                    return (std::fabs(det) > 1e-12f) ? glm::inverse(pw) * w : w;
-                };
-                if (axIdx == 7) {
-                    // Uniform cube: full 3D move (no axis projection).
-                    const glm::vec3 dW = cur - m_dragGrabPoint;
-                    m_dragCurT = m_dragBaseT + toLocal(dW);
-                } else if (axIdx <= 2) {
-                    const float d = glm::dot(cur - m_dragGrabPoint, ax);
-                    m_dragCurT = m_dragBaseT + toLocal(ax * d);
-                } else {
-                    // Plane handle: move on both tangent axes at once
-                    // (the space-selected frame).
+                const glm::vec3 delta = cur - m_dragGrabPoint;
+                glm::vec3 move = delta;
+                if (axIdx <= 2)
+                    move = ax * glm::dot(delta, ax);
+                else if (axIdx != 7) {
                     const int n = axIdx - 3;
-                    const int a = (n + 1) % 3, b = (n + 2) % 3;
-                    const glm::vec3 axA = axesG[a], axB = axesG[b];
-                    const glm::vec3 dvec = cur - m_dragGrabPoint;
-                    const glm::vec3 dW = axA * glm::dot(dvec, axA) + axB * glm::dot(dvec, axB);
-                    m_dragCurT = m_dragBaseT + toLocal(dW);
+                    const auto a = axesG[(n + 1) % 3], b = axesG[(n + 2) % 3];
+                    move = a * glm::dot(delta, a) + b * glm::dot(delta, b);
                 }
-                // Shift = grid snap: translate steps to the grid cell.
-                if (shiftHeld && m_gridSize > 0.0f) {
-                    const float inv = 1.0f / m_gridSize;
-                    for (int k = 0; k < 3; ++k)
-                        m_dragCurT[k] = std::round(m_dragCurT[k] * inv) / inv;
+                if (shiftHeld && m_gridSize > 0.f &&
+                    std::abs(glm::determinant(m_dragParent)) > 1e-12f) {
+                    const auto local = m_dragBaseT + glm::inverse(m_dragParent) * move;
+                    move =
+                        m_dragParent * (glm::round(local / m_gridSize) * m_gridSize - m_dragBaseT);
                 }
-                WriteLocalTRS(m_selected, m_dragCurT, m_dragCurR, m_dragCurS);
-                ApplyMultiDragTranslate();
+                PreviewTransformSelection(m_gizmoMode, move, {});
             }
         }
     } else if (m_gizmoMode == GizmoMode::Rotate) {
-        // Rotation about the PIVOT: when the pivot differs from the node
-        // origin, the translate compensates (t' = p + qTotal*(t - p)) so
-        // the node rotates AROUND the pivot point (Q quick menu).
-        auto applyPivotRotate = [&]() {
-            if (!m_dragHasPivot)
-                return;
-            // The pivot is in the node's PARENT frame. Only the drag's
-            // local rotation delta moves the translation. Using the
-            // absolute rotation makes a pre-rotated node jump at drag
-            // start and moves it incorrectly around the bounds center.
-            const glm::quat delta = gizmo_rotation::LocalDelta(m_dragBaseR, m_dragCurR);
-            m_dragCurT = gizmo_rotation::RotatePosition(m_dragBaseT, m_dragPivotL, delta);
-        };
         if (axIdx == 6 || !useLocal) {
             // World-frame rotation (arcball or a WORLD-axis ring): the
             // delta is a world-axis quaternion; the node's local =
@@ -1468,25 +1502,7 @@ bool EditorApp::GizmoHandleInput() {
                                          m_snapRotateDeg);
                 dq = glm::angleAxis(angle, axesW[axIdx]);
             }
-            // Camera/world delta -> parent-local delta: the node's
-            // world orientation is qParentWorld * qLocal.
-            const int parent = m_world->m_hierarchy.hierarchy[m_selected].parent;
-            const glm::mat4& pwM =
-                (parent >= 0) ? m_world->m_hierarchy.globalTransform[parent] : glm::mat4(1.0f);
-            glm::vec3 parentT, parentR, parentS;
-            transform::ReadLocalTRS(pwM, parentT, parentR, parentS);
-            const glm::quat qParentW = gizmo_rotation::Orientation(parentR);
-            const glm::quat qLocal =
-                gizmo_rotation::InFrame(dq, qParentW) * gizmo_rotation::Orientation(m_dragBaseR);
-            // Back to the editor's euler storage (same order
-            // fidelity as ReadLocalTRS: eulerAngles XYZ read,
-            // Rz*Ry*Rx write — see LocalMatrixFromTRS).
-            m_dragCurR = glm::degrees(glm::eulerAngles(qLocal));
-            m_dragCurT = m_dragBaseT;
-            m_dragCurS = m_dragBaseS;
-            applyPivotRotate();
-            WriteLocalTRS(m_selected, m_dragCurT, m_dragCurR, m_dragCurS);
-            ApplyMultiDragRotate();
+            PreviewTransformSelection(m_gizmoMode, {}, dq);
             return true;
         }
         const float dx = mx - m_dragLastX;
@@ -1496,13 +1512,22 @@ bool EditorApp::GizmoHandleInput() {
         // Shift = angle snap (e.g. 15-degree steps).
         if (shiftHeld && m_snapRotateDeg > 0.0f)
             angleDeg = std::round(angleDeg / m_snapRotateDeg) * m_snapRotateDeg;
-        m_dragCurR = m_dragBaseR;
-        m_dragCurR[axIdx] += angleDeg;
-        m_dragCurT = m_dragBaseT;
-        applyPivotRotate();
-        WriteLocalTRS(m_selected, m_dragCurT, m_dragCurR, m_dragCurS);
-        ApplyMultiDragRotate();
+        glm::vec3 angles = m_dragBaseR;
+        angles[axIdx] += angleDeg;
+        const auto dq = gizmo_rotation::LocalDelta(m_dragBaseR, angles);
+        PreviewTransformSelection(
+            m_gizmoMode,
+            {},
+            angleDeg == 0
+                ? glm::quat(1, 0, 0, 0)
+                : glm::normalize(m_dragParentRotation * dq * glm::inverse(m_dragParentRotation)));
     } else { // Scale
+        if (axIdx == 7) {
+            const float ratio = gizmo::UniformScale(
+                mx - m_dragLastX, my - m_dragLastY, shiftHeld ? m_snapScaleStep : 0.f);
+            PreviewTransformSelection(m_gizmoMode, glm::vec3(ratio), {});
+            return true;
+        }
         glm::vec3 origin;
         const glm::vec3 ray = MouseRay(mx, my, extent, viewProj, origin);
         const float denom = glm::dot(ray, m_dragPlaneN);
@@ -1510,20 +1535,8 @@ bool EditorApp::GizmoHandleInput() {
             const float t = glm::dot(O - origin, m_dragPlaneN) / denom;
             if (t > 0.0f) {
                 const glm::vec3 cur = origin + ray * t;
-                m_dragCurS = m_dragBaseS;
-                if (axIdx == 7) {
-                    // Uniform cube: single factor from the screen-space
-                    // radial distance (drag outward to grow).
-                    const glm::vec2 centerPx = ToScreen(O, viewProj, extent);
-                    const glm::vec2 grabPx = ToScreen(m_dragGrabPoint, viewProj, extent);
-                    const float r0 = glm::max(glm::length(grabPx - centerPx), 8.0f);
-                    const float r1 = glm::length(glm::vec2(mx, my) - centerPx);
-                    float ratio = std::clamp(r1 / r0, 0.05f, 50.0f);
-                    if (shiftHeld && m_snapScaleStep > 0.0f)
-                        ratio = std::round(ratio / m_snapScaleStep) * m_snapScaleStep;
-                    ratio = std::clamp(ratio, 0.05f, 50.0f);
-                    m_dragCurS = m_dragBaseS * ratio;
-                } else if (axIdx <= 2) {
+                glm::vec3 ratios(1.f);
+                if (axIdx <= 2) {
                     float ratio = 1.0f;
                     const float d0 = glm::dot(m_dragGrabPoint - m_dragNodeOrigin, ax);
                     const float d1 = glm::dot(cur - m_dragNodeOrigin, ax);
@@ -1535,7 +1548,7 @@ bool EditorApp::GizmoHandleInput() {
                     if (shiftHeld && m_snapScaleStep > 0.0f)
                         ratio = std::round(ratio / m_snapScaleStep) * m_snapScaleStep;
                     ratio = std::clamp(ratio, 0.05f, 50.0f);
-                    m_dragCurS[axIdx] = m_dragBaseS[axIdx] * ratio;
+                    ratios[axIdx] = ratio;
                 } else {
                     // Plane handle: per-tangent-axis ratios (local
                     // frame — scale planes are drawn local).
@@ -1554,29 +1567,10 @@ bool EditorApp::GizmoHandleInput() {
                         if (shiftHeld && m_snapScaleStep > 0.0f)
                             ratio = std::round(ratio / m_snapScaleStep) * m_snapScaleStep;
                         ratio = std::clamp(ratio, 0.05f, 50.0f);
-                        m_dragCurS[ci] = m_dragBaseS[ci] * ratio;
+                        ratios[ci] = ratio;
                     }
                 }
-                // Pivot compensation (Q quick menu): scaling acts
-                // ABOUT the pivot — t' = p + r*(t - p), r = per-axis
-                // total ratios (exact for uniform + any rotation, and
-                // for per-axis on unrotated nodes).
-                if (m_dragHasPivot) {
-                    glm::vec3 r(1.0f);
-                    for (int k = 0; k < 3; ++k)
-                        r[k] = (std::fabs(m_dragBaseS[k]) > 1e-9f) ? m_dragCurS[k] / m_dragBaseS[k]
-                                                                   : 1.0f;
-                    m_dragCurT = m_dragPivotL + r * (m_dragBaseT - m_dragPivotL);
-                }
-                WriteLocalTRS(m_selected, m_dragCurT, m_dragCurR, m_dragCurS);
-                // Multi-select: only the uniform cube rides the
-                // selection (per-axis is single-select; logged once at
-                // the drag start).
-                if (axIdx == 7 && !m_dragMulti.empty()) {
-                    const float ratio =
-                        (std::fabs(m_dragBaseS[0]) > 1e-9f) ? m_dragCurS[0] / m_dragBaseS[0] : 1.0f;
-                    ApplyMultiDragScaleUniform(ratio);
-                }
+                PreviewTransformSelection(m_gizmoMode, ratios, {});
             }
         }
     }
@@ -1636,25 +1630,12 @@ bool EditorApp::TransposeHandleInput() {
     }
     if (!m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT)) {
         if (m_transposeDrag == 2) {
-            glm::vec3 t, r, s;
-            ReadLocalTRS(m_selected, t, r, s);
-            const glm::mat4 after = m_world->m_hierarchy.localTransform[m_selected];
-            bool changed = false;
-            for (int c = 0; c < 4; ++c)
-                for (int row = 0; row < 4; ++row)
-                    changed |= std::fabs(after[c][row] - m_transposeBaseMat[c][row]) > 1e-6f;
-            if (changed) {
-                EditCmd edit{};
-                edit.node = m_selected;
-                edit.beforeMat = m_transposeBaseMat;
-                edit.verb = m_gizmoMode == GizmoMode::Translate ? EditVerb::Translate
-                            : m_gizmoMode == GizmoMode::Rotate  ? EditVerb::Rotate
-                                                                : EditVerb::Scale;
-                edit.afterVec = m_gizmoMode == GizmoMode::Translate ? t
-                                : m_gizmoMode == GizmoMode::Rotate  ? r
-                                                                    : s;
-                PushDone(edit);
-            }
+            // Transpose can change translation as well as rotation or scale.
+            gizmo::Snapshot snap;
+            snap.node = m_selected;
+            snap.before = m_transposeBaseMat;
+            m_dragRoots.assign(1, snap);
+            FinishTransformSelection(m_gizmoMode);
         }
         m_transposeDrag = 0;
         m_transposeHandle = -1;

@@ -76,6 +76,7 @@
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/cubemap_placement.h>
 #include <Engine/Renderer/cubemap_prefilter.h>
+#include <Engine/Scene/light_orientation.h>
 #include <Engine/Utils/thread_pool.h>
 #include <Engine/Vfs/vfs.h>
 #include <source_import/gltf.h>
@@ -746,7 +747,7 @@ int main(int argc, char** argv) {
         // Same import convention as GiBaker/PakCooker: raw locals (the
         // coordFix basis rides the chain top), so punctual aims read
         // with the plain glTF -Z axis.
-        buildOpts.punctualAimAxis = GltfPunctualAimAxis(0);
+        buildOpts.punctualAimAxis = tour::PunctualAimAxis();
         // Texture averages (SAME block as GiBaker — REQUIRED here, not
         // optional: without it textured materials keep glTF-default
         // metallicFactor 1, which zeroes every albedo (the trace scene

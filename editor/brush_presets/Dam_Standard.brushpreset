@@ -1,0 +1,10 @@
+version=1
+kind=terrain
+name=Dam Standard
+operation=1
+radius=52
+strength=1.35
+spacing=0.13
+pressureStrength=1
+pressureRadius=0
+tip=0 5 0.55 0 0 - v2 3 0.1 0 0 0 64 0.5 -

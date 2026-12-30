@@ -53,6 +53,14 @@ are still required for actual re-simulation.
 - Scenario replay scrubs inherited `TOURMALINE_*` environment variables; explicit `--env` pins are recorded. `compare` rejects mismatched scenarios, scene args, app args, frame counts or environment, and compares medians of **per-run average frame times**. Nsight GPU Trace and graphics captures are **instrumented diagnostics**, not FPS baselines; use a GPU-capable Windows/NVIDIA setup and a separate optimized shader-debug build for source correlation.
 - CI `.github/workflows/perf_scenarios.yml` validates the Python harness and catalog with no GPU. Locally run `python -m unittest discover -s tools/tests -v` and `python tools/perf_harness.py list`. More detail: `benchmarks/README.md`, `docs/perf_harness.md`, `docs/headless_bench.md`.
 
+## Editor interaction tests
+
+Exercise a feature through its mouse or pointer UI first. Then repeat the
+same operation over the [editor TCP interface](docs/editor_tcp.md) on an
+isolated project copy. Compare selection, edits and undo/redo where relevant.
+Keep helpers local and credentials out of logs. Identify TCP-only queries
+explicitly and check their results against the editor or underlying data.
+
 ## Package inspection and editor regression surfaces
 
 - `tools/pak_browser.py --cli-dump <pak-or-tapp>` reports SMPA TOC metadata and per-pak `#ids`; `--cli-validate` verifies each stored page's CRC as well as manifest/TOC integrity, without PyQt6 or GPU. The GUI needs PyQt6. Appmanifest v2 `.tapp` files contain only entry information and an ordered `[paks]` pointer; identity records live in the paks. See `docs/pak_vnext.md` and CPU-only `tests/test_pak_browser.py`.

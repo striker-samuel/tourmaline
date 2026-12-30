@@ -131,7 +131,8 @@ struct ProceduralGraph {
               {"roadDeposit", 0, 0, 1},
               {"siteSeed", -1, -1, 16777215},
               {"shoreBoost", 0, 0, 32},
-              {"meadowPockets", 0, 0, 1}}},
+              {"meadowPockets", 0, 0, 1},
+              {"cardDensity", 1, 1, 6}}},
             {"GroundCards",
              Op::GroundCards,
              "roots",
@@ -365,7 +366,7 @@ struct ProceduralGraph {
                     data.size() != (data.contains("terrainMaterial") ? 3u : 2u) ||
                     !data.at("indices").is_array() || !data.at("positions").is_array())
                     throw std::runtime_error("expected mesh positions and indices");
-                auto& mesh = a.mesh.emplace();
+                auto& mesh = a.mesh.emplace(MeshData{});
                 if (data.contains("terrainMaterial")) {
                     const auto& layer = data.at("terrainMaterial");
                     if (!layer.is_number_integer() || layer < 0 || layer > 3)

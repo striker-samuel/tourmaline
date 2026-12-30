@@ -8,6 +8,9 @@
 float3 TerrainGrain(float2 xz, float footprint, float spacing, float2 axis)
 {
     float fade = 1.0f - smoothstep(0.18f, 0.6f, footprint / spacing);
+    // A fully filtered band contributes neither value nor gradient.
+    [branch] if (fade == 0.f)
+        return 0.f;
     float2 other = float2(-axis.y, axis.x);
     float2 p = float2(dot(xz, axis), dot(xz, other)) / spacing;
     uint2 cell = asuint(int2(floor(p)));
@@ -143,6 +146,16 @@ float HeadlandExposure(float3 paint, float shore)
 float HeadlandSlope(float3 paint, float shore, float up)
 {
     return HeadlandExposure(paint, shore) * (1.f-smoothstep(.88f,.993f,up));
+}
+
+// Moist ground between dry pasture and marsh supports a continuous
+// sward. Use the same gradients for roots and distant ground pigment
+// so the transition survives blending, filtering and palette edits.
+float DampMeadowWeight(float3 paint, float up, float shore)
+{
+    return smoothstep(.01f,.09f,paint.b) * (1.f-smoothstep(.15f,.34f,paint.b))
+         * (1.f-smoothstep(.07f,.29f,paint.r)) * (1.f-smoothstep(.035f,.20f,paint.g))
+         * smoothstep(.81f,.96f,up) * smoothstep(25.f,65.f,shore);
 }
 
 // Open sand takes over from flowering turf at the same heath weight

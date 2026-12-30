@@ -7,10 +7,11 @@
 // Graphics Programming with Vulkan", Packt 2022). See the third-party
 // notice in LICENSE for details.
 
-#include <Engine/Utils/staged_output.h>
 #include "Engine/Scene/scene.h"
 #include "Engine/Scene/scene_utils.h"
 #include <Engine/Memory/memory.h>
+#include <Engine/Utils/parallel.h>
+#include <Engine/Utils/staged_output.h>
 
 #include <algorithm>
 #include <array>
@@ -249,29 +250,7 @@ int addNode(TransformHierarchy& scene, int parent, int level, bool autoName) {
                 scene.nodeGeneration[i] = kNodeSlotAliveBit;
         }
     }
-    // The linking block below only mutates the PARENT's entry (and
-    // siblings'); the node's own .parent is set HERE for both branches
-    // (the append branch's push_back initializer already carries it —
-    // the reuse branch reset the entry to defaults above).
-    scene.hierarchy[size_t(node)].parent = parent;
-    if (parent > -1) {
-        // find first item (sibling)
-        const int s = scene.hierarchy[parent].firstChild;
-        if (s == -1) {
-            scene.hierarchy[parent].firstChild = node;
-            scene.hierarchy[node].lastSibling = node;
-        } else {
-            int dest = scene.hierarchy[s].lastSibling;
-            if (dest <= -1) {
-                // no cached lastSibling, iterate nextSibling indices
-                for (dest = s; scene.hierarchy[dest].nextSibling != -1;
-                     dest = scene.hierarchy[dest].nextSibling)
-                    ;
-            }
-            scene.hierarchy[dest].nextSibling = node;
-            scene.hierarchy[s].lastSibling = node;
-        }
-    }
+    AppendChildLink(scene, node, parent);
     scene.hierarchy[node].level = level;
     scene.hierarchy[node].nextSibling = -1;
     scene.hierarchy[node].firstChild = -1;
@@ -304,6 +283,18 @@ std::vector<uint32_t> BuildSlotToDenseMap(const TransformHierarchy& scene) {
     return map;
 }
 
+static int ChildTail(const TransformHierarchy& scene, int first, int cached) {
+    // Merged or partially populated hierarchies may have no usable cache.
+    if (cached >= 0 && IsLiveSlot(scene, uint32_t(cached)) &&
+        scene.hierarchy[size_t(cached)].parent == scene.hierarchy[size_t(first)].parent &&
+        scene.hierarchy[size_t(cached)].nextSibling < 0)
+        return cached;
+    int tail = first;
+    while (scene.hierarchy[size_t(tail)].nextSibling >= 0)
+        tail = scene.hierarchy[size_t(tail)].nextSibling;
+    return tail;
+}
+
 void UnlinkNodeFromParent(TransformHierarchy& scene, int node) {
     if (node < 0 || (size_t)node >= scene.hierarchy.size())
         return;
@@ -314,24 +305,41 @@ void UnlinkNodeFromParent(TransformHierarchy& scene, int node) {
         return;
     }
     NodeLinks& hp = scene.hierarchy[size_t(p)];
-    if (hp.firstChild == node) {
+    const int first = hp.firstChild;
+    int prev = -1;
+    if (first == node) {
         hp.firstChild = h.nextSibling;
     } else {
-        int prev = hp.firstChild;
+        prev = first;
         while (prev >= 0 && scene.hierarchy[size_t(prev)].nextSibling != node)
             prev = scene.hierarchy[size_t(prev)].nextSibling;
         if (prev >= 0)
             scene.hierarchy[size_t(prev)].nextSibling = h.nextSibling;
     }
-    // Refresh the cached tail on the (possibly new) first child.
+    // Transfer the cache even when removing the first of many siblings.
     if (hp.firstChild >= 0) {
-        int tailId = -1;
-        for (int s = hp.firstChild; s >= 0; s = scene.hierarchy[size_t(s)].nextSibling)
-            tailId = s;
-        scene.hierarchy[size_t(hp.firstChild)].lastSibling = tailId;
+        int tail = scene.hierarchy[size_t(first)].lastSibling;
+        if (tail == node)
+            tail = prev;
+        scene.hierarchy[size_t(hp.firstChild)].lastSibling = ChildTail(scene, hp.firstChild, tail);
     }
-    h.parent = -1;
-    h.nextSibling = -1;
+    h.parent = h.nextSibling = h.lastSibling = -1;
+}
+
+void AppendChildLink(TransformHierarchy& scene, int node, int parent) {
+    auto& links = scene.hierarchy[size_t(node)];
+    links.parent = parent;
+    links.nextSibling = links.lastSibling = -1;
+    if (parent < 0)
+        return;
+    int& first = scene.hierarchy[size_t(parent)].firstChild;
+    if (first < 0) {
+        first = node;
+    } else {
+        const int tail = ChildTail(scene, first, scene.hierarchy[size_t(first)].lastSibling);
+        scene.hierarchy[size_t(tail)].nextSibling = node;
+    }
+    scene.hierarchy[size_t(first)].lastSibling = node;
 }
 
 void RetireNodeSlot(TransformHierarchy& scene, ::tour::NodeId node) {
@@ -380,6 +388,26 @@ void RetireNodeSlot(TransformHierarchy& scene, ::tour::NodeId node) {
     scene.nodeFreeList.push_back(node);
 }
 
+static void PrepareDoubleTransforms(TransformHierarchy& scene) {
+    const size_t count = scene.localTransform.size();
+    const size_t oldLocal = scene.localTransformDouble.size();
+    const size_t oldGlobal = scene.globalTransformDouble.size();
+    const size_t oldShadow = scene.localTransformFloatShadow.size();
+    if (oldLocal == count && oldGlobal == count && oldShadow == count)
+        return;
+    scene.localTransformDouble.resize(count);
+    scene.globalTransformDouble.resize(count);
+    scene.localTransformFloatShadow.resize(count);
+    for (size_t i = std::min({oldLocal, oldGlobal, oldShadow}); i < count; ++i) {
+        if (i >= oldLocal)
+            scene.localTransformDouble[i] = glm::dmat4(scene.localTransform[i]);
+        if (i >= oldGlobal)
+            scene.globalTransformDouble[i] = glm::dmat4(scene.globalTransform[i]);
+        if (i >= oldShadow)
+            scene.localTransformFloatShadow[i] = scene.localTransform[i];
+    }
+}
+
 bool SetLocalTransform(TransformHierarchy& scene,
                        ::tour::NodeHandle handle,
                        const glm::mat4& transform) {
@@ -399,23 +427,7 @@ bool SetLocalTransform(TransformHierarchy& scene,
     const uint32_t slot = ::tour::NodeHandleSlot(handle);
     if (slot >= scene.localTransform.size())
         return false;
-    // Repair partially populated legacy arrays without destroying the
-    // precision of already-authoritative double entries.
-    const size_t count = scene.localTransform.size();
-    const size_t oldLocal = scene.localTransformDouble.size();
-    const size_t oldGlobal = scene.globalTransformDouble.size();
-    const size_t oldShadow = scene.localTransformFloatShadow.size();
-    scene.localTransformDouble.resize(count);
-    scene.globalTransformDouble.resize(count);
-    scene.localTransformFloatShadow.resize(count);
-    for (size_t i = 0; i < count; ++i) {
-        if (i >= oldLocal)
-            scene.localTransformDouble[i] = glm::dmat4(scene.localTransform[i]);
-        if (i >= oldGlobal)
-            scene.globalTransformDouble[i] = glm::dmat4(scene.globalTransform[i]);
-        if (i >= oldShadow)
-            scene.localTransformFloatShadow[i] = scene.localTransform[i];
-    }
+    PrepareDoubleTransforms(scene);
     scene.localTransformDouble[slot] = transform;
     scene.localTransform[slot] = glm::mat4(transform);
     scene.localTransformFloatShadow[slot] = scene.localTransform[slot];
@@ -543,26 +555,6 @@ static void QueueGpuSceneGlobalChange(TransformHierarchy& scene, uint32_t node) 
     scene.gpuSceneGlobalChanges.push_back(node);
 }
 
-static void PrepareDoubleTransforms(TransformHierarchy& scene) {
-    const size_t count = scene.localTransform.size();
-    const size_t oldLocal = scene.localTransformDouble.size();
-    const size_t oldGlobal = scene.globalTransformDouble.size();
-    const size_t oldShadow = scene.localTransformFloatShadow.size();
-    if (oldLocal == count && oldGlobal == count && oldShadow == count)
-        return;
-    scene.localTransformDouble.resize(count);
-    scene.globalTransformDouble.resize(count);
-    scene.localTransformFloatShadow.resize(count);
-    for (size_t i = 0; i < count; ++i) {
-        if (i >= oldLocal)
-            scene.localTransformDouble[i] = glm::dmat4(scene.localTransform[i]);
-        if (i >= oldGlobal)
-            scene.globalTransformDouble[i] = glm::dmat4(scene.globalTransform[i]);
-        if (i >= oldShadow)
-            scene.localTransformFloatShadow[i] = scene.localTransform[i];
-    }
-}
-
 // CPU scene globals deliberately compose in float32; double storage and
 // GPU high/low position scaffolding remain available for future use.
 static constexpr bool kCpuDoubleTransformComposition = false;
@@ -598,6 +590,38 @@ glm::dmat4 GlobalTransformDouble(const TransformHierarchy& scene, ::tour::NodeId
                                                : glm::dmat4(1.0);
 }
 
+// Large imported groups often have a whole level of ordered siblings.
+// Prove disjoint writes and no parent dependencies before dispatch. Multiple
+// marks, recycled slots and levels clamped at MAX_NODE_LEVEL can violate
+// those conditions. Preserve their original sequential evaluation order.
+static bool TryComposeWideLevel(TransformHierarchy& scene, int level) {
+    const auto& nodes = scene.changedAtThisFrame[level];
+    constexpr size_t grain = 16384;
+    if (nodes.size() < 2 * grain)
+        return false;
+    const auto parts = parallel::partCount(std::min<size_t>(8, nodes.size() / grain));
+    if (parts < 2)
+        return false;
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        const auto node = nodes[i];
+        if ((i && node <= nodes[i - 1]) || !IsLiveSlot(scene, node))
+            return false;
+        const auto& links = scene.hierarchy[node];
+        if (links.level != level ||
+            (links.parent >= 0 && scene.hierarchy[links.parent].level >= level))
+            return false;
+    }
+    parallel::runParts(parts, [&](size_t part) {
+        const size_t last = nodes.size() * (part + 1) / parts;
+        for (size_t i = nodes.size() * part / parts; i < last; ++i)
+            ComposeDoubleTransform(scene, int(nodes[i]));
+    });
+    // The consumer sees identical revisions, journal order and deduplication.
+    for (auto node : nodes)
+        QueueGpuSceneGlobalChange(scene, node);
+    return true;
+}
+
 bool recalculateGlobalTransforms(TransformHierarchy& scene) {
     PrepareDoubleTransforms(scene);
     bool wasUpdated = false;
@@ -617,17 +641,15 @@ bool recalculateGlobalTransforms(TransformHierarchy& scene) {
     scene.changedAtThisFrame[0].clear();
 
     for (int i = 1; i < MAX_NODE_LEVEL; i++) {
-        for (int c : scene.changedAtThisFrame[i]) {
-            if (!IsLiveSlot(scene, uint32_t(c)))
-                continue;
-            const int p = scene.hierarchy[c].parent;
-            // Root-level nodes at a deeper level (the cooker's WorldSun is
-            // addNode(scene, -1, 1) - a deliberate root, see EnsureWorldSun):
-            // global = local (the old code read globalTransform[-1] - UB that
-            // showed up as an identity/horizontal sun: az=0/el=0).
-            (void)p;
-            ComposeDoubleTransform(scene, c);
-            QueueGpuSceneGlobalChange(scene, uint32_t(c));
+        if (!TryComposeWideLevel(scene, i)) {
+            for (int c : scene.changedAtThisFrame[i]) {
+                if (!IsLiveSlot(scene, uint32_t(c)))
+                    continue;
+                // The cooker's WorldSun is a deliberate root at level 1.
+                // ComposeDoubleTransform treats such roots as global = local.
+                ComposeDoubleTransform(scene, c);
+                QueueGpuSceneGlobalChange(scene, uint32_t(c));
+            }
         }
         wasUpdated |= !scene.changedAtThisFrame[i].empty();
         scene.changedAtThisFrame[i].clear();

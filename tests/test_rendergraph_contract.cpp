@@ -29,6 +29,8 @@
 #include <cstdio>
 #include <iostream>
 
+#include "../engine/src/RHI/blas_build_batch.h"
+#include "../engine/src/RHI/ray_texture_dependencies.h"
 #include <Engine/App/RunConfig.h>
 #include <Engine/Placement/placement_draw.h>
 #include <Engine/Renderer/Renderer.h>
@@ -340,7 +342,14 @@ int main() {
 
     {
         tour::AppFrameContext fc{};
+        Check(fc.DepthLoad() == smvk::AttachmentLoadOp::Clear,
+              "contract.unprimed-main-clears-depth");
+        fc.gpuSceneDepthPrimed = true;
+        Check(fc.DepthLoad() == smvk::AttachmentLoadOp::Load, "contract.gpu-scene-primes-depth");
+        fc.gpuSceneDepthPrimed = false;
         fc.seedDepthPrimed = true;
+        Check(fc.DepthLoad() == smvk::AttachmentLoadOp::Load,
+              "contract.primary-prepass-loads-depth");
         Check(!fc.GbufferPrimed(), "contract.depth-only-seed-clears-receivers");
         fc.terrainGbufferPrimed = true;
         Check(fc.GbufferPrimed() && !fc.gpuSceneDepthPrimed,
@@ -362,8 +371,13 @@ int main() {
           "contract.placement-ground-and-snow-contact-offsets");
     const smvk::cortao::CortaoComposePush ambient{};
     Check(sizeof(ambient) == 24 && offsetof(smvk::cortao::CortaoComposePush, intensity) == 12 &&
-              ambient.envSpecIndex == UINT32_MAX && !ambient.diffuseAmbientOn,
+              ambient.envSpecIndex == UINT32_MAX && !ambient.reserved,
           "contract.cortao-hdr-only-default");
+    const std::string ao = "test.frag.hlsl.spv";
+    Check(tour::AoComposeShaders::Path(ao, 0) == "test.frag.hlsl.hdr.spv" &&
+              tour::AoComposeShaders::Path(ao, 1) == "test.frag.hlsl.spec.spv" &&
+              tour::AoComposeShaders::Path(ao, 2) == ao,
+          "contract.ao-compose-output-signatures");
     Check(tour::kPlacementVsPushOffset + sizeof(tour::PlacementVsPush) <= kScratchEnd,
           "contract.placement-fits-scratch");
     // The filtered MOTION pass's prev-model tail owns the LAST scratch
@@ -430,6 +444,39 @@ int main() {
         Check(filtered.forwardPlusPrepass && filtered.gfxFilter && !filtered.forwardPlusCull &&
                   !filtered.motionVectors && !filtered.bloom && filtered.tonemap,
               "contract.framepass-filteronly");
+        auto attached = all;
+        attached.terrain = true;
+        attached.ui = false;
+        // MatCap shares the no-lighting plan and the contact visibility
+        // word. Its angle, slope exaggeration and finish match terrain.frag.
+        tour::TerrainMatCap clay;
+        const uint32_t packed = clay.Pack();
+        Check(uint32_t(tour::TerrainChannelView::MatCap) == 5 && (packed & 255) < 128 &&
+                  ((packed >> 8) & 255) > 128 && (packed >> 16) == 90,
+              "contract.matcap-top-left-gain");
+        clay.finish = tour::TerrainMatCap::Finish::Terracotta;
+        clay.angle = 90.f;
+        clay.relief = 12.f;
+        const uint32_t side = clay.Pack();
+        Check((side & 255) == 255 && ((side >> 16) & 255) == 240 && (side >> 24) == 2,
+              "contract.matcap-rotation-gain-clamp");
+        const auto edit = attached.UnlitEditing(false);
+        auto multi = edit;
+        multi.msaa = true;
+        Check(edit.TestMeshletSamples(false) &&
+                  attached.UnlitEditing(true).TestMeshletSamples(false) &&
+                  !edit.TestMeshletSamples(true) && !multi.TestMeshletSamples(false) &&
+                  !attached.TestMeshletSamples(false) &&
+                  !tour::WorldRendererConfig::Minimal().TestMeshletSamples(false),
+              "contract.editor-sample-cull-single-sample-fill-only");
+        Check(edit.terrain && edit.gfxFilter && edit.gfxMesh && edit.tonemap && !edit.ui &&
+                  !edit.directionalShadows && !edit.spotShadows && !edit.forwardPlusCull &&
+                  !edit.motionVectors && !edit.dof && !edit.volumetric && !edit.ssr &&
+                  !edit.terrainDetail && !edit.proceduralPlacement && !edit.particles,
+              "contract.unlit-editing-keeps-ground-without-lighting");
+        Check(attached.UnlitEditing(true).proceduralPlacement && attached.directionalShadows &&
+                  attached.motionVectors && attached.terrainDetail,
+              "contract.unlit-editing-preserves-lit-settings");
         auto modified = tour::WorldRendererConfig::Minimal();
         modified.bloom = true;
         Check(!tour::WorldRendererConfig::Minimal().bloom && tour::WorldRendererConfig::All().bloom,
@@ -576,6 +623,60 @@ int main() {
         const auto reset = arena.Allocate(32, 1, recycledOffset);
         Check(reset != 0 && reset != recycled && reset != first,
               "contract.rt-alloc-reset-identity");
+    }
+
+    // A single batched build has no internal ordering. Scratch must fit
+    // including padding, and a failed append leaves the current batch live.
+    {
+        smvk::detail::BlasBuildBatch batch{1024, 256};
+        uint64_t offset = UINT64_MAX;
+        Check(batch.append(257, offset) && offset == 0, "contract.blas-first-slot");
+        Check(!batch.append(513, offset) && batch.used == 257 && batch.count == 1,
+              "contract.blas-padding-overflow");
+        Check(batch.append(512, offset) && offset == 512 && batch.used == 1024,
+              "contract.blas-exact-fit");
+        Check(!batch.append(1, offset) && batch.count == 2, "contract.blas-capacity");
+        batch.reset();
+        Check(!batch.append(1025, offset) && batch.append(1024, offset) && offset == 0,
+              "contract.blas-full-buffer-after-barrier");
+        batch.reset();
+        bool fits = true;
+        for (uint32_t i = 0; i < batch.MaxBuilds; ++i)
+            fits &= batch.append(0, offset) && offset == 0;
+        Check(fits && !batch.append(0, offset) && batch.count == batch.MaxBuilds,
+              "contract.blas-max-builds");
+        smvk::detail::BlasBuildBatch large{UINT64_MAX, 512};
+        Check(large.append(UINT64_MAX - 2, offset) && !large.append(1, offset),
+              "contract.blas-no-offset-wrap");
+    }
+
+    // A view change can replace many unrelated images. Only descriptors
+    // consumed by the ray scene require invalidation.
+    {
+        smvk::detail::RayTextureDependencies inputs;
+        smvk::RayTracingInstance hit{};
+        hit.opacityTextureIndex = 42;
+        hit.pbr[2] = 1.f;
+        hit.pbr[3] = float((smvk::limits::MaxTextures << 2) | 3);
+        inputs.include(hit);
+        Check(!inputs.invalidates(42, false), "contract.rt-opaque-ignores-alpha");
+        Check(inputs.invalidates(0, false) && !inputs.invalidates(0, true),
+              "contract.rt-base-color-identity-only");
+        const auto last = smvk::limits::MaxTextures - 1;
+        Check(inputs.invalidates(last, false) && !inputs.invalidates(last, true),
+              "contract.rt-metallic-identity-only");
+        hit.opacityMode = 1;
+        inputs.include(hit);
+        Check(inputs.invalidates(42, true) && inputs.invalidates(42, false),
+              "contract.rt-opacity-mip-and-identity");
+        Check(!inputs.invalidates(17, true) && !inputs.invalidates(17, false),
+              "contract.rt-unrelated-binding");
+        Check(inputs.invalidates(UINT32_MAX, false), "contract.rt-unknown-slot-conservative");
+        inputs = {};
+        inputs.include({});
+        Check(!inputs.invalidates(0, false) && !inputs.invalidates(42, true) &&
+                  !inputs.invalidates(last, false),
+              "contract.rt-no-stale-slots");
     }
 
     // TLAS maintenance uses observed transforms, not authored mobility.

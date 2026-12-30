@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <iterator>
+#include <nlohmann/json.hpp>
 
 // The bench-turn yaw composes a world-space rotation quat directly.
 #include <glm/gtc/quaternion.hpp>
@@ -40,10 +41,8 @@ void WorldRendererElement::SelectPreset(const std::string& name, bool giOnly) {
         m_renderer.m_ssrRefineSteps = q.ssrRefineSteps;
     }
     m_renderer.PushGiPreset(q);
-    std::fprintf(stderr,
-                 "[Settings] quality=%s gi=%s\n",
-                 m_qualityPreset.c_str(),
-                 m_giPreset.c_str());
+    std::fprintf(
+        stderr, "[Settings] quality=%s gi=%s\n", m_qualityPreset.c_str(), m_giPreset.c_str());
 }
 
 bool WorldRendererElement::onAttach() {
@@ -70,6 +69,28 @@ bool WorldRendererElement::onAttach() {
             m_renderer.m_ambientMode = AmbientModeFromQuality(q.giMode);
         }
     }
+    // Capture the registry that actually won, after startup pins and scene
+    // loaders. A path alone is insufficient to reproduce a benchmark.
+    const nlohmann::json settings = {{"source", m_registry.source},
+                                     {"digest", m_registry.digest},
+                                     {"quality", m_qualityPreset},
+                                     {"gi", m_giPreset},
+                                     {"effective",
+                                      {{"ambient", int(m_renderer.m_ambientMode)},
+                                       {"ddgi_policy", int(m_renderer.ActiveDdgiPolicy())},
+                                       {"live_ddgi", m_renderer.LiveDdgiRequested()},
+                                       {"intensity", m_renderer.m_giIntensity},
+                                       {"lightmaps", m_renderer.m_lmEnabled},
+                                       {"probes", m_renderer.m_regEnabled},
+                                       {"volumes", m_renderer.m_giVolumesEnabled},
+                                       {"shadow_resolution", m_renderer.m_cascadeResolution},
+                                       {"shadow_distance", m_renderer.m_cascadeMaxDistance},
+                                       {"contact_shadows", m_renderer.m_contactShadowsEnabled},
+                                       {"ray_traced_sun", m_renderer.m_rayTracedSunShadowsEnabled},
+                                       {"scale", m_renderer.m_renderScale},
+                                       {"ssr_steps", m_renderer.m_ssrSteps},
+                                       {"ssr_refine", m_renderer.m_ssrRefineSteps}}}};
+    std::fprintf(stderr, "[Settings] resolved %s\n", settings.dump(-1, ' ', true).c_str());
     // Only the standalone host creates an ImGui context. Embedded renderers
     // disable the UI pass to avoid replacing the editor's event hook.
     if (m_renderer.m_passes.ui) {
@@ -77,6 +98,8 @@ bool WorldRendererElement::onAttach() {
         smvk::ImGuiOverlayDesc desc{};
         desc.fontPath = "content/fonts/Roboto-Medium.ttf";
         desc.fontBaseSize = 16.0f;
+        desc.traceTextureRetirement =
+            m_renderer.m_headlessPins.textureViewerReplayFrame.has_value();
         desc.colorFormat = m_renderer.m_viewportResources.ui.format;
         if (!m_imgui->Init(
                 *m_renderer.m_context, *m_renderer.m_swapchain, m_host.GetWindow(), desc)) {
@@ -129,6 +152,11 @@ bool WorldRendererElement::onAttach() {
 }
 
 void WorldRendererElement::onDetach() {
+    if (m_benchFinalEye) {
+        const auto eye = *m_benchFinalEye;
+        std::fprintf(stderr, "[bench] final eye %.3f,%.3f,%.3f\n", eye.x, eye.y, eye.z);
+        m_benchFinalEye.reset();
+    }
     SetGpuTraceVisible(false);
     m_renderer.onDetach();
     m_renderer.ReleaseUiPreviewBindings();
@@ -274,10 +302,8 @@ void WorldRendererElement::Update(float dt) {
         !m_uiMode) {
         auto& cam = m_renderer.CameraPositioner();
         cam.cameraPosition_ += glm::dvec3(cam.getForward()) * double(m_benchMoveSpeed * dt);
-        if (m_host.BenchFinalFrame()) {
-            const auto eye = cam.getPosition();
-            std::fprintf(stderr, "[bench] final eye %.3f,%.3f,%.3f\n", eye.x, eye.y, eye.z);
-        }
+        if (m_host.BenchFinalFrame())
+            m_benchFinalEye = cam.getPosition();
     }
     // Bench turn (--bench_turn): constant-rate yaw around the WORLD
     // up vector (world-space pre-multiply keeps any spawn pitch
@@ -348,9 +374,19 @@ void WorldRendererElement::HandleShortcuts() {
         if (m_gpuTrace->Held()) {
             const auto& sample = m_gpuTrace->At(m_gpuTrace->Index());
             std::fprintf(stderr, "[ui] GPU trace frozen (ms)");
-            constexpr const char* names[] = {
-                "frame", "main", "shadows", "reflections", "volumetrics",
-                "depth", "culling", "gi_ao", "post", "other"};
+            constexpr const char* names[] = {"frame",
+                                             "main",
+                                             "shadows",
+                                             "reflections",
+                                             "volumetrics",
+                                             "depth",
+                                             "terrain_depth",
+                                             "placement_depth",
+                                             "motion",
+                                             "culling",
+                                             "gi_ao",
+                                             "post",
+                                             "other"};
             static_assert(std::size(names) == tour::profiler::GpuTrace::LaneCount);
             for (size_t i = 0; i < sample.size(); ++i)
                 if (sample[i] >= 0)
@@ -447,7 +483,10 @@ void WorldRendererElement::HandleShortcuts() {
     if (m_input.isKeyPressed(keybind::VRAM_VIEWER_TOGGLE)) {
         m_renderer.m_vramWindow = !m_renderer.m_vramWindow;
     }
-    // Shift+N selects a complete profile. N changes only the GI group.
+    // Shift+N selects a complete profile. N changes only the GI group
+    // (the registry's gi_cycle), else falls back to cycling the ambient
+    // modes: All -> Probes -> SkyIbl -> Off -> Baked -> Ddgi -> DdgiBaked
+    // (Lightmaps is retired and removed from the cycle).
     if (m_input.isKeyPressed(keybind::AMBIENT_CYCLE)) {
         const bool shift = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
                            m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
@@ -489,9 +528,8 @@ void WorldRendererElement::HandleShortcuts() {
     if (m_input.isKeyPressed(keybind::TERRAIN_TOGGLE)) {
         m_renderer.m_terrainEnabled = !m_renderer.m_terrainEnabled;
     }
-    // Ctrl+F freezes culling (holds frustum/eye/HZB, camera stays
-    // live); bare F stays the particle toggle (Ctrl+M/Ctrl+T chord
-    // precedent — works in FPS and UI modes).
+    // Ctrl+F holds the selection frustum, LOD eye and matching depth pyramids.
+    // Bare F stays the particle toggle in both FPS and UI modes.
     if (m_input.isKeyPressed(keybind::CULLING_FREEZE_TOGGLE)) {
         m_renderer.m_freezeCullingView = !m_renderer.m_freezeCullingView;
     }

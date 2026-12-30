@@ -43,6 +43,7 @@
 #endif
 #endif
 
+#include "detail/device_state.h"
 #include "detail/loader_enumeration.h"
 #include "volk.h"
 #include <SDL3/SDL.h>
@@ -100,7 +101,8 @@ bool enableValidationLayers = true;
 //
 // Startup and teardown are host-thread operations. Reject overlapping owners.
 static std::atomic<tour::App*> g_platformOwner{nullptr};
-static std::atomic_bool g_coreActive{false};
+static smvk::detail::vulkan::DeviceState g_deviceState;
+static_assert(sizeof(g_deviceState.caps.activeDeviceName) == VK_MAX_PHYSICAL_DEVICE_NAME_SIZE);
 
 static bool ValidateGlobalDispatch() {
     return vkGetInstanceProcAddr && vkCreateInstance && vkEnumerateInstanceExtensionProperties &&
@@ -123,45 +125,6 @@ static VkQueue graphicsQueue_ = VK_NULL_HANDLE;
 static VkQueue presentQueue_ = VK_NULL_HANDLE;
 static VkQueue transferQueue_ = VK_NULL_HANDLE;
 static VkQueue computeQueue_ = VK_NULL_HANDLE;
-// Set at device creation (see VulkanCore init): true when the device
-// supports VK multiDrawIndirect (drawCount > 1 in a single indirect call).
-static bool g_multiDrawIndirect = false;
-// True when the device supports non-zero firstInstance in indirect draws
-// (the gfx filter packs cluster ids there). Without it the filter's
-// commands are invalid — see the feature gate in VulkanCore init.
-static bool g_multiDrawIndirectFirstInstance = false;
-static uint32_t g_maxDrawIndirectCount = 0;
-static bool g_drawIndirectCount = false;
-// True when the device supports shaderDemoteToHelperInvocation (the MASK
-// alpha-test shaders compile clip/discard to OpDemoteToHelperInvocation).
-static bool g_shaderDemoteToHelperInvocation = false;
-// True when the device was created with fillModeNonSolid enabled
-// (PolygonMode::Line/Point in graphics pipelines). BuildGraphicsPipeline
-// clamps non-solid modes back to Fill when this is false.
-static bool g_fillModeNonSolid = false;
-// True when VK_EXT_device_fault was enabled at device creation (probed,
-// never required). Gates DumpDeviceFaultInfo below.
-static bool g_deviceFaultSupported = false;
-// True when VK_EXT_mesh_shader was enabled at device creation (probed,
-// never required): taskShader + meshShader features. Gates the
-// mesh-shader gfx filter path (DrawMeshTasks); the compute+indexed CPU
-// fallback stays otherwise.
-static bool g_meshShaderSupported = false;
-static bool g_meshQueriesEnabled = false;
-static bool g_primitiveQueriesEnabled = false;
-// VK_EXT_mesh_shader device limits (VkPhysicalDeviceMeshShaderPropertiesEXT),
-// captured at device creation. The task-dispatch X/Y grid is sized from
-// maxTaskWorkGroupCount; the old hardcoded 1024x1024 silently zeroed the
-// dispatch (y > maxY) on scenes exceeding 1M task groups.
-static smvk::ComputeCapabilities g_computeCapabilities{};
-static smvk::MeshShaderLimits g_meshShaderLimits{};
-static bool g_rayQueriesSupported = false;
-static bool g_opacityMicromapsSupported = false;
-// The ACTIVE physical device's name (captured at the device pick from
-// the real VkPhysicalDeviceProperties — never guessed, never hardcoded;
-// the single-device engine makes the process-global the honest scope).
-// Serves smvk::ActiveDeviceName() (the stats HUD's GPU line).
-static char g_activeDeviceName[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE] = "unknown";
 struct QueueMutex {
     VkQueue queue = VK_NULL_HANDLE;
     std::mutex mutex;
@@ -1753,9 +1716,9 @@ VkPipelineStageFlags2 smvk::ToVkStage(smvk::PipelineStage stage) {
     // Broad RHI masks include optional stages. Device creation enables
     // neither tessellation nor geometry shaders. Inline ray queries run in
     // their calling shader stage and do not enable ray-tracing pipelines.
-    if (g_meshShaderSupported && (stage & smvk::PipelineStageBit_Task))
+    if (g_deviceState.caps.meshShaderSupported && (stage & smvk::PipelineStageBit_Task))
         out |= VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT;
-    if (g_meshShaderSupported && (stage & smvk::PipelineStageBit_Mesh))
+    if (g_deviceState.caps.meshShaderSupported && (stage & smvk::PipelineStageBit_Mesh))
         out |= VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT;
     if (stage & smvk::PipelineStageBit_Transfer)
         out |= VK_PIPELINE_STAGE_2_TRANSFER_BIT;
@@ -2469,7 +2432,7 @@ void static CreateSampler(const smvk::SamplerCreateInfo& samplerCreateInfo, VkSa
 }
 
 int smvk::VulkanCore::CreateInstance() {
-    if (ownsDispatch_ || g_coreActive.exchange(true))
+    if (ownsDispatch_ || !g_deviceState.TryAcquire())
         throw std::runtime_error("Tourmaline supports only one active Vulkan core");
     ownsDispatch_ = true;
     if (!ValidateGlobalDispatch() || volkGetInstanceVersion() < VK_API_VERSION_1_3)
@@ -2606,7 +2569,7 @@ bool smvk::VulkanCore::Init() {
                 continue;
             selected = std::move(candidate);
             physicalDevice_ = device;
-            g_maxDrawIndirectCount = props.limits.maxDrawIndirectCount;
+            g_deviceState.caps.maxDrawIndirectCount = props.limits.maxDrawIndirectCount;
             bestScore = score;
             if (bestScore == 2)
                 break;
@@ -2625,7 +2588,7 @@ bool smvk::VulkanCore::Init() {
             const auto& limits = vkPhysicalDeviceProperties2_.properties.limits;
             const auto& subgroups = vkPhysicalDeviceVulkan11Properties_;
             const auto ops = subgroups.subgroupSupportedOperations;
-            g_computeCapabilities = {
+            g_deviceState.caps.computeCapabilities = {
                 .maxThreads = limits.maxComputeWorkGroupInvocations,
                 .maxWidth = limits.maxComputeWorkGroupSize[0],
                 .sharedBytes = limits.maxComputeSharedMemorySize,
@@ -2641,8 +2604,8 @@ bool smvk::VulkanCore::Init() {
         // Capture the selected device's name for smvk::ActiveDeviceName()
         // (the stats HUD's GPU line) — straight off the properties query
         // above, the ACTUAL picked device.
-        std::snprintf(g_activeDeviceName,
-                      sizeof(g_activeDeviceName),
+        std::snprintf(g_deviceState.caps.activeDeviceName,
+                      sizeof(g_deviceState.caps.activeDeviceName),
                       "%s",
                       vkPhysicalDeviceProperties2_.properties.deviceName);
 
@@ -2718,18 +2681,21 @@ bool smvk::VulkanCore::Init() {
                 VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
                                                    &meshProps};
                 vkGetPhysicalDeviceProperties2(physicalDevice_, &props2);
-                g_meshShaderLimits.maxTaskWorkGroupCount[0] = meshProps.maxTaskWorkGroupCount[0];
-                g_meshShaderLimits.maxTaskWorkGroupCount[1] = meshProps.maxTaskWorkGroupCount[1];
-                g_meshShaderLimits.maxTaskWorkGroupCount[2] = meshProps.maxTaskWorkGroupCount[2];
-                g_meshShaderLimits.maxTaskWorkGroupTotalCount =
+                g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupCount[0] =
+                    meshProps.maxTaskWorkGroupCount[0];
+                g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupCount[1] =
+                    meshProps.maxTaskWorkGroupCount[1];
+                g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupCount[2] =
+                    meshProps.maxTaskWorkGroupCount[2];
+                g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupTotalCount =
                     meshProps.maxTaskWorkGroupTotalCount;
                 std::fprintf(stderr,
                              "[Vulkan] mesh shader limits: taskWorkGroupCount=(%u,%u,%u) "
                              "taskWorkGroupTotal=%u\n",
-                             g_meshShaderLimits.maxTaskWorkGroupCount[0],
-                             g_meshShaderLimits.maxTaskWorkGroupCount[1],
-                             g_meshShaderLimits.maxTaskWorkGroupCount[2],
-                             g_meshShaderLimits.maxTaskWorkGroupTotalCount);
+                             g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupCount[0],
+                             g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupCount[1],
+                             g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupCount[2],
+                             g_deviceState.caps.meshShaderLimits.maxTaskWorkGroupTotalCount);
             }
             if (meshExtPresent && meshKilled)
                 printf("[Vulkan] VK_EXT_mesh_shader disabled (TOURMALINE_MESH=0)\n");
@@ -2801,9 +2767,16 @@ bool smvk::VulkanCore::Init() {
             available12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
             VkPhysicalDeviceFeatures2 countFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
                                                     &available12};
+            VkPhysicalDeviceVulkan11Features available11{
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+            available12.pNext = &available11;
             vkGetPhysicalDeviceFeatures2(physicalDevice_, &countFeatures);
+            deviceFeatures11.shaderDrawParameters =
+                enableMeshShader ? available11.shaderDrawParameters : VK_FALSE;
+            g_deviceState.caps.shaderDrawParameters =
+                deviceFeatures11.shaderDrawParameters != VK_FALSE;
             deviceFeatures12.drawIndirectCount = available12.drawIndirectCount;
-            g_drawIndirectCount = available12.drawIndirectCount != VK_FALSE;
+            g_deviceState.caps.drawIndirectCount = available12.drawIndirectCount != VK_FALSE;
             deviceFeatures12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
             deviceFeatures12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
             deviceFeatures12.descriptorBindingStorageImageUpdateAfterBind = VK_TRUE;
@@ -2914,8 +2887,9 @@ bool smvk::VulkanCore::Init() {
             {
                 VkPhysicalDeviceFeatures supported{};
                 vkGetPhysicalDeviceFeatures(physicalDevice_, &supported);
-                g_multiDrawIndirect = (supported.multiDrawIndirect == VK_TRUE);
-                feats2.features.multiDrawIndirect = g_multiDrawIndirect ? VK_TRUE : VK_FALSE;
+                g_deviceState.caps.multiDrawIndirect = (supported.multiDrawIndirect == VK_TRUE);
+                feats2.features.multiDrawIndirect =
+                    g_deviceState.caps.multiDrawIndirect ? VK_TRUE : VK_FALSE;
                 // Transparent color can blend while the auxiliary AO and
                 // specular MRTs overwrite. Different attachment states
                 // require independentBlend even on drivers that tolerate it.
@@ -2943,15 +2917,17 @@ bool smvk::VulkanCore::Init() {
                 // view). Core-optional since 1.0, universal on desktop; when
                 // absent BuildGraphicsPipeline clamps pipelines back to Fill so
                 // the app never rasterizes with an unsupported mode.
-                g_fillModeNonSolid = (supported.fillModeNonSolid == VK_TRUE);
-                feats2.features.fillModeNonSolid = g_fillModeNonSolid ? VK_TRUE : VK_FALSE;
+                g_deviceState.caps.fillModeNonSolid = (supported.fillModeNonSolid == VK_TRUE);
+                feats2.features.fillModeNonSolid =
+                    g_deviceState.caps.fillModeNonSolid ? VK_TRUE : VK_FALSE;
                 // The gfx filter packs a cluster id into firstInstance of every
                 // indirect draw — that needs the core-optional
                 // drawIndirectFirstInstance, or validation (and possibly the
                 // driver) rejects the non-zero values the filter emits.
-                g_multiDrawIndirectFirstInstance = (supported.drawIndirectFirstInstance == VK_TRUE);
+                g_deviceState.caps.multiDrawIndirectFirstInstance =
+                    (supported.drawIndirectFirstInstance == VK_TRUE);
                 feats2.features.drawIndirectFirstInstance =
-                    g_multiDrawIndirectFirstInstance ? VK_TRUE : VK_FALSE;
+                    g_deviceState.caps.multiDrawIndirectFirstInstance ? VK_TRUE : VK_FALSE;
                 // shaderDemoteToHelperInvocation (clip/discard in the MASK
                 // alpha-test shaders compiles to OpDemoteToHelperInvocation):
                 // without the feature, the modules fail validation and pipeline
@@ -2962,10 +2938,10 @@ bool smvk::VulkanCore::Init() {
                     VkPhysicalDeviceFeatures2 supported2{
                         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &supported13};
                     vkGetPhysicalDeviceFeatures2(physicalDevice_, &supported2);
-                    g_shaderDemoteToHelperInvocation =
+                    g_deviceState.caps.shaderDemoteToHelperInvocation =
                         (supported13.shaderDemoteToHelperInvocation == VK_TRUE);
                     deviceFeatures13.shaderDemoteToHelperInvocation =
-                        g_shaderDemoteToHelperInvocation ? VK_TRUE : VK_FALSE;
+                        g_deviceState.caps.shaderDemoteToHelperInvocation ? VK_TRUE : VK_FALSE;
                 }
             }
 
@@ -3034,7 +3010,7 @@ bool smvk::VulkanCore::Init() {
                         feats2.pNext = &faultFeatures;
                     }
                 }
-                g_deviceFaultSupported = enableDeviceFault;
+                g_deviceState.caps.deviceFaultSupported = enableDeviceFault;
                 std::fprintf(stderr,
                              "[Vulkan] VK_EXT_device_fault %s\n",
                              enableDeviceFault ? "supported - enabling (loss diagnostics)"
@@ -3076,6 +3052,23 @@ bool smvk::VulkanCore::Init() {
                                "debug info)");
 
             std::vector<const char*> enabledExtensions = config_.deviceExtensions;
+#if defined(TOURMALINE_SHADER_DEBUG_INFO) && defined(VK_KHR_shader_relaxed_extended_instruction)
+            // Recent DXC emits OpExtInstWithForwardRefsKHR in non-semantic source
+            // maps. Request the feature only for builds that carry debug info.
+            VkPhysicalDeviceShaderRelaxedExtendedInstructionFeaturesKHR debugRefs{
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_RELAXED_EXTENDED_INSTRUCTION_FEATURES_KHR};
+            if (selected.Has(VK_KHR_SHADER_RELAXED_EXTENDED_INSTRUCTION_EXTENSION_NAME)) {
+                VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                                                &debugRefs};
+                vkGetPhysicalDeviceFeatures2(physicalDevice_, &query);
+                if (debugRefs.shaderRelaxedExtendedInstruction) {
+                    debugRefs.pNext = feats2.pNext;
+                    feats2.pNext = &debugRefs;
+                    enabledExtensions.push_back(
+                        VK_KHR_SHADER_RELAXED_EXTENDED_INSTRUCTION_EXTENSION_NAME);
+                }
+            }
+#endif
             if (enableHostCopy)
                 enabledExtensions.push_back(VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME);
             if (enableMeshShader)
@@ -3164,11 +3157,12 @@ bool smvk::VulkanCore::Init() {
             if (!vkDestroyDevice || !vkDeviceWaitIdle || !vkGetDeviceQueue || !vkQueueSubmit2 ||
                 !vkCmdPipelineBarrier2 || !vkCmdBeginRendering || !vkCmdEndRendering)
                 throw std::runtime_error("Vulkan 1.3 device dispatch is incomplete");
-            g_meshShaderSupported = enableMeshShader;
-            g_meshQueriesEnabled = enableMeshShader && deviceMeshFeatures.meshShaderQueries;
-            g_primitiveQueriesEnabled = enablePrimitivesGenQuery;
-            g_rayQueriesSupported = enableRayQueries;
-            g_opacityMicromapsSupported = enableOpacityMicromaps;
+            g_deviceState.caps.meshShaderSupported = enableMeshShader;
+            g_deviceState.caps.meshQueriesEnabled =
+                enableMeshShader && deviceMeshFeatures.meshShaderQueries;
+            g_deviceState.caps.primitiveQueriesEnabled = enablePrimitivesGenQuery;
+            g_deviceState.caps.rayQueriesSupported = enableRayQueries;
+            g_deviceState.caps.opacityMicromapsSupported = enableOpacityMicromaps;
             std::fprintf(stderr,
                          "[Vulkan] opacity micromaps %s\n",
                          enableOpacityMicromaps ? "enabled (masked ray shadows)"
@@ -3218,13 +3212,13 @@ bool smvk::VulkanCore::Init() {
                                              "(the GI volumes' cooked format). No fallback exists "
                                              "by design.");
             }
-            if (!g_multiDrawIndirect) {
+            if (!g_deviceState.caps.multiDrawIndirect) {
                 fprintf(stderr,
                         "[Vulkan Warning] multiDrawIndirect not supported by this device; "
                         "vkCmdDrawIndexedIndirect with drawCount > 1 will be emulated "
                         "one draw at a time (slow path, expect lower throughput)\n");
             }
-            if (!g_fillModeNonSolid) {
+            if (!g_deviceState.caps.fillModeNonSolid) {
                 fprintf(stderr,
                         "[Vulkan Warning] fillModeNonSolid not supported by this device; "
                         "wireframe (PolygonMode::Line) pipelines clamp to Fill\n");
@@ -3325,23 +3319,8 @@ inline smvk::VulkanCore::~VulkanCore() {
     computeQueue_ = VK_NULL_HANDLE;
     g_fnVkCmdSetCheckpointNV = nullptr;
     g_fnVkGetQueueCheckpointDataNV = nullptr;
-    g_deviceFaultSupported = false;
-    g_meshShaderSupported = false;
-    g_meshQueriesEnabled = false;
-    g_primitiveQueriesEnabled = false;
-    g_computeCapabilities = {};
-    g_meshShaderLimits = {};
-    g_rayQueriesSupported = false;
-    g_opacityMicromapsSupported = false;
-    g_multiDrawIndirect = false;
-    g_multiDrawIndirectFirstInstance = false;
-    g_maxDrawIndirectCount = 0;
-    g_drawIndirectCount = false;
-    g_shaderDemoteToHelperInvocation = false;
-    g_fillModeNonSolid = false;
-    std::strcpy(g_activeDeviceName, "unknown");
     // ::tour::App owns loader finalization. Direct RHI callers own their own Volk.
-    g_coreActive.store(false);
+    g_deviceState.Release();
 }
 tour::LinearPtr<smvk::VulkanCore> smvk::CreateVulkanCoreWithWindow(
     smvk::VulkanCore::CoreConfiguration config,
@@ -3599,11 +3578,13 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
     // The declaration contract is also the source of the Vulkan layout.
     // The ray slot remains reserved on devices without ray queries.
     VkDescriptorSetLayoutBinding bindings[kBinding_NumBindings]{};
-    for (const auto& slot : smvk::EngineBindingSlots(g_rayQueriesSupported)) {
-        bindings[slot.binding] = getDSLBinding(slot.binding,
-                                               DescriptorTypeFor(slot.kind),
-                                               slot.capacity,
-                                               smvk::toVkShaderStageFlags(smvk::BindlessStages));
+    for (const auto& slot : smvk::EngineBindingSlots(g_deviceState.caps.rayQueriesSupported)) {
+        bindings[slot.binding] =
+            getDSLBinding(slot.binding,
+                          DescriptorTypeFor(slot.kind),
+                          slot.capacity,
+                          smvk::toVkShaderStageFlags(smvk::BindingStages(
+                              slot.binding, g_deviceState.caps.meshShaderSupported)));
     }
 
     const uint32_t flags = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT
@@ -3684,7 +3665,7 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
          (2 * smvk::limits::MaxFramesInFlight + 1) *
              smvk::limits::MaxFramesInFlight}, // globals + feedback + lightmap
     }};
-    if (g_rayQueriesSupported)
+    if (g_deviceState.caps.rayQueriesSupported)
         poolSizes.push_back(
             {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, smvk::limits::MaxFramesInFlight});
     // Device limits for update-after-bind sets: the plain per-set limits
@@ -4000,7 +3981,8 @@ smvk::VulkanResourceManager::~VulkanResourceManager() {
 smvk::UploadStreamer::UploadStreamer(VulkanResourceManager* rm,
                                      Submitter* transfer,
                                      Submitter* graphics)
-    : m_rm(rm), m_transfer(transfer), m_graphics(graphics) {
+    : m_rm(rm), m_transfer(transfer), m_graphics(graphics),
+      m_transferTimeline(transfer ? transfer->nextSignalPoint().semaphore : VK_NULL_HANDLE) {
     if (rm)
         m_hostCopySupported = rm->m_hostImageCopySupported;
 }
@@ -4019,6 +4001,17 @@ bool smvk::UploadStreamer::init(VkDeviceSize ringCapacity) {
     if (ringCapacityPerThread_ < tour::config::Runtime().stagingRingPerThread)
         ringCapacityPerThread_ = tour::config::Runtime().stagingRingPerThread;
     return ensureShardRing(states_[0]);
+}
+smvk::UploadRingMemory smvk::UploadStreamer::ringMemory() const noexcept {
+    UploadRingMemory totals{};
+    for (uint32_t i = 0; i < kSmallBulkBase; ++i) {
+        totals.frameBytes += states_[i].publishedCapacity.load(std::memory_order_relaxed);
+        totals.compactBytes +=
+            bulk_[kSmallBulkBase + i].publishedCapacity.load(std::memory_order_relaxed);
+        totals.largeBytes += bulk_[i].publishedCapacity.load(std::memory_order_relaxed);
+        totals.retiringBytes += bulk_[i].publishedRetiring.load(std::memory_order_relaxed);
+    }
+    return totals;
 }
 bool smvk::UploadStreamer::ensureRing(ThreadUploadState& ust,
                                       VkDeviceSize capacity,
@@ -4049,8 +4042,15 @@ bool smvk::UploadStreamer::ensureRing(ThreadUploadState& ust,
         std::fflush(stderr);
         std::abort();
     }
+    if (std::getenv("TOURMALINE_TEXSTREAM_TRACE"))
+        std::fprintf(stderr,
+                     "[UploadRing] shard=%u %s capacity=%llu MiB\n",
+                     unsigned(CurrentPoolShard()),
+                     debugName,
+                     (unsigned long long)(capacity / (1024 * 1024)));
     ust.ring.mapped = info.pMappedData;
     ust.ring.capacity = capacity;
+    ust.publishedCapacity.store(capacity, std::memory_order_relaxed);
     ust.ring.offset = 0;
 #if defined(_DEBUG)
     {
@@ -4081,6 +4081,8 @@ void smvk::UploadStreamer::destroy() {
         m_transfer->waitAll();
     if (m_graphics && m_graphics != m_transfer)
         m_graphics->waitAll();
+    for (uint32_t i = 0; i < kSmallBulkBase; ++i)
+        releaseDrainedBulk(i);
     for (auto& ust : bulk_) {
         if (ust.ring.buffer != VK_NULL_HANDLE) {
             vmaDestroyBuffer(m_rm->m_allocator, ust.ring.buffer, ust.ring.allocation);
@@ -4090,6 +4092,8 @@ void smvk::UploadStreamer::destroy() {
             ust.ring.capacity = 0;
             ust.ring.offset = 0;
         }
+        ust.publishedCapacity.store(0, std::memory_order_relaxed);
+        ust.publishedRetiring.store(0, std::memory_order_relaxed);
         ust.curCmd = VK_NULL_HANDLE;
         ust.curHandle = {};
         ust.hasPending = false;
@@ -4103,6 +4107,8 @@ void smvk::UploadStreamer::destroy() {
             ust.ring.capacity = 0;
             ust.ring.offset = 0;
         }
+        ust.publishedCapacity.store(0, std::memory_order_relaxed);
+        ust.publishedRetiring.store(0, std::memory_order_relaxed);
         ust.curCmd = VK_NULL_HANDLE;
         ust.curHandle = {};
         ust.hasPending = false;
@@ -4143,10 +4149,9 @@ VkDeviceSize smvk::UploadStreamer::allocFromRing(ThreadUploadState& ust,
         const bool ringTrace = std::getenv("TOURMALINE_TEXSTREAM_TRACE") != nullptr;
         const auto ringT0 = std::chrono::steady_clock::now();
         double waitMs = 0.0;
-        // FrameScratch: scope-local filter temp (dies before return —
-        // safe under the DrawFrame rewind; must NOT be UploadInFlight).
-        auto live = MakeFrameScratchVec<InFlightRingRange>();
-        live.reserve(ust.pendingRanges.size());
+        // Worker uploads can overlap a render-frame scratch reset. Compact
+        // this shard's own persistent ranges in place, retaining capacity.
+        size_t live = 0;
         for (const InFlightRingRange& r : ust.pendingRanges) {
             const bool overlaps = (r.start < aligned + size) && (r.end > aligned);
             const bool ready = m_transfer->isReady(r.handle);
@@ -4157,8 +4162,8 @@ VkDeviceSize smvk::UploadStreamer::allocFromRing(ThreadUploadState& ust,
                               std::chrono::steady_clock::now() - waitT0)
                               .count();
             }
-            if (!ready)
-                live.push_back(r);
+            if (!ready && !overlaps)
+                ust.pendingRanges[live++] = r;
         }
         if (ringTrace &&
             (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ringT0)
@@ -4174,9 +4179,7 @@ VkDeviceSize smvk::UploadStreamer::allocFromRing(ThreadUploadState& ust,
                 waitMs);
             std::fflush(stderr);
         }
-        ust.pendingRanges.clear();
-        for (const auto& r : live)
-            ust.pendingRanges.push_back(r);
+        ust.pendingRanges.resize(live);
     }
     if (ust.batchRingStart == VK_WHOLE_SIZE)
         ust.batchRingStart = aligned;
@@ -4219,12 +4222,10 @@ smvk::TimelinePoint smvk::UploadStreamer::submitTransfer(CommandSubmitHandle h) 
     // so waiting the newest point orders the whole chain.
     const TimelinePoint chainPrev = lastTransferPoint();
     TimelinePoint tp{};
-    if (m_transfer != m_graphics && m_rm->m_lastGraphicsSemaphore != VK_NULL_HANDLE &&
-        m_rm->m_lastGraphicsValue != 0) {
-        const TimelineWait waits[2]{
-            {TimelinePoint{m_rm->m_lastGraphicsSemaphore, m_rm->m_lastGraphicsValue},
-             VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT},
-            {chainPrev, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT}};
+    const auto graphics = m_transfer != m_graphics ? m_rm->LastGraphicsPoint() : TimelinePoint{};
+    if (graphics.valid()) {
+        const TimelineWait waits[2]{{graphics, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT},
+                                    {chainPrev, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT}};
         const uint32_t waitCount = chainPrev.valid() ? 2 : 1;
         tp = m_transfer->submit(h, std::span<const TimelineWait>(waits, waitCount));
     } else if (chainPrev.valid()) {
@@ -4236,13 +4237,7 @@ smvk::TimelinePoint smvk::UploadStreamer::submitTransfer(CommandSubmitHandle h) 
     // Publish the newest transfer point for lastTransferPoint() — the
     // swapchain's G1/G2/main submits wait it so uploaded data is a
     // semaphore-ordered dependency (same-queue submissions may overlap).
-    if (tp.valid()) {
-        m_lastTransferSemaphore = tp.semaphore;
-        uint64_t observed = m_lastTransferValue.load(std::memory_order_relaxed);
-        while (tp.value > observed && !m_lastTransferValue.compare_exchange_weak(
-                                          observed, tp.value, std::memory_order_release)) {
-        }
-    }
+    chainExternalPoint(tp);
     return tp;
 }
 void smvk::UploadStreamer::submitState(ThreadUploadState& ust, bool waitOldestIfFull) {
@@ -4556,6 +4551,61 @@ bool smvk::UploadStreamer::uploadBuffer(BufferHandle dst,
     // if we are batching many small uploads, don't submit yet – caller will flush
     return true;
 }
+// Only after an explicit drain. The caller owns this shard, or all
+// producers have stopped. Keep the active rings available for reuse.
+void smvk::UploadStreamer::releaseDrainedBulk(uint32_t shard) {
+    auto& retiring = retiringBulk_[shard];
+    if (retiring.empty())
+        return;
+    for (const auto& old : retiring)
+        vmaDestroyBuffer(m_rm->m_allocator, old.ring.buffer, old.ring.allocation);
+    retiring.clear();
+    bulk_[shard].publishedRetiring.store(0, std::memory_order_relaxed);
+}
+
+void smvk::UploadStreamer::growBulk(uint32_t shard, VkDeviceSize requested) {
+    auto& ust = bulk_[shard];
+    auto& retiring = retiringBulk_[shard];
+    if (ust.ring.capacity < requested && ust.ring.buffer) {
+        // A texture replacement can still be recording on this bank.
+        if (ust.hasPending)
+            submitState(ust, true);
+        // submitTransfer serializes the timeline, so the latest range
+        // covers all earlier reads of this backing. Never wait on another
+        // producer, a later upload or the whole device here.
+        if (ust.pendingRanges.empty()) {
+            vmaDestroyBuffer(m_rm->m_allocator, ust.ring.buffer, ust.ring.allocation);
+        } else {
+            retiring.push_back({ust.ring, ust.pendingRanges.back().handle});
+            ust.publishedRetiring.fetch_add(ust.ring.capacity, std::memory_order_relaxed);
+            ust.pendingRanges.clear();
+        }
+        ust.ring = {};
+        ust.publishedCapacity.store(0, std::memory_order_relaxed);
+    }
+
+    if (retiring.empty())
+        return;
+    const auto spare = bulkRingCapacity_ - std::max(requested, ust.ring.capacity);
+    VkDeviceSize used = 0;
+    for (const auto& old : retiring)
+        used += old.ring.capacity;
+    // Transfer completions are ordered. Drop the retired prefix, waiting
+    // only when the new backing would otherwise exceed the large budget.
+    auto first = retiring.begin();
+    while (first != retiring.end()) {
+        if (!m_transfer->isReady(first->lastRead)) {
+            if (used <= spare)
+                break;
+            m_transfer->wait(first->lastRead);
+        }
+        used -= first->ring.capacity;
+        ust.publishedRetiring.fetch_sub(first->ring.capacity, std::memory_order_relaxed);
+        vmaDestroyBuffer(m_rm->m_allocator, first->ring.buffer, first->ring.allocation);
+        ++first;
+    }
+    retiring.erase(retiring.begin(), first);
+}
 void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
                                             const void* content,
                                             std::span<const BufferBulkCopy> copies,
@@ -4577,63 +4627,74 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
                              dstAccess);
         return;
     }
-    if (!ensureBulkRing())
+    // Keep the frame/ticket ring separate. Classify by total aligned bytes
+    // of the table, so thousands of small copies can still stream as one
+    // large batch. A custom maximum <= 16 MiB needs only one bank.
+    const auto plan = PlanBulk(copies, bulkRingCapacity_);
+    if (!plan.capacity)
         return;
-    ThreadUploadState& ust = bulk_[CurrentPoolShard()];
+    VkDeviceSize capacity = plan.capacity;
+    const bool small = bulkRingCapacity_ > kSmallBulkBytes && capacity == kSmallBulkBytes;
+    const auto shard = CurrentPoolShard();
+    auto& compact = bulk_[kSmallBulkBase + shard];
+    auto& large = bulk_[shard];
+    // A compact table can wrap into a still-reading transfer (e.g. positions,
+    // shading, then indices). Only borrow an already free contiguous tail.
+    // Never allocate, grow, flush a texture batch or wrap the large ring for it.
+    const auto alignOffset = [](VkDeviceSize n) { return (n + 15) & ~VkDeviceSize(15); };
+    const auto tail = alignOffset(large.ring.offset);
+    const bool useTail =
+        small && !compact.pendingRanges.empty() &&
+        alignOffset(compact.ring.offset) + plan.bytes > kSmallBulkBytes && !large.hasPending &&
+        tail + plan.bytes <= large.ring.capacity &&
+        !m_transfer->isReady(compact.pendingRanges.back().handle) &&
+        std::none_of(large.pendingRanges.begin(), large.pendingRanges.end(), [=](const auto& r) {
+            return r.end > tail && r.start < tail + plan.bytes;
+        });
+    ThreadUploadState& ust = small && !useTail ? compact : large;
     UploadShardActiveGuard shardGuard{ust.active};
-    VkDeviceSize chunkBytes = 0; // staged bytes in the current blob
-    VkDeviceSize chunkDstMin = std::numeric_limits<VkDeviceSize>::max();
-    VkDeviceSize chunkDstMax = 0; // exclusive end of the chunk's dst span
-    VkDeviceSize chunkRingMin = std::numeric_limits<VkDeviceSize>::max();
-    VkDeviceSize chunkRingMax = 0; // exclusive end of the chunk's ring span
-    auto closeChunk = [&]() {
-        if (!ust.hasPending || ust.curCmd == VK_NULL_HANDLE)
-            return;
-        // A chunk can also hold only temp-staging fallback entries (those
-        // carry self-contained barriers); the chunk barrier + flush apply
-        // only when ring entries are present.
-        const bool haveChunk =
-            chunkDstMin != std::numeric_limits<VkDeviceSize>::max() && chunkDstMax > chunkDstMin;
-        // ONE barrier set per blob: a single release barrier covering the
-        // chunk's whole dst span (gaps included — legal, and one barrier
-        // instead of one per entry) recorded in the transfer batch, plus
-        // the matching acquire queued for the graphics follow-up submit.
-        if (haveChunk) {
-            const VkDeviceSize dstSpan = chunkDstMax - chunkDstMin;
-            finishBufferCopy(ust, *dstBuf, chunkDstMin, dstSpan, dstStages, dstAccess);
-            // One non-coherent flush covering the chunk's ring span instead
-            // of one per entry.
-            if (chunkRingMin != std::numeric_limits<VkDeviceSize>::max())
-                vmaFlushAllocation(m_rm->m_allocator,
-                                   ust.ring.allocation,
-                                   chunkRingMin,
-                                   chunkRingMax - chunkRingMin);
-        }
-        submitState(ust, false);
-        chunkBytes = 0;
-        chunkDstMin = std::numeric_limits<VkDeviceSize>::max();
-        chunkDstMax = 0;
-        chunkRingMin = std::numeric_limits<VkDeviceSize>::max();
-        chunkRingMax = 0;
-    };
-    for (const BufferBulkCopy& c : copies) {
-        if (c.size == 0)
+    if (!small) {
+        // Only grow for overlap when a second batch would wrap into an
+        // outstanding transfer. One-off uploads keep their original size.
+        // Leave room for both versions under the configured budget.
+        const VkDeviceSize active = ust.ring.capacity;
+        if (capacity <= active && capacity > active / 2 && active <= bulkRingCapacity_ / 3 &&
+            ust.ring.offset > active / 2 && !ust.pendingRanges.empty() &&
+            !m_transfer->isReady(ust.pendingRanges.back().handle))
+            capacity = active * 2;
+        capacity = std::max<VkDeviceSize>(capacity, ::tour::config::Runtime().bulkRingInitial);
+        growBulk(shard, capacity);
+    }
+    if (!ensureRing(ust,
+                    capacity,
+                    small ? "UploadStreamer Ring (small bulk)"
+                          : "UploadStreamer Ring (large bulk)"))
+        return;
+    // Reserve one contiguous staging range per chunk. Checking transfer
+    // completion and acquiring the submitter lock per mesh can cost more
+    // than staging the data.
+    const auto tableSize = copies.size();
+    // Two tables larger than half a bank cannot coexist. Let the GPU
+    // release their prefixes early so a wrap need not wait for the full
+    // transfer. Smaller tables stay together. Never split a source row.
+    constexpr VkDeviceSize prefixBytes = 64ull << 20;
+    const auto chunkTarget = plan.bytes > ust.ring.capacity / 2 ? prefixBytes : ust.ring.capacity;
+    while (!copies.empty()) {
+        const auto& c = copies.front();
+        if (!c.size) {
+            copies = copies.subspan(1);
             continue;
-        // Blob boundary: when the chunk is full (512 MB) or the next entry
-        // would not fit the remaining ring space, close it FIRST — the
-        // barrier must be recorded before whatever submits this batch, and
-        // closing here keeps chunk boundary == submit boundary (allocFromRing's
-        // wrap then finds hasPending == false and only rewinds).
-        const VkDeviceSize aligned = (ust.ring.offset + 15) & ~VkDeviceSize(15);
-        if (ust.hasPending &&
-            (chunkBytes >= bulkRingCapacity_ || aligned + c.size > ust.ring.capacity))
-            closeChunk();
-        const VkDeviceSize ringOff = allocFromRing(ust, c.size, 16);
-        if (ringOff == VK_WHOLE_SIZE) {
+        }
+        const auto remaining =
+            ust.ring.capacity - std::min(ust.ring.capacity, alignOffset(ust.ring.offset));
+        const bool wrap = c.size > remaining;
+        if (wrap && ust.hasPending)
+            submitState(ust, false);
+        if (c.size > ust.ring.capacity) {
             // Entry bigger than the whole ring: per-entry temp staging
             // (self-contained barrier + deferred destroy; mirrors
-            // uploadBuffer's fallback). Rare — a single mesh payload over
-            // 512 MB.
+            // uploadBuffer's fallback). Only for a single entry larger
+            // than the configured large ring.
             VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
             ci.size = c.size;
             ci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -4658,22 +4719,58 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
                 std::packaged_task<void()>([rm = m_rm, buf = tmpBuf, alloc = tmpAlloc] {
                     vmaDestroyBuffer(rm->m_allocator, buf, alloc);
                 }));
+            copies = copies.subspan(1);
             continue;
         }
-        memcpy(static_cast<char*>(ust.ring.mapped) + ringOff,
-               static_cast<const char*>(content) + c.srcOffset,
-               c.size);
+
+        // Reuse the initial size scan when this is the first chunk and
+        // the aligned prefix still fits in the remaining tail.
+        const VkDeviceSize space = std::min(wrap ? ust.ring.capacity : remaining,
+                                            std::max<VkDeviceSize>(c.size, chunkTarget));
+        const auto batch =
+            copies.size() == tableSize && plan.bytes <= space ? plan : PlanBulk(copies, space);
+        assert(batch.bytes && batch.count);
+        const auto base = allocFromRing(ust, batch.bytes, 16);
+        assert(base != VK_WHOLE_SIZE);
         ensureCmd(ust);
-        VkBufferCopy region{ringOff, c.dstOffset, c.size};
-        vkCmdCopyBuffer(ust.curCmd, ust.ring.buffer, dstBuf->vkBuffer, 1, &region);
+
+        // Gather scattered CPU sources directly into the final staging
+        // layout. Only a gap in destination space needs a new region.
+        VkBufferCopy regions[64];
+        uint32_t n = 0;
+        VkDeviceSize dstMin = VK_WHOLE_SIZE;
+        VkDeviceSize dstMax = 0;
+        VkDeviceSize cursor = base;
+        for (const auto& entry : copies.first(batch.count)) {
+            if (!entry.size)
+                continue;
+            if (!n || regions[n - 1].dstOffset + regions[n - 1].size != entry.dstOffset) {
+                if (n == std::size(regions)) {
+                    vkCmdCopyBuffer(ust.curCmd, ust.ring.buffer, dstBuf->vkBuffer, n, regions);
+                    n = 0;
+                }
+                cursor = alignOffset(cursor);
+                regions[n++] = {cursor, entry.dstOffset, 0};
+                dstMin = std::min(dstMin, VkDeviceSize(entry.dstOffset));
+            }
+            memcpy(static_cast<char*>(ust.ring.mapped) + cursor,
+                   static_cast<const char*>(content) + entry.srcOffset,
+                   entry.size);
+            auto& region = regions[n - 1];
+            region.size += entry.size;
+            cursor += entry.size;
+            dstMax = std::max(dstMax, region.dstOffset + region.size);
+        }
+        assert(cursor == base + batch.bytes && n);
+        vkCmdCopyBuffer(ust.curCmd, ust.ring.buffer, dstBuf->vkBuffer, n, regions);
         ust.hasPending = true;
-        chunkBytes += c.size;
-        chunkDstMin = std::min(chunkDstMin, VkDeviceSize(c.dstOffset));
-        chunkDstMax = std::max(chunkDstMax, VkDeviceSize(c.dstOffset) + VkDeviceSize(c.size));
-        chunkRingMin = std::min(chunkRingMin, ringOff);
-        chunkRingMax = std::max(chunkRingMax, ringOff + VkDeviceSize(c.size));
+        finishBufferCopy(ust, *dstBuf, dstMin, dstMax - dstMin, dstStages, dstAccess);
+        vmaFlushAllocation(m_rm->m_allocator, ust.ring.allocation, base, batch.bytes);
+        submitState(ust, false);
+        copies = copies.subspan(batch.count);
     }
-    closeChunk();
+    if (ust.hasPending)
+        submitState(ust, false); // final oversized entry
     VulkanResourceManager::BufferGlobalSyncState st{};
     st.masks.stageMask = FromVkPipelineStage(dstStages);
     if (st.masks.stageMask == PipelineStageBit_None && dstAccess != VK_ACCESS_2_NONE)
@@ -5071,8 +5168,8 @@ void smvk::UploadStreamer::uploadImageRegions(ImageHandle imageHandle,
     Image* img = m_rm->images_.get(imageHandle);
     if (!img || img->vkImage == VK_NULL_HANDLE)
         return;
-    assert(img->type == ImageType::Image3D &&
-           "uploadImageRegions targets persistent 3D atlases (single mip/layer)");
+    assert((img->type == ImageType::Image3D || img->type == ImageType::Image2D) &&
+           "uploadImageRegions targets persistent 2D or 3D atlases");
     assert(img->mipLevels == 1 && img->arrayLayers == 1 &&
            "uploadImageRegions: single-mip, single-layer atlases only");
 
@@ -5617,17 +5714,12 @@ void smvk::UploadStreamer::flush() {
 }
 void smvk::UploadStreamer::flushLocal() {
     SMVK_PROFILE_STREAM("UploadFlushLocal");
-    // Same-thread shard only: the producer's own sequential drain (the
-    // caller IS the shard's owner - no quiescence needed). Drains BOTH the
-    // per-thread ring AND the per-shard bulk ring (a page deserializer's
-    // mesh geometry stages through bulk_[shard], its textures through
-    // states_[shard]) so a bin thread publishes its whole page locally.
-    ThreadUploadState& ust = states_[CurrentPoolShard()];
-    if (ust.hasPending)
-        submitState(ust, true);
-    ThreadUploadState& bulk = bulk_[CurrentPoolShard()];
-    if (bulk.hasPending)
-        submitState(bulk, true);
+    // Only the calling producer's rings. Every bank owns its own timeline
+    // ranges, barriers and pending cleanups.
+    const auto shard = CurrentPoolShard();
+    for (auto* st : {&states_[shard], &bulk_[shard], &bulk_[kSmallBulkBase + shard]})
+        if (st->hasPending)
+            submitState(*st, true);
     if (m_transfer)
         m_transfer->purge();
 }
@@ -5693,6 +5785,8 @@ void smvk::UploadStreamer::waitAll() {
         m_transfer->waitAll();
     if (m_graphics && m_graphics != m_transfer)
         m_graphics->waitAll();
+    for (uint32_t i = 0; i < kSmallBulkBase; ++i)
+        releaseDrainedBulk(i);
 }
 void smvk::UploadStreamer::waitLocal() {
     SMVK_PROFILE_STREAM("UploadWaitLocal");
@@ -5701,6 +5795,7 @@ void smvk::UploadStreamer::waitLocal() {
         m_transfer->waitAll();
     if (m_graphics && m_graphics != m_transfer)
         m_graphics->waitAll();
+    releaseDrainedBulk(CurrentPoolShard());
 }
 
 bool smvk::VulkanResourceManager::BulkCopyBuffer(BufferHandle dst,
@@ -5986,15 +6081,11 @@ uint64_t smvk::VulkanResourceManager::SubmitAsyncDownloadDataFromBuffers(
     const TimelinePoint chainPrev = m_streamer ? m_streamer->lastTransferPoint() : TimelinePoint{};
     TimelinePoint tp{};
     {
-        const bool waitGraphics = queue != m_submitter &&
-                                  m_lastGraphicsSemaphore != VK_NULL_HANDLE &&
-                                  m_lastGraphicsValue != 0;
+        const auto graphics = queue != m_submitter ? LastGraphicsPoint() : TimelinePoint{};
         TimelineWait waits[2]{};
         uint32_t waitCount = 0;
-        if (waitGraphics) {
-            waits[waitCount++] =
-                TimelineWait{TimelinePoint{m_lastGraphicsSemaphore, m_lastGraphicsValue},
-                             VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+        if (graphics.valid()) {
+            waits[waitCount++] = TimelineWait{graphics, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
         }
         if (chainPrev.valid()) {
             waits[waitCount++] = TimelineWait{chainPrev, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
@@ -6146,8 +6237,9 @@ bool smvk::VulkanResourceManager::RecordSnapshotImageCopy(void* nativeCmd,
 bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
                                                         ImageLayout currentLayout,
                                                         void* out,
-                                                        size_t outSize) {
-    if (outSize == 0 || out == nullptr || src.empty())
+                                                        size_t capacity,
+                                                        const ImageRegion3D* requested) {
+    if (!capacity || !out || src.empty() || currentLayout == ImageLayout::Undefined)
         return false;
     auto srcImg = images_.get(src);
     if (!srcImg || srcImg->vkImage == VK_NULL_HANDLE)
@@ -6161,6 +6253,38 @@ bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
                      srcImg->name.valid() ? srcImg->name.data() : "<anon>");
         return false;
     }
+    const ImageRegion3D full{0, 0, {}, srcImg->extent};
+    const auto& area = requested ? *requested : full;
+    const auto mip = area.mipLevel;
+    const auto layer = area.baseArrayLayer;
+    if (srcImg->samples != SampleCount::Count1 || mip >= srcImg->mipLevels ||
+        layer >= srcImg->arrayLayers)
+        return false;
+    const VkFormat srcFmt = toVkFormat(srcImg->format);
+    if (srcFmt == VK_FORMAT_UNDEFINED)
+        return false;
+    auto fmt = getFormatInfo(srcFmt);
+    // Packed depth/stencil exports just the depth aspect, four bytes per texel.
+    if (srcFmt == VK_FORMAT_D32_SFLOAT_S8_UINT || srcFmt == VK_FORMAT_D24_UNORM_S8_UINT)
+        fmt.bytesPerBlock = 4;
+    const auto fits = [mip](int32_t first, uint32_t count, uint32_t base, uint32_t block) {
+        const auto limit = std::max(1u, base >> mip);
+        if (first < 0 || uint32_t(first) >= limit || !count || uint32_t(first) % block)
+            return false;
+        const auto remaining = limit - uint32_t(first);
+        return count == remaining || (count < remaining && count % block == 0);
+    };
+    const auto& o = area.offset;
+    const auto& e = area.extent;
+    if (!fits(o.x, e.width, srcImg->extent.width, fmt.blockWidth) ||
+        !fits(o.y, e.height, srcImg->extent.height, fmt.blockHeight) ||
+        !fits(o.z, e.depth, srcImg->extent.depth, 1))
+        return false;
+    const size_t cols = 1 + (e.width - 1) / fmt.blockWidth;
+    const size_t rows = 1 + (e.height - 1) / fmt.blockHeight;
+    if (capacity / fmt.bytesPerBlock / cols / rows < e.depth)
+        return false;
+    const size_t outSize = cols * rows * e.depth * fmt.bytesPerBlock;
     if (!EnsureReadbackStaging(static_cast<VkDeviceSize>(outSize)))
         return false;
     auto stagingBuf = buffers_.get(m_readbackStaging);
@@ -6176,7 +6300,6 @@ bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
     const VkImageLayout tracked = ToVkImageLayout(currentLayout);
     // Depth/stencil images copy through their own aspect — a COLOR-aspect
     // copy from a D32F image is invalid and yields garbage.
-    const VkFormat srcFmt = toVkFormat(srcImg->format);
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     if (srcFmt == VK_FORMAT_D16_UNORM || srcFmt == VK_FORMAT_D32_SFLOAT)
         aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -6184,39 +6307,36 @@ bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
         aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
     else if (srcFmt == VK_FORMAT_S8_UINT)
         aspect = VK_IMAGE_ASPECT_STENCIL_BIT;
-    const VkImageSubresourceRange range{aspect, 0, 1, 0, 1};
+    const VkImageSubresourceRange range{aspect, mip, 1, layer, 1};
     const bool needTransition =
         tracked != VK_IMAGE_LAYOUT_GENERAL && tracked != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 
     auto han = m_submitter->acquire();
     auto cmd = m_submitter->GetCommandBuffer(han);
-    if (needTransition) {
-        ImageBarrier(cmd,
-                     srcImg->vkImage,
-                     tracked,
-                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                     range,
-                     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                     VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
-                     VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                     VK_ACCESS_2_TRANSFER_READ_BIT,
-                     VK_QUEUE_FAMILY_IGNORED,
-                     VK_QUEUE_FAMILY_IGNORED);
-    }
+    // A compute producer can leave its writes in GENERAL. Even when the
+    // layout is copyable, make prior writes visible to the transfer.
+    const auto copyLayout = needTransition ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : tracked;
+    ImageBarrier(cmd,
+                 srcImg->vkImage,
+                 tracked,
+                 copyLayout,
+                 range,
+                 VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                 VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                 VK_ACCESS_2_TRANSFER_READ_BIT,
+                 VK_QUEUE_FAMILY_IGNORED,
+                 VK_QUEUE_FAMILY_IGNORED);
     // Transition both aspects together above, but a buffer copy can
     // select only one. Combined depth/stencil targets export depth.
     VkBufferImageCopy region{};
     const VkImageAspectFlags copyAspect = (aspect & VK_IMAGE_ASPECT_DEPTH_BIT)
                                               ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT)
                                               : aspect;
-    region.imageSubresource = {copyAspect, 0, 0, 1};
-    region.imageExtent = {srcImg->extent.width, srcImg->extent.height, srcImg->extent.depth};
-    vkCmdCopyImageToBuffer(cmd,
-                           srcImg->vkImage,
-                           needTransition ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : tracked,
-                           stagingBuf->vkBuffer,
-                           1,
-                           &region);
+    region.imageSubresource = {copyAspect, mip, layer, 1};
+    region.imageOffset = {o.x, o.y, o.z};
+    region.imageExtent = {e.width, e.height, e.depth};
+    vkCmdCopyImageToBuffer(cmd, srcImg->vkImage, copyLayout, stagingBuf->vkBuffer, 1, &region);
     if (needTransition) {
         ImageBarrier(cmd,
                      srcImg->vkImage,
@@ -6356,8 +6476,7 @@ uint64_t smvk::VulkanResourceManager::SubmitDepthPixelDownload(ImageHandle src,
     // Direct RHI submissions must participate in the same retirement gate
     // as rendergraph submissions so an extent change cannot free the source
     // depth image before this readback has finished.
-    m_lastGraphicsSemaphore = submitted.semaphore;
-    m_lastGraphicsValue = submitted.value;
+    NotifyGraphicsSubmit(submitted.semaphore, submitted.value);
     return submitted.value;
 }
 
@@ -6740,10 +6859,8 @@ void smvk::VulkanResourceManager::UploadDataToImage3DRegions(ImageHandle image,
            "UploadDataToImage3DRegions: dead image handle");
     if (!img || img->vkImage == VK_NULL_HANDLE || !blob || copies == nullptr || copyCount == 0)
         return;
-    // Persistent 3D atlas contract: single mip/layer subresource (the
-    // whole-image 3D path asserts the same — see UploadDataToImage2D's
-    // 3D branch).
-    assert(img->type == ImageType::Image3D && "UploadDataToImage3DRegions: Image3D atlases only");
+    assert((img->type == ImageType::Image3D || img->type == ImageType::Image2D) &&
+           "UploadDataToImage3DRegions: 2D or 3D atlases only");
     assert(img->mipLevels == 1 && img->arrayLayers == 1 &&
            "UploadDataToImage3DRegions: single-mip, single-layer atlases only");
 
@@ -6825,7 +6942,8 @@ void smvk::VulkanResourceManager::UploadDataToImage3DRegion(ImageHandle image,
     const ImageRegionCopy3D one{region, 0};
     UploadDataToImage3DRegions(image, &one, 1, data, dataSize, dstStages, dstAccess);
 }
-[[nodiscard]] smvk::Image smvk::VulkanResourceManager::CreateImageImpl(const ImageCreateInfo& ci) {
+[[nodiscard]] smvk::Image smvk::VulkanResourceManager::CreateImageImpl(const ImageCreateInfo& ci,
+                                                                       bool optional) {
     assert(ci.format != Format::Undefined);
     assert(ci.extent.width > 0);
     assert(ci.extent.height > 0);
@@ -6888,32 +7006,24 @@ void smvk::VulkanResourceManager::UploadDataToImage3DRegion(ImageHandle image,
     // EVSM-style async resources: CONCURRENT graphics+compute avoids the
     // per-frame ownership ping-pong (events + barriers order the queues).
     uint32_t concurrentFamilies[3] = {};
-    if (ci.concurrentCompute && core_ && core_->indices.computeFamily &&
-        core_->indices.graphicsFamily &&
-        *core_->indices.computeFamily != *core_->indices.graphicsFamily) {
-        concurrentFamilies[0] = *core_->indices.graphicsFamily;
-        concurrentFamilies[1] = *core_->indices.computeFamily;
-        uint32_t familyCount = 2;
-        // The upload streamer copies into TransferDst images from the
-        // DEDICATED TRANSFER family (core_->indices.transferFamily - the
-        // streamer's queue is created on it): a CONCURRENT image shared
-        // with graphics+compute only would be accessed by a family it was
-        // NOT shared with. Include the transfer family when distinct.
-        if (core_->indices.transferFamily &&
-            *core_->indices.transferFamily != *core_->indices.graphicsFamily &&
-            *core_->indices.transferFamily != *core_->indices.computeFamily) {
-            concurrentFamilies[2] = *core_->indices.transferFamily;
-            familyCount = 3;
+    if (ci.concurrentCompute && core_ && core_->indices.graphicsFamily) {
+        // The transfer family may be distinct even on devices where graphics
+        // and compute share a family. Persistent atlases are written there.
+        const auto graphics = *core_->indices.graphicsFamily;
+        const auto compute = core_->indices.computeFamily.value_or(graphics);
+        const auto transfer = core_->indices.transferFamily.value_or(graphics);
+        uint32_t familyCount = 1;
+        concurrentFamilies[0] = graphics;
+        if (compute != graphics)
+            concurrentFamilies[familyCount++] = compute;
+        if (transfer != graphics && transfer != compute)
+            concurrentFamilies[familyCount++] = transfer;
+        if (familyCount > 1) {
+            vkCI.sharingMode = VK_SHARING_MODE_CONCURRENT;
+            vkCI.queueFamilyIndexCount = familyCount;
+            vkCI.pQueueFamilyIndices = concurrentFamilies;
+            image.isConcurrent = true;
         }
-        vkCI.sharingMode = VK_SHARING_MODE_CONCURRENT;
-        vkCI.queueFamilyIndexCount = familyCount;
-        vkCI.pQueueFamilyIndices = concurrentFamilies;
-        // Metadata MUST match the actual sharing mode (the old code never
-        // set it here - the upload streamer's cross-queue ownership
-        // decision keys on isConcurrent: a CONCURRENT image with a stale
-        // false flag got release/acquire barriers for families it was not
-        // shared with, an invalid barrier set).
-        image.isConcurrent = true;
     }
     vkCI.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -6927,6 +7037,9 @@ void smvk::VulkanResourceManager::UploadDataToImage3DRegion(ImageHandle image,
     const VkResult allocRes =
         vmaCreateImage(m_allocator, &vkCI, &allocCI, &image.vkImage, &image.allocation, &allocInfo);
     if (allocRes != VK_SUCCESS) {
+        if (optional &&
+            (allocRes == VK_ERROR_OUT_OF_DEVICE_MEMORY || allocRes == VK_ERROR_OUT_OF_HOST_MEMORY))
+            return {};
         // Report the failure as an smvk::Error + an actionable message (image
         // name, dimensions, format, samples, layers + an approximate byte
         // size) instead of a bare VkResult: the ::tour::App's handler surfaces it, the
@@ -7004,6 +7117,8 @@ static uint32_t CollectSharingFamilies(uint32_t graphics,
 
 [[nodiscard]] smvk::Holder<smvk::ImageHandle> smvk::VulkanResourceManager::CreateHeapImage(
     const ImageCreateInfo& ci) {
+    if (!images_.canCreate())
+        return {};
     // Heap placement binds manually - host-transfer images carry binding
     // requirements that path does not honor (they stay on the VMA path).
     assert(!ci.hostTransfer && "hostTransfer images cannot heap-place");
@@ -7348,9 +7463,36 @@ void smvk::VulkanResourceManager::ReleaseTargetHeapClaim(TargetHeapClaimHandle c
         }));
 }
 
+[[nodiscard]] smvk::Holder<smvk::ImageHandle> smvk::VulkanResourceManager::TryCreateImage(
+    const ImageCreateInfo& ci,
+    uint64_t maxBytes,
+    uint64_t& allocatedBytes) {
+    allocatedBytes = 0;
+    if (!maxBytes || !images_.canCreate())
+        return {};
+    Image image = CreateImageImpl(ci, true);
+    if (!image.vkImage)
+        return {};
+    if (!image.allocBytes || image.allocBytes > maxBytes) {
+        // Never published, so no queue can reference this allocation.
+        vmaDestroyImage(m_allocator, image.vkImage, image.allocation);
+        return {};
+    }
+    auto handle = images_.create(std::move(image));
+    if (handle.empty()) {
+        vmaDestroyImage(m_allocator, image.vkImage, image.allocation);
+        return {};
+    }
+    allocatedBytes = images_.get(handle)->allocBytes;
+    SetImageSyncState(handle, ImageGlobalSyncState{});
+    return Holder<ImageHandle>{this, handle};
+}
+
 [[nodiscard]] smvk::Holder<smvk::ImageHandle> smvk::VulkanResourceManager::CreateImage(
     ImageCreateInfo ci,
     const void* data) {
+    if (!images_.canCreate())
+        return {};
     Image image = CreateImageImpl(ci);
 
     ImageHandle handle = images_.create(std::move(image));
@@ -7574,8 +7716,10 @@ Error FromVkResult(int32_t vkResult) {
 
 [[nodiscard]] smvk::Holder<smvk::BindlessImageHandle> smvk::VulkanResourceManager::
     CreateBindlessImage(ImageViewHandle viewHandle, VkImageLayout readLayout) {
-    ImageView* view = imageViews_.get(viewHandle);
-    assert(view);
+    // Never publish an empty view as a live slot. UpdateDescriptors
+    // enumerates every live slot, including pending retirements.
+    if (!imageViews_.get(viewHandle) || !bindlessImages_.canCreate())
+        return {};
 
     BindlessImage bindless{};
     bindless.view = viewHandle;
@@ -7613,6 +7757,8 @@ Error FromVkResult(int32_t vkResult) {
 [[nodiscard]] smvk::Holder<smvk::TextureHandle> smvk::VulkanResourceManager::CreateTexture(
     ImageCreateInfo imageCreateInfo,
     const void* data) {
+    if (!CanCreateTexture())
+        return {};
     assert(((imageCreateInfo.usage & ImageUsage::Sampled) != ImageUsage::None) &&
            "CreateTexture requires ImageUsage::Sampled");
 
@@ -7743,6 +7889,8 @@ static VkFormat toSRGBVkFormat(VkFormat format) {
     // Read this before transcoding so the decision reflects the source asset.
     // -------------------------------------------------------------------------
 
+    if (!CanCreateTexture())
+        return {};
     const khr_df_transfer_e transferFunction = ktxTexture2_GetTransferFunction_e(&texture);
 
     const bool ktxIsSRGB = transferFunction == KHR_DF_TRANSFER_SRGB;
@@ -8449,6 +8597,10 @@ VmaPool smvk::VulkanResourceManager::StreamingImagePool(const VkImageCreateInfo&
     uint32_t mipCount,
     const char* debugName,
     ImageCreateInfo imageCreateInfo) {
+    // Reject a full handle shard before committing the image allocation.
+    // Reducing the mip count cannot free a handle.
+    if (!CanCreateTexture())
+        return {};
     KtxStreamPlan plan = PrepareKtxStreamPlan(texture, firstMip, mipCount);
 
     // Preference, not a requirement: see CreateImage.
@@ -8612,6 +8764,8 @@ bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
     // allocation's exact bytes for the entry update below.
     VmaAllocationInfo ledgerInfo{};
     if (firstChunk) {
+        if (!complete && !images_.canCreate())
+            throw std::bad_alloc{};
         const VkResult allocated =
             vmaCreateImage(m_allocator, &imageCI, &allocCI, &newImage, &newAlloc, &ledgerInfo);
         if (allocated == VK_ERROR_OUT_OF_DEVICE_MEMORY)
@@ -8661,8 +8815,7 @@ bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
     // The next graphics submit waits on this transfer timeline point and
     // the retirement margin covers it. During bootstrap there is no such
     // point yet, so leave the synchronous drain in place.
-    if (m_lastGraphicsSemaphore != VK_NULL_HANDLE && m_lastGraphicsValue != 0 &&
-        m_streamer->hasAnyPending())
+    if (LastGraphicsPoint().valid() && m_streamer->hasAnyPending())
         m_streamer->flush();
 
     // Retire the old backing lazily: in-flight frames may still sample
@@ -8800,7 +8953,10 @@ bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
     ImageHandle imageHandle,
     const ImageViewCreateInfo& ci) {
     Image* image = images_.get(imageHandle);
-    assert(image);
+    // Reserve room on this thread's shard before creating a Vulkan
+    // object or incrementing the parent image's live view count.
+    if (!image || !imageViews_.canCreate())
+        return {};
 
     const Format resolvedFormat = ci.format == Format::Undefined ? image->format : ci.format;
 
@@ -8857,7 +9013,8 @@ bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
     VkImageView vkView,
     Format format,
     const char* name) {
-    assert(vkView != VK_NULL_HANDLE);
+    if (vkView == VK_NULL_HANDLE || !imageViews_.canCreate())
+        return {};
 
     ImageView view{};
     view.vkView = vkView;
@@ -8972,7 +9129,7 @@ smvk::ImageHandle smvk::VulkanResourceManager::RecreateImage(ImageHandle handle,
     VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     ci.size = size;
     ci.usage = bufferTypeToUsageFlags[static_cast<size_t>(bufferType)];
-    if (g_rayQueriesSupported &&
+    if (g_deviceState.caps.rayQueriesSupported &&
         (bufferType == BufferType_Vertex || bufferType == BufferType_Index ||
          bufferType == BufferType_Storage))
         ci.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
@@ -9014,6 +9171,16 @@ smvk::ImageHandle smvk::VulkanResourceManager::RecreateImage(ImageHandle handle,
     if (bufferType == BufferType_Uniform) {
         aci.flags |= VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
         aci.requiredFlags |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    }
+
+    // Uniform uploads are often mapped write-combined VRAM. A CPU
+    // memcpy from that heap can cost milliseconds for a small report.
+    if (bufferType == BufferType_Storage &&
+        (vmaAllocFlags & VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT)) {
+        aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        aci.flags |= VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+        aci.requiredFlags |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+        aci.preferredFlags |= VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
     }
 
     // GPU-scene tables use 64 KiB row pages in ONE contiguous BDA buffer.
@@ -9509,8 +9676,8 @@ void smvk::VulkanResourceManager::FlushDeferredTasks() {
     }
 }
 void smvk::VulkanResourceManager::NotifyGraphicsSubmit(VkSemaphore semaphore, uint64_t value) {
-    m_lastGraphicsSemaphore = semaphore;
-    m_lastGraphicsValue = value;
+    std::lock_guard lock(m_graphicsPointMutex);
+    m_graphicsPoint = {semaphore, value};
 }
 VkDevice smvk::VulkanResourceManager::VkDeviceHandle() const {
     // Test support only (see the header contract): the device handle itself
@@ -9553,8 +9720,8 @@ void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task
     // graphics point the margin above already covers submitted work, so
     // resizing a draw buffer need not wait for unrelated frame uploads.
     // Keep the full drain for non-buffer resources and inline destruction.
-    const bool inlineDestroy =
-        m_lastGraphicsSemaphore == VK_NULL_HANDLE || m_lastGraphicsValue == 0;
+    const auto graphics = LastGraphicsPoint();
+    const bool inlineDestroy = !graphics.valid();
     if (m_streamer && m_streamer->hasAnyPending(inlineDestroy ? VK_NULL_HANDLE : retiringBuffer))
         m_streamer->waitAll();
     if (inlineDestroy) {
@@ -9564,9 +9731,9 @@ void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task
     // Retire values are monotonic, so the FIFO pairing (destroy-then-free
     // at the same keyed point - see ReleaseTargetHeapClaim /
     // ReleaseTransientPlacement / the mesh heap frees) stays correct.
-    AddDeferredTask(std::move(task),
-                    TimelinePoint{m_lastGraphicsSemaphore,
-                                  m_lastGraphicsValue + smvk::limits::MaxFramesInFlight});
+    AddDeferredTask(
+        std::move(task),
+        TimelinePoint{graphics.semaphore, graphics.value + smvk::limits::MaxFramesInFlight});
     // TOURMALINE_DEFER_DIAG=1: the deferred-queue drain census (why do
     // the editor's target-heap range frees never land while 03_fuzz's
     // claims mode cycles? the marching-offsets signature).
@@ -9581,19 +9748,18 @@ void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task
             if (enq % 10 == 1) {
                 uint64_t counterNow = 0;
                 const VkResult rq =
-                    m_lastGraphicsSemaphore != VK_NULL_HANDLE
-                        ? vkGetSemaphoreCounterValue(device_, m_lastGraphicsSemaphore, &counterNow)
+                    graphics.semaphore != VK_NULL_HANDLE
+                        ? vkGetSemaphoreCounterValue(device_, graphics.semaphore, &counterNow)
                         : VK_ERROR_INITIALIZATION_FAILED;
-                std::fprintf(
-                    stderr,
-                    "[DEFER-DIAG] enqueue #%u keyed at value %llu "
-                    "(lastGraphics=%llu sem=%p counterNow=%llu rq=%d)\n",
-                    enq,
-                    (unsigned long long)(m_lastGraphicsValue + smvk::limits::MaxFramesInFlight),
-                    (unsigned long long)m_lastGraphicsValue,
-                    (void*)m_lastGraphicsSemaphore,
-                    (unsigned long long)counterNow,
-                    int(rq));
+                std::fprintf(stderr,
+                             "[DEFER-DIAG] enqueue #%u keyed at value %llu "
+                             "(lastGraphics=%llu sem=%p counterNow=%llu rq=%d)\n",
+                             enq,
+                             (unsigned long long)(graphics.value + smvk::limits::MaxFramesInFlight),
+                             (unsigned long long)graphics.value,
+                             (void*)graphics.semaphore,
+                             (unsigned long long)counterNow,
+                             int(rq));
             }
         }
     }
@@ -11396,7 +11562,7 @@ void smvk::detail::vulkan::VulkanSwapchain::DestroyTimestampPools() {
 }
 void smvk::detail::vulkan::VulkanSwapchain::CreatePrimitiveCountPools() {
     DestroyPrimitiveCountPools();
-    if (!g_meshQueriesEnabled)
+    if (!g_deviceState.caps.meshQueriesEnabled)
         return;
     VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     info.queryType = VK_QUERY_TYPE_MESH_PRIMITIVES_GENERATED_EXT;
@@ -11427,7 +11593,7 @@ void smvk::detail::vulkan::VulkanSwapchain::DestroyPrimitiveCountPools() {
 }
 void smvk::detail::vulkan::VulkanSwapchain::CreatePrimitiveCountRegularPools() {
     DestroyPrimitiveCountRegularPools();
-    if (!g_primitiveQueriesEnabled)
+    if (!g_deviceState.caps.primitiveQueriesEnabled)
         return;
     VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     info.queryType = VK_QUERY_TYPE_PRIMITIVES_GENERATED_EXT;
@@ -11691,7 +11857,7 @@ const char* DeviceFaultAddressTypeName(VkDeviceFaultAddressTypeEXT type) {
 // mirror (GUI runs have no visible console — stderr alone is blind).
 void DumpDeviceFaultInfo() {
     FatalPrintf("[DeviceFault] enter (supported=%d device=%p fn=%p)\n",
-                g_deviceFaultSupported ? 1 : 0,
+                g_deviceState.caps.deviceFaultSupported ? 1 : 0,
                 (void*)device_,
 #ifdef VK_EXT_device_fault
                 (void*)vkGetDeviceFaultInfoEXT);
@@ -11699,7 +11865,7 @@ void DumpDeviceFaultInfo() {
                 (void*)nullptr);
 #endif
     FatalFlush();
-    if (!g_deviceFaultSupported || device_ == VK_NULL_HANDLE)
+    if (!g_deviceState.caps.deviceFaultSupported || device_ == VK_NULL_HANDLE)
         return;
 #ifdef VK_EXT_device_fault
     if (!vkGetDeviceFaultInfoEXT)
@@ -12481,7 +12647,8 @@ smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::BuildGraphicsPip
         auto shaderModule = ctx_->shaderModules_.get(shader.module);
         if (!shaderModule)
             throw std::runtime_error("Missing graphics shader module");
-        shaderModule->CheckStage(shader.stage, shader.entryPoint, g_rayQueriesSupported);
+        shaderModule->CheckStage(
+            shader.stage, shader.entryPoint, g_deviceState.caps.rayQueriesSupported);
 
         VkPipelineShaderStageCreateInfo stageInfo{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -12646,7 +12813,7 @@ smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::BuildGraphicsPip
             // Line/Point need the fillModeNonSolid feature at device
             // creation; clamp to Fill when it is unavailable instead of
             // rasterizing with an unsupported mode.
-        (key.raster.polygonMode != PolygonMode::Fill && !g_fillModeNonSolid)
+        (key.raster.polygonMode != PolygonMode::Fill && !g_deviceState.caps.fillModeNonSolid)
             ? VK_POLYGON_MODE_FILL
             : toVkPolygonMode(key.raster.polygonMode),
 
@@ -12993,7 +13160,8 @@ smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::BuildComputePipe
     auto shaderModule = ctx_->shaderModules_.get(shader.module);
     if (!shaderModule || shaderModule->module == VK_NULL_HANDLE)
         throw std::runtime_error("Missing compute shader module");
-    shaderModule->CheckStage(ShaderStage::Compute, shader.entryPoint, g_rayQueriesSupported);
+    shaderModule->CheckStage(
+        ShaderStage::Compute, shader.entryPoint, g_deviceState.caps.rayQueriesSupported);
 
     std::vector<VkSpecializationMapEntry> specEntries;
     VkSpecializationInfo specInfo{};
@@ -13197,7 +13365,7 @@ bool tour::App::Initialize() {
 
 bool tour::App::InitializePlatform() {
     tour::App* expected = nullptr;
-    if (g_coreActive.load() || !g_platformOwner.compare_exchange_strong(expected, this)) {
+    if (g_deviceState.Active() || !g_platformOwner.compare_exchange_strong(expected, this)) {
         std::cerr << "Tourmaline already has an active Vulkan platform or core\n";
         return false;
     }
@@ -13257,8 +13425,7 @@ bool tour::App::InitializePlatform() {
                 frameBudget_ > 0 && !fullscreenRequested_ && benchWidth_ && benchHeight_;
             const int width_ = int(sizedBench ? benchWidth_ : smvk::limits::WindowDefaultWidth);
             const int height_ = int(sizedBench ? benchHeight_ : smvk::limits::WindowDefaultHeight);
-            // --fullscreen: exclusive fullscreen on the primary display (the passed
-            // size is ignored; SDL sizes the window to the display's current mode).
+            // Desktop fullscreen uses the display's current mode.
             // Otherwise the default resizable window.
             SDL_WindowFlags windowFlags = fullscreenRequested_
                                               ? (SDL_WINDOW_VULKAN | SDL_WINDOW_FULLSCREEN)
@@ -13274,11 +13441,59 @@ bool tour::App::InitializePlatform() {
                 windowFlags |= SDL_WINDOW_HIDDEN;
                 std::fprintf(stderr, "[bench] hidden window, Vulkan presentation enabled\n");
             }
-            window = SDL_CreateWindow("Vulkan", width_, height_, windowFlags);
+            if (windowPlacement_)
+                windowFlags |= SDL_WINDOW_HIDDEN;
+            if (startupDisplay_) {
+                // Choose the monitor before SDL creates the window. Moving a
+                // visible fullscreen window later can steal focus and trigger
+                // a second swapchain build on a different monitor.
+                int count = 0;
+                auto* displays = SDL_GetDisplays(&count);
+                const auto display = displays && count > 0 && startupDisplay_ <= uint32_t(count)
+                                         ? displays[startupDisplay_ - 1]
+                                         : 0;
+                SDL_free(displays);
+                if (!display) {
+                    std::cerr << "Requested display " << startupDisplay_ << " unavailable ("
+                              << count << " connected)\n";
+                    return false;
+                }
+                const auto position = SDL_WINDOWPOS_CENTERED_DISPLAY(display);
+                const auto props = SDL_CreateProperties();
+                if (!props)
+                    return false;
+                const bool ready =
+                    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Vulkan") &&
+                    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width_) &&
+                    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height_) &&
+                    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, position) &&
+                    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, position) &&
+                    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, windowFlags);
+                window = ready ? SDL_CreateWindowWithProperties(props) : nullptr;
+                SDL_DestroyProperties(props);
+                if (window && SDL_GetDisplayForWindow(window) != display) {
+                    std::cerr << "Could not open on display " << startupDisplay_ << "\n";
+                    return false;
+                }
+                if (window)
+                    std::cerr << "[Window] display " << startupDisplay_ << " "
+                              << SDL_GetDisplayName(display)
+                              << (fullscreenRequested_ ? " fullscreen" : " windowed") << "\n";
+            } else {
+                window = SDL_CreateWindow("Vulkan", width_, height_, windowFlags);
+            }
 
             if (!window) {
                 std::cerr << "Failed to create SDL3 window: " << SDL_GetError() << "\n";
                 return false;
+            }
+            if (windowPlacement_) {
+                if (!windowPlacement_(window))
+                    return false;
+                if (!hidden && !SDL_ShowWindow(window)) {
+                    std::cerr << "Could not show placed window: " << SDL_GetError() << "\n";
+                    return false;
+                }
             }
             if (sizedBench) {
                 int w = 0, h = 0;
@@ -13291,7 +13506,7 @@ bool tour::App::InitializePlatform() {
             SDL_SetWindowTitle(window, /*ENGINE_NAME*/ "samuelmartin.1999@outlook.com");
             // Capture the mouse like the old GLFW_CURSOR_DISABLED default; scenes
             // that need a cursor (image viewers, editors) call SetRelativeMouseMode(false).
-            if (!hidden)
+            if (!hidden && !windowPlacement_)
                 SetRelativeMouseMode(true);
 
             // Audio: best-effort, never fatal. Mixer thread pins to the dedicated core.
@@ -13393,6 +13608,14 @@ void tour::App::WaitForDeviceIdle() {
             DumpDeviceFaultInfo();
         }
     }
+}
+
+void tour::App::WaitIdleAndCollectRetiredResources() {
+    if (!m_context || device_ == VK_NULL_HANDLE)
+        return;
+    WaitForDeviceIdle();
+    auto& resources = *static_cast<smvk::VulkanResourceManager*>(m_context->GetVulkanOpaque());
+    resources.FlushDeferredTasks();
 }
 
 void tour::App::OnFramebufferResized(int width, int height) {
@@ -16145,6 +16368,27 @@ void smvk::CommandBuffer::DrawMeshTasks(uint32_t groupCountX,
     vkCmdDrawMeshTasksEXT(
         reinterpret_cast<VkCommandBuffer>(cmdOpaque_), groupCountX, groupCountY, groupCountZ);
 }
+void smvk::CommandBuffer::DrawMeshTasksIndirectCount(BufferHandle commands,
+                                                     uint64_t offset,
+                                                     BufferHandle count,
+                                                     uint64_t countOffset,
+                                                     uint32_t maxDrawCount,
+                                                     uint32_t stride) {
+    assert(maxDrawCount && maxDrawCount <= CountedMeshIndirectLimit());
+    assert(stride >= sizeof(VkDrawMeshTasksIndirectCommandEXT) && !(stride % 4u));
+    assert(!(offset % 4u) && !(countOffset % 4u));
+    auto& ctx = *static_cast<VulkanResourceManager*>(graph_->ctx_.GetVulkanOpaque());
+    const Buffer* draws = ctx.buffers_.get(commands);
+    const Buffer* counter = ctx.buffers_.get(count);
+    assert(draws && counter && draws->vkBuffer && counter->vkBuffer);
+    vkCmdDrawMeshTasksIndirectCountEXT(reinterpret_cast<VkCommandBuffer>(cmdOpaque_),
+                                       draws->vkBuffer,
+                                       offset,
+                                       counter->vkBuffer,
+                                       countOffset,
+                                       maxDrawCount,
+                                       stride);
+}
 void smvk::CommandBuffer::DrawMeshTasksIndirect(BufferHandle buffer,
                                                 uint64_t offset,
                                                 uint32_t drawCount,
@@ -16189,6 +16433,24 @@ void smvk::CommandBuffer::DispatchIndirect(BufferHandle buffer, uint64_t offset)
     // by the consumer pass) orders the producing compute writes.
     vkCmdDispatchIndirect(cmd, desc->vkBuffer, static_cast<VkDeviceSize>(offset));
 }
+void smvk::CommandBuffer::UpdateBuffer(BufferHandle buffer,
+                                       uint64_t offset,
+                                       std::span<const std::byte> bytes) {
+    auto& ctx = *static_cast<VulkanResourceManager*>(graph_->ctx_.GetVulkanOpaque());
+    const Buffer* dst = ctx.buffers_.get(buffer);
+    const bool valid = dst && dst->vkBuffer && offset <= dst->size &&
+                       bytes.size() <= dst->size - offset && ((offset | bytes.size()) & 3u) == 0;
+    assert(valid && "invalid inline transfer");
+    if (!valid)
+        return;
+    const auto cmd = reinterpret_cast<VkCommandBuffer>(cmdOpaque_);
+    while (!bytes.empty()) {
+        const auto n = std::min<size_t>(bytes.size(), 65536); // vkCmdUpdateBuffer limit
+        vkCmdUpdateBuffer(cmd, dst->vkBuffer, offset, n, bytes.data());
+        offset += n;
+        bytes = bytes.subspan(n);
+    }
+}
 void smvk::CommandBuffer::EmitGlobalMemoryBarrier() {
     // The engine-side seam for resources the graph's per-resource sync
     // cannot see (BDA-only heaps). Vulkan: one all-commands barrier —
@@ -16203,6 +16465,17 @@ void smvk::CommandBuffer::EmitGlobalMemoryBarrier() {
     dep.memoryBarrierCount = 1;
     dep.pMemoryBarriers = &mb;
     vkCmdPipelineBarrier2(cmd, &dep);
+}
+void smvk::CommandBuffer::PublishComputeToHost() {
+    VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    mb.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(reinterpret_cast<VkCommandBuffer>(cmdOpaque_), &dep);
 }
 void smvk::CommandBuffer::EmitComputeMemoryBarrier(bool consumesIndirect) {
     VkCommandBuffer cmd = reinterpret_cast<VkCommandBuffer>(cmdOpaque_);
@@ -16234,7 +16507,7 @@ void smvk::CommandBuffer::DrawIndexedIndirect(BufferHandle buffer,
            "DrawIndexedIndirect with no index buffer bound (stale binding across passes?)");
 #endif
     VkCommandBuffer cmd = reinterpret_cast<VkCommandBuffer>(cmdOpaque_);
-    if (g_multiDrawIndirect) {
+    if (g_deviceState.caps.multiDrawIndirect) {
         vkCmdDrawIndexedIndirect(
             cmd, desc->vkBuffer, static_cast<VkDeviceSize>(offset), drawCount, stride);
     } else {
@@ -16398,25 +16671,35 @@ VkDevice smvk::GetVkDevice() {
     return device_;
 }
 bool smvk::SupportsMultiDrawIndirect() {
-    return g_multiDrawIndirect;
+    return g_deviceState.caps.multiDrawIndirect;
 }
 uint32_t smvk::IndirectFirstInstanceLimit() {
-    return g_multiDrawIndirectFirstInstance ? g_maxDrawIndirectCount : 0u;
+    return g_deviceState.caps.multiDrawIndirectFirstInstance
+               ? g_deviceState.caps.maxDrawIndirectCount
+               : 0u;
 }
 uint32_t smvk::CountedIndirectLimit() {
-    return g_drawIndirectCount && g_multiDrawIndirect ? IndirectFirstInstanceLimit() : 0u;
+    return g_deviceState.caps.drawIndirectCount && g_deviceState.caps.multiDrawIndirect
+               ? IndirectFirstInstanceLimit()
+               : 0u;
+}
+uint32_t smvk::CountedMeshIndirectLimit() {
+    return SupportsMeshShaders() && g_deviceState.caps.shaderDrawParameters &&
+                   vkCmdDrawMeshTasksIndirectCountEXT != nullptr
+               ? CountedIndirectLimit()
+               : 0u;
 }
 bool smvk::SupportsMeshShaders() {
-    return g_meshShaderSupported;
+    return g_deviceState.caps.meshShaderSupported;
 }
 const smvk::ComputeCapabilities& smvk::GetComputeCapabilities() {
-    return g_computeCapabilities;
+    return g_deviceState.caps.computeCapabilities;
 }
 const smvk::MeshShaderLimits& smvk::GetMeshShaderLimits() {
-    return g_meshShaderLimits;
+    return g_deviceState.caps.meshShaderLimits;
 }
 const char* smvk::ActiveDeviceName() {
-    return g_activeDeviceName;
+    return g_deviceState.caps.activeDeviceName;
 }
 VkPhysicalDevice smvk::GetVkPhysicalDevice() {
     return physicalDevice_;
@@ -16562,25 +16845,17 @@ bool InitBackend(ResourceManager& ctx, Swapchain& swapchain, const UiBackendDesc
         return false;
     }
 
-    VkDescriptorPoolSize poolSizes[] = {
-        {VK_DESCRIPTOR_TYPE_SAMPLER, 100},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 100},
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 100},
-        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 100},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 100},
-        {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 100},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 100},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 100},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 100},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 100},
-        {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 100},
-    };
+    // The pinned UI backend allocates one combined sampler per texture.
+    // Budget room for cached thumbnails, icons, tool views and bindings
+    // awaiting the in-flight render retirement queue.
+    constexpr uint32_t uiTextureCapacity = 2048;
+    VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, uiTextureCapacity};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    poolInfo.maxSets = 100;
-    poolInfo.poolSizeCount = (uint32_t)(sizeof(poolSizes) / sizeof(poolSizes[0]));
-    poolInfo.pPoolSizes = poolSizes;
+    poolInfo.maxSets = uiTextureCapacity;
+    poolInfo.poolSizeCount = 1;
+    poolInfo.pPoolSizes = &poolSize;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool) != VK_SUCCESS) {
         std::fprintf(stderr, "[ui] vkCreateDescriptorPool failed\n");

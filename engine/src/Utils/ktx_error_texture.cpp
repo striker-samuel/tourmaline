@@ -6,6 +6,7 @@
 // (255, 0, 255, 255) RGBA8 — an unmistakable "recook the pak" flag that
 // streams cleanly (uncompressed: no Basis transcode anywhere, ever).
 
+#include <Engine/Asset/ktx_write.h>
 #include <Engine/Utils/ktx_error_texture.h>
 
 #include <algorithm>
@@ -135,24 +136,9 @@ bool WritePinkKtx2Blob(const ktxTexture2& mirror, std::vector<uint8_t>& out) {
     ktxTexture2* tex = CreatePinkKtx2(mirror);
     if (!tex)
         return false;
-    ktx_uint8_t* mem = nullptr;
-    ktx_size_t memLen = 0;
-    const KTX_error_code res = ktxTexture_WriteToMemory(ktxTexture(tex), &mem, &memLen);
+    const bool ok = tour::WriteKtx2Blob(*tex, out);
     ktxTexture2_Destroy(tex);
-    if (res != KTX_SUCCESS || !mem || memLen == 0)
-        return false;
-    out.assign(mem, mem + memLen);
-    // KTX-Software documents free() for the WriteToMemory buffer, but the
-    // prebuilt KTX DLL is Release-built: a Debug executable (Debug CRT)
-    // freeing a DLL-owned allocation crosses CRT heaps. Release frees
-    // normally; Debug intentionally leaks this short-lived error-path
-    // buffer (the source_import tex_transcode.cpp precedent).
-#ifdef _DEBUG
-    (void)mem;
-#else
-    std::free(mem);
-#endif
-    return true;
+    return ok;
 }
 
 } // namespace smvk

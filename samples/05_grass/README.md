@@ -33,8 +33,9 @@ per-tile bound.
 - `GRASS_DENSITY`: integer from 1 to 16 (default 16). For example,
   `GRASS_DENSITY=4` yields 262,144 candidates.
 - `GRASS_DISTANCE`: max species draw distance in metres, 32–512
-  (default 190). The GPU culler applies this before generating
-  per-tile visible-index lists.
+  (default 190). The GPU progressively thins the stand over the last
+  20% of this range before building the visible-index lists. A blade's
+  stable ID gives it the same threshold on approach and retreat.
 
 The demo does **not** read back per-blade buffers. Do not use the
 raw candidate count as a measured visible-blade count.
@@ -58,13 +59,10 @@ full-radius coverage.
 `InvalidateGpuPlacementTerrain()` increments the terrain dependency
 revision on edits.
 
-The integration is intentionally feature-off until configured, and
-the stock GfxFilter and GPU-scene diagnostic paths are unchanged.
-The new Main renderer consumption is diagnostic-unlit only. Its visible scratch
-is separated by frame in flight. Complete
-lit-material binding, motion-vector/prepass/shadow submissions,
-authoritative double-world camera transforms, GPU-scene LOD
-transitions and streaming budgets remain future work.
+This sample drives the unlit draw directly. WorldRenderer also supports
+textured placement with a surface material, depth and directional shadow
+passes, and batched canopy drawing. See [GPU placement in App](../../docs/gpu_placement.md)
+for pak inputs, runtime registration, field modes and fallback diagnostics.
 
 ## Validation before treating it as a benchmark
 

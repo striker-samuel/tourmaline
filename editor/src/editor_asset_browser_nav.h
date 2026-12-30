@@ -24,6 +24,9 @@ inline bool HideAssetBrowserFile(const std::filesystem::path& path,
     };
     const std::string ext = lower(path.extension().string());
     const std::string kind = lower(std::string(assetKind));
+    // A material preview is already visible on its source tile.
+    if (ext == ".png" && lower(path.stem().extension().string()) == ".material")
+        return true;
     return ext == ".cubemap" || ext == ".cubemanifest" || ext == ".gicook" || ext == ".dccsource" ||
            kind == "cubemap" || kind == "gicook";
 }

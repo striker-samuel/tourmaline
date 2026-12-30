@@ -30,6 +30,7 @@
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/touranim.h>
 #include <Engine/Renderer/WorldRenderTiming.h>
+#include <Engine/Renderer/skin_output_span.h>
 #include <Engine/Scene/scene.h>
 
 namespace {
@@ -68,6 +69,138 @@ bool WorldHasLightFrom(const tour::World& w, const tour::WorldPage* cluster) {
         if (loc.cluster == cluster)
             return true;
     return false;
+}
+
+void TestAffineBounds() {
+    const auto empty = tour::Aabb::empty().transformed(glm::mat4(1.f));
+    Check(empty.mn.x > empty.mx.x, "bounds.empty");
+    const tour::Aabb asymmetric{{-2.125f, -3.25f, -.0625f}, {1.5f, 4.f, 7.3125f}};
+    bool match = true;
+    // All signs of the 3x3 block, with shear, translations on both sides
+    // of the origin and a collapsed axis. Binary fractions keep the oracle
+    // independent of compiler multiply-add contraction.
+    for (unsigned mask = 0; mask < 512; ++mask) {
+        glm::mat4 model(1.f);
+        for (int j = 0; j < 9; ++j) {
+            float v = float(2 * j + 1) / 32.f;
+            model[j / 3][j % 3] = (mask & (1u << j)) ? -v : v;
+        }
+        if (mask % 5 == 0)
+            model[2] = glm::vec4(0.f);
+        model[3] = {15493.25f, -2798.5f, -19832.75f, 1.f};
+        auto reference = tour::Aabb::empty();
+        for (int i = 0; i < 8; ++i) {
+            const auto corner = glm::vec4(i & 1 ? asymmetric.mx.x : asymmetric.mn.x,
+                                          i & 2 ? asymmetric.mx.y : asymmetric.mn.y,
+                                          i & 4 ? asymmetric.mx.z : asymmetric.mn.z,
+                                          1.f);
+            reference.expand(glm::vec3(model * corner));
+        }
+        const auto box = asymmetric.transformed(model);
+        match &= reference.mn == box.mn && reference.mx == box.mx;
+    }
+    Check(match, "bounds.affine-mirrored-sheared-island");
+    // A centimetre-sized sliver well away from the origin. Computing a
+    // centre and adding the half-width loses an endpoint here.
+    const tour::Aabb thin{{0.f, 0.f, 0.f}, {.009f, 1.f, 2.f}};
+    glm::mat4 m(1.f);
+    m[3].x = 18000.f;
+    auto b = thin.transformed(m);
+    Check(b.mn.x == m[3].x && b.mx.x == m[3].x + thin.mx.x, "bounds.thin-at-18km");
+}
+
+void TestRenderFlagLists() {
+    tour::World world;
+    constexpr uint32_t solid = tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                               tour::IteratorFlagBit_StaticVertexFmt;
+    constexpr uint32_t mask = tour::IteratorFlagBit_Masked;
+    constexpr uint32_t extra = 1u << 31;
+    world.itemFlags = {solid | mask,
+                       solid,
+                       solid | mask | extra,
+                       0,
+                       solid | extra,
+                       tour::IteratorFlagBit_Renderable,
+                       solid};
+    using Ids = std::vector<uint32_t>;
+    const auto& all = world.ItemIndicesFor(solid);
+    const auto& plain = world.ItemIndicesFor(solid, mask);
+    Check(plain == Ids{1, 4, 6}, "flags.exclude-mask-in-draw-order");
+    Check(all == Ids{0, 1, 2, 4, 6} && &all == &world.ItemIndicesFor(solid, 0),
+          "flags.include-mask-cache-independent");
+    Check(world.ItemIndicesFor(solid, extra | mask) == Ids{1, 6} &&
+              world.ItemIndicesFor(solid | extra, mask) == Ids{4} &&
+              world.ItemIndicesFor(0, solid | extra) == Ids{3},
+          "flags.multi-bit-high-bit-and-no-required");
+    Check(world.ItemIndicesFor(solid | mask, mask).empty() &&
+              &plain == &world.ItemIndicesFor(solid, mask),
+          "flags.contradiction-and-reuse");
+    world.itemFlags[0] = solid;
+    world.itemFlags[1] |= mask;
+    world.flagLists.clear();
+    Check(world.ItemIndicesFor(solid, mask) == Ids{0, 4, 6},
+          "flags.same-size-material-edit-rebuilds-order");
+}
+
+void TestSelectionBounds() {
+    auto page = std::make_unique<tour::WorldPage>(nullptr);
+    tour::World world;
+    auto& scene = world.m_hierarchy;
+    const auto root = tour::addNode(scene, -1, 0);
+    const auto group = tour::addNode(scene, root, 1);
+    const auto child = tour::addNode(scene, group, 2);
+    const auto sibling = tour::addNode(scene, root, 1);
+    const auto handle = page->staticMeshes.create(tour::StaticMesh{});
+    world.meshLocations.push_back({page.get(), handle});
+    auto* mesh = page->staticMeshes.get(handle);
+    Check(mesh && scene.globalTransform.size() == 4, "selection.fixture");
+    if (!mesh || scene.globalTransform.size() != 4)
+        return;
+    auto& g = mesh->geometry;
+    g.aabbMin = {-1, -2, -3};
+    g.aabbMax = {3, 4, 5};
+    tour::SetMesh(scene, child, 0);
+    tour::SetMesh(scene, sibling, 0);
+    const glm::mat4 frame{{0, 1, 0, 0}, {-1, 0, 0, 0}, {0, 0, 1, 0}, {40, 0, 0, 1}};
+    const glm::mat4 shear{{-2, 0, 0, 0}, {1, 1, 0, 0}, {0, 0, 2, 0}, {0, 5, 0, 1}};
+    scene.globalTransform[group] = frame;
+    scene.globalTransform[child] = frame * shear;
+    scene.globalTransform[sibling][3].x = 1000;
+    auto bounds = world.ComputeSubtreeBounds(group);
+    Check(bounds.local.mn == glm::vec3(-8, 3, -6) && bounds.local.mx == glm::vec3(6, 9, 10),
+          "selection.local.mirrored-shear");
+    Check(bounds.world.mn == glm::vec3(31, -8, -6) && bounds.world.mx == glm::vec3(37, 6, 10),
+          "selection.oriented.excludes-sibling");
+    const auto env = world.ComputeSceneBounds();
+    scene.globalTransform[child][3].x += 10;
+    ++scene.globalTransformRevision;
+    Check(env.mn.x == 31 && world.ComputeLiveSceneBounds().mn.x == 41 &&
+              world.ComputeSceneBounds().mn.x == 31,
+          "framing.live-motion-preserves-environment");
+    bounds = world.ComputeSubtreeBounds(group);
+    Check(bounds.world.mn.x == 41 && bounds.local.mn.y == -7, "selection.after-transform");
+    g.aabbMax.y = 6;
+    world.InvalidateMeshBounds();
+    Check(world.ComputeSubtreeBounds(group).world.mn.x == 39, "selection.after-remesh");
+    Check(world.ComputeLiveSceneBounds().mn.x == 39 && world.ComputeSceneBounds().mn.x == 39,
+          "framing.both-caches-after-remesh");
+    scene.globalTransform[group][0] = glm::vec4(0);
+    ++scene.globalTransformRevision;
+    bounds = world.ComputeSubtreeBounds(group);
+    Check(bounds.local.mn.x > bounds.local.mx.x && bounds.world.mn.x == 39,
+          "selection.singular.world-only");
+    tour::RemoveMesh(scene, child);
+    ++world.gpuSceneTopologyRevision;
+    bounds = world.ComputeSubtreeBounds(group);
+    Check(bounds.world.mn.x > bounds.world.mx.x, "selection.empty-after-delete");
+    Check(world.ComputeLiveSceneBounds().mn.x == 999, "framing.after-delete");
+    scene.globalTransform[sibling][3].x = 90;
+    world.InvalidateStaticBvh();
+    Check(world.ComputeLiveSceneBounds().mn.x == 89 && world.ComputeSceneBounds().mn.x == 89,
+          "framing.explicit-world-invalidation");
+    tour::RemoveMesh(scene, sibling);
+    auto empty = world.ComputeLiveSceneBounds();
+    Check(empty.mn.x > empty.mx.x, "framing.empty-table");
 }
 
 void TestUnloadAndDynamicCluster() {
@@ -314,13 +447,26 @@ void TestMeshEntitiesAndAnimators() {
     track.keys = {tour::AnimKey{0.0, glm::vec4(0, 0, 0, 0)},
                   tour::AnimKey{1.0, glm::vec4(0, 2, 0, 0)}};
     clip.tracks.push_back(track);
+    clip.cues = {{0, tour::CueKind::Sound, "rise.start"},
+                 {.25, tour::CueKind::Sound, "step"},
+                 {.25, tour::CueKind::Effect, "dust"},
+                 {.5, tour::CueKind::Effect, "peak"},
+                 {1, tour::CueKind::Sound, "rise.end"}};
     ::tour::Animator anim = w.AddAnimator(h, clip);
     Check(bool(anim) && anim.Playing(), "anim.add-ok");
 
     // The playback engine: Update advances + flushes the pose into the
     // TARGET cluster's scene (the first animator claims it).
     w.AdvanceAnimations(0.25f);
+    {
+        const auto cues = anim.TakeCues();
+        Check(cues.size() == 3 && cues[0].tag == "rise.start" && cues[1].tag == "step" &&
+                  cues[2].tag == "dust" && cues[2].kind == tour::CueKind::Effect &&
+                  anim.TakeCues().empty(),
+              "anim.cues-inclusive-start-stable-ties-drain-once");
+    }
     w.AdvanceAnimations(0.25f); // two simulation ticks, no render
+    Check(anim.TakeCues().size() == 1, "anim.cues-no-double-tick");
     {
         const glm::vec3 t(ap->m_hierarchy.localTransform[jointChild][3]);
         Check(std::abs(t.y - 1.0f) < 1e-4f, "anim.flush-sample");
@@ -351,6 +497,7 @@ void TestMeshEntitiesAndAnimators() {
     // Pause freezes; resume continues.
     anim.Pause();
     w.Update(0.25f);
+    Check(anim.TakeCues().empty(), "anim.cues-pause");
     {
         const glm::vec3 t(ap->m_hierarchy.localTransform[jointChild][3]);
         Check(std::abs(t.y - 1.0f) < 1e-4f, "anim.pause-freezes");
@@ -369,6 +516,12 @@ void TestMeshEntitiesAndAnimators() {
         const glm::vec3 t(ap->m_hierarchy.localTransform[jointChild][3]);
         Check(std::abs(t.y - 0.5f) < 1e-4f, "anim.speed-loop-wrap");
     }
+    {
+        const auto cues = anim.TakeCues();
+        Check(cues.size() == 4 && cues.front().tag == "rise.end" && cues[1].tag == "rise.start" &&
+                  cues.back().tag == "dust",
+              "anim.cues-loop-end-before-zero");
+    }
     Check(std::abs(anim.Speed() - 2.0f) < 1e-5f, "anim.speed-reads");
 
     // CrossFade (back to speed 1): the current (rise @ 0.25, heading
@@ -386,15 +539,27 @@ void TestMeshEntitiesAndAnimators() {
     sinkTrack.keys = {tour::AnimKey{0.0, glm::vec4(0, 0, 0, 0)},
                       tour::AnimKey{1.0, glm::vec4(0, -2, 0, 0)}};
     sink.tracks.push_back(sinkTrack);
+    sink.cues = {{0, tour::CueKind::Sound, "sink"}, {1, tour::CueKind::Effect, "splash"}};
     anim.CrossFade(sink, 1.0f);
     w.Update(0.5f);
+    {
+        const auto cues = anim.TakeCues();
+        Check(cues.size() == 1 && cues[0].tag == "sink", "anim.cues-fade-incoming-only");
+    }
     {
         const glm::vec3 t(ap->m_hierarchy.localTransform[jointChild][3]);
         Check(std::abs(t.y - 0.25f) < 1e-3f, "anim.crossfade-blend");
     }
 
+    w.Update(0.5f);
+    {
+        const auto cues = anim.TakeCues();
+        Check(cues.size() == 2 && cues[0].tag == "splash" && cues[1].tag == "sink",
+              "anim.cues-fade-promotion");
+    }
     anim.Play(clip, false);
     w.Update(1.25f);
+    Check(anim.TakeCues().size() == clip.cues.size(), "anim.cues-one-shot");
     Check(!anim.Playing() &&
               std::abs(ap->m_hierarchy.localTransform[jointChild][3].y - 2.0f) < 1e-4f,
           "anim.one-shot-endpoint");
@@ -404,6 +569,7 @@ void TestMeshEntitiesAndAnimators() {
     anim.Play(clip, true);
     anim.SetSpeed(1e20f);
     w.Update(1.0f);
+    Check(anim.TakeCues().size() == 256, "anim.cues-huge-dt-bounded");
     anim.SetSpeed(1.0f);
     w.Update(0.25f);
     Check(std::abs(ap->m_hierarchy.localTransform[jointChild][3].y - 0.5f) < 1e-4f,
@@ -1730,6 +1896,41 @@ void TestIncrementalMergeUnmerge() {
             aRow = &row;
     Check(aRow != nullptr && w.meshLocations[aRow->mesh].cluster == aPtr,
           "incr.remerge-entry-intact");
+
+    // Streamed district slots are reusable even between two live pages.
+    // Regular unmerge tombstones above remain reserved.
+    cPtr->streamedDistrict = true;
+    const auto mat = cPtr->materials.getHandle(0);
+    const auto layer = cPtr->materials.create(::tour::Material{});
+    cPtr->materials.get(mat)->values.layerMaterials = {int(layer.index()), -1, -1, 2};
+    ::tour::WorldPage* survivor = nullptr;
+    w.RegisterPage(makePage(survivor, 1));
+    w.MergePage(*survivor, 2, false);
+    w.RebuildDerivedCaches();
+    const auto layerSlot = cPtr->materials.get(mat)->values.layerMaterials.x;
+    const auto origId = w.gpuScenePageIds.at(cPtr);
+    Check(layerSlot == 4 && w.materialLocations[layerSlot].handle == layer, "stream.local-layer");
+    bool valid = true;
+    for (int i = 0; i < 16; ++i) {
+        auto parked = w.DetachStreamedPage(*cPtr);
+        w.RebuildDerivedCaches(true);
+        valid &= parked.get() == cPtr && !cPtr->world && !w.gpuScenePageIds.contains(cPtr) &&
+                 w.StreamMeshCount() == 3 && w.meshLocations[3].cluster == survivor &&
+                 !w.meshLocations[2].cluster && w.drawItems.size() == 2;
+        w.RegisterPage(std::move(parked));
+        w.MergePage(*cPtr, 2, false);
+        w.RebuildDerivedCaches(true);
+        const auto id = cPtr->materials.get(mat)->values.layerMaterials.x;
+        valid &= w.meshLocations.size() == 4 && w.meshLodInfos.size() == 4 &&
+                 w.meshLocations[2].cluster == cPtr && w.meshLocations[3].cluster == survivor &&
+                 w.gpuScenePageIds.at(cPtr) != origId && w.materialLocations.size() == 5 &&
+                 id == layerSlot && w.materialLocations[layerSlot].handle == layer &&
+                 w.drawItems.size() == 3;
+    }
+    Check(valid, "stream.reactivate-without-growing-or-remapping-survivors");
+    Check(w.RetainPage(*cPtr), "stream.pin");
+    Check(!w.DetachStreamedPage(*cPtr) && w.retainedPages.size() == 1, "stream.no-double-owner");
+    Check(w.ReleasePage(*cPtr) && w.retainedPages.empty(), "stream.unpin");
 }
 
 static void TestRenderPoseSnapshot() {
@@ -1766,10 +1967,115 @@ static void TestRenderPoseSnapshot() {
           "snapshot.stale-target-rejected");
 }
 
+// This target links only engine. Both detached calls and actual dispatches
+// must link without constructing any of the application's catalog services.
+void TestWorldAssetService() {
+    struct Fake final : tour::WorldAssetService {
+        tour::World& world;
+        unsigned& destructions;
+        app::MeshHandle mesh{};
+        app::LutHandle lut{};
+        Fake(tour::World& w, unsigned& count) : world(w), destructions(count) {}
+        ~Fake() override {
+            ++destructions;
+            Check(world.retainedPages.empty(), "service.cleanup-world-still-live");
+        }
+        app::MeshHandle LoadMesh(uint64_t key, std::string& err) override {
+            err.clear();
+            if (key == 3)
+                mesh = {world.ReserveAssetGeneration()};
+            return mesh;
+        }
+        bool MeshValid(app::MeshHandle h) const override {
+            return mesh && h == mesh;
+        }
+        uint32_t MeshWorldIndex(app::MeshHandle) const override {
+            return UINT32_MAX;
+        }
+        bool UnloadMesh(app::MeshHandle h) override {
+            if (!MeshValid(h))
+                return false;
+            mesh = {};
+            return true;
+        }
+        app::LutHandle LoadLut(uint64_t key, std::string& err) override {
+            err.clear();
+            if (key == 5)
+                lut = {world.ReserveAssetGeneration()};
+            return lut;
+        }
+        bool SetLut(app::LutHandle h) override {
+            return lut && h == lut;
+        }
+        bool UnloadLut(app::LutHandle h) override {
+            if (!SetLut(h))
+                return false;
+            lut = {};
+            return true;
+        }
+    };
+    unsigned released = 0;
+    {
+        auto world = std::make_unique<tour::World>();
+        auto& w = *world;
+        std::string err;
+        const auto node = w.AddNode();
+        Check(!w.HasAssetService() && !w.LoadMesh(3, err) &&
+                  err == "World has no attached AssetManager" && !w.UnloadMesh({1}) &&
+                  !w[node].SetMesh({1}),
+              "service.detached-mesh");
+        Check(!w.LoadLut(5, err) && err == "World has no attached catalog asset service" &&
+                  !w.SetLut({1}) && !w.UnloadLut({1}),
+              "service.detached-lut");
+        w.OwnGameAssets(std::make_unique<Fake>(w, released));
+        const auto old = w.LoadMesh(3, err);
+        const auto oldLut = w.LoadLut(5);
+        Check(w.HasAssetService() && old && oldLut && err.empty() && w.SetLut(oldLut) &&
+                  !w[node].SetMesh(old),
+              "service.attach-and-reject-parked-mesh");
+        w.OwnGameAssets(std::make_unique<Fake>(w, released));
+        const auto mesh = w.LoadMesh(3);
+        const auto lut = w.LoadLut(5, err);
+        Check(released == 1 && mesh && lut && !w.UnloadMesh(old) && !w.SetLut(oldLut) &&
+                  w.UnloadMesh(mesh) && !w.UnloadMesh(mesh) && w.UnloadLut(lut) &&
+                  !w.UnloadLut(lut),
+              "service.replacement-stale-handles");
+        w.OwnGameAssets(nullptr);
+        w.OwnGameAssets(nullptr);
+        Check(released == 2 && !w.HasAssetService() && w.IsGameNode(node), "service.detach-once");
+        w.OwnGameAssets(std::make_unique<Fake>(w, released));
+    }
+    Check(released == 3, "service.world-teardown-once");
+}
+
 int main() {
+    TestRenderFlagLists();
+    TestWorldAssetService();
+    {
+        using Span = tour::SkinOutputSpan;
+        Span span;
+        Check(!span.HalfBytes() && !span.HistoryMatches(span), "skin.empty-no-history");
+        Check(span.Include(100, 16 * Span::Stride) && span.Include(12, 48 * Span::Stride) &&
+                  span.first == 12 && span.end == 116 && span.HalfBytes() == 104 * Span::Stride,
+              "skin.cover-both-pages-unordered");
+        const auto previous = span;
+        Span reordered;
+        Check(reordered.Include(12, 48 * Span::Stride) &&
+                  reordered.Include(100, 16 * Span::Stride) && reordered.HistoryMatches(span),
+              "skin.same-ranges-same-layout");
+        Check(!span.Include(42, 0) && !span.Include(40, Span::Stride + 1) &&
+                  !span.Include(UINT32_MAX - 1, 2 * Span::Stride) &&
+                  !span.Include(1u << 26, Span::Stride) && span.HistoryMatches(previous),
+              "skin.reject-invalid-span-atomically");
+        Check(span.Include(120, 12 * Span::Stride) && !span.HistoryMatches(previous),
+              "skin.invalidate-motion-on-growth");
+    }
+
     TestRenderPoseSnapshot();
     TestSingleClusterBulkResolve();
     TestSceneNodeBudget();
+    TestAffineBounds();
+    TestSelectionBounds();
     TestUnloadAndDynamicCluster();
     TestDecalEntities();
     TestAudioSourceEntities();

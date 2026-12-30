@@ -358,6 +358,7 @@ void EditorApp::DrawProjectExportWindow() {
     if (!m_showProjectExportWindow)
         return;
     ImGui::SetNextWindowSize(ImVec2(790, 620), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Export Project (.tourrecipe)");
     if (!ImGui::Begin("Export Project (.tourrecipe)", &m_showProjectExportWindow)) {
         ImGui::End();
         return;
@@ -596,7 +597,7 @@ void EditorApp::DrawProjectExportWindow() {
         ImGui::EndTabBar();
     }
     const bool busy = m_cookRunning || m_bakeRunning || m_dccPublishRunning;
-    if (m_tourDirty && m_world)
+    if (TourDirty() && m_world)
         ImGui::TextWrapped("Current scene has unsaved changes. Save it "
                            "before Build Project (recipe builds use the saved .tour files).");
     ImGui::BeginDisabled(busy);
@@ -626,7 +627,7 @@ void EditorApp::DrawProjectExportWindow() {
             Log("Export Project: recipe saved " + path);
     }
     ImGui::SameLine();
-    ImGui::BeginDisabled(m_tourDirty && m_world);
+    ImGui::BeginDisabled(TourDirty() && m_world);
     if (ImGui::Button("Build Project")) {
         std::string path;
         if (SaveProjectExportRecipe(path))

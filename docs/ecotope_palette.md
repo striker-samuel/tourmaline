@@ -235,8 +235,21 @@ landmark retains its chosen prototype.
 Both use static mesh instances along planted road sections and in groves.
 The separate wind-driven grass layer follows the terrain at the camera.
 For the extended four-family sprite atlas the island cook adjusts
-`grassCover`, `bladeScale` and width on the stock surface graph only.
-An edited graph keeps its authored settings.
+the stock surface graph. An edited graph keeps its authored settings.
+
+| Control | Effect on upright grass cards |
+| --- | --- |
+| `TerrainScatter.density` (linked to `grassCover`) | Paint-weighted acceptance of roots within the patch, from 0 to 4. |
+| `GpuMeshInstances.cardDensity` | Number of distinct sites, from 1× (up to 11 clumps per batch) to 6× (up to 64). Each clump is a pair of crossed cards. |
+| `GpuMeshInstances.meadowPockets` | Fills suitable openings near existing colonies with short fans, from 0 to 1 in 15 steps. Requires the extended atlas and the island snow line. |
+| `bladeScale` and `width` | Size of the plant at each accepted root. |
+
+The editor and the game share the same procedural graph. Adjust
+`cardDensity` on an existing grass renderer to increase the root budget.
+The default is 1×. Extra sites reuse the 64 reserved ordinals in each
+batch. Seeded positions stay fixed as density changes. Higher values
+increase vertex work and alpha overdraw. They do not affect rigid meshes,
+folded litter, shoreline foam or blade-only fallback geometry.
 
 The island cook fits the leaf, heath, bush and grass meshes to their
 opacity maps with `tools/foliage_fit.py`. Each cut encloses the alpha
@@ -320,3 +333,77 @@ to HLSL and C++. `QueryCanopy` samples the corresponding harvested CPU
 window for a bounded XZ rectangle. Its static cylinders are independent of
 camera visibility and GPU append order. The Vulkan placement suite splits
 a tile into two CPU requests and matches the union against GPU readback.
+
+## Forest edges
+
+To favour a different species mix in sparse woodland, put an optional
+`canopyEdgeMix` after the corresponding `canopyMix` in `ecotopes.placement`.
+For a palette with exactly two canopy species, both allowed on row 5,
+try the following after declaring the meshes.
+
+```text
+canopyMix 5 90 1 7
+canopyEdgeMix 5 64 192 7 1
+```
+
+The edge directive takes the row, lower and upper green bytes and one
+ticket count per species in mesh order. The bounds must increase within
+0–255. Tickets range from 0 to 7, with at least one positive entry.
+The original tint remains 90. At or below 64 the relative weights are
+7 to 1. At or above 192 they are 1 to 7. Between them the cooker
+linearly blends normalized distributions per painted texel, then averages
+and packs each 8 × 8 stand. A uniform green value of 128 gives equal odds.
+
+A sparse interior can look like an edge. Start with one row and check
+the result on slopes, around rocks and along roads. The editor and cooker
+use the resolved source green byte before mask filtering. Only painted
+rows participate. Changing the recipe alone leaves candidate positions,
+acceptance and scale intact, but a different species may have a wider
+collision shape. Reload the rules for preview and recook before packaging.
+Existing stand words and the GPU path are unchanged.
+
+To check a recipe change, cook the same island twice with identical masks.
+Pass the unmodified package last. Run this from the build directory.
+
+```text
+PlacementGpuTests --bench-canopy content/shaders/placement_hf_tile.cs.hlsl.spv edges.pak original.pak
+```
+
+The optional control uses the same 64 tiles as the GPU comparison. It
+rejects changes in accepted IDs, roots, scales and stand tint. It counts
+changed stands and species and checks that collision dimensions follow
+the selected species using distinct test cylinders. It does not measure
+the accuracy of a particular tree's authored collision shape. An unchanged
+recipe should report zero changes. Omit the control for shader timing.
+
+## Diagnosing a missing tree
+
+In the editor, open **World Channels** on the active scene. Expand
+**Source → Canopy candidate** and press **At cursor** to inspect the last
+map or viewport contact. The standalone App has the same panel under
+terrain settings and can start at the camera. Enter world XZ and press
+**Inspect** to query a particular cell. Use West, East, North or South
+to inspect a neighbor, including across a generation tile boundary.
+
+The panel reconstructs one generation tile only when requested. A changed
+brush revision clears the previous result. The sample is the jittered
+site in the containing cell, which can differ from the nearest trunk.
+Compare the density threshold with the random draw before investigating
+rendering. An accepted candidate shows the species asset, scale, tint and
+packed stand tickets. Acceptance does not guarantee visibility or residency.
+**Copy JSON** captures the decision. For automation, see the
+[canopy queries](editor_tcp.md#inspect-a-canopy-cell).
+
+To investigate the source data, add both options to the usual
+`tools/forest_descent.py` build command.
+
+```text
+--woodland-trace-dir ../trace-20-19 --woodland-trace-tile 20 19
+```
+
+Choose a new directory outside the output tree and source indices from
+0 to 39. In this example X spans 0 to 1000 m and Z spans −1000 to 0 m.
+Compare the grayscale PNGs in manifest order. The first includes altitude
+and route thinning. Disabled passes have no image. The final population
+snapshot reads the persisted mask and can include rock clearance alongside
+other population changes. Deltas count source texels, not accepted trees.

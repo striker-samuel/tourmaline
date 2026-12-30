@@ -19,6 +19,7 @@
 // editor_app.h next to the others, append one row to kModalBindings.
 
 #include "editor_app.h"
+#include "editor_hierarchy.h"
 #include "modal_bindings.h"
 
 #include <algorithm>
@@ -301,6 +302,12 @@ void EditorApp::UpdateModalInput() {
         {::tour::TOUR_KEY_1, 0, kScopeGlobal, &EditorApp::ModalModeLayout, "mode: LAYOUT", "1"},
         {::tour::TOUR_KEY_2, 0, kScopeGlobal, &EditorApp::ModalModeLighting, "mode: LIGHTING", "2"},
         {::tour::TOUR_KEY_F1, 0, kScopeGlobal, &EditorApp::ModalViewLit, "view: lit", "F1"},
+        {::tour::TOUR_KEY_F2,
+         kModalShift,
+         kScopeGlobal,
+         &EditorApp::ModalViewMatCap,
+         "view: terrain MatCap",
+         "Shift+F2"},
         {::tour::TOUR_KEY_F2, 0, kScopeGlobal, &EditorApp::ModalViewUnlit, "view: unlit", "F2"},
         {::tour::TOUR_KEY_F3,
          0,
@@ -478,6 +485,12 @@ void EditorApp::ModalViewUnlit() {
     ActiveViewMode() = ViewMode::Unlit;
 }
 
+void EditorApp::ModalViewMatCap() {
+    // Only the primary viewport can host live terrain. Don't send the
+    // request to a helper, which only draws editor geometry.
+    m_viewports[0].viewMode = ViewMode::MatCap;
+}
+
 void EditorApp::ModalFrameHistogramToggle() {
     // View menu only (F12 stays unbound). Toggles the shared profiler
     // state; the bottom strip draws at the end of DrawUI.
@@ -487,13 +500,22 @@ void EditorApp::ModalFrameHistogramToggle() {
 }
 
 void EditorApp::ModalVpLayoutToggle() {
-    if (m_dragVp >= 0 || m_gizmoDragging || m_transposeDrag || m_vpBoxDragging)
-        return;
-    m_vpLayout = (m_vpLayout == 0) ? 1 : 0;
-    // Single layout shows viewport 0 only: make it the current one so
-    // the active camera/view-mode/inspector track the visible panel.
-    if (m_vpLayout == 0)
-        m_activeVp = 0;
+    SetViewportLayout(m_vpLayout == 0 ? 1 : 0);
+}
+bool EditorApp::SetViewportLayout(int layout) {
+    const auto* doc = m_ecotopes.bound(m_landscape.directory);
+    if (m_dragVp >= 0 || m_gizmoDragging || m_transposeDrag || m_vpBoxDragging || m_mapPainting ||
+        m_brushPressed || m_interaction || (doc && doc->drawing()))
+        return false;
+    m_vpLayout = layout;
+    m_activeVp = 0;
+    if (layout == 2) {
+        // Keep the left camera independent of a prior look-through.
+        m_viewports[0].viewMode = ViewMode::Lit;
+        m_viewports[0].boundNode = -1;
+        m_litView = 0;
+    }
+    return true;
 }
 void EditorApp::ModalWorldMap() {
     if (!m_uiMode)
@@ -511,17 +533,24 @@ void EditorApp::ModalCommandPalette() {
 }
 
 void EditorApp::ModalUiToggle() {
-    if (m_dragVp >= 0 || m_gizmoDragging || m_transposeDrag || m_vpBoxDragging)
+    const auto* doc = m_ecotopes.bound(m_landscape.directory);
+    if (m_dragVp >= 0 || m_gizmoDragging || m_transposeDrag || m_vpBoxDragging || m_mapPainting ||
+        m_brushPressed || m_interaction || (doc && doc->drawing()))
         return;
     m_dockStageDetached = false;
     m_uiMode = !m_uiMode;
-    // When restoring the workspace, recapture the viewport dock content
-    // instead of trusting a rect left over from fullscreen rendering.
-    if (m_uiMode)
-        m_dockViewportVisible = false;
+    if (!m_uiMode) {
+        m_worldMapVisible = m_mapSceneFocused = false;
+        m_ecotopes.deactivate();
+    }
+    // Focus mode never writes the dock rectangle. Reuse it until the
+    // restored panel measures itself, avoiding an intermediate allocation.
+    m_dockViewportHovered = false;
 }
 
 void EditorApp::ModalDelete() {
+    if (m_particleLab.focused)
+        return ParticleShortcut(particles::Op::Remove);
     // The placement graph window owns Del while its hierarchy is
     // focused (the canvas deletes graph nodes/wires there); the modal
     // binding serves the world selection otherwise. The flag is set by
@@ -532,6 +561,8 @@ void EditorApp::ModalDelete() {
 }
 
 void EditorApp::ModalDuplicate() {
+    if (m_particleLab.focused)
+        return;
     // Ctrl+D / Edit > Duplicate — one handler, one binding (same
     // contract as Del above: the placement graph window owns Ctrl+D
     // while its hierarchy is focused, so its own node duplication
@@ -628,47 +659,43 @@ void EditorApp::ModalToggleVisibility() {
 }
 
 void EditorApp::ModalUndo() {
-    if (m_brushPressed || m_gizmoDragging || m_transposeDrag)
+    if (m_mapPainting || m_brushPressed || m_gizmoDragging || m_transposeDrag)
         return;
-    if (m_tool == Tool::Channels) {
-        if (auto* doc = m_ecotopes.bound(m_landscape.directory))
-            doc->undo();
-        return;
-    }
-    if (m_tool == Tool::Scatter) {
-        if (m_placement.undo()) {
-            MarkPlacementDirty();
-            AutosaveTour();
-        }
-        return;
-    }
-    if (m_tool == Tool::Sculpt || !m_ecotopes.undo())
-        Undo();
+    if (m_particleLab.focused)
+        return ParticleShortcut(particles::Op::Undo);
+    if (ChannelHistory())
+        m_ecotopes.undo();
+    else
+        ToolHistory(false, m_mapSceneFocused && m_tool != Tool::Scatter ? Tool::Select : m_tool);
 }
 void EditorApp::ModalRedo() {
-    if (m_brushPressed || m_gizmoDragging || m_transposeDrag)
+    if (m_mapPainting || m_brushPressed || m_gizmoDragging || m_transposeDrag)
         return;
-    if (m_tool == Tool::Channels) {
+    if (m_particleLab.focused)
+        return ParticleShortcut(particles::Op::Redo);
+    if (ChannelHistory())
+        m_ecotopes.redo();
+    else
+        ToolHistory(true, m_mapSceneFocused && m_tool != Tool::Scatter ? Tool::Select : m_tool);
+}
+void EditorApp::ToolHistory(bool redo, Tool tool) {
+    if (tool == Tool::Channels) {
         if (auto* doc = m_ecotopes.bound(m_landscape.directory))
-            doc->redo();
-        return;
-    }
-    if (m_tool == Tool::Scatter) {
-        if (m_placement.redo()) {
+            redo ? doc->redo() : doc->undo();
+    } else if (tool == Tool::Scatter) {
+        if (redo ? m_placement.redo() : m_placement.undo()) {
             MarkPlacementDirty();
             AutosaveTour();
         }
-        return;
+    } else {
+        redo ? Redo() : Undo();
     }
-    if (m_tool == Tool::Sculpt || !m_ecotopes.redo())
-        Redo();
 }
 void EditorApp::ModalExportProject() {
     OpenProjectExportWindow();
 }
 void EditorApp::ModalSave() {
-    if (m_ecotopes.focused() ||
-        (m_tool == Tool::Channels && m_ecotopes.bound(m_landscape.directory))) {
+    if (ChannelHistory()) {
         m_ecotopes.save();
         return;
     }
@@ -679,13 +706,25 @@ void EditorApp::ModalSaveIncremental() {
     SaveTourIncremental();
 }
 
+bool EditorApp::AllowWindowClose() {
+    if (m_tcpOwner)
+        m_tcpInterrupt = true;
+    if (!TourDirty() && !m_ecotopes.dirty() && !m_stateGraph.Dirty() && !m_effect.dirty &&
+        m_cueEdits.empty() && !m_prefab.dirty && m_pendingHullFile.empty())
+        return true;
+    m_showExitPrompt = true;
+    return false;
+}
+
 void EditorApp::ModalEscape() {
     // A modal or in-progress gizmo gesture owns Esc. Never dismiss a
     // blocking task or typed inspector input by quitting the editor.
     if (TaskWindowBlocking() || m_selRadialOpen ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
         return;
-    if (m_transposeDrag || m_gizmoDragging || m_vpBoxDragging || m_brushPressed) {
+    if (m_ecotopes.cancel())
+        return;
+    if (m_mapPainting || m_transposeDrag || m_gizmoDragging || m_vpBoxDragging || m_brushPressed) {
         CancelGesture();
         return;
     }
@@ -693,11 +732,7 @@ void EditorApp::ModalEscape() {
         ActivateTool(Tool::Select);
         return;
     }
-    if (m_ecotopes.cancel())
-        return;
-    if (m_tourDirty || m_ecotopes.dirty())
-        m_showExitPrompt = true;
-    else
+    if (AllowWindowClose())
         RequestClose();
 }
 
@@ -724,125 +759,67 @@ void EditorApp::ModalWireframeToggle() {
     m_wireframeAll = !m_wireframeAll;
 }
 
-void EditorApp::ModalGroupSelection() {
-    if (!m_world || m_selection.empty() || m_imguiFocusInPlacementGraph)
-        return;
-    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    // Keep selected roots only: nesting a selected parent and child in
-    // the group must not flatten the child's original hierarchy.
-    std::vector<uint32_t> roots;
-    for (uint32_t n : m_selection) {
-        if (n == 0 || n >= scene.hierarchy.size() || IsRefPlaceholder(n))
-            continue;
-        bool hasSelectedAncestor = false;
-        for (int p = scene.hierarchy[n].parent; p >= 0; p = scene.hierarchy[size_t(p)].parent) {
-            if (std::find(m_selection.begin(), m_selection.end(), uint32_t(p)) !=
-                m_selection.end()) {
-                hasSelectedAncestor = true;
-                break;
-            }
+bool EditorApp::ChangeHierarchy(const std::vector<uint32_t>& nodes, uint32_t destination) {
+    if (!m_world || nodes.empty() || m_imguiFocusInPlacementGraph)
+        return false;
+    auto& scene = m_world->m_hierarchy;
+    const bool group = destination == UINT32_MAX;
+    auto editable = [&](uint32_t node) {
+        return tour::IsLiveSlot(scene, node) && !m_deletedNodes.contains(node) &&
+               !IsRefPlaceholder(node) && ParentResolvesInTour(*this, node);
+    };
+    if ((!group && !editable(destination)) || !std::all_of(nodes.begin(), nodes.end(), editable))
+        return false;
+    EditCmd c;
+    c.hierarchy = std::make_shared<HierarchyGesture>();
+    auto& gesture = *c.hierarchy;
+    if (!gesture.prepare(scene, m_world->regions, nodes, m_selected, destination) ||
+        !ParentResolvesInTour(*this, gesture.parent))
+        return false;
+    c.node2 = gesture.parent;
+    if (group) {
+        c.verb = EditVerb::CreateTransform;
+        // A globally unique name keeps the saved symbolic parent unambiguous.
+        std::unordered_set<std::string_view> taken;
+        for (uint32_t n = 0; n < scene.hierarchy.size(); ++n) {
+            const auto idx = tour::GetNodeNameIndex(scene, n);
+            if (idx < scene.nodeNames.size() && scene.nodeNames[idx].starts_with("group") &&
+                tour::IsLiveSlot(scene, n))
+                taken.insert(scene.nodeNames[idx]);
         }
-        if (!hasSelectedAncestor)
-            roots.push_back(n);
-    }
-    if (roots.empty())
-        return;
-    // A common existing parent keeps the original transforms and sibling
-    // positions stable; mixed-parent selections group at the scene root.
-    const int firstParent = scene.hierarchy[roots.front()].parent;
-    bool common = true;
-    for (uint32_t n : roots)
-        if (scene.hierarchy[n].parent != firstParent)
-            common = false;
-    uint32_t parent = common && firstParent >= 0 ? uint32_t(firstParent) : 0u;
-    // Avoid name collisions with authored node names.
-    std::string name = "group1";
-    for (uint32_t suffix = 1;; ++suffix) {
-        name = "group" + std::to_string(suffix);
-        bool taken = false;
-        for (size_t i = 0; i < scene.hierarchy.size(); ++i)
-            if (::tour::getNodeName(scene, int(i)) == name) {
-                taken = true;
+        for (uint32_t suffix = 1;; ++suffix) {
+            c.afterText = "group" + std::to_string(suffix);
+            if (!taken.contains(c.afterText))
                 break;
-            }
-        if (!taken)
-            break;
-    }
-    EditCmd create{};
-    create.verb = EditVerb::CreateTransform;
-    create.node2 = parent;
-    create.afterText = name;
-    create.svec = glm::vec3(1.0f);
-    // Creating the group at its parent's origin means ReparentNode can
-    // preserve each child's current world transform without shifting it.
-    Do(create);
-    const uint32_t group = m_selected;
-    if (group == UINT32_MAX || group >= m_world->m_hierarchy.hierarchy.size())
-        return;
-    for (uint32_t n : roots) {
-        EditCmd c{};
+        }
+    } else {
         c.verb = EditVerb::Parent;
-        c.node = n;
-        c.node2 = group;
-        c.beforeParent = uint32_t(m_world->m_hierarchy.hierarchy[n].parent);
-        Do(c);
+        c.node = gesture.moves.front().node;
+        c.afterText = tour::getNodeName(scene, int(destination));
     }
-    m_selection = {group};
-    m_selected = group;
-    Log("Grouped " + std::to_string(roots.size()) + " selected root(s) under " + name +
-        " (Ctrl+G).");
+    ExecCmd(c, true);
+    if (c.node == UINT32_MAX)
+        return false;
+    Log(std::string(group ? "Grouped " : "Parented ") + std::to_string(gesture.moves.size()) +
+        " selected root(s) under " + c.afterText + ".");
+    ShowVerbToast(c);
+    PushDone(std::move(c));
+    return true;
+}
+
+void EditorApp::ModalGroupSelection() {
+    if (!ChangeHierarchy(m_selection, UINT32_MAX))
+        Log("Group requires editable roots in the same scene region with room for another level.");
 }
 
 void EditorApp::ModalParentSelection() {
-    // Maya P: parent EVERY selected node under the LAST selected (the
-    // newest = the target; it never parents itself). One undoable
-    // Parent command per node (the cmd holds one node).
-    if (!m_world || m_selection.size() < 2) {
-        if (m_selection.size() < 2)
-            Log("Parent: select at least two nodes (the last selected "
-                "is the parent).");
-        return;
-    }
-    const uint32_t target = m_selected; // newest = last selected
-    uint32_t moved = 0;
-    for (uint32_t n : m_selection) {
-        if (n == target || n >= m_world->m_hierarchy.hierarchy.size())
-            continue;
-        if (uint32_t(m_world->m_hierarchy.hierarchy[n].parent) == target)
-            continue; // already under the target
-        EditCmd c{};
-        c.verb = EditVerb::Parent;
-        c.node = n;
-        c.node2 = target;
-        c.beforeParent = uint32_t(m_world->m_hierarchy.hierarchy[n].parent);
-        c.afterText = ::tour::getNodeName(m_world->m_hierarchy, int(target));
-        Do(c);
-        ++moved;
-    }
-    Log("Parent: " + std::to_string(moved) + " node(s) under '" +
-        ::tour::getNodeName(m_world->m_hierarchy, int(target)) + "'.");
+    if (m_selection.size() < 2 || !ChangeHierarchy(m_selection, m_selected))
+        Log("Parent requires movable nodes and a valid last-selected parent.");
 }
 
 void EditorApp::ModalUnparentSelection() {
-    // Maya Shift+P: detach every selected node to the ROOT (the cluster
-    // root node 0 — the top of the scene DAG).
-    if (!m_world || m_selection.empty())
-        return;
-    uint32_t moved = 0;
-    for (uint32_t n : m_selection) {
-        if (n == 0 || n >= m_world->m_hierarchy.hierarchy.size())
-            continue;
-        if (m_world->m_hierarchy.hierarchy[n].parent <= 0)
-            continue; // already at the root
-        EditCmd c{};
-        c.verb = EditVerb::Parent;
-        c.node = n;
-        c.node2 = 0; // the cluster root
-        c.beforeParent = uint32_t(m_world->m_hierarchy.hierarchy[n].parent);
-        Do(c);
-        ++moved;
-    }
-    Log("Unparent: " + std::to_string(moved) + " node(s) detached to the root.");
+    if (!ChangeHierarchy(m_selection, 0))
+        Log("No selected roots can move to the scene root.");
 }
 
 void EditorApp::ModalFrameSel() {

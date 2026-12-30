@@ -16,6 +16,7 @@ ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 target_link_libraries(CookLib
 PRIVATE
+tourmaline_manifest
 engine
 source_import
 artifact_cache
@@ -30,6 +31,7 @@ target_include_directories(Cook PRIVATE ${TOURMALINE_SOURCE_DIR}/external/stb ${
 target_link_libraries(Cook
 PRIVATE
 project_pipeline
+tourmaline_manifest
 engine
 source_import
 artifact_cache

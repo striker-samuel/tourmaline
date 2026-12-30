@@ -12,6 +12,30 @@
 #include <string_view>
 
 namespace editor {
+inline const char* PageIssue(std::string_view code) {
+    if (code == "save_failed")
+        return "Page visible in memory, but saving failed. Check the output directory and update "
+               "pending pages.";
+    if (code == "publish_failed")
+        return "The renderer could not publish the page. Check the bake log before retrying.";
+    if (code == "over_budget")
+        return "Over budget. Reduce the radius or increase the GPU limit.";
+    if (code == "mixed_schedules")
+        return "This session already has another sun schedule. Keep the existing schedule.";
+    if (code == "lit_required")
+        return "Open the Lit viewport for GPU baking.";
+    if (code == "no_pages")
+        return "No pages here. Place a pin or move the pivot inside the terrain.";
+    if (code == "no_terrain")
+        return "This scene has no terrain. Try the pivot or pins.";
+    if (code == "ray_queries_required")
+        return "The GPU must support ray queries to bake pages.";
+    if (code == "clock_playing")
+        return "Pause the clock for a fixed-light bake.";
+    if (code == "busy")
+        return "Wait for the current task to finish.";
+    return code.data();
+}
 
 struct BakeProgressUpdate {
     bool recognized = false;
