@@ -16,6 +16,7 @@
 // receiver or re-weight neighbors, or a brick wall stipples.
 
 #include "ddgi_common.hlsli"
+#include "ddgi_visibility.hlsl.h"
 
 struct DdgiSampleResult
 {
@@ -45,7 +46,7 @@ DdgiSampleResult DdgiNormalizeSample(float3 weighted, float weight)
 
 DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 worldPos,
                                     float3 geomN, float3 N, float3 R, bool wantSpecular,
-                                    uint2 keyOffsets, float keyWeight)
+                                    uint2 keyOffsets, float keyWeight, bool bakedPage)
 {
     const float spacing = max(desc.spacing, 1e-4f);
     const float3 origin = float3(desc.originX, desc.originY, desc.originZ);
@@ -130,7 +131,13 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
         [unroll]
         for (uint t = 0; t < 4; ++t)
             moments += desc.distance[slot].Get().values[probe * distStride + distBin[t]] * distW[t];
-        const float visibility = DdgiVisibility(moments, dist);
+        float visibility = DdgiVisibility(moments, dist);
+        // Only offline pages accumulate a stable distribution over the
+        // complete sweep. Short, changing live histories can produce
+        // spurious confidence contours along beams. This flag is a literal
+        // at each call site, including the manual live fallback.
+        if (bakedPage)
+            visibility = min(visibility, DdgiSurfaceConfidence(moments.x, moments.y, dist));
 
         // Facing uses the unbiased receiver; visibility alone uses the bias.
         const float facing = DdgiFacing(geomN, probePos - worldPos);
@@ -155,7 +162,7 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
 DdgiSampleResult DdgiSampleVolume(DdgiVolumeDesc desc, uint slot, float3 worldPos,
                                   float3 geomN, float3 N)
 {
-    return DdgiSampleVolumePair(desc, slot, worldPos, geomN, N, N, false, uint2(0, 0), 0.0f).diffuse;
+    return DdgiSampleVolumePair(desc, slot, worldPos, geomN, N, N, false, uint2(0, 0), 0.0f, false).diffuse;
 }
 
 // Keep the blend continuous when the world-locked lattice scrolls. Its
@@ -352,7 +359,8 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
         if (d.atlasPlusOne != 0u)
             samplePair = DdgiGatherAtlas(d, params.slot, receiver, geomN, N, R, wantSpecular);
         else
-            samplePair = DdgiSampleVolumePair(d, params.slot, receiver, geomN, N, R, wantSpecular, uint2(0, 0), 0.0f);
+            samplePair = DdgiSampleVolumePair(d, params.slot, receiver, geomN, N, R,
+                                             wantSpecular, uint2(0, 0), 0.0f, false);
         if (v == 0u) {
             result = samplePair;
             if (dist < fadeStart && result.diffuse.valid > 0.0f &&
@@ -406,7 +414,7 @@ DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
             const uint stride = d.dimX * d.dimY * d.dimZ * DDGI_IRR_STRIDE;
             const uint2 keys = uint2(params.bakedKeys & 255u, (params.bakedKeys >> 8u) & 255u);
             DdgiSampleResult s = DdgiSampleVolumePair(d, 0u, worldPos, geomN, N, N,
-                false, keys * stride, params.bakedWeight).diffuse;
+                false, keys * stride, params.bakedWeight, true).diffuse;
             if (s.valid > 0.0f)
                 return s;
         }

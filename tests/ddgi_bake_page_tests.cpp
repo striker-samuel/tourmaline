@@ -2,6 +2,7 @@
 // CPU-only round-trip + validation contract for the DDGI baked-page payload
 // (ddgi_bake_page.h): the immutable, world-space, versioned on-disk form the
 // interactive bake persists and the non-RT / far-cascade reader reloads.
+#include "../engine/shaders/ddgi_visibility.hlsl.h"
 #include <Engine/GI/ddgi_emitters.h>
 #include <Engine/GI/ddgi_far_field.h>
 #include <Engine/GI/ddgi_page.h>
@@ -235,6 +236,27 @@ static void TestDdgiEmitters() {
     assert(table.Bytes() == sizeof(table));
 }
 
+static void TestSurfaceConfidence() {
+    using tour::gi::DdgiSurfaceConfidence;
+    // Probe just outside a window. The ray crosses the jamb but its
+    // filtered mean (1.414 m) exceeds the distance to the ceiling.
+    for (float scale : {.125f, 1.f, 4.f, 32.f}) {
+        const float mean = 1.414f * scale;
+        const float sigma = 1.186f * scale;
+        const float second = mean * mean + sigma * sigma;
+        assert(DdgiSurfaceConfidence(mean, second, 1.263f * scale) < .005f);
+        assert(DdgiSurfaceConfidence(mean, second, .45f * mean) == 1.f);
+        assert(DdgiSurfaceConfidence(mean, mean * mean * 1.04f, 2.f * mean) == 1.f);
+        float previous = 1.f;
+        for (int i = 0; i <= 100; ++i) {
+            const float cap = DdgiSurfaceConfidence(mean, second, .01f * i * mean);
+            assert(cap <= previous && cap >= 1.f / 256.f);
+            previous = cap;
+        }
+    }
+    assert(std::isfinite(DdgiSurfaceConfidence(0.f, 0.f, 0.f)));
+}
+
 static void TestVisibilityRange() {
     Grid grid{};
     for (float spacing : {.25f, 1.5f, 2.f, 6.f, 16.f, 192.f}) {
@@ -288,6 +310,7 @@ static void TestClimateLattice() {
 
 int main() {
     TestVisibilityRange();
+    TestSurfaceConfidence();
     TestClimateLattice();
     TestDdgiEmitters();
     TestDdgiPageMasks();

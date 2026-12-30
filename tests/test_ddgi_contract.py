@@ -409,6 +409,16 @@ class DdgiContractTests(unittest.TestCase):
             source = (SHADERS / name).read_text(encoding="utf-8")
             self.assertIn("DdgiSameOrigin(", source, name)
 
+    def test_window_confidence_uses_only_full_baked_moments(self):
+        sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
+        self.assertEqual(sample.count("DdgiSurfaceConfidence("), 1)
+        self.assertRegex(sample, r"if \(bakedPage\)\s+visibility = min\(visibility, DdgiSurfaceConfidence\(")
+        self.assertIn("keys * stride, params.bakedWeight, true)", sample)
+        self.assertEqual(sample.count("uint2(0, 0), 0.0f, false)"), 2)
+        for file in ("ddgi_far.hlsli", "ssprobes_cache.cs.hlsl"):
+            other = (SHADERS / file).read_text(encoding="utf-8")
+            self.assertNotIn("DdgiSurfaceConfidence(", other)
+
     def test_lit_directions_share_visibility_and_keep_separate_validity(self):
         lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")

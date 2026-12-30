@@ -153,6 +153,16 @@ filter applies only to visibility. Live sampling moves up to 8% of fine
 spacing toward the eye, capped at 12 cm, so an inside corner on a grid
 plane can retain room-side probes. The baked field stays world anchored.
 
+At openings, a directional bin can mix short hits on the wall with
+long rays through the opening. The mean distance can then exceed the
+distance to a receiver behind the jamb. Surface shading limits the
+weight of such probes using the relative spread of the measured depths.
+The cap applies to full baked pages before normalizing the tap weights.
+It leaves the inner half of the mean distance unchanged. Live probe
+histories change as the grid scrolls, and the six-lobe far field combines
+much broader directions. Both retain their original visibility test.
+This receiver filter requires no additional page data.
+
 Run `python tools/world_probe_plan.py audit survey --also survey2` before
 collection to check shared DDGI probes across districts from the same
 bake. This optional NumPy check reads the ten irradiance grids and the
