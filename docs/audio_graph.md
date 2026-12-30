@@ -492,3 +492,30 @@ The existing offline mixer suite additionally checks that an event transition
 changes PCM levels, stop silences playback and destroying one emitter leaves
 another instance intact. In Sample 04 the bells start in clear weather,
 darken over ten seconds and transition to the storm over two seconds.
+
+### Inspecting event decisions
+
+On the game thread, enable tracing on a suspect emitter before reproducing
+the problem. Query through the interface without casting to GraphEmitter.
+
+```cpp
+emitter.enableTrace(true);
+emitter.post("WeatherChanged");
+app::audio::TraceEntry row;
+if (const auto* trace = emitter.trace(); trace && trace->read(0, row)) {
+    // row.outcome, row.cue and row.fadeSeconds describe the latest request.
+}
+auto state = emitter.playback(); // latest published mixer snapshot
+emitter.enableTrace(false);
+```
+
+The graph adapter allocates a 64-entry ring on enable. Re-enabling keeps
+history. Disabling releases the ring and invalidates its pointer. Read by
+age (zero is newest). Serial numbers and rejection counts survive wrap.
+Names are copied up to 63 bytes with a truncation flag. Parameter entries
+record the input and number of writes. A rejected post has no cue
+(UINT32_MAX) and leaves the previous successful dispatch intact.
+
+Playback can lag requests by a mixer update. Playing does not imply audible
+output. Inactive means an invalid instance. Other backends can return Unknown
+and a null trace. The history records gameplay decisions, not mixer voices.
