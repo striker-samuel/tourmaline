@@ -47,6 +47,9 @@
 // this is the clean split: ONE raw-import place (this tool / the
 // editor's MeshImporter), ONE artifact-consumer place.
 
+#include <Engine/Asset/shape_asset.h>
+#include <Engine/Utils/staged_output.h>
+#include <fstream>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -91,8 +94,31 @@ bool ParseRatios(std::string_view csv, std::vector<float>& ratios) {
     }
 }
 
+int ExportShape(const std::filesystem::path& input, const std::filesystem::path& output) {
+    std::ifstream in(input, std::ios::binary);
+    std::string text, obj, error;
+    if (!in || input.extension() != ".shape" || output.extension() != ".obj") {
+        std::cerr << "Expected a readable .shape file and an .obj destination\n";
+        return 1;
+    }
+    text.assign(std::istreambuf_iterator<char>(in), {});
+    tour::ShapeAsset shape;
+    if (in.bad() || !tour::ParseShapeAsset(text, shape, error) ||
+        !tour::ShapeToObj(shape, obj, error)) {
+        std::cerr << input << ": " << error << '\n';
+        return 1;
+    }
+    tour::io::StagedOutput staged(output);
+    if (!staged.WriteAndPublish(obj.data(), obj.size(), error)) {
+        std::cerr << error << '\n';
+        return 1;
+    }
+    return 0;
+}
+
 void Usage() {
-    std::cout << "import.exe <input> [--meshlets on|off] [--lods on|off]\n"
+    std::cout << "import.exe --export-obj <input.shape> <output.obj>\n"
+              << "import.exe <input> [--meshlets on|off] [--lods on|off]\n"
               << "    [--lod-ratios 0.75,0.5,0.3,0.15] [--lod-error 0.01]\n"
               << "    [--meshlet-split-factor 2.0] [--meshlet-min-tris 24]\n"
               << "    [--shader-lods on|off] [--impostor on|off]\n"
@@ -115,6 +141,13 @@ void Usage() {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string_view(argv[1]) == "--export-obj") {
+        if (argc != 4) {
+            Usage();
+            return 64;
+        }
+        return ExportShape(argv[2], argv[3]);
+    }
     std::string input;
     bool force = false;
     bool raster = false;
