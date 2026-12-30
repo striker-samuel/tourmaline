@@ -421,6 +421,7 @@ struct GiGridLayoutOptions {
     float coverageWeight = 10.0f;    // the heavy term (per the contract)
     float invalidWeight = 1.0f;
     float memoryWeight = 0.05f;
+    uint64_t maxProbes = 0; // zero keeps the normal per-axis limits only
 };
 
 struct GiGridLayoutResult {
