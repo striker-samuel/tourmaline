@@ -1993,6 +1993,9 @@ next safe frame boundary. Query again before selecting a bay.
 | `gallery S place INDEX` | Place and save a reference at the scene camera pivot using the original scale. Requires a clean scene and project writes. End the work unit to release the pending rebind, then read the new scene generation. |
 | `gallery S close` | Return to the live scene. |
 | `flags S NODE` | Read enabled, static and channel state. |
+| `audio-source S NODE` | Read the authored volume, spatial mode, autoplay, distance limits and sound slot count. Mixer playback is separate. |
+| `audio-source S NODE spatial BIT` or `audio-source S NODE play_on_load BIT` | Set an Inspector checkbox in an active work unit. |
+| `audio-source S NODE FIELD NUMBER` | Set `volume` (0–16), `min_distance` (0–1000 m) or `max_distance` (0.01–10000 m) with normal undo. An unchanged value adds no history. |
 | `flags S NODE enabled BIT` or `flags S NODE static BIT` | Set a node property with normal undo. |
 | `flags S NODE receive INDEX BIT` or `flags S NODE emit INDEX BIT` | Toggle a light channel at index 0 through 31. |
 | `layered S BASE_MATERIAL_INDEX NEW_NAME` | Create and bind a separate layered asset on the selected mesh. Requires project writes. |

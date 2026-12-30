@@ -142,32 +142,14 @@ void EditorApp::DrawAudioSection(uint32_t node) {
                         &spatial,
                         "Distance attenuation + stereo pan from the"
                         " listener (off = a 2D full-mix source)")) {
-            EditCmd c{};
-            c.verb = EditVerb::SetAudioAttr;
-            c.node = node;
-            c.audioAttr = "spatial";
-            ReadNodeAudioSourceAttr(
-                node, "spatial", c.beforeVec4, c.beforeNum, c.beforeFlag, c.beforeText);
-            c.afterFlag = spatial;
-            c.number = c.beforeNum;
-            WriteNodeAudioSourceAttr(node, "spatial", glm::vec4(0), 0.0, spatial, {});
-            Do(c);
+            SetAudioSourceFlag(node, "spatial", spatial);
         }
         bool pol = def.playOnLoad;
         if (attr::Check("Play on load",
                         &pol,
                         "Start the first slot's clip when the scene loads"
                         " (the runtime autoplay)")) {
-            EditCmd c{};
-            c.verb = EditVerb::SetAudioAttr;
-            c.node = node;
-            c.audioAttr = "playOnLoad";
-            ReadNodeAudioSourceAttr(
-                node, "playOnLoad", c.beforeVec4, c.beforeNum, c.beforeFlag, c.beforeText);
-            c.afterFlag = pol;
-            c.number = c.beforeNum;
-            WriteNodeAudioSourceAttr(node, "playOnLoad", glm::vec4(0), 0.0, pol, {});
-            Do(c);
+            SetAudioSourceFlag(node, "playOnLoad", pol);
         }
     }
     // ---- the sound slots (asset references, ordered) ----

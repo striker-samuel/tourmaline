@@ -222,6 +222,23 @@ void editingProtocol(const auto& action) {
     assert(!action("v2 gallery 7 pick -1").action);
     assert(action("v2 layered 7 1 Carpet").action->studio == Studio::Layered);
     assert(action("v2 flags 7 8").action->verb == Verb::NodeFlags);
+    using AF = Action::AudioField;
+    assert(action("v2 audio-source 7 8").action->audioField == AF::Inspect);
+    assert(action("v2 audio-source 7 8 spatial 1").action->flagValue);
+    assert(action("v2 audio-source 7 8 play_on_load 0").action->audioField == AF::PlayOnLoad);
+    assert(action("v2 audio-source 7 8 volume 0.25").action->points[0] == .25f);
+    assert(action("v2 audio-source 7 8 min_distance 0").action->audioField == AF::MinDistance);
+    assert(action("v2 audio-source 7 8 max_distance 10000").action->audioField == AF::MaxDistance);
+    for (const char* invalid : {"v2 audio-source 0 8",
+                                "v2 audio-source 7 -1",
+                                "v2 audio-source 7 8 spatial 2",
+                                "v2 audio-source 7 8 play_on_load",
+                                "v2 audio-source 7 8 volume nan",
+                                "v2 audio-source 7 8 volume 17",
+                                "v2 audio-source 7 8 max_distance 0",
+                                "v2 audio-source 7 8 min_distance -1",
+                                "v2 audio-source 7 8 slot 1"})
+        assert(!action(invalid).action);
     assert(action("v2 flags 7 8 enabled 1").action->flagValue);
     assert(!action("v2 flags 7 8 static 0").action->flagValue);
     assert(action("v2 flags 7 8 receive 31 1").action->channelBit == 31);
@@ -786,7 +803,8 @@ void renderProtocol(const auto& action, const std::string& guid) {
         };
         std::set<Cell> cells;
         assert(!AddBox(cells, {-14, -14, 0}, {0, 28, 14}, 14, 0, 512));
-        assert(cells.size() == 3 && cells.contains({-1, -1, 0, 0}) && cells.contains({-1, 1, 0, 0}));
+        assert(cells.size() == 3 && cells.contains({-1, -1, 0, 0}) &&
+               cells.contains({-1, 1, 0, 0}));
         assert(!AddBox(cells, {-12, 0, 2}, {-1, 28, 10}, 14, 0, 512) && cells.size() == 3);
         assert(!AddBox(cells, {-14, -14, 0}, {0, 28, 14}, 28, 1, 512) && cells.size() == 5);
         assert(AddBox(cells, {0, 0, 0}, {0, 1, 1}, 14, 0, 512));

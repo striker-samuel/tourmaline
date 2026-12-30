@@ -70,6 +70,7 @@ enum class Verb {
     Redo,
     Node,
     NodeFlags,
+    AudioSource,
     Workshop,
     Textures,
     Transform,
@@ -467,6 +468,8 @@ struct Action {
         Close
     } thumbnail{};
     enum class NodeFlag { Inspect, Enabled, Static, Receive, Emit } nodeFlag{};
+    enum class AudioField { Inspect, Volume, MinDistance, MaxDistance, Spatial, PlayOnLoad };
+    AudioField audioField = AudioField::Inspect;
     enum class StudioOp {
         Nav,
         NavOpen,
@@ -668,6 +671,12 @@ struct NodeFlagsInfo {
     uint32_t node{}, receive{}, emit{};
     bool enabled{}, markedStatic{}, visible{}, effectiveStatic{}, light{};
     bool localEnabled{}, localStatic{};
+};
+struct AudioSourceInfo {
+    uint32_t node{};
+    float volume{}, minDistance{}, maxDistance{};
+    bool spatial{}, playOnLoad{};
+    size_t slots{};
 };
 struct NodeInfo {
     std::array<char, 32> type{};
@@ -1088,6 +1097,7 @@ struct Result {
                  PinValue,
                  NodeInfo,
                  NodeFlagsInfo,
+                 AudioSourceInfo,
                  StudioInfo,
                  TextureInfo,
                  TransformInfo,

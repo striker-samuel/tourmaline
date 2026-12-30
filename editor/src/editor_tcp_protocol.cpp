@@ -577,6 +577,31 @@ Request control(Text rest, Text token, bool& authorized) {
             a.studio = key == "portal" ? Op::NavPortal : Op::NavBridge;
         else
             return {bad, {}};
+    } else if (cmd == "audio-source" && node()) {
+        using F = Action::AudioField;
+        a.verb = Verb::AudioSource;
+        if (n == 3)
+            return {{}, a};
+        if (n != 5)
+            return {bad, {}};
+        if (args[3] == "spatial" || args[3] == "play_on_load") {
+            if (args[4] != "0" && args[4] != "1")
+                return {bad, {}};
+            a.audioField = args[3] == "spatial" ? F::Spatial : F::PlayOnLoad;
+            a.flagValue = args[4] == "1";
+        } else {
+            if (!coords(4, 1))
+                return {bad, {}};
+            const float v = a.points[0];
+            if (args[3] == "volume" && v >= 0 && v <= 16)
+                a.audioField = F::Volume;
+            else if (args[3] == "min_distance" && v >= 0 && v <= 1000)
+                a.audioField = F::MinDistance;
+            else if (args[3] == "max_distance" && v >= .01f && v <= 10000)
+                a.audioField = F::MaxDistance;
+            else
+                return {bad, {}};
+        }
     } else if (cmd == "flags" && node()) {
         using F = Action::NodeFlag;
         a.verb = Verb::NodeFlags;
@@ -1980,6 +2005,13 @@ std::string format(const Result& r) {
     }
     if (auto* s = std::get_if<StudioInfo>(&r.data))
         return prefix + " " + s->fields + "\n";
+    if (auto* s = std::get_if<AudioSourceInfo>(&r.data))
+        return prefix + " node=" + std::to_string(s->node) + " volume=" + decimal(s->volume) +
+               " spatial=" + std::to_string(s->spatial) +
+               " play_on_load=" + std::to_string(s->playOnLoad) +
+               " min_distance=" + decimal(s->minDistance) +
+               " max_distance=" + decimal(s->maxDistance) + " slots=" + std::to_string(s->slots) +
+               "\n";
     if (auto* f = std::get_if<NodeFlagsInfo>(&r.data))
         return prefix + " node=" + std::to_string(f->node) +
                " enabled=" + std::to_string(f->enabled) +

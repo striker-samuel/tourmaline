@@ -1170,6 +1170,49 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         }
         return result;
     }
+    if (a.verb == Verb::AudioSource) {
+        using F = tcp::Action::AudioField;
+        const auto& scene = m_world->m_hierarchy;
+        if (a.node >= scene.hierarchy.size() || !tour::IsLiveSlot(scene, a.node) ||
+            InDisabledRefSubtree(a.node))
+            return {"invalid_node"};
+        const auto* row = FindAudioSource(scene, a.node);
+        if (!row)
+            return {"not_audio_source"};
+        if (a.audioField != F::Inspect) {
+            if (a.mode != tcp::WorkMode::Active)
+                return {"active_required"};
+            if (m_gizmoDragging || m_transposeDrag || m_interaction || m_pending.active)
+                return {"busy"};
+            if (a.audioField == F::Spatial || a.audioField == F::PlayOnLoad) {
+                if (!SetAudioSourceFlag(
+                        a.node, a.audioField == F::Spatial ? "spatial" : "playOnLoad", a.flagValue))
+                    return {"invalid_audio_field"};
+            } else {
+                EditCmd c{};
+                c.verb = EditVerb::SetAudioAttr;
+                c.node = a.node;
+                c.audioAttr = a.audioField == F::Volume        ? "volume"
+                              : a.audioField == F::MinDistance ? "minDistance"
+                                                               : "maxDistance";
+                if (!ReadNodeAudioSourceAttr(
+                        c.node, c.audioAttr, c.beforeVec4, c.beforeNum, c.beforeFlag, c.beforeText))
+                    return {"invalid_audio_field"};
+                c.number = a.points[0];
+                if (c.beforeNum != c.number)
+                    Do(c);
+            }
+        }
+        const auto& source = row->source;
+        result.data = tcp::AudioSourceInfo{a.node,
+                                           source.volume,
+                                           source.minDistance,
+                                           source.maxDistance,
+                                           source.spatial,
+                                           source.playOnLoad,
+                                           source.sounds.size()};
+        return result;
+    }
     if (a.verb == Verb::NodeFlags) {
         using F = tcp::Action::NodeFlag;
         const auto& scene = m_world->m_hierarchy;

@@ -3545,6 +3545,21 @@ bool EditorApp::WriteNodeCameraAttr(uint32_t node,
     return true;
 }
 
+bool EditorApp::SetAudioSourceFlag(uint32_t node, const char* attr, bool value) {
+    EditCmd c{};
+    c.verb = EditVerb::SetAudioAttr;
+    c.node = node;
+    c.audioAttr = attr;
+    if ((c.audioAttr != "spatial" && c.audioAttr != "playOnLoad") ||
+        !ReadNodeAudioSourceAttr(node, attr, c.beforeVec4, c.beforeNum, c.beforeFlag, c.beforeText))
+        return false;
+    if (c.beforeFlag != value) {
+        c.afterFlag = value;
+        Do(c);
+    }
+    return true;
+}
+
 bool EditorApp::ReadNodeAudioSourceAttr(uint32_t node,
                                         const std::string& attr,
                                         glm::vec4& v4,

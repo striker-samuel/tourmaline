@@ -9,6 +9,7 @@
 // Hand-rolled runner (no test framework dependency): each check prints
 // PASS/FAIL, the process exits nonzero on any failure.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -441,26 +442,81 @@ void TestInstances() {
             TraceEntry entry{};
             const auto* history = emitter.trace();
             Check(history && history->rejected() == 2 && history->read(0, entry) &&
-                      entry.cue == 1 && Near(entry.fadeSeconds, 0.15f) &&
-                      history->read(1, entry) && entry.outcome == Outcome::InvalidFade &&
-                      history->read(2, entry) && entry.outcome == Outcome::NoRoute,
+                      entry.cue == 1 && Near(entry.fadeSeconds, 0.15f) && history->read(1, entry) &&
+                      entry.outcome == Outcome::InvalidFade && history->read(2, entry) &&
+                      entry.outcome == Outcome::NoRoute,
                   "ag.trace.routing");
             Check(emitter.playback() == Playback::Playing, "ag.trace.playing");
             Check(emitter.stop() && pump(4) < 0.001f, "ag.events.stop");
-            Check(emitter.playback() == Playback::Stopped && history &&
-                      history->read(0, entry) && entry.operation == Operation::Stop,
+            Check(emitter.playback() == Playback::Stopped && history && history->read(0, entry) &&
+                      entry.operation == Operation::Stop,
                   "ag.trace.stopped");
-            Check(!emitter.setSwitch("Unknown", "Ice") && history &&
-                      history->read(0, entry) && entry.outcome == Outcome::UnknownSwitch,
+            Check(!emitter.setSwitch("Unknown", "Ice") && history && history->read(0, entry) &&
+                      entry.outcome == Outcome::UnknownSwitch,
                   "ag.trace.switch");
-            Check(emitter.setParameter("Strength", 0.5f) && history &&
-                      history->read(0, entry) && entry.writes == 1 && Near(entry.input, 0.5f),
+            Check(emitter.setParameter("Strength", 0.5f) && history && history->read(0, entry) &&
+                      entry.writes == 1 && Near(entry.input, 0.5f),
                   "ag.trace.parameter");
             emitter.enableTrace(false);
             Check(!emitter.trace(), "ag.trace.released");
         }
         Check(!audio.IsInstanceAlive(h) && audio.IsInstanceAlive(handle), "ag.events.ownership");
         pump(1);
+    }
+
+    // Compare decisions with the actual mixed signal. A trace of accepted
+    // events alone cannot detect an adapter that always plays cue zero.
+    {
+        using namespace app::audio;
+        const char* names[] = {"calm", "storm"};
+        const uint32_t weights[] = {1, 7};
+        const Route routes[] = {
+            {"Weather", "Mode", "", names, 2, Selection::Weighted, 0.f, weights, 2},
+            {"Weather", "Mode", "Vary", names, 2, Selection::WeightedNoRepeat, 0.f, weights, 2}};
+        const Profile profile{"forest", 1, routes, 2};
+        const auto replay = [&] {
+            std::vector<uint32_t> cues;
+            Program program;
+            if (!program.bind(profile, doc, 42, err))
+                return cues;
+            const auto h = audio.CreateInstance(doc, ResolveClip, &resolver, &err);
+            if (!h)
+                return cues;
+            GraphEmitter owner(audio, AudioInstance(audio, h), std::move(program));
+            IEmitter& emitter = owner;
+            emitter.enableTrace(true);
+            bool matches = true, varies = true;
+            for (int i = 0; i < 72; ++i) {
+                if (i == 48 && !emitter.setSwitch("Mode", "Vary"))
+                    break;
+                TraceEntry entry{};
+                if (!emitter.post("Weather") || !emitter.trace()->read(0, entry) ||
+                    entry.operation != Operation::Post || entry.outcome != Outcome::Accepted ||
+                    entry.cue > 1)
+                    break;
+                // After 43 ms the quiet cue is still near the start of its
+                // three-second ramp. The loud cue starts at full gain.
+                const float rms = pump(2);
+                matches &= entry.cue == 0 ? rms < .02f : rms > .1f;
+                if (i > 48)
+                    varies &= cues.back() != entry.cue;
+                cues.push_back(entry.cue);
+            }
+            Check(matches && cues.size() == 72, "ag.weighted.trace-matches-pcm");
+            Check(varies && cues.size() == 72, "ag.weighted.switch-no-repeat");
+            Check(emitter.trace()->size() == EventTrace::capacity &&
+                      emitter.trace()->total() == 73 && emitter.trace()->rejected() == 0,
+                  "ag.weighted.trace-wrap");
+            Check(emitter.stop() && pump(3) < .001f, "ag.weighted.silence-after-stop");
+            return cues;
+        };
+        const auto first = replay();
+        const auto second = replay();
+        Check(first.size() == 72 && first == second, "ag.weighted.seed-replay");
+        if (first.size() == 72) {
+            const auto storm = std::count(first.begin(), first.begin() + 48, 1u);
+            Check(storm > 24 && storm < 48, "ag.weighted.both-cues-favor-storm");
+        }
     }
 
     // The default cue: the wind bed ramps 0 -> 0.8 over 3 s. Early

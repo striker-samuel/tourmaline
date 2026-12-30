@@ -1814,6 +1814,7 @@ class EditorApp : public tour::App {
     // renames the NODE (the payload carries none), "position" rebuilds
     // the local TRS translate. False when the node is not an audio
     // source / the attr is unknown.
+    bool SetAudioSourceFlag(uint32_t node, const char* attr, bool value);
     bool ReadNodeAudioSourceAttr(uint32_t node,
                                  const std::string& attr,
                                  glm::vec4& v4,
