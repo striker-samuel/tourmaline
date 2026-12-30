@@ -4546,6 +4546,30 @@ void TestStaticBvhSection() {
         return ok && perr.empty();
     };
     {
+        // A shared asset path is not a shared coordinate frame. Enlarge
+        // the first primitive's LOD and put two unrelated parts far away.
+        auto c = mkCluster();
+        auto add = [&](const char* uri, float maxX) {
+            auto mesh = MakeQuad();
+            mesh.aabbMax.x = maxX;
+            for (auto& vertex : mesh.vertices)
+                vertex.pos.x *= maxX;
+            c->RegisterMeshUri(uri, c->UploadMesh(mesh));
+        };
+        add("models/bvh.gltf#mesh.0/lod1", 3.f);
+        add("models/bvh.gltf#mesh.1", 1000.f);
+        add("models/bvh.gltf#mesh.0/prim.2/lod1", 2000.f);
+        std::vector<uint8_t> img;
+        WorldPageSerializeStats stats;
+        cook(*c, img, stats);
+        ::tour::TransformHierarchy scene;
+        CookedStaticBvhOut cooked;
+        if (parse(img, scene, cooked, "bvh.family")) {
+            Check(cooked.tree.nodes.size() == 1 && cooked.tree.nodes.front().bounds.mx.x == 3.f,
+                  "bvh.family.only-own-lod-siblings");
+        }
+    }
+    {
         // (a) The populated form: one static mesh row -> one prim, leaf
         // root, the quad's world AABB under the identity transform.
         auto c = mkCluster();
