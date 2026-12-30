@@ -565,6 +565,25 @@ class IslandPopulationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "flatter"):
             scale.placements([record], lambda xz: xz[:, 1])
 
+    def test_reference_card_on_a_finished_floor(self):
+        record = {"footXZ": [5., 8.], "cameraXZ": [10., 8.], "footY": 35.32}
+        p, q = scale.placements(
+            [dict(record, footY=np.float64(35.32)), {"footXZ": [4., 7.], "cameraXZ": [4., 12.]}],
+            lambda xz: np.full(len(xz), 31.))
+        np.testing.assert_allclose(p[0], [5., 35.32, 8.])
+        self.assertAlmostEqual(p[1], np.pi/2.)
+        np.testing.assert_allclose(q[0], [4., 31., 7.])
+        for bad in (None, True, "15", np.nan, np.inf):
+            with self.assertRaisesRegex(ValueError, "footY"):
+                scale.placements([dict(record, footY=bad)], None)
+        with tempfile.TemporaryDirectory() as folder, patch.object(sys, "path", [str(TOOLS)]+sys.path):
+            out = Path(folder)
+            with patch.object(scale.subprocess, "run"):
+                scale.stage(out, out, [record], [])
+            model = out/"content/models/ScaleReference/ScaleReference.gltf"
+            doc = json.loads(model.read_text(encoding="utf-8"))
+            self.assertAlmostEqual(doc["nodes"][0]["translation"][1], 35.32)
+
     def test_reference_card_exports_as_unlit_and_shadow_free(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(sys, "path", [str(TOOLS)]+sys.path):
             out = Path(folder)

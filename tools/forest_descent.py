@@ -678,7 +678,7 @@ if __name__ == "__main__":
     parser.add_argument("--erosion-region", type=float, nargs=3, action="append", metavar=("X", "Z", "RADIUS"),
                         help="Limit erosion to the union of feathered circles in world metres, repeat for each area")
     parser.add_argument("--scale-reference", type=Path, metavar="JSON",
-                        help="Reference renders only. Place 1.78 m human sprites at footXZ facing cameraXZ")
+                        help="Reference renders only. Place 1.78 m humans at footXZ facing cameraXZ, with optional floor footY")
     parser.add_argument("--skip-probes", action="store_true", help="Quick preview without the GPU reflection bake")
     parser.add_argument("--weather", choices=("clear", "storm", "heavyStorm"),
                         help="Fix one profile for both probe capture and playback. Defaults to the map.")
