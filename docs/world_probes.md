@@ -130,6 +130,17 @@ to 640 × 360 while retaining the probe dimensions, ray count and sun keys.
 Use the normal size for performance comparisons. The separate cubemap sweep renders 512 × 512 linear HDR faces and resolves
 to 128 × 128 before filtering. Allow 240 MiB of raw faces per site.
 
+Run `python tools/world_probe_plan.py audit survey --also survey2` before
+collection to check shared DDGI probes across districts from the same
+bake. This optional NumPy check reads the ten irradiance grids and the
+shared visibility grid. Use `--job <id>` to check a finished district
+while others bake. Invalid samples, changing probe validity or movement
+over 0.1 mm between sun keys fail the audit. Exit 2 means that shared faces
+at the same spacing differ. The JSON report includes example page pairs.
+Compare their weather, geometry and lighting inputs before rebaking.
+Review empty pages against terrain heights. A fully buried page can be
+empty by design. Valid counts include shared probes once per page.
+
 Use `collect survey joined --also survey2` for disjoint districts from
 the same world. Collection checks expected page names, layout, solar
 headers, lengths, duplicate positions and the face data before publishing

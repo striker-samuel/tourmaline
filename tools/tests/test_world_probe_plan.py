@@ -133,6 +133,60 @@ class ProbePlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             planner.coverage_plan(Cliff(), 230, 2, None, 18, 0, 5)
 
+    def test_audit_checks_faces_across_jobs_and_all_solar_keys(self):
+        try:
+            import numpy as np
+        except ModuleNotFoundError:
+            self.skipTest("NumPy unavailable")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jobs = []
+            for n, (x, y, z) in enumerate([(-1, 0, 0), (0, 0, 0), (0, 1, 0), (0, 0, 1)]):
+                key = [x, y, z, 0]
+                folder = root / str(n)
+                folder.mkdir()
+                jobs.append((root, dict(id=folder.name, pages=[key])))
+                page = folder / planner.page_name(key)
+                (folder / "ddgimanifest").write_text(page.name)
+                with page.open("wb") as file:
+                    file.write(planner.HEADER.pack(0x44444750, 2, x, y, z, 14*x, 14*y, 14*z, 2,
+                                                   8, 8, 8, 512, 1, 1, 1, 1, 5324800, 1048576, 0, 9))
+                    file.truncate(6373496)
+            a = planner.audit_pages(jobs)
+            self.assertEqual(len(a["emptyPages"]), 4)  # wholly underground pages are legal
+            self.assertEqual((a["sharedFaces"], a["mismatchedFaces"]), (3, 0))
+
+            page = root / "1" / "0_0_0.ddgipage"
+            data = np.fromfile(page, offset=planner.HEADER.size, dtype="<f4")
+            irr = data[:-512*256*2].reshape(10, 8, 8, 8, 65, 4)
+            vis = data[-512*256*2:].reshape(8, 8, 8, 256, 2)
+
+            def audit():
+                with page.open("r+b") as f:
+                    f.seek(planner.HEADER.size)
+                    data.tofile(f)
+                return planner.audit_pages(jobs)
+
+            irr[:, 1, 2, 3, :64, 3] = 1  # interior, no shared face
+            irr[-1, 2, 3, 0, 63, 2] = 1  # -x, last sun sample
+            irr[4, 2, 7, 5, 0, 0] = 1  # +y
+            vis[7, 2, 1, 255, 0] = 2  # +z
+            report = audit()
+            self.assertEqual(report["validProbesByLevel"], [1, 0, 0, 0])
+            self.assertEqual(report["mismatchedFaces"], 3)
+            self.assertEqual(sum(m["visibility"] for m in report["examples"]), 1)
+            irr[8, 1, 2, 3, 0, 3] = 0
+            with self.assertRaisesRegex(ValueError, "validity"):
+                audit()
+            irr[8, 1, 2, 3, 0, 3] = 1
+            irr[8, 1, 2, 3, 64, 0] = .2
+            with self.assertRaisesRegex(ValueError, "relocation"):
+                audit()
+            vis[6, 3, 2, 21, 0] = np.nan
+            with self.assertRaisesRegex(ValueError, "Invalid DDGI samples"):
+                audit()
+
     def test_collector_rejects_bad_keys_missing_data_and_repeated_pages(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

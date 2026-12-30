@@ -289,7 +289,7 @@ def bake_jobs(root, exe, pak, selected, compact_preview=False):
             raise ValueError(f"Incomplete GPU sweep in {folder}")
 
 
-def collect_pages(jobs, destination):
+def checked_pages(jobs):
     names = set()
     for root, job in jobs:
         folder = job_folder(root, job)
@@ -302,9 +302,76 @@ def collect_pages(jobs, destination):
             raise ValueError(f"Missing, extra or duplicate DDGI pages in {folder}")
         for name, key in expected.items():
             validate_page(folder / name, key)
-            shutil.copyfile(folder / name, destination / name)
+            yield tuple(key), folder / name
         names.update(expected)
+
+
+def collect_pages(jobs, destination):
+    names = []
+    for _, path in checked_pages(jobs):
+        shutil.copyfile(path, destination / path.name)
+        names.append(path.name)
     (destination / "ddgimanifest").write_text("".join(n+"\n" for n in sorted(names)), encoding="ascii")
+
+
+def audit_pages(jobs):
+    """Check actual solar samples, including faces shared by different bake jobs."""
+    import numpy as np
+
+    paths = dict(checked_pages(jobs))
+    if not paths:
+        raise ValueError("No solar DDGI pages to audit")
+
+    def read(key):
+        # DDGI pages store x fastest. The final irradiance row per probe
+        # carries relocation, and all solar keys share one set of moments.
+        data = np.memmap(paths[key], offset=HEADER.size, mode="r", dtype="<f4")
+        split = KEYS * 512 * 65 * 4
+        return (data[:split].reshape(KEYS, 8, 8, 8, 65, 4),
+                data[split:].reshape(8, 8, 8, 256, 2))
+
+    empty = []
+    totals = [0] * len(SPACINGS)
+    valid = [0] * len(SPACINGS)
+    faces = mismatches = 0
+    examples = []
+    for key in sorted(paths):
+        path = paths[key]
+        irr, moments = read(key)
+        if (not np.isfinite(irr).all() or not np.isfinite(moments).all()
+                or (irr[..., :64, :3] < 0).any() or (moments < 0).any()):
+            raise ValueError(f"Invalid DDGI samples in {path}")
+        mask = irr[..., :64, 3] > 0
+        if (mask != mask[:1, ..., :1]).any():
+            raise ValueError(f"Inconsistent probe validity in {path}")
+        offsets = irr[..., -1, :3]
+        if (np.abs(offsets - offsets[:1]) > 1e-4).any():
+            raise ValueError(f"Inconsistent solar relocation in {path}")
+        count = int(mask[0, ..., 0].sum())
+        if not count:
+            empty.append(path.name)
+        totals[key[3]] += 1
+        valid[key[3]] += count
+        for axis in range(3):
+            adjacent = list(key)
+            adjacent[axis] += 1
+            other = tuple(adjacent)
+            if other not in paths:
+                continue
+            faces += 1
+            nxt, visibility = read(other)
+            # Slice the two mapped pages without retaining a world-sized array.
+            high, low = [slice(None)] * 3, [slice(None)] * 3
+            high[2 - axis], low[2 - axis] = -1, 0
+            same_light = np.array_equal(irr[(slice(None), *high)], nxt[(slice(None), *low)])
+            same_depth = np.array_equal(moments[tuple(high)], visibility[tuple(low)])
+            if not (same_light and same_depth):
+                mismatches += 1
+                if len(examples) < 10:
+                    examples.append(dict(a=path.name, b=paths[other].name,
+                                         lightOrOffset=not same_light, visibility=not same_depth))
+    return dict(pages=len(paths), pagesByLevel=totals, validProbesByLevel=valid,
+                emptyPages=empty, sharedFaces=faces, mismatchedFaces=mismatches, examples=examples)
 
 
 def collection_jobs(roots):
@@ -382,6 +449,10 @@ def main():
     bake.add_argument("--exe", type=Path, required=True)
     bake.add_argument("--pak", type=Path, required=True)
     bake.add_argument("--job", action="append", help="Run selected job IDs only")
+    audit = commands.add_parser("audit", help="Check shared probes and solar samples before packing")
+    audit.add_argument("root", type=Path)
+    audit.add_argument("--also", action="append", type=Path, default=[])
+    audit.add_argument("--job", action="append", help="Audit only these completed districts")
     join = commands.add_parser("collect")
     join.add_argument("root", type=Path)
     join.add_argument("output", type=Path)
@@ -390,6 +461,18 @@ def main():
     args = parser.parse_args()
     if args.command == "bake":
         bake_jobs(args.root.resolve(), args.exe.resolve(), args.pak.resolve(), args.job, args.compact_preview)
+        return
+    if args.command == "audit":
+        jobs, _ = collection_jobs((args.root, *args.also))
+        if args.job:
+            missing = set(args.job).difference(job["id"] for _, job in jobs)
+            if missing:
+                parser.error(f"Unknown districts: {sorted(missing)}")
+            jobs = [(root, job) for root, job in jobs if job["id"] in args.job]
+        result = audit_pages(jobs)
+        print(json.dumps(result))
+        if result["mismatchedFaces"]:
+            raise SystemExit(2)
         return
     if args.command == "collect":
         collect(args.root, args.output, args.also)
