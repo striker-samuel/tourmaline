@@ -25,7 +25,7 @@ add_dependencies(Import CutoutMips CanopyCandidates)
 # Offline seam extraction uses the same optional mesh/mesh backend as the editor.
 add_executable(SeamBaker seam_baker.cpp)
 target_link_libraries(SeamBaker PRIVATE engine source_import)
-set_target_properties(SeamBaker PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+set_target_properties(SeamBaker PROPERTIES OUTPUT_NAME seambaker RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 tourmaline_stage_sdl3(SeamBaker)
 if(TOURMALINE_EDITOR_CGAL_INTERSECTIONS)
     find_package(CGAL 6.2 REQUIRED)
