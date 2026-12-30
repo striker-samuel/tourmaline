@@ -39,7 +39,7 @@ const EditorApp::SurfaceTargets& EditorApp::BrushTargets() {
              },
              [](EditorApp& a) { a.m_scatterPaintLast = glm::vec2(-1e9f); },
              [](EditorApp& a, StrokeEnd end) {
-                 const auto& target = a.ActiveCam().target;
+                 const auto& target = a.ActiveCam().pivot();
                  if (a.m_placement.finishPaint(end == StrokeEnd::Cancel,
                                                glm::vec2(target.x, target.z)) &&
                      end == StrokeEnd::Commit)

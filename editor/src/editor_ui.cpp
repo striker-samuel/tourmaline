@@ -417,7 +417,8 @@ void EditorApp::DrawWorldMapPanel() {
     const auto command = std::exchange(m_mapCommand, tour::worldmap::Command::None);
     if (m_ecotopes.layerPicker(m_world.get(), m_landscape.directory))
         SelectMapSource(true);
-    if (m_ecotopes.draw(ActiveCam().target,
+    auto mapTarget = ActiveCam().pivot();
+    if (m_ecotopes.draw(mapTarget,
                         command,
                         m_mapReadout,
                         stylus,
@@ -428,6 +429,10 @@ void EditorApp::DrawWorldMapPanel() {
                         m_landscape.heightRevision,
                         m_world.get(),
                         &m_atmosphere)) {
+        if (mapTarget != ActiveCam().pivot()) {
+            ActiveCam().terrainFocus.reset();
+            ActiveCam().target = mapTarget;
+        }
         FinishMapStroke();
         m_mapHasTerrain = m_ecotopes.document() != nullptr;
         return;
@@ -530,7 +535,7 @@ void EditorApp::DrawWorldMapPanel() {
             if (visible(m_selected) && ImGui::MenuItem("Selection"))
                 m_map.view.focus(wm::xz(scene->globalTransform[m_selected][3]));
             if (!bound && ImGui::MenuItem("Orbit target"))
-                m_map.view.focus(wm::xz(camera.target));
+                m_map.view.focus(wm::xz(camera.pivot()));
             if (scene)
                 wm::zoneLocations(m_map, *scene, visible);
         },
@@ -780,11 +785,13 @@ void EditorApp::DrawWorldMapPanel() {
     if (canvas.click) {
         if (hit != UINT32_MAX)
             SetSelection(hit);
-        else if (!bound)
+        else if (!bound) {
+            camera.terrainFocus.reset();
             camera.target = glm::vec3(cursor.x, ground.value_or(camera.target.y), cursor.y);
+        }
     }
     if (m_map.camera && !bound)
-        draw->AddCircle(canvas.project(wm::xz(camera.target)), 5, wm::mint, 16, 1.5f);
+        draw->AddCircle(canvas.project(wm::xz(camera.pivot())), 5, wm::mint, 16, 1.5f);
     canvas.camera(eye, forward);
 
     if (scatter && !inspect)

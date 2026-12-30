@@ -1590,8 +1590,11 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                 if (!(all ? FrameAll() : FrameSelection()))
                     return {"no_viewport"};
             }
-            result.data = tcp::FrameInfo{xyz(cam.target),
-                                         cam.dist,
+            const float distance = cam.terrainFocus && cam.type == EditorCam::Type::Perspective
+                                       ? glm::distance(EditorCamEye(cam), cam.pivot())
+                                       : cam.dist;
+            result.data = tcp::FrameInfo{xyz(cam.pivot()),
+                                         distance,
                                          cam.orthoHalfH,
                                          cam.farClip,
                                          cam.type == EditorCam::Type::Orthographic};

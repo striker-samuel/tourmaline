@@ -219,6 +219,12 @@ struct EditorCam {
     float orthoHalfH = 10.0f;
     // A clicked surface is an orbit pivot, independent of node selection.
     std::optional<glm::vec3> terrainFocus;
+
+    // target stays on the optical axis. Picking a surface may put the
+    // working pivot anywhere in the viewport without changing the lens.
+    const glm::vec3& pivot() const {
+        return terrainFocus ? *terrainFocus : target;
+    }
 };
 
 // Eye position (orbit). For ortho the distance only positions the eye;

@@ -1375,7 +1375,7 @@ void EditorApp::DraftCreateLight(bool spot) {
                   ? sel
                   : DefaultCreateParent();
     c.afterText = UniqueLightName(spot);
-    c.afterVec = ActiveCam().target;
+    c.afterVec = ActiveCam().pivot();
     c.lightType = spot ? 2u : 1u;
     c.lightColor = glm::vec3(1.0f, 0.95f, 0.85f);
     c.lightIntensity = spot ? 1500.0f : 800.0f;
@@ -1403,7 +1403,7 @@ void EditorApp::DraftCreateCamera() {
     // Spawn at the active camera target, aimed back at the active camera
     // eye (so the first look-through frames what you were seeing).
     const EditorCam& cam = ActiveCam();
-    c.afterVec = cam.target;
+    c.afterVec = cam.pivot();
     const glm::vec3 eye = EditorCamEye(cam);
     glm::vec3 d = cam.target - eye;
     if (glm::length(d) < 1e-6f)
@@ -1439,7 +1439,7 @@ void EditorApp::DraftCreateAudioSource() {
     // emitter is a world-placement authoring act). The payload plants
     // DEFAULT (spatial, 1/30 m distances, no slots); the properties +
     // sound slots edit in the inspector right after.
-    c.afterVec = ActiveCam().target;
+    c.afterVec = ActiveCam().pivot();
     Do(c);
 }
 
@@ -1503,7 +1503,7 @@ void EditorApp::DraftCreateSpatialVolume() {
                   ? sel
                   : DefaultCreateParent();
     c.afterText = name;
-    c.afterVec = ActiveCam().target;
+    c.afterVec = ActiveCam().pivot();
     c.svec = glm::vec3(8.0f, 4.0f, 8.0f);
     Do(c);
 }
@@ -1563,7 +1563,7 @@ void EditorApp::DraftCreateLocator() {
     // Spawn at the active camera target (what you're looking at — the
     // most likely intent for a spawn point / trigger / patrol marker).
     const EditorCam& cam = ActiveCam();
-    c.afterVec = cam.target;
+    c.afterVec = cam.pivot();
     c.vec4 = glm::vec4(0.0f); // no rotation
     c.svec = glm::vec3(1.0f); // unit scale
     Do(c);
@@ -1924,7 +1924,7 @@ void EditorApp::DraftCreateAudioRoom() {
                   ? sel
                   : DefaultCreateParent();
     c.afterText = UniqueAudioRoomName();
-    c.afterVec = ActiveCam().target;
+    c.afterVec = ActiveCam().pivot();
     c.svec = glm::vec3(8.0f, 4.0f, 8.0f); // 8x4x8 m authoring box
     Do(c);
 }
@@ -2020,7 +2020,7 @@ void EditorApp::DraftCreateGiVolume() {
                   ? sel
                   : DefaultCreateParent();
     c.afterText = UniqueGiVolumeName();
-    c.afterVec = ActiveCam().target;
+    c.afterVec = ActiveCam().pivot();
     c.svec = glm::vec3(8.0f); // 8 m authoring box
     c.giVolumePriority = 0;
     c.giVolumeSpacing = 0.5f;
@@ -2329,7 +2329,7 @@ void EditorApp::DraftCreateCubemap() {
                   : DefaultCreateParent();
     c.afterText = UniqueCubemapName();
     // Use active cam target as default position; user can override via gizmo
-    c.afterVec = ActiveCam().target;
+    c.afterVec = ActiveCam().pivot();
     c.cubemapRadius = 1.5f;
     Do(c);
 }

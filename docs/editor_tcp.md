@@ -1041,7 +1041,7 @@ stays the same.
 | `gizmo S mode move\|rotate\|scale` | Choose the W, E or R transform tool. |
 | `gizmo S mode cycle` | Cycle Move, Rotate and Scale with the same handler as the toolbar button and G. |
 | `frame S [all]` | Fit the selection or last clicked terrain patch (F), or all mesh instances (Shift+F). Returns target, distance, projection and far clip. |
-| `frame S terrain U V` | Pivot on visible terrain at normalized primary viewport coordinates in [0,1). A nearer scene mesh blocks the hit. |
+| `frame S terrain U V` | Set the orbit and zoom pivot on visible terrain at normalized primary viewport coordinates in [0,1). The reply gives the pivot and its distance. The camera pose and zoom stay fixed. A nearer mesh blocks the hit. Use `frame S` to center it. |
 | `frame S camera X Y Z DX DY DZ` | Place the primary perspective eye with a nonzero forward direction. The initial pivot is 10 m ahead. |
 | `bounds S [N]` | Read the world-space minimum and maximum XYZ of the selection or a node subtree without changing selection. |
 | `bounds S all` | Scan current mesh poses across the scene, including transform edits since the last topology change. |

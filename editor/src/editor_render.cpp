@@ -2232,7 +2232,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                         m_volumeBrushEnd = snap;
                     } else {
                         // Construction-plane fallback is resolved by the ray below.
-                        m_volumeBrushStart = glm::vec3(0.0f, ActiveCam().target.y, 0.0f);
+                        m_volumeBrushStart = glm::vec3(0.0f, ActiveCam().pivot().y, 0.0f);
                     }
                 }
             }

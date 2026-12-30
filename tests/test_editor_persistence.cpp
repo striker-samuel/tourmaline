@@ -3,6 +3,7 @@
 
 // Exercise the real editor history, file writer and loader without a window or GPU.
 #include "editor_app.h"
+#include "editor_camera_gestures.h"
 #include <Engine/App/world.h>
 #include <Engine/App/world_page.h>
 #include <Engine/Scene/scene.h>
@@ -354,6 +355,68 @@ struct CommandPersistenceFixture {
                 "attribute payload cannot resolve a stale key");
     }
 
+    static void terrainPivot(const fs::path& path) {
+        auto app = open(path);
+        auto& field = app->m_world->terrainSource.hfield;
+        field.meta.worldSize = field.meta.hTileSize = 128;
+        field.meta.originX = field.meta.originZ = -64;
+        field.meta.hRes = 32;
+        field.meta.baseY = -5;
+        field.meta.range = 10;
+        field.tiles.emplace_back(field.meta.HeightBytes(), 128);
+        app->m_landscape.ready = true;
+        app->SetupDefaultCameras();
+        auto& vp = app->m_viewports[0];
+        vp.rect = {0, 0, 800, 600};
+        for (int index : {0, 1}) {
+            vp.camIdx = index;
+            auto& cam = app->ActiveCam();
+            if (index == 0) {
+                cam.target = glm::vec3(0.f);
+                cam.dist = 18.f;
+                cam.pitch = -.65f;
+                cam.yaw = .35f;
+            }
+            auto matrix = [&] { return EditorCamProj(cam, 4.f / 3.f) * EditorCamView(cam); };
+            auto screen = [&] {
+                const auto clip = matrix() * glm::vec4(cam.pivot(), 1.f);
+                return glm::vec2(clip) / clip.w;
+            };
+            vp.viewProj = matrix();
+            require(!app->FocusTerrain(0, 580, 330, .1f) && !cam.terrainFocus,
+                    "nearer geometry blocks the terrain pick");
+            require(app->FocusTerrain(0, 580, 330, 1000.f), "pick off-center terrain");
+            app->ClearSelection();
+            require(vp.viewProj == matrix() && cam.terrainFocus && cam.target != cam.pivot(),
+                    "terrain click changes only the anchor");
+            const auto point = cam.pivot();
+            const auto pixel = screen();
+            require(glm::distance(pixel, glm::vec2(.45f, .1f)) < .002f, "anchor under cursor");
+            const float distance = glm::distance(EditorCamEye(cam), point);
+            if (index == 0) {
+                OrbitGesture{60, 30, 0, true, false, false}.apply(cam, 500.f);
+                require(glm::distance(pixel, screen()) < .0001f && cam.pivot() == point &&
+                            std::abs(glm::distance(EditorCamEye(cam), point) - distance) < .001f &&
+                            matrix() != vp.viewProj,
+                        "orbit around the hit without dragging it to center");
+            }
+            const float size = cam.orthoHalfH;
+            OrbitGesture{0, 0, 1, false, false, false}.apply(cam, 500.f);
+            require(glm::distance(pixel, screen()) < .0001f && cam.pivot() == point &&
+                        (index ? cam.orthoHalfH < size
+                               : glm::distance(EditorCamEye(cam), point) < distance),
+                    "wheel zoom keeps the picked point fixed");
+            OrbitGesture{0, -30, 0, false, false, true}.apply(cam, 500.f);
+            require(glm::distance(pixel, screen()) < .0001f && cam.pivot() == point,
+                    "drag zoom keeps the picked point fixed");
+            OrbitGesture{24, 10, 0, false, true, false}.apply(cam, 500.f);
+            require(glm::distance(pixel, screen()) < .0001f && cam.pivot() != point,
+                    "pan translates the pivot along with the camera");
+            require(app->FrameSelection() && glm::length(screen()) < .0001f,
+                    "explicit frame centers the working point");
+        }
+    }
+
     static void terrain(const fs::path& path) {
         auto app = open(path);
         app->m_world->EnsureDynamicPage(nullptr).SetOfflineMode(true);
@@ -596,6 +659,7 @@ int main() {
         editor::CommandPersistenceFixture::importReference(root / "Imported.tour");
         editor::CommandPersistenceFixture::orphan(root / "Orphan.tour");
         editor::CommandPersistenceFixture::structural(root / "Structural.tour");
+        editor::CommandPersistenceFixture::terrainPivot(root / "TerrainPivot.tour");
         editor::CommandPersistenceFixture::terrain(root / "Terrain.tour");
         editor::CommandPersistenceFixture::gesture(root / "Gesture.tour");
         editor::CommandPersistenceFixture::savePoint(root / "SavePoint.tour");

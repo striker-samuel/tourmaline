@@ -2048,7 +2048,10 @@ void EditorApp::UpdateCamera(float dt) {
         m_input.isKeyHeld(tour::Key::LeftControl) || m_input.isKeyHeld(tour::Key::RightControl);
     const bool right = m_input.isMouseButtonHeld(tour::TOUR_MOUSE_BUTTON_RIGHT);
     const bool left = m_input.isMouseButtonHeld(tour::TOUR_MOUSE_BUTTON_LEFT);
-    const bool emptyOrbit = !BrushActive() && m_selected == UINT32_MAX && !m_vpBoxDragging;
+    // A normal left press starts picking or box selection later in this
+    // frame. Its accumulated hover delta must never start an orbit.
+    const bool emptyOrbit = !BrushActive() && m_selected == UINT32_MAX && !m_vpBoxDragging &&
+                            !m_input.isMouseButtonPressed(tour::TOUR_MOUSE_BUTTON_LEFT);
     OrbitGesture{float(m_input.getMouseDeltaX()),
                  float(m_input.getMouseDeltaY()),
                  float(m_input.getScrollDeltaY()),
@@ -2108,12 +2111,13 @@ bool EditorApp::FrameSelection() {
         const bool ortho = cam.type == EditorCam::Type::Orthographic;
         if (m_viewports[m_activeVp].boundNode >= 0)
             return false;
+        const float range = glm::distance(EditorCamEye(cam), point);
         cam.target = point;
         if (ortho)
             cam.orthoHalfH = std::min(cam.orthoHalfH, local * 1.25f);
         else
             cam.dist =
-                std::min(cam.dist,
+                std::min(std::max(cam.nearClip * 2.f, range),
                          std::max(cam.nearClip * 2.f,
                                   local * 1.25f / std::tan(glm::radians(cam.fovYDeg * .5f))));
         return true;

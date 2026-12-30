@@ -623,13 +623,8 @@ bool EditorApp::FocusTerrain(int vp, float x, float y, float nearest) {
         MouseRay(x, y, {uint32_t(view.rect.w), uint32_t(view.rect.h)}, view.viewProj, origin);
     if (!SceneTerrain::intersect(m_world->terrainSource.hfield, origin, dir, nearest, point))
         return false;
-    if (cam.type == EditorCam::Type::Perspective) {
-        const auto offset = EditorCamEye(cam) - point;
-        cam.dist = std::max(.05f, glm::length(offset));
-        cam.pitch = -std::asin(std::clamp(offset.y / cam.dist, -1.f, 1.f));
-        cam.yaw = std::atan2(offset.x, offset.z);
-    }
-    cam.target = point;
+    // Store only the hit. Even an off-axis pick must leave the entire
+    // view/projection unchanged. F is the explicit request to reframe.
     cam.terrainFocus = point;
     return true;
 }

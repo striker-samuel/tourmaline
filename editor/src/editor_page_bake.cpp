@@ -142,7 +142,7 @@ tcp::PageInfo EditorApp::PageAction(PageOp op, const tcp::PagePlan& p, float hou
         info.issue = "no_terrain";
         return status();
     } else {
-        add(ActiveCam().target, p.radius);
+        add(ActiveCam().pivot(), p.radius);
     }
     const std::vector<Key> keys(pages.begin(), pages.end());
     info.count = uint32_t(keys.size());

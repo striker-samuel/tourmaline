@@ -725,7 +725,7 @@ void EditorApp::BindWorldNotes(bool reload) {
     if (!path.empty())
         path += ".notes";
     if (reload || path != m_notes.path) {
-        m_notes.bind(std::move(path), m_world ? ActiveCam().target : glm::vec3{}, reload);
+        m_notes.bind(std::move(path), m_world ? ActiveCam().pivot() : glm::vec3{}, reload);
         for (auto& reading : m_noteReading)
             reading = {};
     }
@@ -769,7 +769,7 @@ tcp::Result EditorApp::TcpNotes(const tcp::Action& a) {
             return {error};
         if (c.op != Op::Delete)
             m_presence.mark(m_tcpScene, a.session, draft.point);
-        doc.select(-1, ActiveCam().target);
+        doc.select(-1, ActiveCam().pivot());
     }
     info.total = unsigned(doc.list.size());
     info.revision = doc.revision;
@@ -815,7 +815,7 @@ void EditorApp::DrawWorldNotesPanel() {
     }
     if (pending) {
         if (ImGui::Button("Discard draft"))
-            state.select(state.selected, ActiveCam().target);
+            state.select(state.selected, ActiveCam().pivot());
     } else {
         if (ImGui::Button("Reload"))
             BindWorldNotes(true);
@@ -825,7 +825,7 @@ void EditorApp::DrawWorldNotesPanel() {
         }
         ImGui::SameLine();
         if (ImGui::Button("New at target"))
-            state.select(-1, ActiveCam().target);
+            state.select(-1, ActiveCam().pivot());
     }
     const auto& style = ImGui::GetStyle();
     if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + ImGui::CalcTextSize("Use pivot").x +
@@ -848,7 +848,7 @@ void EditorApp::DrawWorldNotesPanel() {
             const auto label = std::to_string(i + 1) + "  " + tour::notes::labels[n.kind] + "  " +
                                n.text.substr(0, n.text.find('\n'));
             if (ImGui::Selectable(label.c_str(), state.selected == i))
-                state.select(i, ActiveCam().target);
+                state.select(i, ActiveCam().pivot());
             ImGui::PopStyleColor();
             ImGui::PopID();
         }
@@ -868,7 +868,7 @@ void EditorApp::DrawWorldNotesPanel() {
     auto commit = [&](const tour::notes::Note* replacement) {
         state.error = state.commit(state.revision, state.selected, replacement);
         if (!state.error)
-            state.select(-1, ActiveCam().target);
+            state.select(-1, ActiveCam().pivot());
     };
     ImGui::BeginDisabled(state.conflict || !draft.valid() ||
                          (!editing && state.list.size() >= tour::notes::limit));

@@ -364,7 +364,7 @@ void EditorApp::EvaluatePlacement(uint64_t graph,
         // (a copy — paints mark the preview dirty for a rebuild).
         bool live = false;
         if (cr.terrainBind == kSceneTerrain) {
-            const auto& focus = ActiveCam().target;
+            const auto& focus = ActiveCam().pivot();
             glm::vec2 lo(focus.x, focus.z), hi = lo;
             const auto iter = m_placement.paintStamps.find(graph);
             static const std::vector<PaintStamp> empty;
