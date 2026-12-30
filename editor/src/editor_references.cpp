@@ -832,14 +832,7 @@ void EditorApp::ProcessReferenceRequest() {
         request.index < m_references.size()) {
         const auto start = std::chrono::steady_clock::now();
         const auto* binding = m_referenceLayout.prefab(request.index);
-        // Keep the narrow, unedited case fast. An edited occurrence can
-        // carry parent/override/undo addresses which need the full remap.
-        const bool simpleHistory =
-            std::all_of(m_history.begin(), m_history.end(), [](const auto& c) {
-                return c.verb == EditVerb::CreateCubemap ||
-                       c.verb == EditVerb::CreateExportSettings;
-            });
-        if (binding && simpleHistory) {
+        if (binding) {
             auto& w = *m_world;
             auto& scene = w.m_hierarchy;
             auto& page = w.pages.front()->m_hierarchy;
@@ -858,8 +851,42 @@ void EditorApp::ProcessReferenceRequest() {
                         return false;
                 return true;
             };
+            // Capture local TRS overrides while their names and slots still exist.
+            // These commands now belong to the absent reference, just as on a full
+            // replay. Keeping them in live undo would address retired node slots.
+            std::vector<tour::Command> pending;
+            const auto preserveHistory = [&] {
+                for (const auto& edit : m_history) {
+                    if (edit.verb == EditVerb::CreateCubemap ||
+                        edit.verb == EditVerb::CreateExportSettings)
+                        continue;
+                    if (edit.verb != EditVerb::Translate && edit.verb != EditVerb::Rotate &&
+                        edit.verb != EditVerb::Scale)
+                        return false;
+                    if (!owns(edit.node))
+                        continue;
+                    auto& row = pending.emplace_back();
+                    if (!m_orphanTourCmds.empty() || !CmdToTour(*this, edit, row) ||
+                        row.node != edit.node || row.name.empty() || !row.uuid.empty() ||
+                        (row.verb != tour::Verb::SetTranslate &&
+                         row.verb != tour::Verb::SetRotate && row.verb != tour::Verb::SetScale))
+                        return false;
+                }
+                return true;
+            };
             if (mappedInPlace() && PlainMeshRange(scene, anchor, first, end) &&
-                PlainMeshRange(page, anchor, first, end)) {
+                PlainMeshRange(page, anchor, first, end) && preserveHistory()) {
+                const auto preserved = pending.size();
+                if (preserved) {
+                    m_orphanTourCmds = std::move(pending);
+                    std::erase_if(m_history, [&](const EditCmd& edit) {
+                        return owns(edit.node) &&
+                               (edit.verb == EditVerb::Translate || edit.verb == EditVerb::Rotate ||
+                                edit.verb == EditVerb::Scale);
+                    });
+                    m_historyCursor = m_history.size();
+                    SetTourDirty(false);
+                }
                 if (owns(m_selected) || std::any_of(m_selection.begin(), m_selection.end(), owns))
                     SetSelection(anchor);
                 // All descendants go away together. Sever the two parent
@@ -901,6 +928,7 @@ void EditorApp::ProcessReferenceRequest() {
                 Log("Unloaded " + m_references[request.index].name + " in place (" +
                     std::to_string(end - first) + " nodes, " +
                     std::to_string(before - w.drawItems.size()) + " draws, " +
+                    std::to_string(preserved) + " retained overrides, " +
                     std::to_string(elapsed.count()) + " ms).");
                 return;
             }
