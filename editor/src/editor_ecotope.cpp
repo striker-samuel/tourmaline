@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <memory>
 #include <stb_image.h>
@@ -172,8 +173,7 @@ uint64_t fingerprint(const std::vector<uint8_t>& data) {
     return hash;
 }
 
-std::vector<Pixel> decode(const fs::path& path, int size, uint64_t* hash = nullptr) {
-    const auto bytes = readFile(path);
+std::vector<Pixel> decodeBytes(const fs::path& path, int size, const std::vector<uint8_t>& bytes) {
     int w, h, channels;
     if (!stbi_info_from_memory(bytes.data(), int(bytes.size()), &w, &h, &channels) || w != size ||
         h != size || channels != 4 || stbi_is_16_bit_from_memory(bytes.data(), int(bytes.size())))
@@ -184,11 +184,17 @@ std::vector<Pixel> decode(const fs::path& path, int size, uint64_t* hash = nullp
         stbi_image_free);
     if (!image)
         throw std::runtime_error("Cannot decode " + path.filename().string());
-    if (hash)
-        *hash = fingerprint(bytes);
     std::vector<Pixel> out(size * size);
     std::memcpy(out.data(), image.get(), out.size() * sizeof(Pixel));
     return out;
+}
+
+std::vector<Pixel> decode(const fs::path& path, int size, uint64_t* hash = nullptr) {
+    const auto bytes = readFile(path);
+    auto result = decodeBytes(path, size, bytes);
+    if (hash)
+        *hash = fingerprint(bytes);
+    return result;
 }
 
 glm::vec4 weights(Pixel p) {
@@ -491,6 +497,23 @@ void Document::load(const fs::path& directory) {
     if (blocks > maxMaskTilesPerAxis || n > int(SourceGrid::maxTiles) ||
         !std::isfinite(meta.baseY + meta.range))
         throw std::runtime_error("Editor limit is 160 x 160 masks and 8 x 8 height tiles");
+    tiles.resize(blocks * blocks);
+    // The paint stream owns paint/used, while mask workers write pixels and
+    // fingerprint only. Join before computing revisions or applying roads.
+    auto paintLoad = std::async(std::launch::async, [this] {
+        savedEcotopeBytes = EcotopeTable::Read(root);
+        savedPaintStamp = fingerprint(savedEcotopeBytes);
+        const auto& data = savedEcotopeBytes;
+        if (!data.empty())
+            ecotopes = EcotopeTable::Decode(data, blocks, side, [&](unsigned i, auto t) {
+                auto& live = tiles[i].live;
+                for (const auto& m : t)
+                    for (unsigned j = 0; j < 4; ++j)
+                        if (m.weight[j])
+                            live.used |= 1u << m.index[j];
+                live.paint = std::move(t);
+            });
+    });
     heights.resize(size_t(heightWidth) * heightWidth);
     heightStamps.resize(n * n);
     loadGrid(n, heightReaders, [&](unsigned tile, unsigned x, unsigned z) {
@@ -502,36 +525,35 @@ void Document::load(const fs::path& directory) {
                 heights[(z * hSide + j) * heightWidth + x * hSide + i] = uint16_t(p.r * 256 + p.g);
             }
     });
-    tiles.resize(blocks * blocks);
-    savedEcotopeBytes = EcotopeTable::Read(root);
-    savedPaintStamp = fingerprint(savedEcotopeBytes);
-    const auto& data = savedEcotopeBytes;
-    if (!data.empty())
-        ecotopes = EcotopeTable::Decode(data, blocks, side, [&](unsigned i, auto t) {
-            auto& live = tiles[i].live;
-            for (const auto& m : t)
-                for (unsigned j = 0; j < 4; ++j)
-                    if (m.weight[j])
-                        live.used |= 1u << m.index[j];
-            live.paint = std::move(t);
-        });
+    const auto first = mask(0);
+    const auto oceanBytes = readFile(first);
+    const auto ocean =
+        std::make_shared<const std::vector<Pixel>>(decodeBytes(first, side, oceanBytes));
+    tiles[0].fingerprint = fingerprint(oceanBytes);
+    loadGrid(blocks, maskReaders, [&](unsigned i, unsigned, unsigned) {
+        auto& t = tiles[i];
+        if (i) {
+            const auto file = mask(i);
+            const auto bytes = readFile(file);
+            // Compare exact compressed bytes. No hash collision can replace a land tile.
+            if (bytes != oceanBytes) {
+                t.fingerprint = fingerprint(bytes);
+                auto decoded = decodeBytes(file, side, bytes);
+                if (decoded != *ocean)
+                    t.live.pixels = std::move(decoded);
+            } else
+                t.fingerprint = tiles[0].fingerprint;
+        }
+        if (t.live.pixels.empty())
+            t.live.shared = ocean;
+    });
+    paintLoad.get();
     reloadRoads();
     serial = 0;
     savedTable = ecotopes;
     const auto layout = maskLayout(meta.resolution);
-    const auto ocean =
-        std::make_shared<const std::vector<Pixel>>(decode(mask(0), side, &tiles[0].fingerprint));
-    loadGrid(blocks, maskReaders, [&](unsigned i, unsigned, unsigned) {
-        auto& t = tiles[i];
-        if (i) {
-            auto decoded = decode(mask(i), side, &t.fingerprint);
-            if (decoded != *ocean)
-                t.live.pixels = std::move(decoded);
-        }
-        if (t.live.pixels.empty())
-            t.live.shared = ocean;
-        tiles[i].savedStamp = tiles[i].live.stamp(ecotopes, layout);
-    });
+    for (auto& t : tiles)
+        t.savedStamp = t.live.stamp(ecotopes, layout);
 }
 
 void Document::reloadRoads() {
