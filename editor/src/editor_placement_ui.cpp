@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 
 #include <imgui.h>
 
@@ -26,6 +27,10 @@ constexpr float kRowH = 20.0f;
 
 const char* DisplayName(NodeKind kind) {
     switch (kind) {
+    case NodeKind::AudioEmitter:
+        return "Point emitter";
+    case NodeKind::Soundscape:
+        return "Soundscape";
     case NodeKind::RayWorld:
         return "RT world";
     case NodeKind::Canopy:
@@ -225,6 +230,23 @@ void EditorApp::DrawPlacementParams(GraphDoc&, PNode& target) {
                 return m_placement.editKnob(target.id, knob.name, *value, first) ==
                        KnobEdit::Changed;
             });
+        }
+        if (target.kind == NodeKind::AudioEmitter || target.kind == NodeKind::Soundscape) {
+            char clip[256];
+            std::snprintf(clip, sizeof clip, "%s", GetAttrS(target, "sound").c_str());
+            attr::LabelCell("Loop", "Project WAV under content");
+            ImGui::SetNextItemWidth(-1.f);
+            const bool apply =
+                ImGui::InputText("##loop", clip, sizeof clip, ImGuiInputTextFlags_EnterReturnsTrue);
+            if ((apply || ImGui::IsItemDeactivatedAfterEdit()) &&
+                m_placement.setAudioClip(target.id, clip)) {
+                MarkPlacementDirty();
+                SetTourDirty(true);
+                AutosaveTour();
+            }
+            if (!tour::ValidPlacementSoundPath(clip))
+                ImGui::TextWrapped("Use content/audio/clip.wav");
+            ImGui::TextWrapped("Bake audio after changing placements or settings.");
         }
         if (target.kind == NodeKind::RayWorld) {
             if (ReadKnobAs<int>(target, "representation") == int(RayShape::Isosurface)) {
@@ -455,6 +477,66 @@ void EditorApp::DrawPlacementGraph() {
         beside("Refresh");
         if (ImGui::Button("Refresh"))
             MarkPlacementDirty();
+        beside("Audio...");
+        if (ImGui::Button("Audio..."))
+            ImGui::OpenPopup("Layer audio");
+        if (ImGui::BeginPopup("Layer audio")) {
+            namespace fs = std::filesystem;
+            static char clip[256]{};
+            static std::vector<std::string> clips;
+            static std::string feedback;
+            if (ImGui::IsWindowAppearing()) {
+                feedback.clear();
+                clips.clear();
+                std::error_code ec;
+                const fs::path root(m_projectRoot);
+                if (!root.empty()) {
+                    for (fs::directory_iterator it(root / "content/audio", ec), end;
+                         !ec && it != end;
+                         it.increment(ec))
+                        if (it->path().extension() == ".wav" && it->is_regular_file(ec))
+                            clips.push_back(it->path().lexically_relative(root).generic_string());
+                }
+                std::sort(clips.begin(), clips.end());
+                std::snprintf(clip, sizeof clip, "%s", clips.empty() ? "" : clips.front().c_str());
+            }
+            ImGui::TextUnformatted("Layer instances");
+            ImGui::SetNextItemWidth(290);
+            ImGui::InputTextWithHint("##clip", "content/audio/clip.wav", clip, sizeof clip);
+            if (!clips.empty()) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(32);
+                if (ImGui::BeginCombo("##wav", nullptr, ImGuiComboFlags_NoPreview)) {
+                    for (const auto& file : clips)
+                        if (ImGui::Selectable(file.c_str(), file == clip))
+                            std::snprintf(clip, sizeof clip, "%s", file.c_str());
+                    ImGui::EndCombo();
+                }
+            }
+            auto action = [&](const char* label, const char* op, const char* hint) {
+                if (ImGui::Button(label, ImVec2(158, 0))) {
+                    feedback.clear();
+                    if (ChangePlacementAudio(op, clip, feedback))
+                        feedback = std::string(label) + " done";
+                }
+                ImGui::SetItemTooltip("%s", hint);
+            };
+            action("Point emitter", "point", "Pan each loop from its placement.");
+            ImGui::SameLine();
+            action("Soundscape", "bed", "Blend regions into one centred loop per clip.");
+            ImGui::Separator();
+            action("Bake audio", "bake", "Replace this graph's positions for the next scene cook.");
+            ImGui::SameLine();
+            action("Clear bake", "clear", "Remove only this graph's positions.");
+            const auto count =
+                std::count_if(m_placement.bakedAudio.begin(),
+                              m_placement.bakedAudio.end(),
+                              [&](const auto& s) { return s.graph == m_placement.active; });
+            ImGui::Text("%d baked positions", int(count));
+            if (!feedback.empty())
+                ImGui::TextWrapped("%s", feedback.c_str());
+            ImGui::EndPopup();
+        }
         beside("Overlay", true);
         ImGui::Checkbox("Overlay", &m_placement.showOverlay);
         beside("Rejected", true);

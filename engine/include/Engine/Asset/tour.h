@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include "Engine/Placement/placement_audio.h"
 // .tour — Tourmaline editor scene overlay (ASCII, Maya .ma flavor).
 //
 // A .tour file is a human-readable list of CRUD commands applied ON TOP
@@ -656,6 +657,7 @@ struct Doc {
                              // then binds references + replays commands)
     std::string fingerprint; // size+mtime of source at save (warn on mismatch)
     std::vector<Command> commands;
+    std::vector<PlacedSound> placedSounds;
     std::vector<ShapePlacement> shapePlacements; // scene-owned spline/point placements
     std::vector<OverrideRule> overrides;         // wide regex rules (ordered, later wins)
     std::vector<tour::plugs::Connection>

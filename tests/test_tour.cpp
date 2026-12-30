@@ -3265,6 +3265,41 @@ void TestFileNodes() {
     std::filesystem::remove(TempTour(), ec);
 }
 
+void TestPlacedSounds() {
+    tour::Doc doc, back;
+    std::string err;
+    doc.placedSounds = {{5, false, "content/audio/field mic.wav", {1.25f, 2, 3}, .3f, 1, 25},
+                        {9, true, "content/audio/wind.wav", {-120, 22, 18}, .6f, 12, 120}};
+    Check(tour::SaveTour(TempTour(), doc, err) && tour::LoadTour(TempTour(), back, err) &&
+              back.placedSounds == doc.placedSounds,
+          "audio.placement.persist");
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
+    cluster->SetOfflineMode(true);
+    auto& scene = cluster->m_hierarchy;
+    addNode(scene, -1, 0);
+    scene.localTransform[0][3].x = 100;
+    Check(tour::ApplyTourToCluster(*cluster, back, nullptr, &err), "audio.placement.apply");
+    const auto* point = FindAudioSource(scene, 1);
+    const auto* bed = FindAudioSource(scene, 2);
+    Check(point && bed && point->source.proximity && point->source.spatial &&
+              bed->source.proximity && !bed->source.spatial && bed->source.playOnLoad &&
+              bed->source.sounds.size() == 1 && bed->source.sounds[0].loop &&
+              bed->source.sounds[0].assetPath == doc.placedSounds[1].sound &&
+              glm::vec3(scene.globalTransform[1][3]) == doc.placedSounds[0].position,
+          "audio.placement.world-space-loops");
+    doc.placedSounds.front().outer = 0;
+    Check(!tour::SaveTour(TempTour(), doc, err) && tour::LoadTour(TempTour(), back, err) &&
+              back.placedSounds.size() == 2,
+          "audio.placement.keep-valid");
+    for (const char* row : {"placedSound 1 bed content/../birds.wav 1 2 3 1 5 6;",
+                            "placedSound 2 stereo content/b.wav 1 2 3 1 2 3;",
+                            "placedSound 3 point content/b.wav 1 2 nan 1 1 2;",
+                            "placedSound 0 point content/b.wav 0 0 0 1 2 4;"})
+        Check(!tour::LoadTourFromString(row, back, err), "audio.placement.reject");
+    std::error_code ec;
+    std::filesystem::remove(TempTour(), ec);
+}
+
 void TestAudioSource() {
     // Hand-built doc: create + -ref property attrs + sound-slot
     // upserts (the authored-emitter surface — payload via tabulated
@@ -5833,6 +5868,7 @@ int main() {
     TestRoundTrip();
     TestFileNodes();
     TestCamera();
+    TestPlacedSounds();
     TestAudioSource();
     TestAudioRoom();
     TestTextureCacheConsult();

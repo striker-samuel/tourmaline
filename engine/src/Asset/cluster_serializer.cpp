@@ -1749,7 +1749,8 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                     PutU32(blob, slotToDense[row->node]);
                     PutF32(blob, row->source.volume);
                     PutU32(blob,
-                           (row->source.spatial ? 1u : 0u) | (row->source.playOnLoad ? 2u : 0u));
+                           (row->source.spatial ? 1u : 0u) | (row->source.playOnLoad ? 2u : 0u) |
+                               (row->source.proximity ? 4u : 0u));
                     PutF32(blob, row->source.minDistance);
                     PutF32(blob, row->source.maxDistance);
                     PutU32(blob, static_cast<uint32_t>(row->source.sounds.size()));
@@ -1757,7 +1758,7 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                         uint64_t id = s.soundId;
                         if (id == 0 && !s.assetPath.empty()) {
                             id = soundIdOf(s.assetPath);
-                            if (id == 0 && soundIdCount != 0)
+                            if (id == 0 && (soundIdCount != 0 || row->source.proximity))
                                 return fail("the audio source's sound '" + s.name + "' (" +
                                             s.assetPath +
                                             ") has no content id — the asset is"
@@ -2677,6 +2678,7 @@ bool ParseSceneBlob(
                 src.volume = std::max(volume, 0.0f);
                 src.spatial = (flags & 1u) != 0;
                 src.playOnLoad = (flags & 2u) != 0;
+                src.proximity = (flags & 4u) != 0;
                 src.minDistance = std::max(minD, 0.0f);
                 src.maxDistance = std::max(maxD, 1e-3f);
                 src.sounds.resize(soundCount);

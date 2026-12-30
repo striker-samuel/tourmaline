@@ -71,6 +71,7 @@ enum class Verb {
     Node,
     NodeFlags,
     AudioSource,
+    Ambience,
     Workshop,
     Textures,
     Transform,
@@ -468,6 +469,8 @@ struct Action {
         Close
     } thumbnail{};
     enum class NodeFlag { Inspect, Enabled, Static, Receive, Emit } nodeFlag{};
+    enum class AmbienceOp { Inspect, Point, Bed, Bake, Clear };
+    AmbienceOp ambience = AmbienceOp::Inspect;
     enum class AudioField { Inspect, Volume, MinDistance, MaxDistance, Spatial, PlayOnLoad };
     AudioField audioField = AudioField::Inspect;
     enum class StudioOp {

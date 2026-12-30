@@ -208,6 +208,7 @@ struct SceneAudioSource {
     float minDistance = 1.0f;          // full-volume radius (m)
     float maxDistance = 30.0f;         // silent radius (m)
     std::vector<AudioSoundRef> sounds; // the sound slots (asset refs)
+    bool proximity = false;            // listener-budgeted loop, spatial=false denotes a soundscape
 };
 
 // Authored AUDIO ROOM (the AudioRoom node association — the

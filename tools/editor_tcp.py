@@ -350,7 +350,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "canopy": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "reference", "prefab", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "notes", "levelpages", "nav", "gallery", "layered", "flags", "thumbnail", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "theme", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "reference", "prefab", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "notes", "levelpages", "nav", "gallery", "layered", "flags", "ambience", "audio-source", "thumbnail", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "theme", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
                  "ray", "trace", "project", "terrain", "canopy", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -453,11 +453,13 @@ def main():
             cmd.add_argument("mode", nargs="?", choices=("clear", "pick", "map", "id", "value"))
             cmd.add_argument("points", nargs="*", metavar="ARG",
                              help="pick U V, map X Z PX_PER_M, id HEX32, or value SLOT")
-        elif name in ("nav","gallery","layered","flags"):
+        elif name in ("nav","gallery","layered","flags","ambience","audio-source"):
             cmd.add_argument("operation", nargs="*", help={
                 "nav": "open | build | publish | terrain 0|1 | center X Z | include | block | agent HEIGHT RADIUS STEP SLOPE | portal|bridge AX AY AZ BX BY BZ",
                 "gallery": "open | page INDEX | pick INDEX | frame | all | place INDEX | close",
                 "layered": "BASE_MATERIAL_INDEX NEW_NAME",
+                "ambience": "[point|bed GRAPH PROJECT_WAV | bake|clear GRAPH]",
+                "audio-source": "NODE [volume|min_distance|max_distance|play_on_load|spatial VALUE]",
                 "flags": "NODE [enabled|static BIT | receive|emit CHANNEL BIT]",
             }[name])
         elif name == "thumbnail":
@@ -874,6 +876,20 @@ def main():
                 reply = client.request("v1 ping" if args.command == "ping" else "v1 editor.status")
             else:
                 client.authenticate(os.getenv("TOURMALINE_EDITOR_TCP_TOKEN"))
+                if args.command in ("ambience", "audio-source"):
+                    op = args.operation
+                    if args.command == "ambience" and len(op) == 3 and op[0] in ("point", "bed"):
+                        op[-1] = quote(op[-1], safe="/")
+                    if any(not re.fullmatch(r"[!-~]+", arg) for arg in op):
+                        parser.error("Expected one token per argument")
+                    request = " ".join(["v2", args.command, str(args.scene), *op])
+                    if len(op) > (1 if args.command == "audio-source" else 0):
+                        with client.work(args.scene):
+                            reply = client.request(request)
+                    else:
+                        reply = client.request(request)
+                    print(reply)
+                    return int(" error " in reply)
                 if args.command == "prefab":
                     with client.work(args.scene):
                         reply = client.request(" ".join(["v2", "prefab", str(args.scene),

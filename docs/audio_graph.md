@@ -519,3 +519,34 @@ record the input and number of writes. A rejected post has no cue
 Playback can lag requests by a mixer update. Playing does not imply audible
 output. Inactive means an invalid instance. Other backends can return Unknown
 and a null trace. The history records gameplay decisions, not mixer voices.
+
+## Procedural point emitters and soundscapes
+
+Open **Placement Graph → Audio** on a graph with one Layer. Pick a project
+WAV from the list in `content/audio` or enter its path under `content/`.
+**Point emitter** spatializes each accepted placement. **Soundscape** creates
+regions of a centred ambient loop. Overlapping regions with the same sound
+ID share the loudest coverage and play once. A walk between overlapping
+regions keeps the same playback cursor. Use distinct recordings for different
+environments. Both modes feed the room-aware world SFX bus.
+
+Select an output to set gain, inner and outer radii in metres, vertical offset,
+prototype row, keep fraction and point limit. Row -1 accepts all prototypes.
+Each output ranks accepted instances deterministically and keeps at most
+32 by default, configurable up to 512. The layer still renders normally.
+For live terrain, paint a mask first so the bake has a defined extent.
+
+Choose **Bake audio** then save the scene and rebuild the project package.
+Repeat after changing the graph, painted area or clip. **Clear bake** removes
+the active graph's positions. Graph history covers both operations. Other
+graphs keep their published positions. The scene limit is 4,096 positions.
+The `.tour` stores the graph and its last published `placedSound` rows
+separately. Cooking resolves each path to a sound ID. Missing IDs fail the
+cook. Include the WAVs in the release recipe.
+
+The interactive app uses the listener pose to evaluate a smooth fade from
+full gain inside the inner radius to silence at the outer radius. It keeps
+up to 24 strongest procedural loops and limits their combined squared gains
+to one. Loops leaving the audible set stop. Returning after a stop starts a
+new loop. Ordinary authored audio sources and gameplay events remain separate.
+The editor publishes positions. Audition them in the cooked app.

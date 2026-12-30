@@ -12,14 +12,17 @@
 #include <Engine/App/app.h> // tour::App (m_audio)
 #include <Engine/App/world.h>
 #include <Engine/Audio/audio.h>
+#include <Engine/Audio/placement_mix.h>
 #include <Engine/Camera/camera.h> // tour::CameraPositioner_FirstPerson
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/Scene/scene_tables.h>
 #include <Engine/Scene/spatial_volume.h> // the shared room OBB decode
 #include <Engine/Vfs/vfs.h>
+#include <map>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -165,20 +168,41 @@ class AudioRuntimeElement final : public tour::IAppElement {
         // the durable rows; the dynamic cluster's spawned entities ride
         // pass 2 through their handles).
         std::unordered_set<EmitterKey, EmitterKeyHash> liveEmitters;
+        tour::PlacementMix mix;
+        const auto right = glm::cross(listener.forward, listener.up);
         for (size_t ci = 0; ci < world->pages.size(); ++ci) {
             tour::WorldPage* cluster = world->pages[ci].get();
             if (!cluster || cluster->isDynamic)
                 continue;
-            const auto& merged = ci < world->pageMergedNodes.size() ? world->pageMergedNodes[ci]
-                                                                    : std::vector<uint32_t>{};
+            if (ci >= world->pageMergedNodes.size())
+                continue;
+            const auto& merged = world->pageMergedNodes[ci];
             for (const ::tour::AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources) {
                 const EmitterKey key{cluster, row.node};
-                liveEmitters.insert(key);
                 const uint32_t mergedNode =
                     row.node < merged.size() ? merged[row.node] : UINT32_MAX;
+                const auto& source = row.source;
+                if (source.proximity) {
+                    if (!source.sounds.empty() &&
+                        mergedNode < world->m_hierarchy.globalTransform.size()) {
+                        const auto& slot = source.sounds.front();
+                        const glm::vec3 pos(world->m_hierarchy.globalTransform[mergedNode][3]);
+                        mix.consider(slot.soundId,
+                                     mergedNode,
+                                     source.spatial,
+                                     pos - listener.position,
+                                     right,
+                                     source.volume * slot.gain,
+                                     source.minDistance,
+                                     source.maxDistance);
+                    }
+                    continue;
+                }
+                liveEmitters.insert(key);
                 UpdateEmitter(*world, key, &row.source, mergedNode, listener);
             }
         }
+        UpdatePlacement(mix);
         // Pass 2: the spawned emitters (the gameplay-handle surface).
         for (const tour::World::AudioSourceEntity& e : world->audioEntities) {
             if (!e.alive || !e.owner)
@@ -663,6 +687,9 @@ class AudioRuntimeElement final : public tour::IAppElement {
         if (!m_registered)
             return;
         m_registered = false;
+        for (const auto& [key, voice] : m_placementVoices)
+            m_host.m_audio.Stop(voice.handle);
+        m_placementVoices.clear();
         for (const auto& [id, cached] : m_clips)
             if (cached.clip.valid())
                 m_host.m_audio.UnloadClip(cached.clip);
@@ -672,6 +699,64 @@ class AudioRuntimeElement final : public tour::IAppElement {
         m_scenes.reset();
     }
 
+    struct AmbientLoop {
+        tour::VoiceHandle handle{};
+        std::chrono::steady_clock::time_point check{};
+        float gain = -1, pan = 0;
+    };
+    std::map<tour::PlacementMix::Key, AmbientLoop> m_placementVoices;
+    std::unordered_set<uint64_t> m_failedLoops;
+    void UpdatePlacement(tour::PlacementMix& mix) {
+        if ((!mix.count && m_placementVoices.empty()) || !m_host.m_audio.IsInitialized())
+            return;
+        const auto now = std::chrono::steady_clock::now();
+        mix.normalize();
+        for (auto it = m_placementVoices.begin(); it != m_placementVoices.end();) {
+            if (std::none_of(mix.entries.begin(),
+                             mix.entries.begin() + mix.count,
+                             [&](const auto& item) { return item.key == it->first; })) {
+                m_host.m_audio.Stop(it->second.handle);
+                it = m_placementVoices.erase(it);
+            } else
+                ++it;
+        }
+        for (size_t i = 0; i < mix.count; ++i) {
+            const auto& item = mix.entries[i];
+            const uint64_t id = item.key.first;
+            if (m_failedLoops.contains(id))
+                continue;
+            auto& loop = m_placementVoices[item.key];
+            auto& voice = loop.handle;
+            // Playback state is published asynchronously. Never enqueue another
+            // loop just because the mixer has not drained Play yet.
+            if (voice.valid() && now >= loop.check) {
+                loop.check = now + std::chrono::milliseconds(250);
+                if (!m_host.m_audio.IsVoicePlaying(voice)) {
+                    m_host.m_audio.Stop(voice);
+                    voice = {};
+                }
+            }
+            if (!voice.valid()) {
+                auto& cached = m_clips[id];
+                std::string err;
+                if (!cached.clip.valid() && !DecodeClip(id, cached.clip, err)) {
+                    std::cerr << "[Audio] placement sound " << id << ": " << err << "\n";
+                    m_failedLoops.insert(id);
+                    m_placementVoices.erase(item.key);
+                    continue;
+                }
+                voice = m_host.m_audio.Play(
+                    cached.clip, item.gain, true, 1.f, tour::AudioRoute::WorldSfx);
+                loop.check = now + std::chrono::milliseconds(250);
+                loop.gain = -1;
+            }
+            if (voice.valid() && (loop.gain != item.gain || loop.pan != item.pan)) {
+                m_host.m_audio.SetVoiceSpatial(voice, item.gain, item.pan);
+                loop.gain = item.gain;
+                loop.pan = item.pan;
+            }
+        }
+    }
     bool m_registered = false;
     tour::App& m_host;
     std::shared_ptr<tour::World*> m_worldHandle;

@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -688,7 +689,8 @@ const char* NodeKindCategory(NodeKind k) {
     return t ? t->category.c_str() : "?";
 }
 uint32_t NodeKindCapabilities(NodeKind kind) {
-    if (kind == NodeKind::RayWorld || kind == NodeKind::Canopy || kind == NodeKind::Clouds)
+    if (kind == NodeKind::AudioEmitter || kind == NodeKind::Soundscape ||
+        kind == NodeKind::RayWorld || kind == NodeKind::Canopy || kind == NodeKind::Clouds)
         return ::tour::PlacementCapability_CPU;
     return ::tour::PlacementCapability_CPU | ::tour::PlacementCapability_GPU;
 }
@@ -1489,6 +1491,35 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
     // sees their density filters, even when both branches share a Layer.
     bool hasRayNode = false;
     for (const auto& [id, n] : doc.nodes) {
+        if (n.kind == NodeKind::AudioEmitter || n.kind == NodeKind::Soundscape) {
+            const auto* edge = doc.inputLink(id, "source");
+            const auto* src = edge ? doc.find(edge->from) : nullptr;
+            if (!src || src->kind != NodeKind::Layer || edge->fromPin != "instances") {
+                r.error = "Connect Layer instances to audio output " + std::to_string(id);
+                return r;
+            }
+            const auto gain = ReadKnobAs<float>(n, "gain"), inner = ReadKnobAs<float>(n, "inner"),
+                       outer = ReadKnobAs<float>(n, "outer"),
+                       offset = ReadKnobAs<float>(n, "offset"),
+                       density = ReadKnobAs<float>(n, "density");
+            const auto row = ReadKnobAs<int>(n, "prototype"), limit = ReadKnobAs<int>(n, "limit");
+            if (!gain || !inner || !outer || !offset || !density || !row || !limit ||
+                *outer <= *inner || !tour::ValidPlacementSoundPath(GetAttrS(n, "sound"))) {
+                r.error = "Audio needs a project WAV and an outer radius larger than inner";
+                return r;
+            }
+            r.audioOutputs.push_back({id,
+                                      n.kind == NodeKind::Soundscape,
+                                      GetAttrS(n, "sound"),
+                                      *gain,
+                                      *inner,
+                                      *outer,
+                                      *offset,
+                                      *density,
+                                      *row,
+                                      *limit});
+            continue;
+        }
         if (n.kind != NodeKind::RayWorld)
             continue;
         hasRayNode = true;
@@ -1683,6 +1714,11 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.prototypes.add(p);
         r.warning = "no Prototypes linked: single default prototype";
     }
+    for (const auto& out : r.audioOutputs)
+        if (out.prototype >= int(r.prototypes.size())) {
+            r.error = "Audio prototype is outside Layer.protos";
+            return r;
+        }
     for (const auto& out : r.rayOutputs)
         if (out.source == NodeKind::Layer && out.prototype >= int(r.prototypes.size())) {
             r.error = "RT world prototype is outside Layer.protos";
@@ -1728,6 +1764,114 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
     r.ok = true;
     r.gpuOk = true;
     return r;
+}
+
+bool BuildPlacedSounds(uint64_t graph,
+                       const CompileResult& compiled,
+                       const std::vector<tour::RenderInstance>& instances,
+                       std::vector<tour::PlacedSound>& scene,
+                       std::string& error) {
+    if (!graph || !compiled.ok || compiled.audioOutputs.empty()) {
+        error = "Connect at least one audio output";
+        return false;
+    }
+    auto next = scene;
+    std::erase_if(next, [&](const auto& s) { return s.graph == graph; });
+    for (const auto& out : compiled.audioOutputs) {
+        if (out.limit < 1 || out.limit > 512 || !(out.density >= 0 && out.density <= 1)) {
+            error = "Invalid audio budget";
+            return false;
+        }
+        // Keep the lowest stable ranks, independent of worker/tile iteration order.
+        using Candidate = std::tuple<uint32_t, float, float, float>;
+        std::vector<Candidate> heap;
+        heap.reserve(size_t(out.limit));
+        for (const auto& p : instances) {
+            if (out.prototype >= 0 && uint32_t(out.prototype) != p.prototypeId)
+                continue;
+            const auto v = p.position + glm::vec3(0, out.offset, 0);
+            if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) {
+                error = "Nonfinite audio placement";
+                return false;
+            }
+            auto rank = tour::HashMix32(out.node, p.stableLow);
+            rank = tour::HashMix32(rank, p.customB);
+            rank = tour::HashMix32(rank, std::bit_cast<uint32_t>(v.x));
+            rank = tour::HashMix32(rank, std::bit_cast<uint32_t>(v.z));
+            if (double(rank) >= double(out.density) * 4294967296.0)
+                continue;
+            Candidate candidate{rank, v.x, v.y, v.z};
+            if (heap.size() == size_t(out.limit)) {
+                if (candidate >= heap.front())
+                    continue;
+                std::pop_heap(heap.begin(), heap.end());
+                heap.pop_back();
+            }
+            heap.push_back(candidate);
+            std::push_heap(heap.begin(), heap.end());
+        }
+        if (next.size() + heap.size() > tour::MaxPlacedSounds) {
+            error = "Scene exceeds 4096 baked sound positions";
+            return false;
+        }
+        std::sort_heap(heap.begin(), heap.end());
+        for (const auto& c : heap) {
+            next.push_back({graph,
+                            out.bed,
+                            out.sound,
+                            {std::get<1>(c), std::get<2>(c), std::get<3>(c)},
+                            out.gain,
+                            out.inner,
+                            out.outer});
+            if (!tour::ValidPlacedSound(next.back())) {
+                error = "Invalid baked audio";
+                return false;
+            }
+        }
+    }
+    scene.swap(next);
+    return true;
+}
+
+bool EditorDoc::attachAudio(bool bed, const std::string& sound) {
+    auto* g = current();
+    if (!g || painting() || !tour::ValidPlacementSoundPath(sound))
+        return false;
+    const PNode* layer = nullptr;
+    int sinks = 0;
+    for (const auto& [id, n] : g->nodes) {
+        if (n.kind == NodeKind::Layer) {
+            if (layer)
+                return false;
+            layer = &n;
+        }
+        if (n.kind == NodeKind::AudioEmitter || n.kind == NodeKind::Soundscape)
+            ++sinks;
+    }
+    if (!layer)
+        return false;
+    pushUndo();
+    const auto id = g->addNode(bed ? NodeKind::Soundscape : NodeKind::AudioEmitter,
+                               layer->pos[0] + 235,
+                               layer->pos[1] + float(sinks) * 135);
+    SetAttrS(*g->find(id), "sound", sound);
+    if (!g->addLink(layer->id, "instances", id, "source")) {
+        g->removeNode(id);
+        return false;
+    }
+    selected = int(id);
+    selectedLink = -1;
+    return true;
+}
+
+bool EditorDoc::setAudioClip(uint32_t node, const std::string& sound) {
+    auto* n = current() ? current()->find(node) : nullptr;
+    if (!n || (n->kind != NodeKind::AudioEmitter && n->kind != NodeKind::Soundscape) ||
+        painting() || !tour::ValidPlacementSoundPath(sound) || GetAttrS(*n, "sound") == sound)
+        return false;
+    pushUndo();
+    SetAttrS(*n, "sound", sound);
+    return true;
 }
 
 static bool HasRayOutput(const GraphDoc& doc) {
@@ -1858,7 +2002,7 @@ bool EditorDoc::openRayGraph() {
 }
 
 EditorDoc::Snapshot EditorDoc::capture() const {
-    Snapshot snap{graphs, {}, active, nextGraph};
+    Snapshot snap{graphs, {}, bakedAudio, active, nextGraph};
     const Snapshot* old =
         undoPos >= 0 && size_t(undoPos) < undoStack.size() ? &undoStack[undoPos] : nullptr;
     constexpr size_t blockSize = 256;
@@ -1901,6 +2045,7 @@ void EditorDoc::restore(const Snapshot& snap) {
             selected = -1;
     }
     graphs = snap.graphs;
+    bakedAudio = snap.audio;
     paintStamps.clear();
     for (const auto& [id, blocks] : snap.paint) {
         auto& dst = paintStamps[id];

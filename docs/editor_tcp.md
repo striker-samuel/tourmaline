@@ -2443,3 +2443,21 @@ a change of mesh or side rejects the stroke. If the surface reports
 `unchanged`, try a larger radius or a different layer. Pressure scales
 the smooth falloff. The `changed` count describes the most recent
 successful brush update, including contributions between contacts.
+
+### Procedural audio
+
+Use `v2 ambience S` to inspect the active placement graph. Counts distinguish
+output nodes (`emitters`, `soundscapes`) from published positions
+(`points`, `regions`). These actions require an active work unit and the
+current graph ID. Percent-encode spaces in project WAV paths.
+
+```text
+v2 ambience S point GRAPH content/audio/birds.wav
+v2 ambience S bed GRAPH content/audio/forest.wav
+v2 ambience S bake GRAPH
+v2 ambience S clear GRAPH
+```
+
+The same placement graph controls apply in the editor. Use the existing
+graph knob commands to change output settings, and scatter history for
+undo and redo. Save the scene explicitly to keep the result.

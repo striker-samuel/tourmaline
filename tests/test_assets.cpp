@@ -4319,6 +4319,18 @@ void TestAudioSceneSection() {
             }
         }
     }
+    {
+        auto c = mkCluster();
+        c->m_hierarchy.tables.audioSources.front().source.proximity = true;
+        ::tour::PakWriter unresolved, resolved;
+        std::string err;
+        Check(!SerializeClusters(
+                  {c.get()}, {"Audio"}, unresolved, nullptr, &err, nullptr, 0, nullptr, nullptr, 0),
+              "audio.placement.refuse-missing-table");
+        Check(SerializeClusters(
+                  {c.get()}, {"Audio"}, resolved, nullptr, &err, nullptr, 0, paths, ids, 1),
+              "audio.placement.resolve-loop");
+    }
     // (b) A NON-empty map that does not cover the referenced path
     // FAILS (the project contract — the error names the sound).
     {

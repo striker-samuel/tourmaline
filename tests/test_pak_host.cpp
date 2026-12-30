@@ -1669,6 +1669,50 @@ void TestProjectScenes() {
             world->ResolveAndFixup_pages();
         }
     }
+    // Resolve a real shared-pak WAV and walk through two overlapping regions.
+    // Hold off the mixer for several game ticks to exercise queued loop ownership.
+    {
+        auto host = std::make_unique<tour::App>();
+        tour::Config cfg{};
+        cfg.deviceless = true;
+        Check(host->m_audio.Init(cfg), "ambience.offline");
+        auto world = WorldWithOneCluster(true, false);
+        auto& scene = world->pages.front()->m_hierarchy;
+        tour::SceneAudioSource source{};
+        source.spatial = false;
+        source.proximity = source.playOnLoad = true;
+        source.volume = .2f;
+        source.minDistance = 2;
+        source.maxDistance = 8;
+        source.sounds.push_back(tour::AudioSoundRef{"bed", wavPath, 0x4000, 1, true});
+        SetAudioSource(scene, 0, source);
+        SetAudioSource(scene, 1, source);
+        world->ResolveAndFixup_pages();
+        auto audio = app::MakeAudioRuntime(
+            *host, tapp.generic_string(), std::make_shared<tour::World*>(world.get()), nullptr);
+        std::vector<float> samples(2048);
+        auto measure = [&](float x) {
+            app::SetListener({x, 0, 0}, {0, 0, -1}, {0, 1, 0});
+            for (int i = 0; i < 5; ++i)
+                audio->onUpdate(.001f);
+            for (int i = 0; i < 3; ++i)
+                Check(host->m_audio.PumpOffline(samples.data(), 1024), "ambience.mix");
+            float total = 0;
+            for (float value : samples)
+                total += std::abs(value);
+            return total;
+        };
+        Check(measure(10) == 0, "ambience.initial-silence");
+        const auto full = measure(0);
+        const auto half = measure(5);
+        Check(full > 0 && half > full * .45f && half < full * .55f, "ambience.distance-fade");
+        Check(measure(9) == 0, "ambience.no-orphaned-loops");
+        const auto returned = measure(1);
+        Check(returned > full * .95f && returned < full * 1.05f, "ambience.reenter-once");
+        world->pages.front()->m_hierarchy.tables.audioSources.clear();
+        Check(measure(0) == 0, "ambience.retire-sources");
+        audio->onDetach();
+    }
     // The host can issue imperative audio calls before the first element
     // update. Drive the actual lazy session and mixer without a device.
     {

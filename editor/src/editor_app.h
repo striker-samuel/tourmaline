@@ -2687,6 +2687,7 @@ class EditorApp : public tour::App {
     void DrawPlacementGraph(); // canvas window (View menu toggle)
     void DrawPlacementParams(placement::GraphDoc& doc, placement::PNode& n);
     void DrawPlacementOverlay(ImDrawList* dl); // viewport point preview
+    bool ChangePlacementAudio(std::string_view op, const std::string& path, std::string& error);
     void SavePlacementToDoc(tour::Doc& doc) const;
     void LoadPlacementFromDoc(const tour::Doc& doc);
     void MarkPlacementDirty();

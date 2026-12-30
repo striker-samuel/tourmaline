@@ -1255,6 +1255,11 @@ bool SaveTour(const std::string& path,
               std::string& err,
               HeightEncoding encoding,
               const std::string& publishedName) {
+    if (doc.placedSounds.size() > MaxPlacedSounds ||
+        !std::all_of(doc.placedSounds.begin(), doc.placedSounds.end(), ValidPlacedSound)) {
+        err = "Invalid baked placement audio";
+        return false;
+    }
     // Validate before truncating the destination; invalid authored names
     // are an error, never a request to generate a fallback identity.
     for (const Command& c : doc.commands) {
@@ -1356,6 +1361,16 @@ bool SaveTour(const std::string& path,
     // Procedural source placements belong to the scene; they are not
     // transient editor settings and must survive .tour save/reload.
     f << SerializeShapePlacements(doc);
+    if (!doc.placedSounds.empty()) {
+        std::ostringstream audio;
+        audio.imbue(std::locale::classic());
+        audio << std::setprecision(9);
+        for (const auto& s : doc.placedSounds)
+            audio << "placedSound " << s.graph << (s.bed ? " bed " : " point ") << Quote(s.sound)
+                  << ' ' << s.position.x << ' ' << s.position.y << ' ' << s.position.z << ' '
+                  << s.gain << ' ' << s.inner << ' ' << s.outer << ";\n";
+        f << audio.str();
+    }
     // File nodes (Maya file/image declarations): cooked records — the
     // cooker consumes them for KTX conversion. One line per node.
     for (const FileNode& fn : doc.fileNodes) {
@@ -2171,6 +2186,31 @@ bool LoadTourFromString(const std::string& text,
             if (!key.empty())
                 doc.editorSettings.emplace_back(key, val);
             continue;
+        }
+        if (verb == "placedSound") {
+            if (!toks.back().empty() && toks.back().back() == ';')
+                toks.back().pop_back();
+            PlacedSound sound;
+            auto number = [&](size_t index, auto& value) {
+                const auto& t = toks[index];
+                const auto end = t.data() + t.size();
+                const auto parsed = std::from_chars(t.data(), end, value);
+                return parsed.ec == std::errc{} && parsed.ptr == end;
+            };
+            if (toks.size() == 10 && (toks[2] == "point" || toks[2] == "bed") &&
+                doc.placedSounds.size() < MaxPlacedSounds && number(1, sound.graph) &&
+                number(4, sound.position.x) && number(5, sound.position.y) &&
+                number(6, sound.position.z) && number(7, sound.gain) && number(8, sound.inner) &&
+                number(9, sound.outer)) {
+                sound.sound = toks[3];
+                sound.bed = toks[2] == "bed";
+                if (ValidPlacedSound(sound)) {
+                    doc.placedSounds.push_back(std::move(sound));
+                    continue;
+                }
+            }
+            err = "line " + std::to_string(lineNo) + ": invalid placedSound";
+            return false;
         }
         if (verb == "shapeInstance") {
             // The .tour tokeniser preserves semicolons attached to the
@@ -6197,6 +6237,28 @@ bool ApplyTourToCluster(WorldPage& cluster,
             scene.localTransform[node] = m;
             ::tour::markAsChanged(scene, int(node));
         }
+    }
+    // Append after replay so baked sounds cannot shift authored command targets.
+    // These are world positions, independent of the source model's root transform.
+    for (const auto& s : doc.placedSounds) {
+        if (doc.placedSounds.size() > MaxPlacedSounds || !ValidPlacedSound(s)) {
+            if (err)
+                *err = "Invalid placement audio";
+            return false;
+        }
+        const int node = addNode(scene, -1, 0);
+        scene.localTransform[size_t(node)] = glm::translate(glm::mat4(1), s.position);
+        ::tour::setNodeName(
+            scene, node, std::string(s.bed ? "Soundscape" : "Emitter") + std::to_string(node));
+        SceneAudioSource def;
+        def.proximity = true;
+        def.spatial = !s.bed;
+        def.playOnLoad = true;
+        def.volume = s.gain;
+        def.minDistance = s.inner;
+        def.maxDistance = s.outer;
+        def.sounds.push_back({"Loop", s.sound, 0, 1.f, true});
+        SetAudioSource(scene, uint32_t(node), def);
     }
     ::tour::MarkAllRootsChanged(scene);
     ::tour::recalculateGlobalTransforms(scene);

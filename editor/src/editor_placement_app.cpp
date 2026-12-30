@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <sstream>
 #include <unordered_map>
 
@@ -419,7 +420,7 @@ void EditorApp::EvaluatePlacement(uint64_t graph,
             if (offline) {
                 // The unpainted preview is a camera-local patch, never a world definition.
                 pv.ok = false;
-                pv.error = "Scene terrain RT layers require a painted ecotope mask.";
+                pv.error = "Scene terrain bakes require a painted ecotope mask.";
                 return;
             }
             if (!m_landscape.loaded() ||
@@ -580,7 +581,63 @@ void EditorApp::EvaluatePlacement(uint64_t graph,
     pv.restoreTrace();
 }
 
+bool EditorApp::ChangePlacementAudio(std::string_view op,
+                                     const std::string& path,
+                                     std::string& error) {
+    namespace fs = std::filesystem;
+    const auto graph = m_placement.active;
+    if (!m_placement.current() || m_placement.painting() || m_projectRoot.empty()) {
+        error = "Open a placement graph in a project and finish painting first";
+        return false;
+    }
+    auto available = [&](const std::string& sound) {
+        std::error_code ec;
+        return tour::ValidPlacementSoundPath(sound) &&
+               fs::is_regular_file(fs::path(m_projectRoot) / sound, ec);
+    };
+    if (op == "point" || op == "bed") {
+        if (!available(path)) {
+            error = "Choose a WAV under project content";
+            return false;
+        }
+        if (!m_placement.attachAudio(op == "bed", path)) {
+            error = "Select a graph with one Layer";
+            return false;
+        }
+    } else {
+        auto updated = m_placement.bakedAudio;
+        if (op == "clear") {
+            std::erase_if(updated, [&](const auto& s) { return s.graph == graph; });
+        } else if (op == "bake") {
+            auto preview = std::make_unique<PreviewCache>();
+            std::vector<tour::RenderInstance> points;
+            EvaluatePlacement(graph, *preview, &points);
+            if (!preview->ok) {
+                error = preview->error;
+                return false;
+            }
+            for (const auto& out : preview->compiled.audioOutputs)
+                if (!available(out.sound)) {
+                    error = "Missing project WAV: " + out.sound;
+                    return false;
+                }
+            if (!BuildPlacedSounds(graph, preview->compiled, points, updated, error))
+                return false;
+        } else
+            return false;
+        if (updated == m_placement.bakedAudio)
+            return true;
+        m_placement.pushUndo();
+        m_placement.bakedAudio.swap(updated);
+    }
+    MarkPlacementDirty();
+    SetTourDirty(true);
+    AutosaveTour();
+    return true;
+}
+
 void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
+    doc.placedSounds = m_placement.bakedAudio;
     auto put = [&](const std::string& key, const std::string& val) {
         doc.editorSettings.emplace_back(key, val);
     };
@@ -609,6 +666,7 @@ void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
     m_placement.finishPaint(true);
     m_placement.preview.scatter.anchor.reset();
     m_placement.preview.clearTrace();
+    m_placement.bakedAudio = doc.placedSounds;
     m_placement.graphs.clear();
     m_placement.paintStamps.clear();
     m_placement.undoStack.clear();

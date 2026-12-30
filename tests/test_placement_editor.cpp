@@ -16,6 +16,7 @@
 #include "editor_placement.h"
 #include "editor_ray_placement.h"
 #include "editor_surface_brush.h"
+#include <Engine/Audio/placement_mix.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace {
@@ -33,6 +34,81 @@ void Check(bool cond, const char* name) {
 using namespace editor::placement;
 using namespace tour;
 } // namespace
+
+void TestPlacementAudio() {
+    EditorDoc ed;
+    const auto graph = ed.addGraph("Wetland");
+    Check(ed.attachAudio(false, "content/audio/bird.wav") &&
+              ed.attachAudio(true, "content/audio/reed bed.wav"),
+          "audio.attach");
+    auto c = CompileGraph(*ed.current(), graph);
+    Check(c.ok && c.audioOutputs.size() == 2 && c.hasLayer && c.gpuOk, "audio.graph-dual-outputs");
+    if (!c.ok || c.audioOutputs.size() != 2)
+        return;
+    PNode back;
+    auto& bed = *ed.current()->find(c.audioOutputs[1].node);
+    Check(ParseNode(SerializeNode(bed), back) &&
+              GetAttrS(back, "sound") == "content/audio/reed bed.wav",
+          "audio.dg-roundtrip");
+    WriteKnob(bed, "inner", 80.f);
+    Check(!CompileGraph(*ed.current(), graph).ok, "audio.radius-order");
+    WriteKnob(bed, "inner", 10.f);
+    WriteKnob(bed, "prototype", 99);
+    Check(!CompileGraph(*ed.current(), graph).ok, "audio.row-bounds");
+    WriteKnob(bed, "prototype", 1);
+    WriteKnob(bed, "offset", 3.f);
+    WriteKnob(bed, "limit", 9);
+    c = CompileGraph(*ed.current(), graph);
+    std::vector<RenderInstance> points(200);
+    for (uint32_t i = 0; i < points.size(); ++i) {
+        points[i].position = {float(i), 4, 5};
+        points[i].prototypeId = i % 2;
+        points[i].stableLow = i;
+    }
+    std::string err;
+    ed.pushUndo();
+    Check(BuildPlacedSounds(graph, c, points, ed.bakedAudio, err) && ed.bakedAudio.size() == 41 &&
+              std::all_of(ed.bakedAudio.begin(),
+                          ed.bakedAudio.end(),
+                          [](auto& p) {
+                              return !p.bed || (p.position.y == 7 && int(p.position.x) % 2 == 1);
+                          }),
+          "audio.budget-and-filter");
+    const auto first = ed.bakedAudio;
+    std::reverse(points.begin(), points.end());
+    Check(BuildPlacedSounds(graph, c, points, ed.bakedAudio, err) && first == ed.bakedAudio,
+          "audio.deterministic-rebake");
+    Check(ed.undo() && ed.bakedAudio.empty() && ed.redo() && first == ed.bakedAudio,
+          "audio.bake-history");
+    auto full = std::vector<PlacedSound>(MaxPlacedSounds);
+    Check(!BuildPlacedSounds(graph, c, points, full, err) && full.size() == MaxPlacedSounds,
+          "audio.scene-limit-atomic");
+    PlacementMix mix;
+    auto add = [&](uint32_t id, bool spatial, float x) {
+        mix.consider(1, id, spatial, {x, 0, 0}, {1, 0, 0}, .6f, 2, 12);
+    };
+    add(1, false, 12);
+    add(2, true, 17);
+    Check(!mix.count, "audio.out-of-range");
+    add(1, false, 7);
+    add(2, false, 8);
+    Check(mix.count == 1 && mix.entries[0].gain == .3f && mix.entries[0].pan == 0,
+          "audio.bed-max-fade");
+    add(3, false, 0);
+    add(4, true, -2);
+    add(5, true, 2);
+    Check(mix.count == 3 && mix.entries[0].gain == .6f && mix.entries[1].pan == -1 &&
+              mix.entries[2].pan == 1,
+          "audio.bed-coalesces-points-pan");
+    for (unsigned i = 10; i < 500; ++i)
+        add(i, true, 6);
+    mix.normalize();
+    float energy = 0;
+    for (const auto& entry : mix.entries)
+        energy += entry.gain * entry.gain;
+    Check(mix.count == PlacementMix::Capacity && std::abs(energy - 1) < .00001f,
+          "audio.fixed-mix-budget");
+}
 
 void TestScaffoldCompiles() {
     GraphDoc doc;
@@ -1425,6 +1501,7 @@ int main() {
     TestTypedGrid();
     TestPaintedCloudGraphDomain();
     TestSurfaceBrush();
+    TestPlacementAudio();
     TestScaffoldCompiles();
     TestAcceptScale();
     TestFieldChain();

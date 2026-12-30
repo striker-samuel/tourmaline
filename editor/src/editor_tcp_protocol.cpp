@@ -5,6 +5,7 @@
 #include "editor_presentation.h"
 #include "editor_tcp_names.h"
 #include <Engine/Core/utf8.h>
+#include <Engine/Placement/placement_audio_path.h>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -577,6 +578,20 @@ Request control(Text rest, Text token, bool& authorized) {
             a.studio = key == "portal" ? Op::NavPortal : Op::NavBridge;
         else
             return {bad, {}};
+    } else if (cmd == "ambience") {
+        using Op = Action::AmbienceOp;
+        a.verb = Verb::Ambience;
+        if (n != 2) {
+            if ((n != 4 && n != 5) || !number(args[3], a.moveGraph) || !a.moveGraph)
+                return {bad, {}};
+            if (n == 5 && (args[2] == "point" || args[2] == "bed") && decodeLabel(args[4], a.tag) &&
+                tour::ValidPlacementSoundPath(a.tag.data()))
+                a.ambience = args[2] == "point" ? Op::Point : Op::Bed;
+            else if (n == 4 && (args[2] == "bake" || args[2] == "clear"))
+                a.ambience = args[2] == "bake" ? Op::Bake : Op::Clear;
+            else
+                return {bad, {}};
+        }
     } else if (cmd == "audio-source" && node()) {
         using F = Action::AudioField;
         a.verb = Verb::AudioSource;

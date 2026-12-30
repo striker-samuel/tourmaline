@@ -222,6 +222,19 @@ void editingProtocol(const auto& action) {
     assert(!action("v2 gallery 7 pick -1").action);
     assert(action("v2 layered 7 1 Carpet").action->studio == Studio::Layered);
     assert(action("v2 flags 7 8").action->verb == Verb::NodeFlags);
+    using AO = Action::AmbienceOp;
+    assert(action("v2 ambience 7").action->ambience == AO::Inspect);
+    assert(action("v2 ambience 7 point 1 content/birds.wav").action->ambience == AO::Point);
+    assert(action("v2 ambience 7 bed 2 content/Wind%20Hill.wav").action->ambience == AO::Bed);
+    assert(action("v2 ambience 7 clear 1").action->ambience == AO::Clear);
+    assert(action("v2 ambience 7 bake 1").action->ambience == AO::Bake);
+    for (const char* bad : {"v2 ambience 7 bake 0",
+                            "v2 ambience 7 point 1 content/../birds.wav",
+                            "v2 ambience 7 bed 1 C:/bird.wav",
+                            "v2 ambience 7 bed 2 content/w.ogg",
+                            "v2 ambience 7 clear",
+                            "v2 ambience 7 bed 1 content/w%00.wav"})
+        assert(!action(bad).action);
     using AF = Action::AudioField;
     assert(action("v2 audio-source 7 8").action->audioField == AF::Inspect);
     assert(action("v2 audio-source 7 8 spatial 1").action->flagValue);

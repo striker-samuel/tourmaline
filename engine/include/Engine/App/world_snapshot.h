@@ -7,9 +7,9 @@
 // physics solvers, audio voices and game-private memory require their own
 // explicit providers/asset catalogs. Every float is its IEEE-754 bit pattern
 // so cross-language state hashing and NaN/negative-zero fidelity are stable.
-#include <Engine/App/world_page.h>
 #include <Engine/App/snapshot_sequence.h>
 #include <Engine/App/world.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Core/Random.h>
 
 #include <bit>
@@ -209,6 +209,7 @@ inline Json WorldState(const tour::World& world,
             node["audio_source"] = {{"volume_f32", Bits(source.volume)},
                                     {"spatial", source.spatial},
                                     {"play_on_load", source.playOnLoad},
+                                    {"proximity", source.proximity},
                                     {"min_distance_f32", Bits(source.minDistance)},
                                     {"max_distance_f32", Bits(source.maxDistance)},
                                     {"sounds", std::move(sounds)}};

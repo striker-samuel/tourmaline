@@ -1170,6 +1170,40 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         }
         return result;
     }
+    if (a.verb == Verb::Ambience) {
+        using Op = tcp::Action::AmbienceOp;
+        if (!m_placement.current())
+            return {"no_graph"};
+        if (a.ambience != Op::Inspect) {
+            if (a.mode != tcp::WorkMode::Active)
+                return {"active_required"};
+            if (a.moveGraph != m_placement.active)
+                return {"stale_graph"};
+            if (m_gizmoDragging || m_transposeDrag || m_interaction || m_pending.active ||
+                m_placement.painting())
+                return {"busy"};
+            std::string error;
+            const auto op = a.ambience == Op::Point  ? "point"
+                            : a.ambience == Op::Bed  ? "bed"
+                            : a.ambience == Op::Bake ? "bake"
+                                                     : "clear";
+            if (!ChangePlacementAudio(op, a.tag.data(), error))
+                return {"invalid_placement_audio"};
+        }
+        size_t points = 0, beds = 0, emitters = 0, regions = 0;
+        for (const auto& s : m_placement.bakedAudio)
+            if (s.graph == m_placement.active)
+                ++(s.bed ? beds : points);
+        for (const auto& [id, n] : m_placement.current()->nodes) {
+            emitters += n.kind == placement::NodeKind::AudioEmitter;
+            regions += n.kind == placement::NodeKind::Soundscape;
+        }
+        result.data.emplace<tcp::StudioInfo>().fields =
+            "graph=" + std::to_string(m_placement.active) +
+            " emitters=" + std::to_string(emitters) + " soundscapes=" + std::to_string(regions) +
+            " points=" + std::to_string(points) + " regions=" + std::to_string(beds);
+        return result;
+    }
     if (a.verb == Verb::AudioSource) {
         using F = tcp::Action::AudioField;
         const auto& scene = m_world->m_hierarchy;
