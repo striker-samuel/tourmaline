@@ -247,11 +247,7 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
             return "invalid_ground_tiles";
         // Preview the same final page the cooker generates. No writes to
         // the source, the saved placement bake or the project registry.
-        std::vector<GroundFocus> groundFocus;
-        AppendGroundFocus(groundFocus, m_world->m_hierarchy, [&](auto node) {
-            return m_deletedNodes.contains(node);
-        });
-        GroundBake grid(f.meta, groundFocus);
+        GroundBake grid(f.meta);
         for (unsigned z = 0; z < nh; ++z)
             for (unsigned x = 0; x < nh; ++x)
                 if (!grid.Height(x, z, f.Tile(size_t(z) * nh + x)))

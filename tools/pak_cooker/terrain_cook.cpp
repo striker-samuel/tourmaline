@@ -93,11 +93,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
     std::vector<float> tileMinMax(size_t(nH) * nH * 2);
     uint64_t raisedSamples = 0;
     auto pyramid = smvk::terrain::NewOcclusionAtlas();
-    std::vector<tour::ray_hulls::GroundFocus> groundFocus;
-    for (const auto* scene : scenes)
-        if (scene)
-            tour::ray_hulls::AppendGroundFocus(groundFocus, scene->m_hierarchy);
-    tour::ray_hulls::GroundBake rayGround(meta, groundFocus);
+    tour::ray_hulls::GroundBake rayGround(meta);
     // H-tiles: 1024 RGBA8, RG16 height.
     for (uint32_t tz = 0; tz < nH; ++tz) {
         for (uint32_t tx = 0; tx < nH; ++tx) {

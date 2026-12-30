@@ -13,7 +13,10 @@ namespace tour::ray_hulls {
 inline constexpr char GroundPath[] = "terrain/rt/ground";
 struct GroundHeader {
     static constexpr uint32_t Magic = 0x31475254; // TRG1
-    static constexpr uint32_t Limit = 512;
+    // A complete uniform page at the cap takes 225 MiB plus its last
+    // vertex row and column. The common geometry upload (including its
+    // unused 16-byte shading stream) fits the 512 MiB staging tier.
+    static constexpr uint32_t Limit = 2560;
     uint32_t magic = Magic;
     uint32_t quads = 0;
     std::array<uint32_t, 3> counts{}; // index counts in ground palette order

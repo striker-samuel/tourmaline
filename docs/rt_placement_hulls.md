@@ -37,10 +37,15 @@ independently of Vulkan and the lighting estimator.
 The terrain cooker bakes a full-extent ray mesh as it reads the height
 and mask tiles. The editor uses the same sampling code. This works in
 terrain-only scenes and with placement hulls disabled. It needs no
-placement asset. The coarsest block grid uses 16 quads per 256 m block
-by default. A 4,096 m square therefore uses 66,049 shared vertices and
-131,072 triangles before masking. The grid caps at 512 quads per axis
-and keeps the world edges fixed on larger maps.
+placement asset. The ground grid is uniform and uses 64 quads per
+block, capped by the cooked height channel resolution and 2,560 quads per
+axis. The world edges stay fixed. On a 40 km island with 1 km blocks and
+a 4096-square height channel this gives 15.625 m spacing, 13,107,200
+triangles before masking and a 225.06 MiB ground page. The shared geometry
+allocation also reserves about 100 MiB of shading data. The acceleration
+structure requires additional device memory. Moving a reflection probe
+does not change ground sampling. Recook old terrain packages and rebake
+lighting when the ground grid changes.
 
 The ground uses the raster grid diagonal, upward winding and no skirts.
 A centre sample of mask alpha below 0.5 removes the quad. The largest

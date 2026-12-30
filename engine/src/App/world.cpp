@@ -26,7 +26,7 @@
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/mesh.h>
-#include <Engine/Renderer/ray_ground_asset.h>
+#include <Engine/Renderer/ray_ground_grid.h>
 #include <Engine/Renderer/renderview.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_meta.h>
@@ -378,8 +378,7 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
         else
             page = ray_hulls::GroundPage::Own(reader.PayloadCopyUncached(*groundPage),
                                               groundPage->contentCrc);
-        if (!page || page->mesh().header.quads !=
-                         std::min(nS * terrain::kBlockLods[2], ray_hulls::GroundHeader::Limit)) {
+        if (!page || page->mesh().header.quads != ray_hulls::GroundQuads(meta)) {
             err = "terrain/rt/ground mismatch";
             return false;
         }

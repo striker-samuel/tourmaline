@@ -109,7 +109,8 @@ static void Terrain() {
         std::memcpy(malformed.data() + at, &value, sizeof(value));
         return !GroundPage::Own(std::move(malformed), 0);
     };
-    assert(invalid(0, 0) && invalid(4, 513) && invalid(8, 3) && invalid(12, ~0u));
+    assert(invalid(0, 0) && invalid(4, GroundHeader::Limit + 1) && invalid(8, 3) &&
+           invalid(12, ~0u));
     assert(invalid(sizeof(GroundHeader), 0x7fc00000)); // NaN
     assert(invalid(bytes.size() - 4, 9));
     assert(invalid(sizeof(GroundHeader) + 9 * sizeof(Point), 2)); // wraps the row
