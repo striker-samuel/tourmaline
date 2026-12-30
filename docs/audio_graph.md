@@ -348,3 +348,125 @@ regression pins).
   tests (the v20 section), `room *` + `volume *` pins in
   scene_table_tests + tour_tests, the sample's compile-time pins
   (`samples/04_project_game`), and `project_e2e_tests`.
+
+## Gameplay events and replaceable backends
+
+Sample 04 uses an optional event component above the existing graph API.
+Include `audio/Events.h` from game systems. It depends only on the C++
+standard library. Supply an `app::audio::IBackend&` at startup. Keep the
+returned emitter in the gameplay object and release it in `onStop` before
+the host destroys its engine.
+
+```cpp
+std::string error;
+auto bells = backend.createEmitter("forest", 42, error);
+if (!bells)
+    return; // report error to the host
+
+if (!bells->setSwitch("Weather", "Clear") || !bells->post("WeatherChanged"))
+    return;
+// As clouds gather, drive the exposed filter through the response curve.
+bells->setParameter("CloudCover", 0.5f);
+bells->setSwitch("Weather", "Storm");
+bells->post("WeatherChanged");
+```
+
+Sample 04 keeps the clock in the game module. The host forwards the
+request_storm callback's duration via `post("WeatherChanged", seconds)`.
+Omitting the duration uses the authored fade. A negative or nonfinite
+override fails before consuming a variation.
+
+All calls are game-thread operations. Success means the request was
+accepted. Sound can still be queued, silent or overridden by automation.
+An emitter represents a playback scope. `stop()` stops its playback and
+retains switch values and variation history. Destroying it releases the
+scope. A factory can be temporary when the actual audio service stays live.
+
+### Tourmaline adapter
+
+Wire `audio/GraphBackend.h` at the composition root. The sample's
+`ForestBackend` maps the role to a generated graph key and a C++ profile.
+The graph remains the authority for clips, DSP topology and cue automation.
+No new asset kind, bank, file reader, audio callback or mixer thread is needed.
+Changes to the profile require recompiling the game. Existing users of
+`ctx.audio().create(key)` continue to work.
+
+1. The backend finds exactly one profile for the requested role. The profile
+   tables and strings must stay alive through creation. The service reads the
+   graph through the existing session cache.
+2. `Program::bind` resolves named cues and parameters to ordinals before
+   instance creation. Invalid profiles return an error without allocating
+   a mixer instance. Each emitter owns an independent program.
+3. A route selects one event and one switch case. Use empty strings for an
+   unconditional route. A grouped route with an empty value is a fallback
+   when no case matches. An event uses at most one group. Multiple events
+   can share a group. Unknown switches are rejected without changing state.
+4. A sequence wraps in declaration order. RandomNoRepeat uses a seeded
+   per-route generator and excludes the previous choice when possible.
+   Duplicate random cues are rejected. Switching away preserves the cursor.
+   The route's position contributes to the seed, so preserve table order
+   for repeatable replays.
+5. Curves map a finite game input to any number of distinct exposed graph
+   parameters. Each table needs two or more strictly increasing, finite
+   input points with finite outputs. Values clamp at endpoints and interpolate
+   linearly between points. Each parameter has one control writer. Writes
+   use the existing set commands individually, without atomic batching or
+   automatic smoothing. Cue automation can still take precedence.
+6. Each post plays or crossfades one cue on one graph. For overlapping
+   independent playback, create separate emitters. `Program::resolve` advances
+   the cursor. Inspect `GraphEmitter::lastDispatch()` for the last accepted
+   cue ordinal and requested fade without changing state.
+
+Example variation table for a graph with three existing cues:
+
+```cpp
+using namespace app::audio;
+const char* stone[] = {"stone1", "stone2"};
+const char* grass[] = {"grass1"};
+Route steps[] = {
+    {"Step", "Surface", "Stone", stone, 2, Selection::RandomNoRepeat},
+    {"Step", "Surface", "Grass", grass, 1},
+};
+Profile character{"character", graphId, steps, 2};
+GraphBackend backend(ctx.audio(), &character, 1);
+```
+
+### Adding a Wwise adapter
+
+Implement the two interfaces in a separate SDK-dependent target. Replace
+the backend construction in the host. Keep event names, switch values and
+control input units stable across backends.
+
+| Gameplay operation | Suggested Wwise implementation |
+|---|---|
+| createEmitter | Allocate and register a distinct game object for the role |
+| setSwitch | Set the switch group and value on that object |
+| setParameter | Send the unmodified game value as an object RTPC |
+| post | Post the named Event on the game object and check its playing ID |
+| stop | Stop playback scoped to that object |
+| Destroy emitter | Stop and unregister the object before SDK shutdown |
+
+Let Wwise authoring own its own variations, fades and parameter curves.
+Do not apply the Tourmaline curves again. The host still needs SDK and
+device setup, bank loading, content authoring, frame updates and shutdown.
+No SDK is linked here. The interface covers per-emitter events only.
+Global states, listener transforms, callbacks and per-playing-ID controls
+would need additional capabilities. The existing scene audio service is
+independent and remains active unless the host explicitly replaces it.
+
+### Tests
+
+Run `ctest -R 'audio_event_tests|audiograph_tests' --output-on-failure`
+in the configured build directory. The routing suite can also run directly
+from the repository root without the graphics or audio dependencies.
+
+```sh
+g++ -std=c++20 -Iapp/src -Iengine/include tests/test_audio_events.cpp \
+    engine/src/Asset/audiograph.cpp -o audio_event_tests
+./audio_event_tests
+```
+
+The existing offline mixer suite additionally checks that an event transition
+changes PCM levels, stop silences playback and destroying one emitter leaves
+another instance intact. In Sample 04 the bells start in clear weather,
+darken over ten seconds and transition to the storm over two seconds.

@@ -983,13 +983,19 @@ void AudioEngine::Core::ApplyInstanceParam(GraphInstanceState& st,
 // (cues sustain indefinitely — a forever-hold would starve gameplay
 // set; the last automated value simply stays applied).
 static bool TrackOpinion(const std::vector<tour::AudioCueKeyframe>& keys,
+                         double previous,
                          double t,
+                         bool entering,
                          float baseline,
                          float& out) {
     if (keys.empty())
         return false;
-    if (t > keys.back().t)
-        return false; // released
+    // AdvanceLayer runs before sampling. Commit a crossed endpoint once,
+    // including a single set at zero and ramps ending between audio chunks.
+    // The incoming layer owns its endpoint until the blend has completed,
+    // otherwise the outgoing ramp would overwrite it on the next chunk.
+    if (!entering && previous > 0.0 && previous >= keys.back().t)
+        return false; // released to manual control
     if (t < keys.front().t) {
         out = baseline;
         return true;
@@ -1089,6 +1095,7 @@ static void AdvanceLayer(GraphInstanceState& st,
 void AudioEngine::Core::AdvanceInstance(GraphInstanceState& st, double dt) {
     if (!st.built || !st.playing)
         return;
+    const double curStart = st.curCursor, fadeStart = st.fadeCursor;
     AdvanceLayer(st, st.currentCue, st.curCursor, st.curEventIdx, dt);
     if (st.fading) {
         AdvanceLayer(st, st.fadeCue, st.fadeCursor, st.fadeEventIdx, dt);
@@ -1107,12 +1114,18 @@ void AudioEngine::Core::AdvanceInstance(GraphInstanceState& st, double dt) {
         const int tiCur = curCue ? st.trackOfParam[st.currentCue][pi] : -1;
         const int tiFade = fadeCue ? st.trackOfParam[st.fadeCue][pi] : -1;
         float vCur = 0.0f, vFade = 0.0f;
-        const bool hasCur =
-            tiCur >= 0 &&
-            TrackOpinion(curCue->tracks[tiCur].keys, st.curCursor, st.curBaseline[pi], vCur);
-        const bool hasFade =
-            tiFade >= 0 &&
-            TrackOpinion(fadeCue->tracks[tiFade].keys, st.fadeCursor, st.fadeBaseline[pi], vFade);
+        const bool hasCur = tiCur >= 0 && TrackOpinion(curCue->tracks[tiCur].keys,
+                                                       curStart,
+                                                       st.curCursor,
+                                                       false,
+                                                       st.curBaseline[pi],
+                                                       vCur);
+        const bool hasFade = tiFade >= 0 && TrackOpinion(fadeCue->tracks[tiFade].keys,
+                                                         fadeStart,
+                                                         st.fadeCursor,
+                                                         true,
+                                                         st.fadeBaseline[pi],
+                                                         vFade);
         if (!hasCur && !hasFade)
             continue; // no active opinion — the store holds
         float value;
