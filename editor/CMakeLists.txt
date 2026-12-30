@@ -92,6 +92,7 @@ target_link_libraries(EditorCore
         project_pipeline
         artifact_cache
         GiBakerLib
+        terrain_grid
         CookLib
         PakLib
         KTX::ktx

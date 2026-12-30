@@ -818,7 +818,7 @@ add_test(NAME world_map_tests COMMAND WorldMapTests)
 add_executable(EcotopeBrushTests test_ecotope_brush.cpp
     ../editor/src/editor_ecotope.cpp ../editor/src/editor_ecotope_panel.cpp)
 target_include_directories(EcotopeBrushTests PRIVATE ../editor/src ../external/stb)
-target_link_libraries(EcotopeBrushTests PRIVATE engine)
+target_link_libraries(EcotopeBrushTests PRIVATE engine terrain_grid)
 set_target_properties(EcotopeBrushTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME ecotope_brush_tests COMMAND EcotopeBrushTests)
 
