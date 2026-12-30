@@ -7,6 +7,7 @@
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/mesh_preparation_policy.h>
 #include <Engine/Asset/prefab_reference.h>
+#include <Engine/Asset/texture_tileset.h>
 #include <Engine/Placement/canopy_indices.h>
 #include <Engine/Renderer/texture_streamer.h>
 #include <Engine/Renderer/vertex_pack.h>
@@ -363,6 +364,31 @@ bool SourceSceneImporter::inferSrgb(int imageIndex) const {
     return false;
 }
 
+std::optional<std::vector<uint8_t>> SourceSceneImporter::readImageBytes(const std::string& uri,
+                                                                        int imageIndex) const {
+    // Look up compressed material inputs before reading a full source image.
+    // Explicit KTX2 requests are resolved by the source itself, even with auto-conversion off.
+    if (autoKtx_) {
+        auto host = textureSource->HostPath(uri);
+        if (host && !host->empty() && host->extension() != ".ktx2") {
+            std::error_code ec;
+            const auto time = std::filesystem::last_write_time(*host, ec);
+            if (!ec) {
+                host->replace_extension(".ktx2");
+                if (auto set = tour::TextureTileset::Find(*host, time)) {
+                    const auto* node = matchFileNode(uri);
+                    const bool srgb = node ? node->colorspace == 0 : inferSrgb(imageIndex);
+                    std::vector<uint8_t> packed;
+                    if (set->Read(host->filename().string(), packed) && IsKtx2Payload(packed) &&
+                        !SidecarTransferMismatch(packed, srgb))
+                        return packed;
+                }
+            }
+        }
+    }
+    return textureSource->ReadBytes(uri);
+}
+
 bool SourceSceneImporter::resolveKtxBytes(const std::string& imageUri,
                                           std::vector<uint8_t> srcBytes,
                                           int imageIndex,
@@ -692,7 +718,7 @@ smvk::TextureHandle SourceSceneImporter::loadTextureForImage(int imageIndex, int
         }
     }
     if (!bytes)
-        bytes = textureSource->ReadBytes(img.uri);
+        bytes = readImageBytes(img.uri, imageIndex);
     if (!bytes || bytes->empty()) {
         std::cerr << "Texture source missing image: " << img.uri << std::endl;
         noteImage(imageIndex, "", false);
@@ -1422,7 +1448,7 @@ void SourceSceneImporter::preloadTextures() {
             }
         }
         if (!bytes)
-            bytes = textureSource->ReadBytes(img.uri);
+            bytes = readImageBytes(img.uri, imageIndex);
         if (!bytes || bytes->empty()) {
             std::cerr << "Texture source missing image: " << img.uri << std::endl;
             continue;
@@ -3044,6 +3070,13 @@ std::optional<std::vector<uint8_t>> HostTextureSource::ReadBytes(const std::stri
         return std::nullopt;
     const std::filesystem::path full =
         (baseDir_ / std::filesystem::path(imageUri)).lexically_normal();
+    if (full.extension() == ".ktx2") {
+        if (auto set = tour::TextureTileset::Find(full, std::filesystem::file_time_type::min())) {
+            std::vector<uint8_t> bytes;
+            if (set->Read(full.filename().string(), bytes) && IsKtx2Payload(bytes))
+                return bytes;
+        }
+    }
     return ReadHostBytes(full);
 }
 
@@ -3965,7 +3998,8 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
             }
             const auto placeholder = [&](const std::string& name) {
                 const int node = addNode(cluster.m_hierarchy, parentNode, level);
-                ::tour::setNodeName(cluster.m_hierarchy, node, "REF " + name, /*dedupe=*/false);
+                ::tour::setNodeName(
+                    cluster.m_hierarchy, node, r.local ? name : "REF " + name, /*dedupe=*/false);
                 cluster.m_hierarchy.localTransform[size_t(node)] = refTransform;
                 if (!cur.depth && outPlaceholderNodes)
                     outPlaceholderNodes->back() = node;
@@ -3975,7 +4009,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
             // an earlier occurrence is outside the editor working set.
             std::string localName;
             size_t ordinal = 0;
-            if (!isRoot && (tour::PrefabById(r) || IsTourSource(r.source))) {
+            if (!isRoot && (r.local || tour::PrefabById(r) || IsTourSource(r.source))) {
                 localName = !r.nameSpace.empty() ? r.nameSpace
                             : !r.name.empty()    ? r.name
                                                  : std::filesystem::path(r.source).stem().string();
@@ -4083,7 +4117,19 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                 }
             }
             tour::PrefabBinding prefab;
-            if (IsTourSource(modelSource)) {
+            if (r.local) {
+                std::string error;
+                if (IsTourSource(modelSource) ||
+                    (!r.localEdits.empty() &&
+                     !tour::LoadTourFromString(r.localEdits, refTour, error))) {
+                    issue("[References] invalid local source '" + modelSource + "': " + error);
+                    ++warnings;
+                    continue;
+                }
+                haveRefTour = true;
+                refTourDir = cur.baseDir;
+                prefab.firstLocalNode = r.localRoot ? 1u : 0u;
+            } else if (IsTourSource(modelSource)) {
                 refTourDir = cur.baseDir;
                 std::string error;
                 if (!loadPrefab(modelSource,
@@ -4101,9 +4147,10 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                     continue;
                 }
                 haveRefTour = true;
-                if (!isRoot)
-                    prefab.scope = cur.scope + std::to_string(localName.size()) + ":" + localName +
-                                   "#" + std::to_string(ordinal) + "/";
+            }
+            if (haveRefTour && !isRoot) {
+                prefab.scope = cur.scope + std::to_string(localName.size()) + ":" + localName +
+                               "#" + std::to_string(ordinal) + "/";
             }
             std::string resolved; // canonical path (host or vfs)
             std::string baseDir;  // source dir for ITS references
@@ -4657,7 +4704,8 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
             // root. A source -p document addresses the first imported node as 0.
             const uint32_t pageBase = uint32_t(ph) + 1 - prefab.firstLocalNode;
             const uint32_t matBase = matBaseBefore;
-            if (haveRefTour && layout && !cur.depth && !partitioned && !skipSubtree) {
+            if (haveRefTour && !r.local && layout && !cur.depth && !partitioned && !skipSubtree) {
+                prefab.localEdits = tour::LocalSourceEdits(refTour);
                 prefab.firstNode = uint32_t(ph) + 1;
                 prefab.nodeEnd = cursor().nodes;
                 layout->prefabs[index] = prefab;

@@ -4,6 +4,7 @@
 #pragma once
 #include "editor_brush_path.h"
 #include "editor_ecotope.h"
+#include "editor_grid_channel.h"
 #include <Engine/App/world_map_view.h>
 #include <Engine/ImGui/canopy_inspector.h>
 #include <Engine/ImGui/pen_sample.h>
@@ -55,6 +56,9 @@ class Panel {
         return active;
     }
     void selectMap(bool enabled);
+    float opacity() const {
+        return overlay;
+    }
     bool layerPicker(const tour::World* world, const std::filesystem::path& scene);
     const char* layerName() const;
     void selectLayer(int index);
@@ -80,7 +84,11 @@ class Panel {
     void cancelSize() {
         radiusDrag = {};
     }
-    bool resolutions(bool scene = false, bool busy = false);
+    bool requestResize = false, resizeBound = false;
+    SourceGrid beforeResize;
+    bool resizeWorld(const std::filesystem::path& directory, bool busy, const tour::World* world);
+    std::vector<GridChannel> gridChannels(const tour::World* world) const;
+    void resolutions();
     bool applyPreset(const editor::brush::Preset& preset);
     void paintOnly(int layer);
     bool selectRows(int first, int second = -1, float blend = 0);
@@ -105,7 +113,7 @@ class Panel {
         picking = !picking;
         map.tool = tour::worldmap::Tool::Sculpt;
     }
-    bool pick(glm::vec2 p);
+    bool pick(glm::vec2 p, bool temporary = false);
     void setWeights(float ecotope, float density, float coverage);
     void setTargets(float density, float coverage);
     using Surface = tour::worldchannels::Surface;
@@ -137,6 +145,7 @@ class Panel {
     std::future<std::unique_ptr<Document>> loading;
     tour::worldmap::State map;
     Brush brush;
+    float radiusStartY{};
     RadiusDrag radiusDrag;
     bool active = false, focus = false, suppress = false, picking = false;
     // A visible map and a separate 3D view share the same document.
@@ -155,7 +164,7 @@ class Panel {
     int displayedChannel = -1;
     float displayedOpacity = 0;
     bool displayedScene = false;
-    float overlay = 0.85f, water = 0;
+    float overlay = 1.f, water = 0;
     char folder[1024]{};
     editor::brush::PresetMenu presetMenu{"Custom", {}};
     void channelSelector(bool viewport);

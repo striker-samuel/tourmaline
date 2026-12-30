@@ -92,6 +92,48 @@ void TestLocalShadowCandidates() {
     view.m_renderViewFlags = smvk::RenderViewFlagBit_SpotShadow;
     w.InvalidateStaticBvh();
     Check(collect(&view) == all && !w.HasStaticBvh(), "local-shadow.missing-tree-falls-back");
+
+    // Editable source with no baked BVH. Draw 2 is dynamic, draw 3 has a
+    // deferred LOD in the cone and draw 4 lacks bounds (keep it).
+    scene.globalTransform.assign(6, glm::mat4(1.f));
+    w.lodChains.resize(6);
+    for (auto& item : w.drawItems) {
+        item.mesh = item.node;
+        auto& level = w.lodChains[item.mesh].levels.emplace_back();
+        level.boundsKnown = true;
+        level.boundsMin = {100, 0, 0};
+        level.boundsMax = {101, 1, 1};
+    }
+    w.lodChains[0].levels.front().boundsKnown = false;
+    scene.globalTransform[2][3].x = -99.f;
+    auto& sibling = w.lodChains[1].levels.emplace_back();
+    sibling.boundsKnown = true;
+    sibling.resident = false;
+    sibling.boundsMin = {0, 0, 0};
+    sibling.boundsMax = {1, 1, 1};
+    tour::LocalShadowCandidates cache;
+    auto rows = [&] {
+        cache.prepare(w, 1, view);
+        return *cache.find(1);
+    };
+    using Rows = std::vector<uint32_t>;
+    Check(!cache.find(1) && rows() == Rows{2, 3, 4}, "local-shadow.source.dynamic-lod-missing");
+    Check(rows() == Rows{2, 3, 4}, "local-shadow.reuse");
+    scene.globalTransform[2][3].x = 0.f;
+    ++scene.globalTransformRevision;
+    Check(rows() == Rows{3, 4}, "local-shadow.moved");
+    w.lodChains[1].levels.pop_back();
+    w.InvalidateMeshBounds();
+    Check(rows() == Rows{4}, "local-shadow.geometry");
+    std::swap(w.drawItems[1], w.drawItems[4]);
+    ++w.gpuSceneTopologyRevision;
+    Check(rows() == Rows{1}, "local-shadow.reordered");
+    view.m_viewPlanes[1].w = 110;
+    Check(rows() == Rows{1, 2, 3, 4}, "local-shadow.moved-lamp");
+    cache.prepare(w, 2, view);
+    view.m_viewPlanes[1].w = 4;
+    Check(rows() == Rows{1} && *cache.find(2) == Rows{1, 2, 3, 4},
+          "local-shadow.independent-faces");
 }
 
 // A point light + a root node carrying it, both in the CLUSTER's own scene

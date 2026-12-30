@@ -929,7 +929,7 @@ void EditorApp::DrawPlacementOverlay(ImDrawList* dl) {
         return;
     CheckSurfaceBrushPlacementChanges();
     if (pv.useScatterCells && pv.scatter.limited && !m_placement.painting()) {
-        const auto& eye = ActiveCam().target;
+        const auto& eye = ActiveCam().pivot();
         const auto center = m_placement.scatterCenter({eye.x, eye.z});
         if (pv.scatter.focus != SceneScatterPreview::key(center))
             pv.dirty = true;

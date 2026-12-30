@@ -34,7 +34,8 @@ static_assert(project::compiled_shaders::project_lit_frag_hlsl.stage ==
 static_assert(!project::compiled_shaders::project_lit_frag_hlsl.path.empty());
 
 #include <Engine/App/world.h>
-#include <Engine/Audio/audio.h> // tour::AudioInstance (the graph facade)
+#include "audio/GraphBackend.h"
+#include <memory>
 
 #include <cstddef>
 #include <cstdio>
@@ -59,15 +60,22 @@ static_assert(!project::compiled_shaders::project_lit_frag_hlsl.path.empty());
 // no nested lifecycle-forwarding wrappers anywhere.
 // ---- THE AUTHORED AUDIO-GRAPH DEMO (docs/audio_graph.md) — AS THE
 // GAME ------------------------------------------------------------
-// The animator parallel on the audio side: an authored GRAPH asset
-// (the skeleton analog) instantiated into a runtime AudioInstance
-// (the animator analog) whose cues (the clip analog) the gameplay
-// plays, parameter-drives and crossfades. Everything addresses
-// compile-time identities: the graph through its AudioGraphKey, the
-// cue through the generated per-cue constant. The DSP + graph
-// execution is miniaudio's node graph under the engine's AudioEngine
-// (device-less — SDL3 keeps the device); the asset identity + bytes
-// are Tourmaline's (the shared pak's AudioGraph-kind blob).
+// Composition root. Only this function maps gameplay names to the
+// packaged graph. A middleware backend can supply the same role.
+static app::audio::GraphBackend ForestBackend(app::Context& ctx) {
+    using namespace app::audio;
+    static constexpr const char* calm[] = {"calm"};
+    static constexpr const char* storm[] = {"storm"};
+    static constexpr Route weather[] = {
+        {"WeatherChanged", "Weather", "Clear", calm, 1},
+        {"WeatherChanged", "Weather", "Storm", storm, 1, Selection::Sequence, 2.0f},
+    };
+    static constexpr Point tone[] = {{0, 2000}, {0.5f, 1600}, {1, 900}};
+    static constexpr Curve curves[] = {{"CloudCover", "tone", tone, 3}};
+    static constexpr Profile forest{"forest", project::audiographs::forest, weather, 2, curves, 1};
+    return GraphBackend(ctx.audio(), &forest, 1);
+}
+
 class ProjectGame final : public app::GameBehaviour {
   public:
     bool Preflight(std::string& error) {
@@ -79,17 +87,19 @@ class ProjectGame final : public app::GameBehaviour {
         m_context = &ctx;
         m_state = {};
         AdoptMaterial(ctx);
-        StartAudio(ctx);
+        auto backend = ForestBackend(ctx);
+        StartAudio(backend);
         m_code.Start(&m_state, &m_services);
     }
     void onUpdate(app::Context&, float dt) override {
         m_code.Update(dt);
+        // Keep the game module in charge of the clock and storm timing.
+        if (m_forest && !m_state.storm_requested)
+            m_forest->setParameter("CloudCover", m_state.audio_seconds / 10.0f);
     }
     void onStop(app::Context&) override {
         m_code.Stop();
-        if (m_forest)
-            m_forest.stop();
-        m_forest = {};
+        m_forest.reset();
         m_world = nullptr;
         m_context = nullptr;
     }
@@ -107,9 +117,9 @@ class ProjectGame final : public app::GameBehaviour {
 
     static int32_t TOUR_GAME_CALL RequestStorm(void* host, float seconds) {
         auto& self = *static_cast<ProjectGame*>(host);
-        if (!self.m_forest)
+        if (!self.m_forest || !self.m_forest->setSwitch("Weather", "Storm") ||
+            !self.m_forest->post("WeatherChanged", seconds))
             return 0;
-        self.m_forest.crossFade(project::audiocues::forest_storm.cue, seconds);
         std::printf("[GameProject] audio graph: crossfading to the storm cue (%.1f s)\n", seconds);
         return 1;
     }
@@ -120,7 +130,7 @@ class ProjectGame final : public app::GameBehaviour {
     tour::World* m_world = nullptr;
     uint64_t m_topology = 0;
     uint32_t m_material = tour::World::kInvalidIndex;
-    tour::AudioInstance m_forest{};
+    std::unique_ptr<app::audio::IEmitter> m_forest;
 #ifdef TOUR_GAME_PUBLICATION
     app::HotReloadGame m_code{TOUR_GAME_PUBLICATION, TOUR_GAME_FILENAME};
 #else
@@ -161,14 +171,18 @@ class ProjectGame final : public app::GameBehaviour {
     // ("calm" — the bells fade in over four seconds). A missing graph
     // (an engine-only deployment) is NOT an error: the create reports
     // loudly and the demo simply has nothing to drive.
-    void StartAudio(app::Context& ctx) {
+    void StartAudio(app::audio::IBackend& backend) {
         std::string err;
-        m_forest = ctx.audio().create(project::audiographs::forest, &err);
+        m_forest = backend.createEmitter("forest", 1, err);
         if (!m_forest) {
             std::printf("[GameProject] audio graph: none (%s)\n", err.c_str());
             return;
         }
-        m_forest.play();
+        if (!m_forest->setSwitch("Weather", "Clear") || !m_forest->post("WeatherChanged")) {
+            std::printf("[GameProject] failed to start clear weather\n");
+            m_forest.reset();
+            return;
+        }
         std::printf("[GameProject] audio graph: forest instance live"
                     " (calm cue, chimes ramps 0 -> 0.6 over 4 s)\n");
     }

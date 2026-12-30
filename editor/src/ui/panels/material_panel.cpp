@@ -41,6 +41,7 @@
 #include <imgui_internal.h>    // DockBuilder: initial workspace graph + user reset
 #include <stb_image.h>         // stbi_load (AssetSidecarThumb; impl in editor_branding)
 
+#include "editor_texture_preview.h"
 #include <ktx.h>
 
 #include <cmath>
@@ -208,19 +209,25 @@ ImTextureID EditorApp::AssetSidecarThumb(const std::string& imagePath) {
     m_thumbnailDecode = std::async(std::launch::async, [imagePath, mt] {
         ThumbnailPixels result{imagePath, mt};
         std::error_code ec;
-        // Do not decode arbitrarily large/untrusted image files into memory.
-        constexpr int maxSourceSide = 8192;
-
-        const auto bytes = fs::file_size(imagePath, ec);
-        if (ec || bytes > 32ull * 1024ull * 1024ull)
-            return result;
+        // Prefer a small KTX mip. Keep PNG/JPEG originals for editing and
+        // for projects whose texture collection has not been built yet.
         int w = 0, h = 0, comp = 0;
-        if (!stbi_info(imagePath.c_str(), &w, &h, &comp) || w <= 0 || h <= 0 || w > maxSourceSide ||
-            h > maxSourceSide || uint64_t(w) * uint64_t(h) > 16000000ull)
-            return result;
-        stbi_uc* data = stbi_load(imagePath.c_str(), &w, &h, &comp, 4);
-        if (!data)
-            return result;
+        std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> bitmap(nullptr, stbi_image_free);
+        const auto pixels = ReadTexturePreview(imagePath, mt, w, h);
+        if (pixels.empty()) {
+            if (fs::path(imagePath).extension() == ".ktx2")
+                return result;
+            const auto bytes = fs::file_size(imagePath, ec);
+            if (ec || bytes > 32ull * 1024ull * 1024ull)
+                return result;
+            if (!stbi_info(imagePath.c_str(), &w, &h, &comp) || w <= 0 || h <= 0 || w > 8192 ||
+                h > 8192 || uint64_t(w) * uint64_t(h) > 16000000ull)
+                return result;
+            bitmap.reset(stbi_load(imagePath.c_str(), &w, &h, &comp, 4));
+            if (!bitmap)
+                return result;
+        }
+        const auto* data = bitmap ? bitmap.get() : pixels.data();
         // Letterbox into a fixed-size RGBA tile, preserving aspect ratio.
         const float scale = std::min(float(side) / float(w), float(side) / float(h));
         const int dw = std::max(1, int(float(w) * scale));
@@ -238,7 +245,6 @@ ImTextureID EditorApp::AssetSidecarThumb(const std::string& imagePath) {
                     rgba[to + c] = data[from + c];
             }
         }
-        stbi_image_free(data);
 
         return result;
     });

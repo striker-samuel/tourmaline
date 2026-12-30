@@ -180,7 +180,7 @@ tcp::PageInfo EditorApp::PageAction(PageOp op, const tcp::PagePlan& p, float hou
         info.issue = "no_terrain";
         return status();
     } else if (p.area != PageArea::Volumes) {
-        add(ActiveCam().target, p.radius);
+        add(ActiveCam().pivot(), p.radius);
         if (info.issue)
             return status();
     }

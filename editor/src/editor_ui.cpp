@@ -13,6 +13,7 @@
 #include "editor_asset_dcc.h"     // DCC source link + export build stage
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
+#include "editor_brush_cursor.h"
 #include "editor_brush_presets.h"
 #include "editor_brush_tip_ui.h"
 #include "editor_brush_trace.h"
@@ -127,82 +128,48 @@ bool EditorApp::ApplyBrushPreset(const brush::Preset& p) {
 void EditorApp::DrawBrushPresetControls(bool scatter) {
     using namespace brush;
     ImGui::PushID(scatter ? "scatter_preset" : "terrain_preset");
-    auto& tip = scatter ? m_scatterTip : m_terrainTip;
     auto& menu = scatter ? m_scatterPresets : m_terrainPresets;
     auto& pen = scatter ? m_scatterPen : m_sculptPen;
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo("##brushPreset", menu.name, ImGuiComboFlags_HeightLarge)) {
-        if (ImGui::IsWindowAppearing())
-            menu.entries = Choices(scatter ? Kind::Scatter : Kind::Terrain, SDL_GetBasePath());
-        for (const auto& [name, p] : menu.entries) {
-            ImGui::PushID(name.c_str());
-            const auto pos = ImGui::GetCursorScreenPos();
-            const auto row = std::max(32.f, ImGui::GetTextLineHeight());
-            const bool chosen = ImGui::Selectable("##choose", name == menu.name, 0, ImVec2(0, row));
-            brush::DrawFootprint(p.tip,
-                                 p.radius,
-                                 !scatter && p.operation == 4,
-                                 !scatter && p.operation < 2,
-                                 16,
-                                 2,
-                                 0,
-                                 &pos);
-            ImGui::GetWindowDrawList()->AddText({pos.x + 32 + ImGui::GetStyle().ItemSpacing.x,
-                                                 pos.y + .5f * (row - ImGui::GetTextLineHeight())},
-                                                ImGui::GetColorU32(ImGuiCol_Text),
-                                                name.c_str());
-            ImGui::PopID();
-            if (chosen)
-                ApplyBrushPreset(p);
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::SetItemTooltip("Brush preset. Select a tip or save your own under Pen and presets.");
-    brush::DrawStrokePicker(scatter ? m_scatterStroke : m_sculptStroke);
-    brush::DrawTipControls(tip,
-                           !scatter && m_paintOp == 4,
-                           scatter ? m_scatterBrushRadius : m_paintRadius,
-                           !scatter,
-                           !scatter && m_paintOp < 2);
-    if (!ImGui::TreeNode("Pen and presets")) {
-        ImGui::PopID();
-        return;
-    }
-    ImGui::Checkbox("Pressure affects strength", &pen.strength);
-    ImGui::Checkbox("Pressure affects radius", &pen.radius);
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##name", "Preset name", menu.name, sizeof(menu.name));
-    if (scatter)
-        ImGui::TextWrapped("Updates density, transform and spacing nodes.");
-    if (ImGui::Button("Save brush preset")) {
-        Preset p;
-        p.name = menu.name;
-        p.kind = scatter ? Kind::Scatter : Kind::Terrain;
-        p.radius = scatter ? m_scatterBrushRadius : m_paintRadius;
-        p.strength = scatter ? m_scatterBrushStrength : m_paintStrength;
-        p.spacing = scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing;
-        p.operation = scatter ? 0 : m_paintOp;
-        p.tip = tip;
-        p.pressureStrength = pen.strength;
-        p.pressureRadius = pen.radius;
-        if (scatter) {
-            if (const auto* graph = m_placement.current()) {
-                for (const auto& [id, node] : graph->nodes) {
-                    using placement::NodeKind;
-                    if (node.kind == NodeKind::Density)
-                        p.density = float(placement::GetAttr(node, "value"));
-                    else if (node.kind == NodeKind::Transform) {
-                        p.minScale = float(placement::GetAttr(node, "minScale"));
-                        p.maxScale = float(placement::GetAttr(node, "maxScale"));
-                    } else if (node.kind == NodeKind::Spacing)
-                        p.minDistance = float(placement::GetAttr(node, "minSpacing"));
+    DrawPresetAsset(
+        menu,
+        scatter ? Kind::Scatter : Kind::Terrain,
+        scatter ? m_scatterTip : m_terrainTip,
+        scatter ? m_scatterBrushRadius : m_paintRadius,
+        !scatter && m_paintOp == 4,
+        !scatter && m_paintOp < 2,
+        0.f,
+        [&](const Preset& p) { ApplyBrushPreset(p); },
+        [&] {
+            Preset p;
+            p.radius = scatter ? m_scatterBrushRadius : m_paintRadius;
+            p.strength = scatter ? m_scatterBrushStrength : m_paintStrength;
+            p.spacing = scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing;
+            p.operation = scatter ? 0 : m_paintOp;
+            p.tip = scatter ? m_scatterTip : m_terrainTip;
+            p.pressureStrength = pen.strength;
+            p.pressureRadius = pen.radius;
+            if (scatter) {
+                if (const auto* graph = m_placement.current()) {
+                    for (const auto& [id, node] : graph->nodes) {
+                        using placement::NodeKind;
+                        if (node.kind == NodeKind::Density)
+                            p.density = float(placement::GetAttr(node, "value"));
+                        else if (node.kind == NodeKind::Transform) {
+                            p.minScale = float(placement::GetAttr(node, "minScale"));
+                            p.maxScale = float(placement::GetAttr(node, "maxScale"));
+                        } else if (node.kind == NodeKind::Spacing)
+                            p.minDistance = float(placement::GetAttr(node, "minSpacing"));
+                    }
                 }
             }
-        }
-        Log(Save(p) ? "Saved brush preset asset: " + p.name
-                    : "Brush preset save failed (check name and parameter ranges).");
+            return p;
+        });
+    brush::DrawStrokePicker(scatter ? m_scatterStroke : m_sculptStroke);
+    if (ImGui::TreeNode("Pen pressure")) {
+        ImGui::Checkbox("Pressure affects strength", &pen.strength);
+        ImGui::Checkbox("Pressure affects radius", &pen.radius);
+        ImGui::TreePop();
     }
-    ImGui::TreePop();
     ImGui::PopID();
 }
 
@@ -450,7 +417,8 @@ void EditorApp::DrawWorldMapPanel() {
     const auto command = std::exchange(m_mapCommand, tour::worldmap::Command::None);
     if (m_ecotopes.layerPicker(m_world.get(), m_landscape.directory))
         SelectMapSource(true);
-    if (m_ecotopes.draw(ActiveCam().target,
+    auto mapTarget = ActiveCam().pivot();
+    if (m_ecotopes.draw(mapTarget,
                         command,
                         m_mapReadout,
                         stylus,
@@ -461,6 +429,10 @@ void EditorApp::DrawWorldMapPanel() {
                         m_landscape.heightRevision,
                         m_world.get(),
                         &m_atmosphere)) {
+        if (mapTarget != ActiveCam().pivot()) {
+            ActiveCam().terrainFocus.reset();
+            ActiveCam().target = mapTarget;
+        }
         FinishMapStroke();
         m_mapHasTerrain = m_ecotopes.document() != nullptr;
         return;
@@ -563,7 +535,7 @@ void EditorApp::DrawWorldMapPanel() {
             if (visible(m_selected) && ImGui::MenuItem("Selection"))
                 m_map.view.focus(wm::xz(scene->globalTransform[m_selected][3]));
             if (!bound && ImGui::MenuItem("Orbit target"))
-                m_map.view.focus(wm::xz(camera.target));
+                m_map.view.focus(wm::xz(camera.pivot()));
             if (scene)
                 wm::zoneLocations(m_map, *scene, visible);
         },
@@ -638,7 +610,9 @@ void EditorApp::DrawWorldMapPanel() {
                 draw->AddRect(canvas.project(a), canvas.project(b), IM_COL32(240, 203, 113, 196));
             }
     }
-    const auto cursor = canvas.cursor;
+    if (!m_mapRadiusDrag.active)
+        m_mapRadiusDrag.anchor(canvas.cursor.x, canvas.cursor.y);
+    const auto cursor = glm::vec2(m_mapRadiusDrag.worldX, m_mapRadiusDrag.worldZ);
     const auto ground = height(cursor);
     const auto& penSettings = scatter ? m_scatterPen : m_sculptPen;
     const auto [mapStrengthScale, mapRadiusScale] = penSettings.scales(stylus.pressure);
@@ -647,8 +621,10 @@ void EditorApp::DrawWorldMapPanel() {
     // inspector describe the result of this frame's dab, including mouse-up.
     auto drawTip = [&] {
         if (canvas.hovered && paint && ground && validDomain) {
-            const BrushContact pointer{
-                {cursor.x, *ground, cursor.y}, mapStrengthScale, mapRadiusScale, stylus.eraser};
+            const BrushContact pointer{{cursor.x, *ground, cursor.y},
+                                       mapStrengthScale,
+                                       mapRadiusScale,
+                                       stylus.eraser || ImGui::GetIO().KeyAlt};
             const auto dab = m_mapPainting ? m_gesture.preview(pointer, m_gestureRadius) : pointer;
             const auto xz = wm::xz(dab.hit);
             const auto at = canvas.project(xz);
@@ -707,8 +683,13 @@ void EditorApp::DrawWorldMapPanel() {
                                                  scatter ? m_scatterBrushRadius : m_paintRadius,
                                                  .5f,
                                                  256.f);
-    if (resizing)
+    if (resizing) {
+        if (press)
+            m_mapRadiusStartY = canvas.mouse.y;
+        if (ImGui::IsMouseReleased(0))
+            RestoreMapBrushCursor(m_mapRadiusDrag.startX, m_mapRadiusStartY);
         ImGui::SetTooltip("Radius %.2f m", scatter ? m_scatterBrushRadius : m_paintRadius);
+    }
     const bool start = press && !resizing;
     const bool inspect = scatter && !m_mapPainting && ImGui::GetIO().KeyShift;
     if (paint && validDomain && !m_brushPressed && !inspect && (start || captured)) {
@@ -734,7 +715,8 @@ void EditorApp::DrawWorldMapPanel() {
                                  scales.strength,
                                  scales.radius,
                                  sample.eraser,
-                                 sample.shift});
+                                 sample.shift,
+                                 sample.alt});
                 else
                     BrushGap();
             },
@@ -803,11 +785,13 @@ void EditorApp::DrawWorldMapPanel() {
     if (canvas.click) {
         if (hit != UINT32_MAX)
             SetSelection(hit);
-        else if (!bound)
+        else if (!bound) {
+            camera.terrainFocus.reset();
             camera.target = glm::vec3(cursor.x, ground.value_or(camera.target.y), cursor.y);
+        }
     }
     if (m_map.camera && !bound)
-        draw->AddCircle(canvas.project(wm::xz(camera.target)), 5, wm::mint, 16, 1.5f);
+        draw->AddCircle(canvas.project(wm::xz(camera.pivot())), 5, wm::mint, 16, 1.5f);
     canvas.camera(eye, forward);
 
     if (scatter && !inspect)
@@ -1102,6 +1086,37 @@ void EditorApp::DrawAssetWorkspace() {
     DrawVerbToast();
 }
 
+void EditorApp::ToggleBrush() {
+    if (m_showWorldMapPanel && m_worldMapVisible) {
+        const auto tool = MapChannels() ? m_ecotopes.mapState().tool : m_map.tool;
+        m_mapCommand = tool == tour::worldmap::Tool::Sculpt ? tour::worldmap::Command::Navigate
+                                                            : tour::worldmap::Command::Paint;
+    } else
+        ActivateTool(BrushActive() ? Tool::Select : m_lastBrush);
+}
+
+void EditorApp::BrushShortcuts() {
+    const auto& io = ImGui::GetIO();
+    if (m_tcpOwner || !m_world || m_workspace != Workspace::World || m_gameSession.Active() ||
+        m_galleryWorld || (m_prefabDocked && m_showPrefabWindow && m_prefab.world) ||
+        io.WantTextInput || io.KeyAlt || io.KeyCtrl || io.KeySuper ||
+        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+        m_brushTap = false;
+        return;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && !m_mapPainting && !m_brushPressed &&
+        !ImGui::IsMouseDown(0) &&
+        (MapChannels() || SceneMapBrush() || (!m_worldMapVisible && BrushActive())))
+        ImGui::OpenPopup("Quick brush");
+    if (ImGui::IsKeyPressed(ImGuiKey_B, false))
+        m_brushTap = true;
+    if (ImGui::IsMouseDown(0) || ImGui::IsMouseClicked(0) || m_viewRadiusDrag.active ||
+        m_mapRadiusDrag.active || m_mapPainting || m_brushPressed)
+        m_brushTap = false;
+    if (ImGui::IsKeyReleased(ImGuiKey_B) && std::exchange(m_brushTap, false))
+        ToggleBrush();
+}
+
 void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // Change the whole palette between frames, outside any transient style stack.
     if (m_palettePending) {
@@ -1130,6 +1145,46 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         dl->AddText(
             p, IsLightTheme() ? IM_COL32_WHITE : ImGui::GetColorU32(ImGuiCol_Text), message);
     }
+    BrushShortcuts();
+    ImGui::SetNextWindowSize({360, 0}, ImGuiCond_Always);
+    if (ImGui::BeginPopup("Quick brush")) {
+        const bool channels = MapChannels() || (!m_worldMapVisible && m_tool == Tool::Channels);
+        const bool scatter = m_tool == Tool::Scatter;
+        if (channels) {
+            if (const auto* doc = m_ecotopes.document()) {
+                auto& b = m_ecotopes.liveBrush();
+                ImGui::SeparatorText("World Channels");
+                brush::Value(
+                    "Radius", b.radius, doc->pitch(), doc->maxBrushRadius(), "%.2f m", true);
+                brush::Value("Flow", b.flow, .01f, 1.f);
+                brush::Value("Hardness", b.hardness, 0.f, 1.f);
+                brush::Value("Spacing", b.spacing, .05f, .9f);
+                brush::DrawTipControls(b.tip, false, b.radius, true, false, b.hardness);
+            }
+        } else {
+            auto& radius = scatter ? m_scatterBrushRadius : m_paintRadius;
+            ImGui::SeparatorText(scatter ? "Scatter" : "Sculpt");
+            brush::Value("Radius", radius, .5f, 256.f, "%.2f m", true);
+            brush::Value("Strength",
+                         scatter ? m_scatterBrushStrength : m_paintStrength,
+                         .01f,
+                         scatter ? 1.f : 64.f);
+            brush::Value(
+                "Spacing", scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing, .05f, 2.f);
+            brush::DrawTipControls(scatter ? m_scatterTip : m_terrainTip,
+                                   !scatter && m_paintOp == 4,
+                                   radius,
+                                   !scatter,
+                                   !scatter && m_paintOp < 2);
+        }
+        ImGui::EndPopup();
+    }
+    if (m_ecotopes.resizeWorld(m_landscape.directory,
+                               m_terrainCopy.worker.valid() || m_terrainExchange.worker.valid() ||
+                                   !m_landscape.before.empty(),
+                               m_world ? &*m_world : nullptr) &&
+        !StartTerrainCopy())
+        Log("Unable to start a resized terrain copy.");
     (void)targetExtent;
     // The pinned Vulkan backend waits for the graphics queue on every dirty
     // font atlas upload. Pack the printable Latin label set together when the
@@ -1986,7 +2041,7 @@ void EditorApp::RunCommandPaletteAction(PaletteAction action) {
         ModalViewUnlit();
         break;
     case PaletteAction::Brush:
-        ActivateTool(BrushActive() ? Tool::Select : m_lastBrush);
+        ToggleBrush();
         break;
     case PaletteAction::ToggleTerrainBrush:
         ActivateTool(m_tool == Tool::Sculpt ? Tool::Select : Tool::Sculpt);
@@ -2236,13 +2291,13 @@ void EditorApp::DrawStatusBar(ui::Rect bar) {
             else if (MapChannels())
                 status += "Drag to paint    Shift smooth    Ctrl restore    Alt sample";
             else
-                status += "Drag to paint    Middle drag to pan    Wheel to zoom";
+                status += "Drag to paint    Alt reverse    Middle drag to pan    Wheel to zoom";
         } else if (m_tool == Tool::Channels)
             status = "Drag to paint    Shift smooth    Ctrl restore    Alt sample    Esc cancel";
         else if (m_tool == Tool::Scatter)
-            status = "Drag to scatter    Shift-click a dot to trace    Esc cancel";
+            status = "Drag to scatter    Alt reverse    Shift-click a dot to trace    Esc cancel";
         else if (m_tool == Tool::Sculpt)
-            status = "Drag to sculpt    Esc cancel";
+            status = "Drag to sculpt    Alt reverse    Shift smooth    Esc cancel";
         else if (m_tool == Tool::Transpose)
             status = "Drag to draw    Drag base to move    Ctrl-drag tip to resize    Drag middle "
                      "to transform";
@@ -3028,8 +3083,8 @@ void EditorApp::DrawMenuBar() {
                 ModalViewBaked();
 
             if (ActiveViewMode() == ViewMode::Meshlets) {
-                const char* meshletModes[] = {"Random per meshlet", "Cone-cutoff heat"};
-                ImGui::Combo("Meshlet color mode", &m_debugMeshletMode, meshletModes, 2);
+                const char* meshletModes[] = {"Random per meshlet", "Cone-cutoff heat", "PSO bin"};
+                ImGui::Combo("Meshlet color mode", &m_debugMeshletMode, meshletModes, 3);
             }
             ImGui::Separator();
             if (ImGui::MenuItem("UV0", "F9", ActiveViewMode() == ViewMode::Uv0))
@@ -3259,6 +3314,12 @@ void EditorApp::DrawMenuDialogs() {
         m_showExitPrompt = false;
     }
     ui::PrepareSystemModal();
+    // Native windows apply platform placement on creation. Keep the final
+    // auto-sized prompt centred after that first layout and on host resize.
+    const auto* host = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(host->GetCenter(), ImGuiCond_Always, {0.5f, 0.5f});
+    ImGui::SetNextWindowSizeConstraints({420, 0},
+                                        {std::max(420.f, host->Size.x * .7f), host->Size.y * .85f});
     if (ImGui::BeginPopupModal("Save scene changes?",
                                nullptr,
                                ui::kSystemModalFlags | ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -3344,7 +3405,19 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
     const auto nextSelection = NextSelectionAction();
     using C = tour::worldmap::Command;
     using T = tour::worldmap::Tool;
-    enum class Local { Palette, Transform, Map, Scene, Channels, Source, Left, Right };
+    enum class Local {
+        Palette,
+        Transform,
+        Map,
+        Scene,
+        Channels,
+        Source,
+        Resize,
+        Exchange,
+        Left,
+        Right
+    };
+    bool exchange = false;
     struct ToolbarItem {
         A action;
         I icon;
@@ -3395,6 +3468,15 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
                  Local::Source,
                  C::None,
                  "Choose a terrain source"});
+        if (m_landscape.loaded())
+            add({A::Count,
+                 I::ToolScale,
+                 "Resize",
+                 false,
+                 false,
+                 Local::Resize,
+                 C::None,
+                 "Resize World"});
         const auto cmd = [&](C op,
                              const char* text,
                              const char* help,
@@ -3438,7 +3520,7 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         if (m_tool == Tool::Scatter)
             add({A::OpenPlacementGraph, I::BrushTrees, "Graph", m_placement.showGraph, true});
         add({A::ShowWorldMap, I::Scene, "Map", false, true});
-        add({A::Brush, I::Brush, "Done", true});
+        add({A::Brush, I::BrushInactive, "Off (B)", true});
     } else {
         add({A::ShowAssets, I::Folder, "Assets", false, true});
         add({nextSelection, I::ToolObject, SelModeName(m_selMode), m_tool == Tool::Select, true});
@@ -3466,6 +3548,15 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         add({A::ModeLayout, I::ToolLayout, "Layout", m_mode == EditorMode::Layout, true});
         add({A::ModeLighting, I::ToolLighting, "Light", m_mode == EditorMode::Lighting});
     }
+    if (m_landscape.loaded() && (map || (BrushActive() && m_tool != Tool::Scatter)))
+        add({A::Count,
+             I::Terrain,
+             "Exchange",
+             false,
+             true,
+             Local::Exchange,
+             C::None,
+             "Terrain exchange with Photoshop or a file"});
     add({A::Count,
          I::Count,
          "Left",
@@ -3651,6 +3742,12 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         case Local::Channels:
             SelectMapSource(true);
             break;
+        case Local::Exchange:
+            exchange = true;
+            break;
+        case Local::Resize:
+            m_ecotopes.requestResize = true;
+            break;
         case Local::Source:
             m_ecotopes.toggleSource();
             break;
@@ -3729,6 +3826,19 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         dl->AddText(
             {search.x + search.w - 64, y + 7}, ImGui::GetColorU32(ImGuiCol_CheckMark), "Ctrl+K");
     ImGui::SetItemTooltip("Command palette  (Ctrl+K or Ctrl+Shift+P)");
+    if (exchange)
+        ImGui::OpenPopup("Terrain exchange");
+    const auto* host = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(host->GetCenter(), ImGuiCond_Always, {.5f, .5f});
+    ImGui::SetNextWindowSize({std::min(560.f, host->Size.x * .95f), 0}, ImGuiCond_Always);
+    bool show = true;
+    if (ImGui::BeginPopupModal("Terrain exchange", &show, ImGuiWindowFlags_AlwaysAutoResize)) {
+        DrawTerrainExchange();
+        DrawTerrainCopyStatus();
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::Button("Close"))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
     ImGui::End();
     ImGui::PopStyleVar();
 }

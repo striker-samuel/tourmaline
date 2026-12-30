@@ -9,10 +9,19 @@ tip can carve a heightfield, paint a placement mask or mix palette entries.
 Choose **Brush** in Layout. The right Inspector holds the preset, tip,
 radius, strength and spacing for Sculpt and Scatter. Choose **Channels**
 to paint ecotope weights, placement density or coverage. The toolbar
-switches to brush tools. Choose **Done** to return to object editing.
+switches to brush tools. Choose **Off (B)** to return to object editing.
+Tap **B** to toggle, or press **Space** for quick settings by the cursor.
+Hold **Alt** to reverse Raise, Lower or Rake, or swap Scatter and Erase.
+Release it to resume the selected operation. **Shift** smooths while sculpting.
+Right drag orbits in brush mode. In Select, a terrain click sets the orbit
+pivot. **F** frames that patch and **Shift+F** fits the full scene.
+In Channels, **Alt + left click** picks the mix, density and coverage
+under the pointer in the map or viewport. This keeps your current brush
+operation and creates no stroke.
 
 Open **World Map** with **C**. Use **Scene** for heights and scatter, or
-**Channels** to edit terrain masks. Choose **Paint** to show the same
+**Channels** to edit terrain masks. Channels open at full opacity.
+Adjust the footprint directly in the Inspector and drag the curve to change focal shift. Choose **Paint** to show the same
 Inspector as the 3D view. **Pan**, **Pin** and **Ruler** use the canvas
 without stamping. **Clear** removes the pin and ruler. Map coordinates
 and tool hints appear along the bottom. **Left** and **Right** collapse
@@ -343,20 +352,33 @@ mask publication from rendering.
 
 ## World resolution
 
-Choose **Channels** and expand **World resolution** in the Inspector.
-The terrain footprint and origin stay fixed. For a 40 km square, a
-4096 grid samples every 9.765625 m. Entering **5** in **Metres / sample**
-selects 8192, or about 4.88 m per sample. The editor supports one to
-eight 1024-sample tiles per axis.
+Open **World Map → Resize** or **Resize World** in the Channels Inspector.
+The preview shows the new dimensions, sample spacing and raw channel size.
+Change the square extent in metres independently of the two source grids.
+Height widths run from 1024 to 8192 in steps of 1024. Channel widths run
+from 256 to 40960 in steps of 256. **Half maps** and **Double maps** adjust
+both grids within these limits and keep the footprint. A 40 km world with
+4096 height samples has a pitch of 9.765625 m. Entering **5** for metres
+per height sample selects 8192 samples, about 4.88 m apart.
 
-**Create resized copy** in **World Channels** creates a sibling terrain
-asset and a scene with new registry identities. Save any shared source
-changes first. The copy bakes current scene sculpt edits into the heights,
-preserves mask pixels and uses the existing procedural graph references.
-Increasing the width interpolates between existing samples and gives
-future strokes more samples. Decreasing it averages heights over the
-new cells and can soften narrow ridges. Other scenes keep their original
-terrain. The copy opens only on request.
+The channel table previews the proposed grid and its cooked density.
+**S** denotes a resolution slot, **E** a named ecotope row, and a
+hexadecimal number a live registry ID. The packing column shows source
+lanes followed by cooked lanes. A dash means there is no independent
+grid. Shared-border grids count intervals between samples. Changing the
+terrain extent changes the spacing of world-bound cloud and wind samples
+without resampling their own textures.
+
+**Nearest neighbour** keeps hard edges. **Bilinear** interpolates adjacent
+samples. **Adaptive** averages the area of each new cell when shrinking
+and uses bilinear interpolation when enlarging. Ecotope indices and their
+painted weights always travel together by nearest neighbour.
+
+Save shared source changes first. **Create resized copy** registers a
+sibling terrain asset and a new scene. The terrain stretches around its
+centre. Heights retain their vertical scale and include the scene's sculpt
+edits. Objects and splines keep their world coordinates. Check their fit
+after changing the footprint. The original scene stays open.
 
 **World preset** controls cooking for the existing terrain. Full, Half
 and Quarter apply a single resolution to every channel. Balanced keeps

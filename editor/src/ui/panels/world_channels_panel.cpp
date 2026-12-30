@@ -4,6 +4,9 @@
 #include "editor_app.h"
 
 namespace editor {
+#ifdef _WIN32
+bool OpenPhotoshopHeight(const std::filesystem::path& path, std::string& err);
+#endif
 void EditorApp::DrawWorldChannels() {
     const bool map = MapChannels();
     if (!map && (!m_world || !m_landscape.loaded())) {
@@ -27,25 +30,23 @@ void EditorApp::DrawWorldChannels() {
         ImGui::TextWrapped("%s", m_ecotopes.message.c_str());
     m_ecotopes.channelControls(m_landscape.samplePoint, map);
     ImGui::SeparatorText("Source");
-    auto& copy = m_terrainCopy;
+    if (scene && ImGui::Button("Resize World..."))
+        m_ecotopes.requestResize = true;
     if (scene) {
         m_ecotopes.canopy.draw(m_world->terrainSource,
                                source->previewRevision(),
                                map ? m_ecotopes.lastMapPoint() : m_landscape.samplePoint,
                                "At cursor",
                                [this] { PublishLandscapeMasks(); });
-        DrawTerrainExchange();
     }
-    if (m_ecotopes.resolutions(scene, copy.worker.valid() || m_terrainExchange.worker.valid()) &&
-        scene)
-        StartTerrainCopy();
+    m_ecotopes.resolutions();
     m_ecotopes.sourceControls();
     if (scene)
         DrawTerrainCopyStatus();
 }
 
 void EditorApp::DrawTerrainExchange() {
-    if (!ImGui::CollapsingHeader("Terrain exchange"))
+    if (!m_landscape.loaded())
         return;
     if (!m_ecotopes.bindScene(m_landscape.directory)) {
         ImGui::TextWrapped("%s", m_ecotopes.message.c_str());
@@ -54,9 +55,10 @@ void EditorApp::DrawTerrainExchange() {
     const auto& doc = *m_ecotopes.bound(m_landscape.directory);
     auto& ex = m_terrainExchange;
     const bool busy = ex.worker.valid() || m_terrainCopy.worker.valid();
-    const bool grid = doc.grid.width() != doc.sourceWidth();
+    const bool grid = doc.resizing();
     const bool dirty = m_ecotopes.dirty() || doc.drawing() || !m_landscape.before.empty();
-    ImGui::TextWrapped("Send saved tiles to a DCC. Import into a new terrain and scene.");
+    ImGui::SeparatorText("Export");
+    ImGui::TextWrapped("Edit a separate height map, review changes and create a scene copy.");
     if (!m_landscape.edited.empty())
         ImGui::TextWrapped("The copy keeps %zu sculpt overrides above the new heights.",
                            m_landscape.edited.size());
@@ -106,11 +108,23 @@ void EditorApp::DrawTerrainExchange() {
                            ex.exporting ? "Exporting source tiles..." : "Checking edited maps...");
         return;
     }
+#ifdef _WIN32
+    if (!ex.folderId.empty() && ex.report.heightWidth && ex.error.empty()) {
+        if (ImGui::Button("Open in Photoshop CS6")) {
+            std::string reason;
+            if (!OpenPhotoshopHeight(
+                    ex.request.folder / (ex.request.metres ? "height.tif" : "height.png"), reason))
+                Log(reason);
+        }
+        ImGui::TextWrapped("Save to the exported file at its original dimensions and bit depth.");
+    }
+#endif
     if (!ex.error.empty())
         ImGui::TextWrapped("%s", ex.error.c_str());
     if (ex.request.folder.empty())
         return;
     ImGui::BeginDisabled(busy || dirty || grid);
+    ImGui::SeparatorText("Import");
     if (ImGui::Button("Review changes"))
         StartExchange(false, false, false, false);
     if (!ex.report.review.empty()) {

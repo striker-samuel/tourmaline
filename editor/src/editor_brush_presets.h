@@ -499,6 +499,8 @@ inline std::map<std::string, Preset> Choices(Kind kind,
 struct PresetMenu {
     char name[128]{};
     std::map<std::string, Preset> entries;
+    char draft[128]{};
+    std::string issue;
 };
 
 inline bool Save(Preset p) {

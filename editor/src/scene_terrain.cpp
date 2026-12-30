@@ -41,7 +41,7 @@ bool EditorApp::StartExchange(bool exporting, bool metres, bool masks, bool flip
         !m_assetDb.IsOpen() || m_projectRoot.empty() || !m_landscape.before.empty())
         return false;
     auto* doc = m_ecotopes.bound(m_landscape.directory);
-    if (!doc || doc->drawing() || m_ecotopes.dirty() || doc->grid.width() != doc->sourceWidth())
+    if (!doc || doc->drawing() || m_ecotopes.dirty() || doc->resizing())
         return false;
     if (!exporting &&
         (!ex.current(m_projectGeneration, m_landscape.guid) || ex.request.folder.empty()))
@@ -124,7 +124,7 @@ bool EditorApp::StartTerrainCopy(bool exchange) {
         !m_assetDb.IsOpen() || m_projectRoot.empty() || !m_landscape.before.empty())
         return false;
     auto* document = m_ecotopes.bound(m_landscape.directory);
-    if (!document || (document->grid.width() == document->sourceWidth()) != exchange)
+    if (!document || document->resizing() == exchange)
         return false;
     if (exchange && (!ex.current(m_projectGeneration, m_landscape.guid) || !ex.report.tiles ||
                      ex.report.review.empty()))
@@ -258,7 +258,7 @@ tcp::Result EditorApp::TcpExchange(const tcp::Action& a) {
             return {"not_ready"};
         if (m_ecotopes.dirty() || doc->drawing() || !m_landscape.before.empty())
             return {"dirty_source"};
-        if (doc->grid.width() != doc->sourceWidth())
+        if (doc->resizing())
             return {"pending_grid"};
         // A locally chosen DCC folder stays local. The remote action
         // surface operates only on exchanges created by this editor.
@@ -309,7 +309,8 @@ tcp::Result EditorApp::TcpExchange(const tcp::Action& a) {
 tcp::Result EditorApp::TcpResolution(const tcp::Action& a) {
     using Op = tcp::ResolutionOp;
     using tour::worldchannels::Surface;
-    if (a.resolution != Op::Query && a.resolution != Op::Assets && a.mode != tcp::WorkMode::Active)
+    if (a.resolution != Op::Query && a.resolution != Op::Assets && a.resolution != Op::Channel &&
+        a.mode != tcp::WorkMode::Active)
         return {"active_required"};
     auto* doc = m_ecotopes.bound(m_landscape.directory);
     if (!m_landscape.loaded() || !doc)
@@ -318,12 +319,32 @@ tcp::Result EditorApp::TcpResolution(const tcp::Action& a) {
     auto& grid = doc->grid;
     auto& profile = doc->resolution;
     switch (a.resolution) {
+    case Op::Channel: {
+        auto rows = m_ecotopes.gridChannels(m_world ? &*m_world : nullptr);
+        if (uint64_t(a.cursor) >= rows.size())
+            return {"invalid_cursor"};
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        auto& info = result.data.emplace<tcp::ResolutionInfo>();
+        info.channelCount = unsigned(rows.size());
+        info.channel = std::move(rows[size_t(a.cursor)]);
+        return result;
+    }
+    case Op::Resize: {
+        auto resized = grid;
+        resized.metres = a.gridSpacing;
+        resized.filter = ecotope::Resample(a.gridFilter);
+        if (!resized.setWidth(a.gridWidth) || !resized.setMaskWidth(a.gridMask) || !resized.valid())
+            return {"invalid_grid"};
+        grid = resized;
+        break;
+    }
     case Op::Grid:
         if (!grid.setWidth(a.gridWidth))
             return {"invalid_grid"};
         break;
     case Op::Spacing:
-        if (!grid.setPitch(world, a.gridSpacing))
+        if (!grid.setPitch(grid.metres, a.gridSpacing))
             return {"invalid_spacing"};
         break;
     case Op::Preset:
@@ -332,7 +353,7 @@ tcp::Result EditorApp::TcpResolution(const tcp::Action& a) {
         break;
     case Op::Saved:
         profile = doc->meta.resolution;
-        grid.setWidth(doc->sourceWidth());
+        grid = doc->originalGrid();
         break;
     case Op::Copy:
         if (!m_tcpConfig.projectWrites)
@@ -341,7 +362,7 @@ tcp::Result EditorApp::TcpResolution(const tcp::Action& a) {
             return {"dirty_source"};
         if (m_terrainCopy.worker.valid() || m_terrainExchange.worker.valid())
             return {"busy"};
-        if (grid.width() == doc->sourceWidth())
+        if (!doc->resizing())
             return {"unchanged_grid"};
         if (!StartTerrainCopy())
             return {"copy_failed"};
@@ -356,7 +377,10 @@ tcp::Result EditorApp::TcpResolution(const tcp::Action& a) {
     info.source = doc->sourceWidth();
     info.sourcePitch = world / info.source;
     info.width = grid.width();
-    info.pitch = grid.pitch(world);
+    info.pitch = grid.pitch(grid.metres);
+    info.targetMetres = grid.metres;
+    info.maskWidth = grid.maskWidth();
+    info.filter = ecotope::filterNames[size_t(grid.filter)].data();
     info.world = world;
     info.cooked = profile.Cells(Surface::Height, info.source);
     info.dirty = m_ecotopes.dirty();
@@ -481,6 +505,8 @@ bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
             SceneTerrain::set(source.hfield, index, height);
         SetupDefaultCameras();
         auto& cam = m_editorCams[0];
+        for (auto& camera : m_editorCams)
+            camera.terrainFocus.reset();
         cam.target = {v[0], smvk::terrain::SampleHeight(field, v[0], v[1]), v[1]};
         asset.samplePoint = {v[0], v[1]};
         cam.dist = v[2];
@@ -597,13 +623,9 @@ bool EditorApp::FocusTerrain(int vp, float x, float y, float nearest) {
         MouseRay(x, y, {uint32_t(view.rect.w), uint32_t(view.rect.h)}, view.viewProj, origin);
     if (!SceneTerrain::intersect(m_world->terrainSource.hfield, origin, dir, nearest, point))
         return false;
-    if (cam.type == EditorCam::Type::Perspective) {
-        const auto offset = EditorCamEye(cam) - point;
-        cam.dist = std::max(.05f, glm::length(offset));
-        cam.pitch = -std::asin(std::clamp(offset.y / cam.dist, -1.f, 1.f));
-        cam.yaw = std::atan2(offset.x, offset.z);
-    }
-    cam.target = point;
+    // Store only the hit. Even an off-axis pick must leave the entire
+    // view/projection unchanged. F is the explicit request to reframe.
+    cam.terrainFocus = point;
     return true;
 }
 

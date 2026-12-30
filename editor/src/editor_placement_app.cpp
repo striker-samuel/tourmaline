@@ -258,7 +258,7 @@ bool EditorApp::PaintScatterAt(const glm::vec3& hit,
             hit.z,
             BrushRadius(radiusScale),
             std::clamp(m_scatterBrushStrength * strengthScale, 0.0f, 1.0f),
-            m_eraseScatter || penEraser,
+            penEraser,
             m_scatterPaintLast.x < -1e8f ? m_scatterTip
                                          : m_scatterTip.oriented(hit.x - m_scatterPaintLast.x,
                                                                  hit.z - m_scatterPaintLast.y)})) {
@@ -364,7 +364,7 @@ void EditorApp::EvaluatePlacement(uint64_t graph,
         // (a copy — paints mark the preview dirty for a rebuild).
         bool live = false;
         if (cr.terrainBind == kSceneTerrain) {
-            const auto& focus = ActiveCam().target;
+            const auto& focus = ActiveCam().pivot();
             glm::vec2 lo(focus.x, focus.z), hi = lo;
             const auto iter = m_placement.paintStamps.find(graph);
             static const std::vector<PaintStamp> empty;

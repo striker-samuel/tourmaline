@@ -316,7 +316,7 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
     if (rebuild) {
         if (!m_raySettings.cell)
             return "select_hull_cells";
-        const auto target = ActiveCam().target;
+        const auto target = ActiveCam().pivot();
         if (!(std::abs(target.x) < 1.e6f && std::abs(target.z) < 1.e6f))
             return "pivot_out_of_bounds";
         Plan plan{m_raySettings.cell - 1,

@@ -22,7 +22,7 @@ void EditorApp::UpdateParticleSourcePreview() {
                            std::vector<Point>& points,
                            std::string& error) -> bool {
         if (type == particles::anchor) {
-            points.push_back({ActiveCam().target});
+            points.push_back({ActiveCam().pivot()});
             return true;
         }
         if (type == kPainted) {
@@ -52,7 +52,7 @@ void EditorApp::UpdateParticleSourcePreview() {
             if (selector < 0 && m_landscape.loaded() && m_world->terrainSource.hasTerrain) {
                 const auto& terrain = m_world->terrainSource.hfield;
                 const auto& m = terrain.meta;
-                const auto& focus = ActiveCam().target;
+                const auto& focus = ActiveCam().pivot();
                 for (int z = -1; z <= 1; z++)
                     for (int x = -1; x <= 1; x++) {
                         const float wx = focus.x + float(x) * 3.f, wz = focus.z + float(z) * 3.f;

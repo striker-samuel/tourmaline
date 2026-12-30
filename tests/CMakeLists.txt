@@ -300,10 +300,17 @@ target_link_libraries(EditorParticleTests PRIVATE engine)
 set_target_properties(EditorParticleTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME editor_particle_tests COMMAND EditorParticleTests)
 
+# Routing policy is testable without an audio device, engine or GPU.
+add_executable(AudioEventTests test_audio_events.cpp ../engine/src/Asset/audiograph.cpp)
+target_include_directories(AudioEventTests PRIVATE ../app/src ../engine/include)
+target_compile_features(AudioEventTests PRIVATE cxx_std_20)
+add_test(NAME audio_event_tests COMMAND AudioEventTests)
+
 # The .audiograph authored-format parser + the miniaudio instance
 # engine (deviceless, deterministic offline rendering — no device, no
 # thread, no wall clock).
 add_executable(AudioGraphTests test_audiograph.cpp)
+target_include_directories(AudioGraphTests PRIVATE ../app/src)
 
 target_link_libraries(AudioGraphTests
     PRIVATE
@@ -505,6 +512,11 @@ target_link_libraries(ReferenceSceneTests PRIVATE engine)
 set_target_properties(ReferenceSceneTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME reference_scene_tests COMMAND ReferenceSceneTests)
+
+add_executable(TextureTilesetTests test_texture_tileset.cpp)
+target_link_libraries(TextureTilesetTests PRIVATE engine KTX::ktx)
+set_target_properties(TextureTilesetTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME texture_tileset_tests COMMAND TextureTilesetTests)
 
 add_executable(StreamingTests test_streaming.cpp)
 

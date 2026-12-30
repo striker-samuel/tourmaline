@@ -86,7 +86,8 @@ std::vector<std::string> Tokenize(std::string_view line) {
         // Metadata and editor settings are opaque, including semicolons
         // inside quotes. Never append the statement terminator on reload.
         if (!inQ && c == ';' && !toks.empty() &&
-            (toks.front() == "editorSet" || toks.front() == "fileInfo"))
+            (toks.front() == "editorSet" || toks.front() == "fileInfo" ||
+             toks.front() == "sourceEdit"))
             break;
         if (!inQ && c == '/' && i + 1 < line.size() && line[i + 1] == '/')
             break;
@@ -1077,6 +1078,178 @@ std::string SerializeShapePlacements(const Doc& doc) {
 
 static constexpr size_t kHeightRunLimit = 128;
 
+static void WriteSources(std::ostream& f, const Doc& doc) {
+    // A six-digit default can move a placed building by centimetres on save.
+    const auto priorPrecision = f.precision(std::numeric_limits<float>::max_digits10);
+    for (const ReferenceCmd& r : doc.references) {
+        const bool sourceVerb = r.asset && !r.root;
+        f << (sourceVerb ? "source" : "reference");
+        if (r.root)
+            f << " -root"; // the scene's own source: no placeholder/ns
+        if (r.instance)
+            f << " -instance";
+        f << " -n " << r.parent;
+        if (!PrefabById(r))
+            f << (sourceVerb ? " -p " : " -source ") << Quote(r.source);
+        if (!r.guid.empty())
+            f << " -guid " << r.guid;
+        if (!r.name.empty())
+            f << " -name " << Quote(r.name);
+        if (sourceVerb && r.resident)
+            f << " -resident";
+        if (r.local)
+            f << " -local " << (r.localRoot ? 1 : 0);
+        if (!r.root && (!r.asset || r.local) && !r.nameSpace.empty())
+            f << " -namespace " << Quote(r.nameSpace);
+        if (r.hasTranslate || r.hasRotate) {
+            f << " -t " << r.translate.x << " " << r.translate.y << " " << r.translate.z;
+            if (r.hasRotate)
+                f << " " << r.rotate.x << " " << r.rotate.y << " " << r.rotate.z;
+        }
+        if (r.hasScale)
+            f << " -s " << r.scale.x << " " << r.scale.y << " " << r.scale.z;
+        if (!r.enabled)
+            f << " -enabled off";
+        f << ";\n";
+        if (!r.localEdits.empty()) {
+            std::istringstream lines(r.localEdits);
+            for (std::string line; std::getline(lines, line);)
+                f << "sourceEdit " << Quote(line) << ";\n";
+        }
+    }
+    f.precision(priorPrecision);
+}
+
+static void WriteLocalCommands(std::ostream& f, const Doc& doc) {
+    // Tabulated create properties (Maya createNode + setAttr flavor):
+    // -ref-addressed setLightAttr (-ref k of the k-th light-family
+    // create), TerrainPaint (-ref k of the k-th terrain-family create),
+    // setGiVolumeAttr (-ref k of the k-th GI-volume-family create) and
+    // setExportAttr (-ref k of the k-th exportSettings create) ride
+    // directly under their create, tab-indented.
+    // Families span both spellings (legacy createLight/createTerrain/
+    // createGiVolume AND unified createNode pointLight/spotLight/
+    // terrain/givolume) in one file-order index each, so -ref indices
+    // resolve identically.
+    auto createFamily = [](const Command& c) -> int {
+        if (c.verb == Verb::CreateLight)
+            return 0;
+        if (c.verb == Verb::CreateTerrain)
+            return 1;
+        if (c.verb == Verb::CreateGiVolume)
+            return 2;
+        if (c.verb == Verb::CreateCubemap)
+            return 3;
+        if (c.verb == Verb::CreateCamera)
+            return 4;
+        if (c.verb == Verb::CreateAudioSource)
+            return 6;
+        if (c.verb == Verb::CreateAudioRoom)
+            return 7;
+        if (c.verb == Verb::CreateNode) {
+            if (c.nodeType == "pointLight" || c.nodeType == "spotLight")
+                return 0;
+            if (c.nodeType == "terrain")
+                return 1;
+            if (c.nodeType == "givolume")
+                return 2;
+            if (c.nodeType == "cubemap")
+                return 3;
+            if (c.nodeType == "camera")
+                return 4;
+            if (c.nodeType == "exportSettings")
+                return 5;
+            if (c.nodeType == "audioSource")
+                return 6;
+            if (c.nodeType == "audioRoom")
+                return 7;
+        }
+        return -1;
+    };
+    brush::TipStream tips;
+    std::vector<char> cmdConsumed(doc.commands.size(), 0);
+    for (size_t i = 0; i < doc.commands.size(); ++i) {
+        if (cmdConsumed[i])
+            continue;
+        const Command& c = doc.commands[i];
+        WriteCommandLine(f, c, "", tips);
+        const int family = createFamily(c);
+        if (family < 0)
+            continue;
+        // k = this create's file-order index within its family.
+        size_t k = 0;
+        for (size_t m = 0; m < i; ++m)
+            if (createFamily(doc.commands[m]) == family)
+                ++k;
+        for (size_t j = 0; j < doc.commands.size(); ++j) {
+            if (cmdConsumed[j])
+                continue;
+            const Command& d = doc.commands[j];
+            const bool child =
+                (family == 0 && d.verb == Verb::SetLightAttr &&
+                 (d.node & kCreateLightRefBase) != 0 && (d.node & ~kCreateLightRefBase) == k) ||
+                (family == 1 && d.verb == Verb::TerrainPaint &&
+                 (d.node & kCreateTerrainRefBase) != 0 && (d.node & ~kCreateTerrainRefBase) == k) ||
+                (family == 2 &&
+                 (d.verb == Verb::SetGiVolumeAttr ||
+                  ((d.verb == Verb::SetAudioRoomAttr || d.verb == Verb::AttachAudioRoom ||
+                    d.verb == Verb::RemoveAudioRoom) &&
+                   d.text != "audioRoom")) &&
+                 (d.node & kCreateGiVolumeRefBase) != 0 &&
+                 (d.node & ~kCreateGiVolumeRefBase) == k) ||
+                (family == 3 && d.verb == Verb::SetCubemapAttr &&
+                 (d.node & kCreateCubemapRefBase) != 0 && (d.node & ~kCreateCubemapRefBase) == k) ||
+                (family == 4 && d.verb == Verb::SetCamAttr &&
+                 (d.node & kCreateCameraRefBase) != 0 && (d.node & ~kCreateCameraRefBase) == k) ||
+                (family == 5 && d.verb == Verb::SetExportAttr &&
+                 (d.node & kCreateExportRefBase) != 0 && (d.node & ~kCreateExportRefBase) == k) ||
+                (family == 6 &&
+                 (d.verb == Verb::SetAudioAttr || d.verb == Verb::AddAudioSound ||
+                  d.verb == Verb::RemoveAudioSound) &&
+                 (d.node & kCreateAudioSourceRefBase) != 0 &&
+                 (d.node & ~kCreateAudioSourceRefBase) == k) ||
+                (family == 7 &&
+                 (d.verb == Verb::SetAudioRoomAttr || d.verb == Verb::AttachAudioRoom ||
+                  d.verb == Verb::RemoveAudioRoom) &&
+                 (d.node & kCreateAudioRoomRefBase) != 0 &&
+                 (d.node & ~kCreateAudioRoomRefBase) == k && d.text != "givolume");
+            if (child) {
+                WriteCommandLine(f, d, "\t", tips);
+                cmdConsumed[j] = 1;
+            }
+        }
+    }
+    // Wide Clarisse-style overrides (ordered; later wins at replay).
+    for (const OverrideRule& r : doc.overrides) {
+        f << "override -pattern " << Quote(r.pattern) << " -at " << OverrideAttrName(r.attr);
+        if (r.attr == OverrideAttr::Material)
+            f << " -m " << r.material;
+        else if (r.attr == OverrideAttr::Plug) {
+            f << " -name " << Quote(r.plug);
+            switch (r.value.kind) {
+            case tour::plugs::Kind::Boolean:
+                f << " -type bool -v " << FlagVal(r.value.boolean);
+                break;
+            case tour::plugs::Kind::Number:
+                f << " -type double -t " << r.value.number;
+                break;
+            case tour::plugs::Kind::String:
+                f << " -type string -t " << Quote(r.value.text);
+                break;
+            }
+        } else
+            f << " -v " << FlagVal(r.flag);
+        f << " -enabled " << (r.enabled ? "on" : "off") << ";\n";
+    }
+}
+
+std::string LocalSourceEdits(const Doc& doc) {
+    std::ostringstream stream;
+    WriteSources(stream, doc);
+    WriteLocalCommands(stream, doc);
+    return stream.str();
+}
+
 bool SaveTour(const std::string& path,
               const Doc& doc,
               std::string& err,
@@ -1099,8 +1272,14 @@ bool SaveTour(const std::string& path,
             err = "tour: non-root reference/source requires -name";
             return false;
         }
-        if (!r.nameSpace.empty() && (r.root || r.asset || !ValidNodeName(r.nameSpace) ||
-                                     r.nameSpace.find(':') != std::string::npos)) {
+        if ((r.local && (!r.asset || r.instance || r.root || r.source.empty())) ||
+            (!r.local && (r.localRoot || !r.localEdits.empty()))) {
+            err = "tour: invalid local source";
+            return false;
+        }
+        if (!r.nameSpace.empty() &&
+            (r.root || (r.asset && !r.local) || !ValidNodeName(r.nameSpace) ||
+             r.nameSpace.find(':') != std::string::npos)) {
             err = "tour: invalid reference namespace";
             return false;
         }
@@ -1150,38 +1329,7 @@ bool SaveTour(const std::string& path,
     // meshes never ride `reference`. ROOT entries always keep
     // `reference -root` (the scene's own source is the sourcing
     // semantic itself; every existing model tour records it that way).
-    // A six-digit default can move a placed building by centimetres on save.
-    const auto priorPrecision = f.precision(std::numeric_limits<float>::max_digits10);
-    for (const ReferenceCmd& r : doc.references) {
-        const bool sourceVerb = r.asset && !r.root;
-        f << (sourceVerb ? "source" : "reference");
-        if (r.root)
-            f << " -root"; // the scene's own source: no placeholder/ns
-        if (r.instance)
-            f << " -instance";
-        f << " -n " << r.parent;
-        if (!PrefabById(r))
-            f << (sourceVerb ? " -p " : " -source ") << Quote(r.source);
-        if (!r.guid.empty())
-            f << " -guid " << r.guid;
-        if (!r.name.empty())
-            f << " -name " << Quote(r.name);
-        if (sourceVerb && r.resident)
-            f << " -resident";
-        if (!r.root && !r.asset && !r.nameSpace.empty())
-            f << " -namespace " << Quote(r.nameSpace);
-        if (r.hasTranslate || r.hasRotate) {
-            f << " -t " << r.translate.x << " " << r.translate.y << " " << r.translate.z;
-            if (r.hasRotate)
-                f << " " << r.rotate.x << " " << r.rotate.y << " " << r.rotate.z;
-        }
-        if (r.hasScale)
-            f << " -s " << r.scale.x << " " << r.scale.y << " " << r.scale.z;
-        if (!r.enabled)
-            f << " -enabled off";
-        f << ";\n";
-    }
-    f.precision(priorPrecision);
+    WriteSources(f, doc);
     // fileInfo constants (Maya fileInfo block): fixed format metadata,
     // then anything the doc carries.
     {
@@ -1344,126 +1492,7 @@ bool SaveTour(const std::string& path,
             f << " -hash " << ga.bakedHash;
         f << ";\n";
     }
-    // Tabulated create properties (Maya createNode + setAttr flavor):
-    // -ref-addressed setLightAttr (-ref k of the k-th light-family
-    // create), TerrainPaint (-ref k of the k-th terrain-family create),
-    // setGiVolumeAttr (-ref k of the k-th GI-volume-family create) and
-    // setExportAttr (-ref k of the k-th exportSettings create) ride
-    // directly under their create, tab-indented.
-    // Families span both spellings (legacy createLight/createTerrain/
-    // createGiVolume AND unified createNode pointLight/spotLight/
-    // terrain/givolume) in one file-order index each, so -ref indices
-    // resolve identically.
-    auto createFamily = [](const Command& c) -> int {
-        if (c.verb == Verb::CreateLight)
-            return 0;
-        if (c.verb == Verb::CreateTerrain)
-            return 1;
-        if (c.verb == Verb::CreateGiVolume)
-            return 2;
-        if (c.verb == Verb::CreateCubemap)
-            return 3;
-        if (c.verb == Verb::CreateCamera)
-            return 4;
-        if (c.verb == Verb::CreateAudioSource)
-            return 6;
-        if (c.verb == Verb::CreateAudioRoom)
-            return 7;
-        if (c.verb == Verb::CreateNode) {
-            if (c.nodeType == "pointLight" || c.nodeType == "spotLight")
-                return 0;
-            if (c.nodeType == "terrain")
-                return 1;
-            if (c.nodeType == "givolume")
-                return 2;
-            if (c.nodeType == "cubemap")
-                return 3;
-            if (c.nodeType == "camera")
-                return 4;
-            if (c.nodeType == "exportSettings")
-                return 5;
-            if (c.nodeType == "audioSource")
-                return 6;
-            if (c.nodeType == "audioRoom")
-                return 7;
-        }
-        return -1;
-    };
-    brush::TipStream tips;
-    std::vector<char> cmdConsumed(doc.commands.size(), 0);
-    for (size_t i = 0; i < doc.commands.size(); ++i) {
-        if (cmdConsumed[i])
-            continue;
-        const Command& c = doc.commands[i];
-        WriteCommandLine(f, c, "", tips);
-        const int family = createFamily(c);
-        if (family < 0)
-            continue;
-        // k = this create's file-order index within its family.
-        size_t k = 0;
-        for (size_t m = 0; m < i; ++m)
-            if (createFamily(doc.commands[m]) == family)
-                ++k;
-        for (size_t j = 0; j < doc.commands.size(); ++j) {
-            if (cmdConsumed[j])
-                continue;
-            const Command& d = doc.commands[j];
-            const bool child =
-                (family == 0 && d.verb == Verb::SetLightAttr &&
-                 (d.node & kCreateLightRefBase) != 0 && (d.node & ~kCreateLightRefBase) == k) ||
-                (family == 1 && d.verb == Verb::TerrainPaint &&
-                 (d.node & kCreateTerrainRefBase) != 0 && (d.node & ~kCreateTerrainRefBase) == k) ||
-                (family == 2 &&
-                 (d.verb == Verb::SetGiVolumeAttr ||
-                  ((d.verb == Verb::SetAudioRoomAttr || d.verb == Verb::AttachAudioRoom ||
-                    d.verb == Verb::RemoveAudioRoom) &&
-                   d.text != "audioRoom")) &&
-                 (d.node & kCreateGiVolumeRefBase) != 0 &&
-                 (d.node & ~kCreateGiVolumeRefBase) == k) ||
-                (family == 3 && d.verb == Verb::SetCubemapAttr &&
-                 (d.node & kCreateCubemapRefBase) != 0 && (d.node & ~kCreateCubemapRefBase) == k) ||
-                (family == 4 && d.verb == Verb::SetCamAttr &&
-                 (d.node & kCreateCameraRefBase) != 0 && (d.node & ~kCreateCameraRefBase) == k) ||
-                (family == 5 && d.verb == Verb::SetExportAttr &&
-                 (d.node & kCreateExportRefBase) != 0 && (d.node & ~kCreateExportRefBase) == k) ||
-                (family == 6 &&
-                 (d.verb == Verb::SetAudioAttr || d.verb == Verb::AddAudioSound ||
-                  d.verb == Verb::RemoveAudioSound) &&
-                 (d.node & kCreateAudioSourceRefBase) != 0 &&
-                 (d.node & ~kCreateAudioSourceRefBase) == k) ||
-                (family == 7 &&
-                 (d.verb == Verb::SetAudioRoomAttr || d.verb == Verb::AttachAudioRoom ||
-                  d.verb == Verb::RemoveAudioRoom) &&
-                 (d.node & kCreateAudioRoomRefBase) != 0 &&
-                 (d.node & ~kCreateAudioRoomRefBase) == k && d.text != "givolume");
-            if (child) {
-                WriteCommandLine(f, d, "\t", tips);
-                cmdConsumed[j] = 1;
-            }
-        }
-    }
-    // Wide Clarisse-style overrides (ordered; later wins at replay).
-    for (const OverrideRule& r : doc.overrides) {
-        f << "override -pattern " << Quote(r.pattern) << " -at " << OverrideAttrName(r.attr);
-        if (r.attr == OverrideAttr::Material)
-            f << " -m " << r.material;
-        else if (r.attr == OverrideAttr::Plug) {
-            f << " -name " << Quote(r.plug);
-            switch (r.value.kind) {
-            case tour::plugs::Kind::Boolean:
-                f << " -type bool -v " << FlagVal(r.value.boolean);
-                break;
-            case tour::plugs::Kind::Number:
-                f << " -type double -t " << r.value.number;
-                break;
-            case tour::plugs::Kind::String:
-                f << " -type string -t " << Quote(r.value.text);
-                break;
-            }
-        } else
-            f << " -v " << FlagVal(r.flag);
-        f << " -enabled " << (r.enabled ? "on" : "off") << ";\n";
-    }
+    WriteLocalCommands(f, doc);
     // Directed, typed plug connections are serialized independently of
     // override regex rules. Evaluation is deferred until nodes exist.
     for (const auto& c : doc.connections)
@@ -1944,6 +1973,14 @@ bool LoadTourFromString(const std::string& text,
         if (toks.empty())
             continue;
         const std::string& verb = toks[0];
+        if (verb == "sourceEdit") {
+            if (toks.size() != 2 || doc.references.empty() || !doc.references.back().local) {
+                err = "line " + std::to_string(lineNo) + ": sourceEdit requires a local source";
+                return false;
+            }
+            doc.references.back().localEdits += toks[1] + "\n";
+            continue;
+        }
         if (verb == "source") {
             // TWO forms:
             //   TOUR-LEVEL: `source -p "<path>" [-fingerprint ...]` (no
@@ -2008,6 +2045,20 @@ bool LoadTourFromString(const std::string& text,
                         // that carried -instance — parse it back so the flag
                         // survives the cook's re-save.
                         r.instance = true;
+                    } else if (tok == "-local") {
+                        std::string v;
+                        if (!next(v) || (v != "0" && v != "1")) {
+                            err = "line " + std::to_string(lineNo) + ": invalid local root";
+                            return false;
+                        }
+                        r.local = true;
+                        r.localRoot = v == "1";
+                    } else if (tok == "-namespace") {
+                        if (!next(r.nameSpace) || !ValidNodeName(r.nameSpace) ||
+                            r.nameSpace.find(':') != std::string::npos) {
+                            err = "line " + std::to_string(lineNo) + ": bad source namespace";
+                            return false;
+                        }
                     } else if (tok == "-resident") {
                         r.resident = true;
                     } else if (tok == "-s") {
@@ -2051,7 +2102,8 @@ bool LoadTourFromString(const std::string& text,
                             std::string first = toks[i + 1];
                             if (!first.empty() && first.back() == ';')
                                 first.pop_back();
-                            const bool flag = first == "-s" || first == "-enabled" ||
+                            const bool flag = first == "-local" || first == "-namespace" ||
+                                              first == "-s" || first == "-enabled" ||
                                               first == "-resident" || first == "-instance" ||
                                               first == "-guid" || first == "-name" ||
                                               first == "-p" || first == "-n" || first == "-t";
@@ -2066,6 +2118,11 @@ bool LoadTourFromString(const std::string& text,
                             }
                         }
                     }
+                }
+                if ((r.local && (r.instance || r.source.empty())) ||
+                    (!r.local && !r.nameSpace.empty())) {
+                    err = "line " + std::to_string(lineNo) + ": invalid local source";
+                    return false;
                 }
                 if (!r.source.empty()) {
                     if (!ValidNodeName(r.name)) {
@@ -4078,12 +4135,12 @@ static void ApplyMatAttr(Material& mat, const Command& c) {
         mat.doubleSided = (c.number != 0.0);
     else if (at == "castsShadows")
         mat.castsShadows = (c.number != 0.0);
-    else if (at == "windowInterior" || at == "contactShadows" ||
-             at == "clothSheen" || at == "skinDualLobe") {
-        const uint32_t bit = at == "windowInterior" ? kMaterialFlagWindowInterior
+    else if (at == "windowInterior" || at == "contactShadows" || at == "clothSheen" ||
+             at == "skinDualLobe") {
+        const uint32_t bit = at == "windowInterior"   ? kMaterialFlagWindowInterior
                              : at == "contactShadows" ? kMaterialFlagReceiveContactShadows
-                             : at == "clothSheen"   ? kMaterialFlagClothSheen
-                                                    : kMaterialFlagSkinDualLobe;
+                             : at == "clothSheen"     ? kMaterialFlagClothSheen
+                                                      : kMaterialFlagSkinDualLobe;
         const uint32_t flags = MaterialFlagsFromWord(mat.values.emissiveFactor.w);
         mat.values.emissiveFactor.w =
             MaterialFlagsToWord(c.number != 0.0 ? (flags | bit) : (flags & ~bit));

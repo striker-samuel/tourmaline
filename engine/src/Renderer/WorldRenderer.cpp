@@ -3335,6 +3335,7 @@ bool WorldRenderer::onAttach() {
     // RESOLVED, its clusters/resources already uploaded to the
     // context - everything from here on renders by handles; this
     // class never parses a pak or imports a scene.
+    m_localShadowCandidates = {};
     if (m_borrowedWorld) {
         // BORROWED (the editor's form): the host keeps owning +
         // mutating the world; the frame reads the same object, so
@@ -15776,6 +15777,14 @@ void WorldRenderer::RecordShadowCastersDirect(smvk::CommandBuffer& cmd,
                            msaa,
                            smvk::RasterSettings{.cullMode = smvk::CullMode::Front});
     cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &pc, smvk::ShaderStage::All);
+    if (IsLocalShadowView(view)) {
+        if (const auto* rows = m_localShadowCandidates.find(casterViewIndex)) {
+            for (bool masked : {false, true})
+                for (uint32_t row : *rows)
+                    drawCaster(m_world->drawItems[row], masked);
+            return;
+        }
+    }
     tour::VisitDirectShadowCasters(*m_world, view, drawCaster);
 }
 
@@ -24903,6 +24912,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                  ? spotViewBase + si
                                                  : smvk::RenderViewSet::kInvalidIndex;
             spotPC.renderViewIndex = casterViewIndex;
+            if (m_world && casterViewIndex != smvk::RenderViewSet::kInvalidIndex)
+                m_localShadowCandidates.prepare(
+                    *m_world, casterViewIndex, m_renderViews.Get(casterViewIndex));
             if (evsmSpotOn) {
                 // EVSM moment pass: DEPTH-ONLY 2xMSAA D32 (PCF shadow
                 // programs; the per-sample resolve follows below). GPU
@@ -24997,6 +25009,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                  ? pointViewBase + fi
                                                  : smvk::RenderViewSet::kInvalidIndex;
             facePC.renderViewIndex = casterViewIndex;
+            if (m_world && casterViewIndex != smvk::RenderViewSet::kInvalidIndex)
+                m_localShadowCandidates.prepare(
+                    *m_world, casterViewIndex, m_renderViews.Get(casterViewIndex));
             if (evsmSpotOn) {
                 // EVSM moment pass (mirror of the spot block above):
                 // DEPTH-ONLY 2xMSAA into the face's tile of the

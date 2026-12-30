@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
+#include "editor_camera_gestures.h"
 #include <Engine/Camera/camera.h>
 #include <algorithm>
 #include <array>
@@ -24,9 +25,11 @@ tcp::Result EditorApp::OrientCamera(orientation::Target target,
             size_t(v.camIdx) >= m_editorCams.size())
             return {"no_viewport"};
         auto& cam = m_editorCams[size_t(v.camIdx)];
+        auto offset = OrbitGesture::pivotOffset(cam);
+        const bool pinned = cam.terrainFocus && offset.z > 0.f;
         lens = {cam.yaw,
                 -cam.pitch,
-                cam.dist,
+                pinned ? offset.z : cam.dist,
                 cam.fovYDeg,
                 cam.orthoHalfH,
                 cam.type == EditorCam::Type::Orthographic};
@@ -37,6 +40,10 @@ tcp::Result EditorApp::OrientCamera(orientation::Target target,
             cam.pitch = -lens.elevation;
             cam.yaw = lens.yaw;
             cam.orthoHalfH = lens.halfHeight;
+            if (pinned) {
+                offset.z = lens.distance;
+                OrbitGesture::alignPivot(cam, offset);
+            }
             m_activeVp = viewport;
         }
     } else if (target == Target::Prefab) {

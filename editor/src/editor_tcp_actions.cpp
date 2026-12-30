@@ -510,7 +510,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
                                    tool,
                                    state.view.center.x,
                                    state.view.center.y,
-                                   state.view.scale};
+                                   state.view.scale,
+                                   m_ecotopes.opacity()};
         return result;
     }
     if (a.verb == Verb::Panel)

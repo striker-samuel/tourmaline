@@ -249,6 +249,8 @@ void EditorApp::ResetInspectorFocus(InspectorPage next) {
 }
 
 void EditorApp::SetSelection(uint32_t node) {
+    if (node != UINT32_MAX && !m_editorCams.empty())
+        ActiveCam().terrainFocus.reset();
     ResetInspectorFocus(InspectorPage::Node);
     m_selection.clear();
     if (node != UINT32_MAX) {
@@ -723,7 +725,7 @@ void EditorApp::BindWorldNotes(bool reload) {
     if (!path.empty())
         path += ".notes";
     if (reload || path != m_notes.path) {
-        m_notes.bind(std::move(path), m_world ? ActiveCam().target : glm::vec3{}, reload);
+        m_notes.bind(std::move(path), m_world ? ActiveCam().pivot() : glm::vec3{}, reload);
         for (auto& reading : m_noteReading)
             reading = {};
     }
@@ -767,7 +769,7 @@ tcp::Result EditorApp::TcpNotes(const tcp::Action& a) {
             return {error};
         if (c.op != Op::Delete)
             m_presence.mark(m_tcpScene, a.session, draft.point);
-        doc.select(-1, ActiveCam().target);
+        doc.select(-1, ActiveCam().pivot());
     }
     info.total = unsigned(doc.list.size());
     info.revision = doc.revision;
@@ -813,7 +815,7 @@ void EditorApp::DrawWorldNotesPanel() {
     }
     if (pending) {
         if (ImGui::Button("Discard draft"))
-            state.select(state.selected, ActiveCam().target);
+            state.select(state.selected, ActiveCam().pivot());
     } else {
         if (ImGui::Button("Reload"))
             BindWorldNotes(true);
@@ -823,7 +825,7 @@ void EditorApp::DrawWorldNotesPanel() {
         }
         ImGui::SameLine();
         if (ImGui::Button("New at target"))
-            state.select(-1, ActiveCam().target);
+            state.select(-1, ActiveCam().pivot());
     }
     const auto& style = ImGui::GetStyle();
     if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + ImGui::CalcTextSize("Use pivot").x +
@@ -846,7 +848,7 @@ void EditorApp::DrawWorldNotesPanel() {
             const auto label = std::to_string(i + 1) + "  " + tour::notes::labels[n.kind] + "  " +
                                n.text.substr(0, n.text.find('\n'));
             if (ImGui::Selectable(label.c_str(), state.selected == i))
-                state.select(i, ActiveCam().target);
+                state.select(i, ActiveCam().pivot());
             ImGui::PopStyleColor();
             ImGui::PopID();
         }
@@ -866,7 +868,7 @@ void EditorApp::DrawWorldNotesPanel() {
     auto commit = [&](const tour::notes::Note* replacement) {
         state.error = state.commit(state.revision, state.selected, replacement);
         if (!state.error)
-            state.select(-1, ActiveCam().target);
+            state.select(-1, ActiveCam().pivot());
     };
     ImGui::BeginDisabled(state.conflict || !draft.valid() ||
                          (!editing && state.list.size() >= tour::notes::limit));
@@ -1138,7 +1140,8 @@ void EditorApp::DrawViewportChrome() {
     // World-space brush footprint for terrain and scatter painting. Use
     // the same scene raycast as stamping, not a fixed pixel-size cursor.
     if (m_world && BrushActive()) {
-        const BrushPointerInput pointer = GetBrushPointerInput();
+        const BrushPointerInput pointer =
+            m_viewRadiusDrag.active ? m_sizingPointer : GetBrushPointerInput();
         if (m_viewRadiusDrag.active && pointer.inViewport) {
             const auto& r = m_viewports[pointer.viewport].rect;
             const auto lo = OverlayScreenPx(r.x, r.y);
@@ -1166,6 +1169,16 @@ void EditorApp::DrawViewportChrome() {
                 TipPressure(pointer.pen ? pointer.pressure : 1.f);
             const bool scatter = m_tool == Tool::Scatter;
             const bool channels = m_tool == Tool::Channels;
+            const bool sampling =
+                channels &&
+                (m_ecotopes.pickingSample() ||
+                 (ImGui::GetIO().KeyAlt && !m_brushPressed && !m_viewRadiusDrag.active));
+            if (sampling && found && (!m_uiMode || m_dockViewportHovered)) {
+                const auto p = OverlayScreenPx(pointer.screenX, pointer.screenY);
+                dl->AddCircle(p, 6.f, IM_COL32_WHITE, 16, 2);
+                dl->AddLine(p, {p.x + 14, p.y - 14}, IM_COL32(255, 201, 87, 255), 3);
+                ImGui::SetTooltip("Sample channels   Alt + click");
+            }
             if (channels && found && (!m_uiMode || m_dockViewportHovered))
                 m_landscape.samplePoint = {center.x, center.z};
             const auto group = m_terrainGroups.find(TerrainGroupOf(m_selected));
@@ -1179,7 +1192,10 @@ void EditorApp::DrawViewportChrome() {
                 dl->PushClipRect(OverlayScreenPx(rect.x, rect.y),
                                  OverlayScreenPx(rect.x + rect.w, rect.y + rect.h),
                                  true);
-                const BrushContact cursor{center, pressureStrength, pressureRadius, pointer.eraser};
+                const BrushContact cursor{center,
+                                          pressureStrength,
+                                          pressureRadius,
+                                          pointer.eraser || (!channels && ImGui::GetIO().KeyAlt)};
                 const auto dab =
                     m_brushPressed ? m_gesture.preview(cursor, m_gestureRadius) : cursor;
                 center = dab.hit;
@@ -1236,7 +1252,7 @@ void EditorApp::DrawViewportChrome() {
                                             last,
                                             m_brushDirection);
                 }();
-                if (!channels || !m_ecotopes.pickingSample())
+                if (!sampling)
                     brush::AlphaOutline(
                         guide,
                         m_tool == Tool::Sculpt && m_paintOp == 4,
@@ -1276,7 +1292,7 @@ void EditorApp::DrawViewportChrome() {
                 if (scatter && sceneField && m_placement.showOverlay) {
                     if (const auto sample = m_placement.scatterAt({center.x, center.z}))
                         status(*sample, color);
-                } else if (channels && sceneField && !m_ecotopes.pickingSample()) {
+                } else if (channels && sceneField && !sampling) {
                     const auto& b = m_ecotopes.liveBrush();
                     const auto* doc = m_ecotopes.bound(m_landscape.directory);
                     if (doc && m_ecotopes.showDab && !doc->drawing() && !pointer.held &&

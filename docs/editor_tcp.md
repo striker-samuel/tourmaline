@@ -194,20 +194,30 @@ extent in metres, source width and pitch, the proposed copy's width and
 pitch, and the cooked height width for the current source. `world`,
 `height`, `ecotope`, `density`, `coverage` and `nav` are effective divisors
 of 1, 2 or 4 per axis. `dirty` includes pending paint and cook changes.
-A grid proposal alone leaves the original source clean.
+A grid proposal alone leaves the original source clean. Read
+`target_metres`, `masks` and `filter` to check the proposed world size,
+channel width and resampling method before copying.
+
+Read `resolution S channel 0` and increment the row index up to
+`count - 1`. Each reply describes one proposed channel. `id` is a surface
+slot (S), painted row (E), table name, or hexadecimal registry ID.
+`width` and `cooked` count cells along one side. `tpm` and `cooked_tpm`
+are texels per metre. Zero indicates no independent grid. The packing,
+precision and name strings use the usual field encoding.
 
 The following operations require an active work block. Replace `S` with the
 current scene generation.
 
 | Command | Effect |
 | --- | --- |
+| `resolution S resize 30000 2048 10240 nearest` | Set the square extent in metres, height width, channel width and filter together. Use `nearest`, `bilinear` or `adaptive`. |
 | `resolution S grid 6144` | Select a new width, from 1024 through 8192 in steps of 1024. |
 | `resolution S spacing 5` | Select the nearest available metres per sample. Read `pitch` for the actual value. |
 | `resolution S preset balanced` | Set the world profile and replace channel overrides. Also accepts `full`, `half` or `quarter`. |
 | `resolution S saved` | Restore the saved cook profile and grid proposal. Painted masks are unchanged. |
 | `resolution S copy` | With `--editor-tcp-project` enabled, publish a new project terrain and scene. Takes no path argument. |
 
-Copy requires saved shared sources and a changed grid. Poll `resolution S`
+Copy requires saved shared sources and a changed extent or grid. Poll `resolution S`
 until `job=ready`, then query `resolution S assets` for the new terrain
 `asset` and `scene_asset` GUIDs. On
 `job=error`, see the editor console. Copying continues after the work
@@ -1022,6 +1032,7 @@ stays the same.
 | `matrix S N` | Inspect the live world affine transform. Columns `x`, `y`, `z` include scale and shear. `o` is the world origin in metres. |
 | `reference S` | Count top-level reference entries, including the root source when present. |
 | `reference S INDEX` | Inspect a zero-based occurrence. `anchor` is the current scene node or `none`. `visible` reports authored visibility independently of `loaded`. |
+| `reference S INDEX import` | Same as **Import into Scene** in the Outliner. Requires a loaded, enabled prefab in the active session. Keeps the anchor, local edits, geometry assets and nested references. The containing scene owns this copy. Undo restores the link. Inspect returns `local=1` for an imported slot. |
 | `reference S INDEX open_prefab` | Open the source as the active world with its own Outliner, Inspector, picking and history. Wait for the new scene generation. |
 | `reference S INDEX open_beside` | Open this source in a second pane with independent picking and its own node tree. The parent stays active. |
 | `reference S INDEX edit_prefab` | Same active-world action as `open_prefab`. The usual unsaved-change checks apply. |
@@ -1031,7 +1042,9 @@ stays the same.
 | `gizmo S space world\|local` | Choose handle orientation. Scale always uses local axes. |
 | `gizmo S mode move\|rotate\|scale` | Choose the W, E or R transform tool. |
 | `gizmo S mode cycle` | Cycle Move, Rotate and Scale with the same handler as the toolbar button and G. |
-| `frame S [all]` | Fit the selection (F) or all mesh instances (Shift+F) in the primary orbit viewport. Returns target, distance, projection and far clip. |
+| `frame S [all]` | Fit the selection or last clicked terrain patch (F), or all mesh instances (Shift+F). Returns target, distance, projection and far clip. |
+| `frame S terrain U V` | Set the orbit and zoom pivot on visible terrain at normalized primary viewport coordinates in [0,1). The reply gives the pivot and its distance. The camera pose and zoom stay fixed. A nearer mesh blocks the hit. Use `frame S` to center it. |
+| `frame S camera X Y Z DX DY DZ` | Place the primary perspective eye with a nonzero forward direction. The initial pivot is 10 m ahead. |
 | `bounds S [N]` | Read the world-space minimum and maximum XYZ of the selection or a node subtree without changing selection. |
 | `bounds S all` | Scan current mesh poses across the scene, including transform edits since the last topology change. |
 | `translate S N X Y Z`, `rotate S N X Y Z`, `scale S N X Y Z` | Set an absolute local triple through the inspector's undoable command stack. Leave selection unchanged. |

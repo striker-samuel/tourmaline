@@ -3,6 +3,7 @@
 
 // Exercise the real editor history, file writer and loader without a window or GPU.
 #include "editor_app.h"
+#include "editor_camera_gestures.h"
 #include <Engine/App/world.h>
 #include <Engine/App/world_page.h>
 #include <Engine/Scene/scene.h>
@@ -47,6 +48,52 @@ struct CommandPersistenceFixture {
         app->m_gltfPath = path.string();
         app->m_tourPath = path.string();
         return app;
+    }
+
+    static void importReference(const fs::path& path) {
+        auto app = open(path);
+        app->m_projectRoot = path.parent_path().generic_string();
+        const auto mesh = path.parent_path() / "Lab.geometry";
+        std::ofstream(mesh) << "geometry";
+        app->m_references.resize(2);
+        app->m_references[0].root = true;
+        app->m_references[0].source = "Root.geometry";
+        auto& ref = app->m_references[1];
+        ref.name = "Lab";
+        ref.guid = "0123456789abcdef0123456789abcdef";
+        ref.hasTranslate = true;
+        ref.translate.x = 7.f;
+        app->m_refResolved = {"", mesh.generic_string()};
+        app->m_refPlaceholders = {UINT32_MAX, 1};
+        ::tour::setNodeName(app->m_world->m_hierarchy, 1, "REF Lab", false);
+        auto& binding = app->m_referenceLayout.prefabs[1];
+        binding.layers.push_back({"Lab.tour", 123});
+        binding.firstLocalNode = 1;
+        binding.localEdits = "rename -n 1 \"Work lamp\";\n";
+        app->SetSelection(1);
+        require(!app->ImportSceneReference(0), "reject root import");
+        app->m_referenceLayout.unloaded.insert(1);
+        require(!app->ImportSceneReference(1), "reject unloaded import");
+        app->m_referenceLayout.unloaded.clear();
+        require(app->ImportSceneReference(1) && app->m_selected == 1 && app->TourDirty() &&
+                    ::tour::getNodeName(app->m_world->m_hierarchy, 1) == "Lab" &&
+                    !app->IsRefPlaceholder(1) && app->ReferenceForNode(1) == SIZE_MAX &&
+                    !app->IsPrefabReference(1) && !app->ImportSceneReference(1),
+                "import detaches once without disturbing selection");
+        require(app->Undo() && app->IsPrefabReference(1) && app->ReferenceForNode(1) == 1 &&
+                    ::tour::getNodeName(app->m_world->m_hierarchy, 1) == "REF Lab" &&
+                    app->m_references[1].guid == "0123456789abcdef0123456789abcdef",
+                "undo restores occurrence and prefab identity");
+        require(app->Redo() && app->SaveTour(), "redo and save imported source");
+        std::string err;
+        tour::Doc saved;
+        require(tour::LoadTour(path.string(), saved, err) && saved.references.size() == 2 &&
+                    saved.references[1].local && saved.references[1].localRoot &&
+                    saved.references[1].source == "Lab.geometry" &&
+                    saved.references[1].translate.x == 7.f &&
+                    saved.references[1].localEdits.find("Work lamp") != std::string::npos &&
+                    bytes(path).find("0123456789abcdef0123456789abcdef") == std::string::npos,
+                "saved scene owns the placement and edits without the prefab GUID");
     }
 
     static inline int starts = 0, stops = 0, ticks = 0;
@@ -308,6 +355,68 @@ struct CommandPersistenceFixture {
                 "attribute payload cannot resolve a stale key");
     }
 
+    static void terrainPivot(const fs::path& path) {
+        auto app = open(path);
+        auto& field = app->m_world->terrainSource.hfield;
+        field.meta.worldSize = field.meta.hTileSize = 128;
+        field.meta.originX = field.meta.originZ = -64;
+        field.meta.hRes = 32;
+        field.meta.baseY = -5;
+        field.meta.range = 10;
+        field.tiles.emplace_back(field.meta.HeightBytes(), 128);
+        app->m_landscape.ready = true;
+        app->SetupDefaultCameras();
+        auto& vp = app->m_viewports[0];
+        vp.rect = {0, 0, 800, 600};
+        for (int index : {0, 1}) {
+            vp.camIdx = index;
+            auto& cam = app->ActiveCam();
+            if (index == 0) {
+                cam.target = glm::vec3(0.f);
+                cam.dist = 18.f;
+                cam.pitch = -.65f;
+                cam.yaw = .35f;
+            }
+            auto matrix = [&] { return EditorCamProj(cam, 4.f / 3.f) * EditorCamView(cam); };
+            auto screen = [&] {
+                const auto clip = matrix() * glm::vec4(cam.pivot(), 1.f);
+                return glm::vec2(clip) / clip.w;
+            };
+            vp.viewProj = matrix();
+            require(!app->FocusTerrain(0, 580, 330, .1f) && !cam.terrainFocus,
+                    "nearer geometry blocks the terrain pick");
+            require(app->FocusTerrain(0, 580, 330, 1000.f), "pick off-center terrain");
+            app->ClearSelection();
+            require(vp.viewProj == matrix() && cam.terrainFocus && cam.target != cam.pivot(),
+                    "terrain click changes only the anchor");
+            const auto point = cam.pivot();
+            const auto pixel = screen();
+            require(glm::distance(pixel, glm::vec2(.45f, .1f)) < .002f, "anchor under cursor");
+            const float distance = glm::distance(EditorCamEye(cam), point);
+            if (index == 0) {
+                OrbitGesture{60, 30, 0, true, false, false}.apply(cam, 500.f);
+                require(glm::distance(pixel, screen()) < .0001f && cam.pivot() == point &&
+                            std::abs(glm::distance(EditorCamEye(cam), point) - distance) < .001f &&
+                            matrix() != vp.viewProj,
+                        "orbit around the hit without dragging it to center");
+            }
+            const float size = cam.orthoHalfH;
+            OrbitGesture{0, 0, 1, false, false, false}.apply(cam, 500.f);
+            require(glm::distance(pixel, screen()) < .0001f && cam.pivot() == point &&
+                        (index ? cam.orthoHalfH < size
+                               : glm::distance(EditorCamEye(cam), point) < distance),
+                    "wheel zoom keeps the picked point fixed");
+            OrbitGesture{0, -30, 0, false, false, true}.apply(cam, 500.f);
+            require(glm::distance(pixel, screen()) < .0001f && cam.pivot() == point,
+                    "drag zoom keeps the picked point fixed");
+            OrbitGesture{24, 10, 0, false, true, false}.apply(cam, 500.f);
+            require(glm::distance(pixel, screen()) < .0001f && cam.pivot() != point,
+                    "pan translates the pivot along with the camera");
+            require(app->FrameSelection() && glm::length(screen()) < .0001f,
+                    "explicit frame centers the working point");
+        }
+    }
+
     static void terrain(const fs::path& path) {
         auto app = open(path);
         app->m_world->EnsureDynamicPage(nullptr).SetOfflineMode(true);
@@ -547,8 +656,10 @@ int main() {
         editor::CommandPersistenceFixture::thumbnails(root / "Rock.material");
         editor::CommandPersistenceFixture::play(root / "Play.tour");
         editor::CommandPersistenceFixture::run(root / "RoundTrip.tour");
+        editor::CommandPersistenceFixture::importReference(root / "Imported.tour");
         editor::CommandPersistenceFixture::orphan(root / "Orphan.tour");
         editor::CommandPersistenceFixture::structural(root / "Structural.tour");
+        editor::CommandPersistenceFixture::terrainPivot(root / "TerrainPivot.tour");
         editor::CommandPersistenceFixture::terrain(root / "Terrain.tour");
         editor::CommandPersistenceFixture::gesture(root / "Gesture.tour");
         editor::CommandPersistenceFixture::savePoint(root / "SavePoint.tour");

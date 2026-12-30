@@ -128,6 +128,13 @@ class Document {
     unsigned sourceWidth() const {
         return unsigned(heightWidth);
     }
+    SourceGrid originalGrid() const {
+        return {sourceWidth() / SourceGrid::tile, unsigned(blocks), meta.worldSize};
+    }
+    bool resizing() const {
+        return grid.width() != sourceWidth() || grid.blocks != unsigned(blocks) ||
+               grid.metres != meta.worldSize;
+    }
     GridCopy snapshotGrid(std::span<const std::pair<uint32_t, uint16_t>> sculpt,
                           unsigned editWidth) const;
     glm::vec2 origin() const {

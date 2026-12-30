@@ -229,6 +229,7 @@ void editingProtocol(const auto& action) {
     assert(!action("v2 flags 7 8 enabled 2").action);
     assert(action("v2 preview 7 passes").action->preview == PreviewSetting::Passes);
     assert(action("v2 preview 7 lit 0").action->preview == PreviewSetting::Lit);
+    assert(action("v2 reference 7 3 import").action->reference == ReferenceOp::Import);
     assert(action("v2 reference 7 3 open_prefab").action->reference == ReferenceOp::OpenPrefab);
     assert(action("v2 reference 7 3 open_beside").action->reference == ReferenceOp::PrefabBeside);
     assert(action("v2 reference 7 3 edit_prefab").action->reference == ReferenceOp::EditPrefab);
@@ -365,6 +366,8 @@ void nodeProtocol(const auto& action) {
     assert(!action("v2 screen 1 -2").action);
     assert(!action("v2 screen 1 4294967295").action);
     assert(!action("v2 screen 1 2 3").action);
+    assert(action("v2 frame 1 terrain 0.3 0.5").action->verb == Verb::FrameTerrain);
+    assert(action("v2 frame 1 camera 100 50 0 0 -1 0").action->verb == Verb::FrameCamera);
     assert(action("v2 frame 1 all").action->verb == Verb::FrameAll);
     assert(action("v2 bounds 1").action->verb == Verb::Bounds);
     assert(action("v2 bounds 1 4").action->node == 4);
@@ -725,8 +728,13 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(action("v2 resolution 1 preset balanced").action->resolution == ResolutionOp::Preset);
     assert(action("v2 resolution 1 spacing 4.5").action->gridSpacing == 4.5f);
     assert(action("v2 resolution 1 grid 8192").action->gridWidth == 8192);
+    assert(action("v2 resolution 1 channel 2").action->resolution == ResolutionOp::Channel);
     assert(action("v2 resolution 1 copy").action->resolution == ResolutionOp::Copy);
     assert(action("v2 resolution 1 assets").action->resolution == ResolutionOp::Assets);
+    const auto resized = action("v2 resolution 1 resize 2048 4096 8192 nearest");
+    assert(resized.action && resized.action->resolution == ResolutionOp::Resize &&
+           resized.action->gridWidth == 4096 && resized.action->gridMask == 8192 &&
+           resized.action->gridSpacing == 2048 && resized.action->gridFilter == 1);
     {
         Result r;
         r.scene = UINT64_MAX;
@@ -741,9 +749,26 @@ void renderProtocol(const auto& action, const std::string& guid) {
         assert(format(r).size() <= maxReply &&
                format(r).find("scene_asset=" + guid) != std::string::npos);
     }
+    {
+        Result r;
+        r.scene = UINT64_MAX;
+        auto& grid = r.data.emplace<ResolutionInfo>();
+        grid.channelCount = 20;
+        grid.channel = editor::ecotope::GridChannel{
+            "S2", "placement.density", "G > RG.R", "UNORM8", 20480, 10240, 40000};
+        const auto text = format(r);
+        assert(text.size() <= maxReply &&
+               text.find("tpm=0.512 cooked_tpm=0.256") != std::string::npos);
+        r.data.emplace<MapInfo>(MapInfo{true, true, true, false, false, "paint", 0, 0, 1});
+        assert(format(r).find("opacity=1") != std::string::npos);
+    }
     assert(action("v2 resolution 1 saved").action->resolution == ResolutionOp::Saved);
-    for (const auto* line : {"v2 resolution 1 grid 0",
+    for (const auto* line : {"v2 resolution 1 channel -1",
+                             "v2 resolution 1 channel 1 x",
+                             "v2 resolution 1 grid 0",
                              "v2 resolution 1 spacing nan",
+                             "v2 resolution 1 resize 0 2048 512 adaptive",
+                             "v2 resolution 1 resize 2048 4096 1024 bad",
                              "v2 resolution 1 spacing -1",
                              "v2 resolution 1 copy ../scene",
                              "v2 resolution 1 grid 20.5",
@@ -1103,6 +1128,8 @@ void workspaceProtocol(const auto& action, const std::string& guid) {
                          "v2 pacing 7 relaxed 60.5",
                          "v2 pacing 7 immediate 1001",
                          "v2 pacing 7 fifo 4294967296",
+                         "v2 frame 1 terrain 1 0",
+                         "v2 frame 1 camera 0 0 0 0 0 0",
                          "v2 frame 1 5",
                          "v2 bounds 1 4294967295",
                          "v2 bounds 1 -2",

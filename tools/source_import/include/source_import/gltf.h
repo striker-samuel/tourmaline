@@ -384,6 +384,8 @@ struct SourceSceneImporter {
     // KTX2 bytes for a source payload: KTX2 passes through; anything
     // else promotes a fresh `.ktx2` sidecar or transcodes (+caches the
     // sidecar when host-backed). False + err = keep today's skip.
+    std::optional<std::vector<uint8_t>> readImageBytes(const std::string& uri,
+                                                       int imageIndex) const;
     bool resolveKtxBytes(const std::string& imageUri,
                          std::vector<uint8_t> srcBytes,
                          int imageIndex,

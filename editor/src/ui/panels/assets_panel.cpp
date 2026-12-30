@@ -856,7 +856,7 @@ void EditorApp::DrawAssetsPanel() {
             src.gltf = false; // inside the folder, double-click opens the source
             files.push_back(src);
         } else {
-            std::unordered_set<std::string> importedClips;
+            std::unordered_set<std::string> importedClips, textureSidecars;
             for (fs::directory_iterator it(m_assetsDir, ec), end; !ec && it != end;
                  it.increment(ec)) {
                 if (ec)
@@ -884,6 +884,8 @@ void EditorApp::DrawAssetsPanel() {
                     const bool generated = e == ".geometry" || e == ".mesh" || e == ".material";
                     if (e == ".meta" || generated || HideAssetBrowserFile(p))
                         continue; // generated output or internal bake artifact
+                    if (e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".tga" || e == ".bmp")
+                        textureSidecars.insert(p.stem().string() + ".ktx2");
                     if (smvk::assets::IsMeshSourceExtension(e)) {
                         // With a manifest the source presents as a FOLDER
                         // of its derived assets; without one it opens as
@@ -914,6 +916,8 @@ void EditorApp::DrawAssetsPanel() {
                                 dragMesh,
                                 dragMaterial});
             }
+            for (auto& file : files)
+                file.textureSidecar = textureSidecars.contains(file.name);
             std::erase_if(files, [&](const Entry& file) {
                 return file.icon == IconType::Animation && importedClips.contains(file.name);
             });
@@ -954,6 +958,9 @@ void EditorApp::DrawAssetsPanel() {
         grid.hasBack = false;
         for (const auto* entries : {&dirs, &files})
             for (const auto& entry : *entries) {
+                // Keep generated KTX2 siblings searchable without drawing each thumbnail twice.
+                if (entry.textureSidecar && !m_assetSearch.IsActive())
+                    continue;
                 if (!entry.back && m_assetSearch.IsActive() &&
                     !m_assetSearch.PassFilter(entry.name.c_str()))
                     continue;
@@ -1011,7 +1018,7 @@ void EditorApp::DrawAssetsPanel() {
             if (ext == ".material")
                 sidecar = AssetSidecarThumb(e.abs + ".png");
             else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
-                     ext == ".tga")
+                     ext == ".tga" || ext == ".ktx2")
                 sidecar = AssetSidecarThumb(e.abs);
         }
         if (sidecar != 0) {

@@ -197,6 +197,8 @@ class EditorClientTests(unittest.TestCase):
             ("reference 3", "v2 reference 3"),
             ("reference 3 2", "v2 reference 3 2"),
             ("reference 3 0 unload", "v2 reference 3 0 unload"),
+            ("reference 3 1 import", "v2 reference 3 1 import"),
+            ("reference 3 1 open_prefab", "v2 reference 3 1 open_prefab"),
             ("gizmo 3", "v2 gizmo 3"),
             ("gizmo 3 space local", "v2 gizmo 3 space local"),
             ("gizmo 3 pivot bounds", "v2 gizmo 3 pivot bounds"),

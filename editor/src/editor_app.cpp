@@ -647,12 +647,9 @@ void EditorApp::Shutdown() {
     m_litFsModule = {};
     m_wireFsModule = {};
     m_bakedFsModule = {};
-    m_meshDebugVsModule = {};
-    m_meshDebugFsModule = {};
     m_lineVsModule = {};
     m_lineFsModule = {};
     m_gizmoLines = {};
-    m_meshletIndices = {};
     m_lmExportLines = {};
     m_lmExportLinesCap = 0;
     m_lmExportLinesCount = 0;
@@ -931,6 +928,8 @@ void EditorApp::CloseScene() {
     m_transposeOwner = UINT32_MAX;
     m_terrainGroups.clear();
     m_map = {};
+    for (auto& camera : m_editorCams)
+        camera.terrainFocus.reset();
     m_mapSceneFocused = m_mapPainting = false;
     m_brushPath.count = 0;
     m_worldMapGroup = UINT32_MAX;
@@ -1301,7 +1300,6 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
     m_materialTrail.clear();
     m_imageFocus = UINT32_MAX;
     ClearSelection();
-    ResetMeshletDebug(); // cooked meshlets are per-scene
     // A flat world has no synthetic parent. Use the actual merge result,
     // including retired slots, for references and for both directions of replay.
     m_sourceSlots.assign(m_world->m_hierarchy.hierarchy.size(), UINT32_MAX);
@@ -2050,11 +2048,14 @@ void EditorApp::UpdateCamera(float dt) {
         m_input.isKeyHeld(tour::Key::LeftControl) || m_input.isKeyHeld(tour::Key::RightControl);
     const bool right = m_input.isMouseButtonHeld(tour::TOUR_MOUSE_BUTTON_RIGHT);
     const bool left = m_input.isMouseButtonHeld(tour::TOUR_MOUSE_BUTTON_LEFT);
-    const bool emptyOrbit = !BrushActive() && m_selected == UINT32_MAX && !m_vpBoxDragging;
+    // A normal left press starts picking or box selection later in this
+    // frame. Its accumulated hover delta must never start an orbit.
+    const bool emptyOrbit = !BrushActive() && m_selected == UINT32_MAX && !m_vpBoxDragging &&
+                            !m_input.isMouseButtonPressed(tour::TOUR_MOUSE_BUTTON_LEFT);
     OrbitGesture{float(m_input.getMouseDeltaX()),
                  float(m_input.getMouseDeltaY()),
                  float(m_input.getScrollDeltaY()),
-                 drag && (right || (left && (alt || emptyOrbit))),
+                 drag && (right || (left && ((alt && !BrushActive()) || emptyOrbit))),
                  drag && alt && m_input.isMouseButtonHeld(tour::TOUR_MOUSE_BUTTON_MIDDLE),
                  drag && right && (ctrl || alt)}
         .apply(cam, maxZoom);
@@ -2082,6 +2083,7 @@ bool EditorApp::FrameBounds(const tour::Aabb& bounds) {
                                    cam.nearClip,
                                    cam.farClip,
                                    ortho);
+    cam.terrainFocus.reset();
     cam.target = bounds.centroid();
     cam.dist = fit.distance;
     cam.farClip = fit.farClip;
@@ -2098,7 +2100,29 @@ bool EditorApp::FrameSelection() {
     if (!m_world)
         return false;
     tour::Aabb bounds;
-    return SelectionBox(bounds) ? FrameBounds(bounds) : FrameAll();
+    if (SelectionBox(bounds))
+        return FrameBounds(bounds);
+    auto& cam = ActiveCam();
+    if (m_landscape.loaded() && cam.terrainFocus) {
+        // F after a terrain click frames the working patch. Never zoom out
+        // from a close inspection. Shift+F still fits the whole document.
+        const auto point = *cam.terrainFocus;
+        const float local = BrushActive() ? BrushRadius(1.f) : 10.f;
+        const bool ortho = cam.type == EditorCam::Type::Orthographic;
+        if (m_viewports[m_activeVp].boundNode >= 0)
+            return false;
+        const float range = glm::distance(EditorCamEye(cam), point);
+        cam.target = point;
+        if (ortho)
+            cam.orthoHalfH = std::min(cam.orthoHalfH, local * 1.25f);
+        else
+            cam.dist =
+                std::min(std::max(cam.nearClip * 2.f, range),
+                         std::max(cam.nearClip * 2.f,
+                                  local * 1.25f / std::tan(glm::radians(cam.fovYDeg * .5f))));
+        return true;
+    }
+    return FrameAll();
 }
 
 tour::Aabb EditorApp::NodeBox(uint32_t node) const {
