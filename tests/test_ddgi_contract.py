@@ -600,6 +600,30 @@ class DdgiContractTests(unittest.TestCase):
         common = (SHADERS / "ddgi_common.hlsli").read_text(encoding="utf-8")
         self.assertIn("tracePhaseMask & (1u << (probe % DDGI_TRACE_SUBSET))", common)
 
+    def test_ddgi_local_visibility_near_a_ceiling(self):
+        # The very same probe must still see distant sky for irradiance.
+        # Only the distances accumulated by the blend pass are local.
+        blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")
+        sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
+        passes = (SHADERS.parent / "include/Engine/Rendergraph/ddgi.h").read_text(encoding="utf-8")
+        self.assertIn("clamp(ray.distance, 0.0f, sp.visibilityRange)", blend)
+        self.assertIn("pow(saturate(dot(distDir, ray.direction)), 48.0f)", blend)
+        self.assertEqual(passes.count("VisibilityRange(grid)"), 1)
+        self.assertIn("min(0.08f * fineSpacing, 0.12f)", sample)
+        self.assertEqual(sample.count("DdgiLiveReceiver(worldPos, cameraPos, dFine.spacing)"), 2)
+        self.assertNotIn("params.slot, worldPos, geomN", sample)
+        # Dispatch. The 39 m fine plane meets an interior wall 1 cm
+        # below the ceiling. At this edge a zero-weight row left only
+        # embedded probes, so the reader switched to the coarse grid.
+        eye = (-3394.694, 37.05, 9996.098)
+        for y in (38.999, 39.0, 39.01):
+            pos = (-3392.63, y, 9990.51)
+            distance = math.dist(pos, eye)
+            step = min(0.08 * 1.5, 0.12) / max(distance, 1)
+            biased_y = y + step * (eye[1] - y)
+            self.assertGreater((39 - biased_y) / 1.5, .01)
+            self.assertLessEqual(distance * step, .120001)
+
     def test_reset_and_scroll_contract(self):
         blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")
         self.assertNotIn("seedDist", blend)

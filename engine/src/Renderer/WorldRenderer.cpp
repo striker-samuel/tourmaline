@@ -5510,7 +5510,7 @@ void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
 
     // Iteration budget controls convergence quality. A reader can consume
     // the same layout and transport settings at any convergence budget.
-    std::string config = "ddgi-transport-v4;"; // page-local weather and extended sun reach
+    std::string config = "ddgi-transport-v5;"; // local, directional visibility moments
     AppendDdgiHashWord(config, m_headlessPins.ddgiBounces);
     if (h.Solar()) {
         for (auto angle : gi::SolarElevations)

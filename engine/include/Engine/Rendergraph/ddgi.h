@@ -360,7 +360,7 @@ struct Volume {
                       grid.rays,
                       uint32_t(reset),
                       grid.hysteresis,
-                      grid.maxDistance,
+                      VisibilityRange(grid),
                       delta[0],
                       delta[1],
                       delta[2],

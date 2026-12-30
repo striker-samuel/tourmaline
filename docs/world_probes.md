@@ -143,6 +143,16 @@ to 640 × 360 while retaining the probe dimensions, ray count and sun keys.
 Use the normal size for performance comparisons. The separate cubemap sweep renders 512 × 512 linear HDR faces and resolves
 to 128 × 128 before filtering. Allow 240 MiB of raw faces per site.
 
+Rebake pages produced before DDGI transport v5. The reader rejects earlier
+transport fingerprints. Probe tracing still reaches the configured distance
+for lighting. The blend pass bounds each visibility sample to 2.2 probe
+spacings before accumulating distance and squared distance. This covers
+a cell diagonal plus relocation while limiting the contribution of open
+sky rays in directions that also see a nearby wall. The narrower angular
+filter applies only to visibility. Live sampling moves up to 8% of fine
+spacing toward the eye, capped at 12 cm, so an inside corner on a grid
+plane can retain room-side probes. The baked field stays world anchored.
+
 Run `python tools/world_probe_plan.py audit survey --also survey2` before
 collection to check shared DDGI probes across districts from the same
 bake. This optional NumPy check reads the ten irradiance grids and the

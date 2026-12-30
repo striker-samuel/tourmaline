@@ -130,6 +130,13 @@ struct Grid {
     uint32_t relocate = 1; // 1 = run the TLAS probe relocation pass
 };
 
+// Trilinear receivers are at most a cell diagonal from the nominal probe.
+// A relocated probe may move another 0.45 cells. Long, nearly tangent
+// paths still carry radiance, but must not dominate local visibility.
+inline constexpr float VisibilityRange(const Grid& grid) {
+    return std::min(grid.maxDistance, 2.2f * grid.spacing);
+}
+
 struct alignas(16) RaySample {
     float direction[3];
     float distance;
@@ -231,7 +238,7 @@ static_assert(sizeof(TracePush) == 128 && offsetof(TracePush, positions) == 96 &
 struct BlendPush {
     uint64_t scratch = 0, oldIrr = 0, oldDistance = 0, newIrr = 0, newDistance = 0;
     uint32_t probes = 0, rays = 0, reset = 1;
-    float hysteresis = 0, maxDistance = 0;
+    float hysteresis = 0, visibilityRange = 0;
     // Toroidal history carry (camera-following scroll): a probe at logical
     // coord c this frame lived at c + delta in the previous grid. carry =
     // c+delta inside [0, dims); those probes blend hysteresis against the
@@ -243,7 +250,8 @@ struct BlendPush {
     uint32_t tracePhaseMask = 0; // same local phases as TracePush
     uint32_t atlasPlusOne = 0;
 };
-static_assert(offsetof(BlendPush, atlasPlusOne) == 100);
+static_assert(offsetof(BlendPush, visibilityRange) == 56 &&
+              offsetof(BlendPush, atlasPlusOne) == 100);
 // TLAS-based probe relocation (no SDF dependency): the shader casts six axis
 // rays and pushes a probe buried in geometry toward its largest open gap.
 struct RelocatePush {

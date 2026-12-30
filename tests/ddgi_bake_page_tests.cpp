@@ -235,6 +235,34 @@ static void TestDdgiEmitters() {
     assert(table.Bytes() == sizeof(table));
 }
 
+static void TestVisibilityRange() {
+    Grid grid{};
+    for (float spacing : {.25f, 1.5f, 2.f, 6.f, 16.f, 192.f}) {
+        grid.spacing = spacing;
+        grid.maxDistance = 500.f;
+        const float range = VisibilityRange(grid);
+        assert(range >= (std::sqrt(3.f) + .45f) * spacing);
+        assert(range <= 2.21f * spacing);
+        assert(grid.maxDistance == 500.f);
+        grid.maxDistance = spacing;
+        assert(VisibilityRange(grid) == spacing);
+    }
+
+    // A mostly occluded bin near a wall with one percent of sky rays.
+    // The full 60 m tail used to give a 1 m receiver nearly full light.
+    grid.spacing = 2.f;
+    grid.maxDistance = 60.f;
+    const auto visibility = [](float far) {
+        const float mean = .99f * .1f + .01f * far;
+        const float variance = .99f * .01f + .01f * far * far - mean * mean;
+        const float delta = 1.f - mean;
+        const float v = variance / (variance + delta * delta);
+        return v * v * v;
+    };
+    assert(visibility(grid.maxDistance) > .98f);
+    assert(visibility(VisibilityRange(grid)) < .01f);
+}
+
 static void TestClimateLattice() {
     using namespace tour::gi;
     const auto columns = [](int x, int z, float spacing) {
@@ -259,6 +287,7 @@ static void TestClimateLattice() {
 }
 
 int main() {
+    TestVisibilityRange();
     TestClimateLattice();
     TestDdgiEmitters();
     TestDdgiPageMasks();

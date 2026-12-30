@@ -13,7 +13,7 @@ struct DdgiBlendPush {
     uint rays;
     uint reset;
     float hysteresis;
-    float maxDistance;
+    float visibilityRange;
     int deltaX;
     int deltaY;
     int deltaZ;
@@ -121,8 +121,11 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
             if (ray.flags < 2u)
                 sumIrr += max(ray.radiance, 0.0f) * cosine;
         }
-        const float w = pow(saturate(dot(distDir, ray.direction)), 16.0f);
-        const float d = clamp(ray.distance, 0.0f, sp.maxDistance);
+        // Keep visibility directional across thin walls and roof edges.
+        // Bound each sample before squaring it, not the blended moments.
+        // Irradiance above still integrates the full traced path.
+        const float w = pow(saturate(dot(distDir, ray.direction)), 48.0f);
+        const float d = clamp(ray.distance, 0.0f, sp.visibilityRange);
         sumMoments += float2(d, d * d) * w;
         sumWeight += w;
     }

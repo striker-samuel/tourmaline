@@ -302,6 +302,18 @@ DdgiSamplePair DdgiGatherAtlas(DdgiVolumeDesc d, uint slot, float3 worldPos,
     return result;
 }
 
+// A receiver flush with a probe plane can lose every fine tap at a
+// wall/ceiling intersection. Sample slightly toward the eye, on the
+// visible segment, to retain support from the room side. Use the same
+// position in the atlas, buffer path and cascade inspector. Bounds and
+// handoff weights still use the real surface. Baked pages stay world fixed.
+float3 DdgiLiveReceiver(float3 worldPos, float3 eye, float fineSpacing)
+{
+    const float3 toEye = eye - worldPos;
+    const float reach = min(0.08f * fineSpacing, 0.12f);
+    return worldPos + toEye * (reach * rsqrt(max(dot(toEye, toEye), 1.0f)));
+}
+
 DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 worldPos,
                                     float3 geomN, float3 N, float3 R, bool wantSpecular)
 {
@@ -312,6 +324,7 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
     const uint count = min(params.volumeCount, DDGI_CASCADE_COUNT);
     // Fine cascade = volume 0; its half-extent sets the cross-fade band.
     const DdgiVolumeDesc dFine = params.volumes[0];
+    const float3 receiver = DdgiLiveReceiver(worldPos, cameraPos, dFine.spacing);
     const float dist = DdgiCascadeReach(dFine, cameraPos, worldPos);
     const float fadeStart = min(saturate(params.crossFade), 0.999f);
     // Wide cross-fade band: the fine->coarse resolution step (1.5 m -> 6 m)
@@ -337,9 +350,9 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
         DdgiSamplePair samplePair;
         [branch]
         if (d.atlasPlusOne != 0u)
-            samplePair = DdgiGatherAtlas(d, params.slot, worldPos, geomN, N, R, wantSpecular);
+            samplePair = DdgiGatherAtlas(d, params.slot, receiver, geomN, N, R, wantSpecular);
         else
-            samplePair = DdgiSampleVolumePair(d, params.slot, worldPos, geomN, N, R, wantSpecular, uint2(0, 0), 0.0f);
+            samplePair = DdgiSampleVolumePair(d, params.slot, receiver, geomN, N, R, wantSpecular, uint2(0, 0), 0.0f);
         if (v == 0u) {
             result = samplePair;
             if (dist < fadeStart && result.diffuse.valid > 0.0f &&
@@ -429,6 +442,7 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
 
     // The fine->coarse cross-fade metric (identical to DdgiSampleIrradiance).
     const DdgiVolumeDesc dFine = params.volumes[0];
+    const float3 receiver = DdgiLiveReceiver(worldPos, cameraPos, dFine.spacing);
     const float dist = DdgiCascadeReach(dFine, cameraPos, worldPos);
     const float fadeStart = min(saturate(params.crossFade), 0.999f);
     const float fadeEnd = saturate(fadeStart + 0.6f);
@@ -440,9 +454,9 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
     if (all(worldPos >= fineMin) && all(worldPos <= fineMax))
     {
         if (dFine.atlasPlusOne != 0u)
-            fine = DdgiGatherAtlas(dFine, params.slot, worldPos, geomN, N, N, false).diffuse;
+            fine = DdgiGatherAtlas(dFine, params.slot, receiver, geomN, N, N, false).diffuse;
         else
-            fine = DdgiSampleVolume(dFine, params.slot, worldPos, geomN, N);
+            fine = DdgiSampleVolume(dFine, params.slot, receiver, geomN, N);
     }
     DdgiSampleResult coarse;
     coarse.irradiance = float3(0.0, 0.0, 0.0);
@@ -456,9 +470,9 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
         if (all(worldPos >= vmin) && all(worldPos <= vmax))
         {
             if (dCoarse.atlasPlusOne != 0u)
-                coarse = DdgiGatherAtlas(dCoarse, params.slot, worldPos, geomN, N, N, false).diffuse;
+                coarse = DdgiGatherAtlas(dCoarse, params.slot, receiver, geomN, N, N, false).diffuse;
             else
-                coarse = DdgiSampleVolume(dCoarse, params.slot, worldPos, geomN, N);
+                coarse = DdgiSampleVolume(dCoarse, params.slot, receiver, geomN, N);
         }
     }
     d.fine = fine.irradiance;
