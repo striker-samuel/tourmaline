@@ -19,6 +19,15 @@ inline float SunBedBilinear(float4 h, float fx, float fy)
     return upper + fy * (lower - upper);
 }
 
+// Only track depths and rolling bumps are resolved at sub-texel distances.
+// The longer heightfield ray already casts the ground shadow. In the local
+// tangent frame the coarse bed therefore never occludes itself a second
+// time. A raised lip can still shadow a depression at grazing incidence.
+inline float SunDetailSlope(float sunSlope, float bedSlope)
+{
+    return max(0.f, sunSlope - bedSlope);
+}
+
 // Ray distance is horizontal, but penumbra is measured in elevation.
 // d tan(angle) / d angle = 1 + slope^2. A constant vertical spread
 // collapses on steep snow faces. Bound the cone above the horizon.

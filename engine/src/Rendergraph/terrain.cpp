@@ -1935,7 +1935,10 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     // Mark demand in the existing block lookup before replacing it with tree indices.
     // Only the requested pages (at most PageCount) need a resident slot search.
     constexpr int requested = -3;
-    const int unseen = radius > 0.f ? lod::Forest::Culled : -1;
+    // A culled neighbour has no edge to stitch, in every relief mode.
+    // Treating it as a coarse root collapses a visible quadrant when
+    // switching off displacement and moves grounded trees with it.
+    constexpr int unseen = lod::Forest::Culled;
     std::fill(rt.lookup.begin(), rt.lookup.end(), unseen);
     for (uint32_t bi : wanted)
         rt.lookup[bi] = requested;

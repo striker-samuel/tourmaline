@@ -103,10 +103,12 @@ float TerrainLocalBed(float2 uv)
     return pcT.baseY + SunBedHeight01(pcT.atlasSlot, uv, pcT.invAtlasRes) * pcT.range;
 }
 
-// The ridge atlas has no rolling microrelief or live track pages. Trace
-// these against the same bed on both sides of the comparison so changing
-// mesh LOD cannot turn a height mismatch into a shadow on the whole patch.
-float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceToEye, float bed)
+// Trace only the relief in the smooth bed tangent frame. The first tap is
+// 15 cm from the receiver, while one height texel can span ten metres.
+// Differencing the atlas here makes every change in bilinear slope a hard
+// shadow edge. The independent horizon ray still sees the full ridge.
+float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceToEye, float bed,
+                      float2 bedSlope)
 {
     float horizontal = length(L.xz);
     float limit = pcT.frameUniforms.Get().terrainLocalShadowDistance;
@@ -118,8 +120,9 @@ float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceT
         return 1.f;
     float amount = vk::RawBufferLoad<float>(pcT.tracks + 8u);
     float2 dir = L.xz / horizontal;
-    float slope = L.y / horizontal;
-    float receiver = bed + TerrainBumps(xz, amount).x *
+    float rise = dot(bedSlope, dir);
+    float slope = SunDetailSlope(L.y / horizontal, rise);
+    float receiver = TerrainBumps(xz, amount).x *
         smoothstep(.15f, 1.3f, bed - pcT.waterLevel) - rut;
     float visibility = 1.f;
     // Begin one track texel away. Farther taps cover the 4.6 m bumps
@@ -131,10 +134,9 @@ float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceT
         float2 sampleUv = uv + offset * pcT.invWorldSize;
         if (any(sampleUv < 0.f) || any(sampleUv > 1.f))
             break;
-        float h = TerrainLocalBed(sampleUv);
         float2 q = xz + offset;
-        h += TerrainBumps(q, amount).x * smoothstep(.15f, 1.3f, h - pcT.waterLevel)
-           - TerrainTrackSample(pcT.tracks, q).x;
+        float dry = smoothstep(.15f, 1.3f, bed + rise * t - pcT.waterLevel);
+        float h = TerrainBumps(q, amount).x * dry - TerrainTrackSample(pcT.tracks, q).x;
         float width = .032f + .046f * t;
         visibility = min(visibility, smoothstep(-width, width, receiver + slope * t + width - h));
         if (visibility <= 0.f)
@@ -454,7 +456,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
             shadow = min(shadow, TerrainRaymarchShadow(uv, groundY, L, viewDepth, proxy));
             [branch] if (shadow > 0.f && pcT.hfSteps > 0)
                 shadow = min(shadow, TerrainLocalSun(uv, IN.worldPos.xz,
-                                                     ground.trackDepth, L, viewDepth, groundY));
+                                                     ground.trackDepth, L, viewDepth, groundY, ground.bedSlope));
         }
     }
     // Unresolved forest beyond the last directional cascade. The same

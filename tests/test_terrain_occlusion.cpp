@@ -49,6 +49,13 @@ int main() {
         }
     }
 
+    // A sub-texel track march must not shadow a bare ridge a second time.
+    // A 15 cm lip should still occlude the bottom of a rut a metre away
+    // when the sun clears the local tangent by only 10 cm per metre.
+    ok &= check(SunDetailSlope(.6f, 1.f) == 0.f && SunDetailSlope(.6f, -.4f) == 1.f &&
+                    std::abs(SunDetailSlope(.6f, .5f) - .1f) < 1e-6f,
+                "detail shadows use the local tangent and preserve lip clearance");
+
     ok &= check(atlas.size() == size_t(2048) * 1024 * 2, "packed atlas dimensions");
     ok &=
         check(OcclusionLevelX(2) == 0 && OcclusionLevelX(3) == 1024 && OcclusionLevelX(4) == 1536 &&
