@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "EventTrace.h"
+
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -20,6 +22,12 @@ struct IEmitter {
     virtual bool setSwitch(const char* group, const char* value) = 0;
     virtual bool setParameter(const char* name, float value) = 0;
     virtual bool stop() = 0;
+
+    // Optional game-thread diagnostics. A backend can support either
+    // independently. The trace expires at disable or emitter destruction.
+    virtual void enableTrace(bool) {}
+    virtual const EventTrace* trace() const { return nullptr; }
+    virtual Playback playback() const { return Playback::Unknown; }
 };
 
 // The game names a role, e.g. "forest". Only the backend knows its assets,

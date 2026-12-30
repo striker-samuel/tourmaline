@@ -18,6 +18,23 @@ void Check(bool ok, const char* name) {
 
 int main() {
     using namespace app::audio;
+    EventTrace history;
+    TraceEntry entry{};
+    Check(!history.read(0, entry), "empty trace");
+    char label[] = "Rock";
+    history.record(Operation::Switch, Outcome::Accepted, "Surface", label);
+    label[0] = 'X';
+    Check(history.read(0, entry) && std::string(entry.value) == "Rock", "copy borrowed name");
+    history.record(Operation::Post, Outcome::NoRoute, std::string(90, 'a').c_str());
+    Check(history.read(0, entry) && entry.truncated && entry.name[63] == 0, "bounded trace");
+    for (size_t i = 0; i < EventTrace::capacity; ++i)
+        history.record(Operation::Stop, Outcome::Accepted);
+    Check(history.size() == EventTrace::capacity && history.rejected() == 1 &&
+          history.total() == EventTrace::capacity + 2, "counters survive wrap");
+    Check(history.read(0, entry) && entry.serial == history.total() && !entry.truncated &&
+          !entry.value[0] && history.read(history.size() - 1, entry) && entry.serial == 3 &&
+          !history.read(history.size(), entry), "newest first, cleared recycled slots");
+
     tour::AudioGraphDoc doc;
     std::string err;
     Check(tour::ParseAudioGraphText(R"(version 1
