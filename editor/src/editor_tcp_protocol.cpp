@@ -607,6 +607,15 @@ Request control(Text rest, Text token, bool& authorized) {
                  : cmd == "toggle"    ? Verb::Toggle
                  : cmd == "range"     ? Verb::Range
                                       : Verb::Select;
+    } else if (cmd == "frame" && n >= 3 && args[2] == "terrain" && coords(3, 2, true)) {
+        a.verb = Verb::FrameTerrain;
+    } else if (cmd == "frame" && n >= 3 && args[2] == "camera" && coords(3, 6)) {
+        for (auto value : a.points)
+            if (std::abs(value) > 1e7f)
+                return {bad, {}};
+        if (std::hypot(a.points[3], a.points[4], a.points[5]) < 1e-5f)
+            return {bad, {}};
+        a.verb = Verb::FrameCamera;
     } else if (cmd == "frame" && (n == 2 || (n == 3 && args[2] == "all"))) {
         a.verb = n == 2 ? Verb::Frame : Verb::FrameAll;
     } else if (cmd == "bounds" && (n == 2 || n == 3)) {
@@ -1291,15 +1300,23 @@ Request control(Text rest, Text token, bool& authorized) {
             }
         } else if (n != 2)
             return {bad, {}};
-    } else if (cmd == "resolution" && n >= 2 && n <= 4) {
+    } else if (cmd == "resolution" && n >= 2 && (n <= 4 || n == 7)) {
         a.verb = Verb::Resolution;
         if (n == 3 && args[2] == "saved")
             a.resolution = ResolutionOp::Saved;
         else if (n == 3 && args[2] == "assets")
             a.resolution = ResolutionOp::Assets;
+        else if (n == 4 && args[2] == "channel" && number(args[3], a.cursor) && a.cursor >= 0)
+            a.resolution = ResolutionOp::Channel;
         else if (n == 3 && args[2] == "copy")
             a.resolution = ResolutionOp::Copy;
-        else if (n == 4 && args[2] == "grid" && number(args[3], a.gridWidth) && a.gridWidth)
+        else if (n == 7 && args[2] == "resize" && number(args[3], a.gridSpacing) &&
+                 std::isfinite(a.gridSpacing) && a.gridSpacing > 0 &&
+                 number(args[4], a.gridWidth) && number(args[5], a.gridMask) &&
+                 (args[6] == "adaptive" || args[6] == "nearest" || args[6] == "bilinear")) {
+            a.gridFilter = args[6] == "nearest" ? 1u : args[6] == "bilinear" ? 2u : 0u;
+            a.resolution = ResolutionOp::Resize;
+        } else if (n == 4 && args[2] == "grid" && number(args[3], a.gridWidth) && a.gridWidth)
             a.resolution = ResolutionOp::Grid;
         else if (n == 4 && args[2] == "spacing" && number(args[3], a.gridSpacing) &&
                  std::isfinite(a.gridSpacing) && a.gridSpacing > 0)
@@ -2422,9 +2439,25 @@ std::string format(const Result& r) {
                " height=" + std::to_string(v->height) + " masks=" + std::to_string(v->masks) + "\n";
     }
     if (auto* v = std::get_if<ResolutionInfo>(&r.data)) {
+        if (v->channel) {
+            const auto& c = *v->channel;
+            bool cut = false;
+            auto line = prefix + " count=" + decimal(v->channelCount) + " id=" + c.id +
+                        " width=" + decimal(c.width) + " cooked=" + decimal(c.cooked) +
+                        " tpm=" + decimal(c.density(c.width)) +
+                        " cooked_tpm=" + decimal(c.density(c.cooked)) +
+                        " packing=" + field(c.packing, 48, cut) +
+                        " precision=" + field(c.precision, 30, cut);
+            if (line.size() + 16 >= maxReply || cut)
+                return "v2 error response_too_large\n";
+            auto name = field(c.name, maxReply - line.size() - 16, cut);
+            return line + (cut ? " cut=1 name=" : " cut=0 name=") + name + "\n";
+        }
         auto line = prefix + " source=" + decimal(v->source) +
                     " source_pitch=" + decimal(v->sourcePitch) + " width=" + decimal(v->width) +
                     " pitch=" + decimal(v->pitch) + " metres=" + decimal(v->world) +
+                    " target_metres=" + decimal(v->targetMetres) +
+                    " masks=" + decimal(v->maskWidth) + " filter=" + v->filter +
                     " cooked=" + decimal(v->cooked) + " dirty=" + std::to_string(v->dirty) +
                     " job=" + v->job;
         constexpr const char* names[] = {
@@ -2560,7 +2593,8 @@ std::string format(const Result& r) {
                " source=" + (m->channels ? "channels" : "scene") +
                " terrain=" + std::to_string(m->terrain) + " follow=" + std::to_string(m->follow) +
                " pending=" + std::to_string(m->pending) + " tool=" + m->tool +
-               " x=" + decimal(m->x) + " z=" + decimal(m->z) + " scale=" + decimal(m->scale) + "\n";
+               " x=" + decimal(m->x) + " z=" + decimal(m->z) + " scale=" + decimal(m->scale) +
+               (m->channels ? " opacity=" + decimal(m->opacity) : "") + "\n";
     if (auto* p = std::get_if<PanelInfo>(&r.data))
         return prefix + " panel=" + p->key + " open=" + std::to_string(p->open) +
                " visible=" + std::to_string(p->visible) + " pending=" + std::to_string(p->pending) +

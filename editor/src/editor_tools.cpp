@@ -24,26 +24,27 @@ const EditorApp::SurfaceTargets& EditorApp::BrushTargets() {
                                    a.m_paintLast,
                                    c.strength,
                                    c.radius,
-                                   c.eraser,
+                                   c.eraser || c.reverse,
                                    c.hit.y,
                                    c.smooth);
              },
              [](EditorApp& a) { a.m_paintLast = glm::vec2(-1e9f); },
              [](EditorApp& a, StrokeEnd end) { a.FinishTerrainStroke(end == StrokeEnd::Cancel); }});
-        const bool scatter =
-            targets.Register("placement.scatter",
-                             "Scatter",
-                             {[](EditorApp& a, const BrushContact& c) {
-                                  a.StampScatterHit(c.hit, c.strength, c.radius, c.eraser);
-                              },
-                              [](EditorApp& a) { a.m_scatterPaintLast = glm::vec2(-1e9f); },
-                              [](EditorApp& a, StrokeEnd end) {
-                                  const auto& target = a.ActiveCam().target;
-                                  if (a.m_placement.finishPaint(end == StrokeEnd::Cancel,
-                                                                glm::vec2(target.x, target.z)) &&
-                                      end == StrokeEnd::Commit)
-                                      a.AutosaveTour();
-                              }});
+        const bool scatter = targets.Register(
+            "placement.scatter",
+            "Scatter",
+            {[](EditorApp& a, const BrushContact& c) {
+                 a.StampScatterHit(
+                     c.hit, c.strength, c.radius, c.eraser || (a.m_eraseScatter != c.reverse));
+             },
+             [](EditorApp& a) { a.m_scatterPaintLast = glm::vec2(-1e9f); },
+             [](EditorApp& a, StrokeEnd end) {
+                 const auto& target = a.ActiveCam().target;
+                 if (a.m_placement.finishPaint(end == StrokeEnd::Cancel,
+                                               glm::vec2(target.x, target.z)) &&
+                     end == StrokeEnd::Commit)
+                     a.AutosaveTour();
+             }});
         const bool channels =
             targets.Register("surface.masks",
                              "World channels",
@@ -382,9 +383,12 @@ void EditorApp::DrawBrushSettings() {
     const auto stroke = scatter ? m_scatterStroke : m_sculptStroke;
     if (stroke == brush::Stroke::Freehand || stroke == brush::Stroke::Line)
         brush::Value("Spacing", scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing, .05f, 2.f);
-    if (terrain) {
-        DrawTerrainExchange();
+    brush::DrawTipControls(scatter ? m_scatterTip : m_terrainTip,
+                           !scatter && m_paintOp == 4,
+                           scatter ? m_scatterBrushRadius : m_paintRadius,
+                           !scatter,
+                           !scatter && m_paintOp < 2);
+    if (terrain)
         DrawTerrainCopyStatus();
-    }
 }
 } // namespace editor

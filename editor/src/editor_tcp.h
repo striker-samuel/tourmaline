@@ -4,6 +4,7 @@
 
 #include "editor_asset_updates.h"
 #include "editor_console.h"
+#include "editor_grid_channel.h"
 #include "editor_ground.h"
 #include "editor_live_preview_policy.h"
 #include "editor_orientation.h"
@@ -78,6 +79,8 @@ enum class Verb {
     Gizmo,
     Frame,
     FrameAll,
+    FrameTerrain,
+    FrameCamera,
     Bounds,
     SceneBounds,
     Ground,
@@ -204,7 +207,7 @@ enum class BrushSetting {
     Gesture
 };
 enum class ExchangeOp { Query, Export, Review, Copy };
-enum class ResolutionOp { Query, Assets, Grid, Spacing, Preset, Saved, Copy };
+enum class ResolutionOp { Query, Assets, Grid, Spacing, Preset, Saved, Copy, Resize, Channel };
 enum class GameOp { Status, Play, Replay, Restart, Stop };
 enum class LevelOp {
     Status,
@@ -518,7 +521,7 @@ struct Action {
     ExchangeOp exchange = ExchangeOp::Query;
     bool exchangeMetres{}, exchangeMasks{}, exchangeFlip{};
     ResolutionOp resolution = ResolutionOp::Query;
-    uint32_t gridWidth{};
+    uint32_t gridWidth{}, gridMask{}, gridFilter{};
     float gridSpacing{};
     std::optional<bool> panelOpen, separateWindow;
     AnimationOp animation = AnimationOp::Inspect;
@@ -934,8 +937,12 @@ struct ExchangeInfo {
     uint64_t tiles{}, height{}, masks{};
 };
 struct ResolutionInfo {
+    std::optional<ecotope::GridChannel> channel;
+    unsigned channelCount{};
     unsigned source{}, width{}, cooked{};
-    float world{}, sourcePitch{}, pitch{};
+    float world{}, sourcePitch{}, pitch{}, targetMetres{};
+    unsigned maskWidth{};
+    const char* filter = "adaptive";
     std::array<unsigned, 6> divisors{}; // world, height, ecotope, density, coverage, nav
     bool dirty{};
     const char* job = "idle";
@@ -1008,6 +1015,7 @@ struct MapInfo {
     bool visible, channels, terrain, follow, pending;
     const char* tool;
     float x, z, scale;
+    float opacity = 1.f;
 };
 struct PanelInfo {
     const char* key;

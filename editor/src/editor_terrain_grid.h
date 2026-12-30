@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <Engine/Core/Limits.h>
 #include <Engine/Rendergraph/terrain_pack.h>
 #include <Engine/WorldPartition/ChannelResolution.h>
 #include <array>
@@ -14,12 +15,33 @@
 
 namespace editor::ecotope {
 
-// Source heights are always cell-centred 1024-square PNG tiles. Change
-// the number of tiles, never the footprint, origin or the paint grid.
+enum class Resample { Adaptive, Nearest, Bilinear };
+inline constexpr std::array<std::string_view, 3> filterNames{"adaptive", "nearest", "bilinear"};
+// Independent square extent, elevation grid and material/channel grid.
+// Preserve the centre of the terrain and the vertical units.
 struct SourceGrid {
     static constexpr unsigned tile = smvk::terrain::kHeightTileRes;
     static constexpr unsigned maxTiles = 8; // editor's eager decode budget
+    static constexpr unsigned maskTile = smvk::terrain::kMaskTileRes;
+    static constexpr unsigned maxBlocks = 160;
     unsigned tiles = 0;
+    unsigned blocks = 0;
+    float metres = 0;
+    Resample filter = Resample::Adaptive;
+    unsigned maskWidth() const {
+        return blocks * maskTile;
+    }
+    bool valid() const {
+        return tiles && tiles <= maxTiles && blocks && blocks <= maxBlocks && metres > 0 &&
+               metres <= tour::limits::MaxTerrainWorldSizeMeters &&
+               size_t(filter) < filterNames.size();
+    }
+    bool setMaskWidth(unsigned n) {
+        if (!n || n % maskTile || n / maskTile > maxBlocks)
+            return false;
+        blocks = n / maskTile;
+        return true;
+    }
     unsigned width() const {
         return tiles * tile;
     }

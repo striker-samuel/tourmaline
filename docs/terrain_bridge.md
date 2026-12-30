@@ -6,13 +6,16 @@ interpreter executable if the default interpreter lacks these packages.
 
 ## Editor workflow
 
-1. Open a scene with registered terrain. In the **Sculpt** or **World channels**
-   Inspector, expand **Terrain exchange**. Save channel edits and reset any
+1. Open a scene with registered terrain. Choose **Exchange** on the
+   World Map, Sculpt or Channels toolbar. Save channel edits and reset any
    pending grid resize first.
 2. Export 16-bit PNG or select **Float TIFF in metres**. Choose **Include
    four masks** for the material and coverage planes and **Flip Z** for a
    high-Z first row. The editor exports the entire saved grid asynchronously.
-3. Use **Copy path** to locate the new folder in
+3. On Windows choose **Open in Photoshop CS6** for the exported height map.
+   Save back to that file with its original bit depth. Choose TIFF with
+   no compression when editing in metres. Use **Copy path** for other
+   applications or the separate mask images. The files are in
    `.tourmaline/terrain-exchange/<id>` under the project. Keep the manifest
    and map dimensions intact while editing. For an existing exchange, use
    **Choose folder** to select its directory.

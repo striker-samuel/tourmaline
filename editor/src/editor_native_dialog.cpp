@@ -20,7 +20,9 @@
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_video.h>
 #include <Windows.h>
+#include <filesystem>
 #include <shellapi.h> // ShellExecuteW (OS-associated DCC document)
+#include <shlobj.h>
 #include <shobjidl.h> // IFileOpenDialog
 #else
 #include <cerrno>
@@ -115,6 +117,36 @@ bool NativeOpenFile(std::string& outPath, bool images, bool allFiles) {
     if (coOwns)
         CoUninitialize();
     return ok;
+}
+
+// Invoke only the installed image editor, with one generated document.
+bool OpenPhotoshopHeight(const std::filesystem::path& path, std::string& err) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if ((path.filename() != "height.png" && path.filename() != "height.tif") ||
+        !path.is_absolute() || !fs::is_regular_file(path, ec) || fs::is_symlink(path, ec) || ec) {
+        err = "Export a height map first.";
+        return false;
+    }
+    for (auto id : {&FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86}) {
+        PWSTR base = nullptr;
+        if (FAILED(SHGetKnownFolderPath(*id, 0, nullptr, &base)))
+            continue;
+        fs::path adobe = fs::path(base) / "Adobe";
+        CoTaskMemFree(base);
+        for (auto* version : {"Adobe Photoshop CS6 (64 Bit)", "Adobe Photoshop CS6"}) {
+            auto app = adobe / version / "Photoshop.exe";
+            if (!fs::is_regular_file(app, ec))
+                continue;
+            const auto arg = L"\"" + path.wstring() + L"\"";
+            const auto result = ShellExecuteW(
+                DialogOwner(), L"open", app.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL);
+            if (reinterpret_cast<INT_PTR>(result) > 32)
+                return true;
+        }
+    }
+    err = "Could not open Photoshop CS6. Open the exported height map manually.";
+    return false;
 }
 
 // Launch the user's OS-associated DCC application with the document,
@@ -462,8 +494,9 @@ bool NativeSaveFile(std::string& outPath, const std::string& suggestedName) {
 
 bool NativeSaveThumbnail(std::string& outPath) {
     if (HaveZenity())
-        return RunZenity(outPath, "--save --confirm-overwrite --filename=thumbnail.png "
-                                  "--file-filter='PNG images | *.png'");
+        return RunZenity(outPath,
+                         "--save --confirm-overwrite --filename=thumbnail.png "
+                         "--file-filter='PNG images | *.png'");
     return PromptPath("Save thumbnail (.png)", outPath);
 }
 

@@ -142,10 +142,13 @@ void brushContacts() {
     check(held.start.shift && held.start.x == 12 && !held.end.shift && held.end.x == 49,
           "selection retains Shift at press and tracks the live cursor while held");
     input.onKey(tour::Key::RightControl, true);
+    input.onKey(tour::Key::LeftAlt, true);
     feed(E::MouseMotion, 20, 22);
+    input.onKey(tour::Key::LeftAlt, false);
     input.onKey(tour::Key::RightControl, false);
     check(path.count == 2 && path.points[0].shift && !path.points[0].ctrl &&
-              !path.points[1].shift && path.points[1].ctrl,
+              !path.points[1].shift && path.points[1].ctrl && !path.points[0].navigating &&
+              path.points[1].navigating,
           "viewport brush keeps the modifiers at each position");
     for (int i = 0; i < 2048; ++i)
         feed(E::MouseMotion, float(i), 22);
@@ -498,6 +501,28 @@ void sourceResolution(const fs::path& dir) {
     check(down.sourceWidth() == 1024 && down.elevation({-.25f, 0}) == 511 &&
               down.elevation({.25f, 0}) == 512 && down.elevation({-255.75f, -255.75f}) == 49000,
           "area filter covers all four fine samples");
+    auto nearest = d.originalGrid();
+    nearest.metres = 1024;
+    nearest.filter = Resample::Nearest;
+    check(nearest.setMaskWidth(1024) && !nearest.setMaskWidth(1025), "whole mask tiles");
+    d.grid = nearest;
+    check(d.resizing(), "world and paint can resize without changing heights");
+    d.snapshotGrid({}, 0).write(dir / "nearest");
+    Document enlarged;
+    enlarged.load(dir / "nearest");
+    check(enlarged.meta.worldSize == 1024 && enlarged.origin() == glm::vec2(-512) &&
+              enlarged.grid.maskWidth() == 1024 && enlarged.sourceWidth() == 1024 &&
+              enlarged.sample({-510.5f, -510.5f}).a == 0 &&
+              enlarged.sample({-509.5f, -510.5f}).a == 255 && enlarged.sample({.5f, .5f}).a == 0,
+          "nearest preserves holes across mask tile boundaries");
+    d.grid.filter = Resample::Bilinear;
+    d.snapshotGrid({}, 0).write(dir / "bilinear");
+    Document filtered;
+    filtered.load(dir / "bilinear");
+    check(filtered.sample({.5f, .5f}).a == 112 && filtered.sample({-.5f, .5f}).a == 207,
+          "bilinear crosses mask tile seams");
+    d.grid.metres = std::numeric_limits<float>::quiet_NaN();
+    check(refuses([&] { d.snapshotGrid({}, 0); }), "nonfinite extent rejected");
     std::ofstream(dir / "h_00_00.png", std::ios::app | std::ios::binary) << "changed";
     check(refuses([&] { copy.write(dir / "stale"); }), "do not use stale height sources");
 }
@@ -518,9 +543,26 @@ void panelGesture(const fs::path& dir) {
     doc->stroke({0, 0}, initial);
     doc->finish();
     doc->save();
+    {
+        auto resized = doc->snapshotGrid({}, 0);
+        resized.target.blocks = 4;
+        resized.write(dir / "paint-up");
+        Document enlarged;
+        enlarged.load(dir / "paint-up");
+        for (auto p : {glm::vec2{-.5f, -.5f}, glm::vec2{.5f, .5f}, glm::vec2{100.5f, -70.5f}})
+            check(enlarged.painted(p) == doc->painted(p),
+                  "resize preserves palette IDs and weights");
+    }
     Panel panel;
     const auto* mapDocument = doc.get();
     check(panel.attach(std::move(doc)), "open paint panel");
+    {
+        const auto rows = panel.gridChannels(nullptr);
+        check(rows.size() == 9 && rows[0].id == "S0" && rows[0].precision == "UNORM16" &&
+                  rows[1].packing == "RB > RGBA.RB" && rows[2].density(rows[2].width) == 1. &&
+                  rows.back().id == "E2" && rows.back().name == "Wetland",
+              "document lists storage and named palette rows");
+    }
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;
@@ -530,6 +572,47 @@ void panelGesture(const fs::path& dir) {
     int width = 0, height = 0;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     glm::vec3 target{};
+    // The falloff graph is an inline control. Exercise it with real ImGui
+    // mouse events and no popup or native window.
+    const auto tipFrame = [&](float x, bool down) {
+        io.AddMousePosEvent(x, 58);
+        io.AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({320, 650});
+        ImGui::Begin("Brush inspector", nullptr, ImGuiWindowFlags_NoDecoration);
+        auto& b = panel.liveBrush();
+        editor::brush::DrawTipControls(b.tip, false, b.radius, true, false, b.hardness);
+        check(!ImGui::IsPopupOpen("Tip"), "brush footprint is inline");
+        ImGui::End();
+        ImGui::Render();
+    };
+    tipFrame(140, false);
+    tipFrame(140, true);
+    tipFrame(190, true);
+    tipFrame(190, false);
+    check(panel.liveBrush().tip.focus > .3f && panel.liveBrush().tip.focus < .7f,
+          "inline footprint drag adjusts focal shift");
+    panel.liveBrush().tip.focus = 0;
+    auto layerFrame = [&](bool down) {
+        io.AddMousePosEvent(370, 16);
+        io.AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({915, 108});
+        ImGui::Begin("Channels", nullptr, ImGuiWindowFlags_NoDecoration);
+        panel.layerPicker(nullptr, dir);
+        ImGui::End();
+        ImGui::Render();
+    };
+    check(panel.opacity() == 1, "new map opens at full channel opacity");
+    layerFrame(false);
+    layerFrame(true);
+    layerFrame(false);
+    check(panel.opacity() > 0 && panel.opacity() < 1, "map opacity remains adjustable");
+    panel.selectMap(false);
+    panel.selectMap(true);
+    check(panel.opacity() == 1, "reopening Channels restores 100 percent opacity");
     auto draw = [&](float pressure) {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos({0, 0});
@@ -585,6 +668,20 @@ void panelGesture(const fs::path& dir) {
                 values.push_back(mapDocument->sample({x + .5f, z + .5f}));
         return values;
     };
+    const auto savedTip = panel.liveBrush();
+    const auto untouched = snapshot();
+    panel.liveBrush().mode = Mode::Smooth;
+    panel.liveBrush().channels.densityTarget = .97f;
+    io.AddKeyEvent(ImGuiMod_Alt, true);
+    frame(400, false);
+    frame(400, true);
+    io.AddKeyEvent(ImGuiMod_Alt, false);
+    frame(420, true);
+    frame(420, false);
+    check(snapshot() == untouched && !panel.dirty() && panel.liveBrush().mode == Mode::Smooth &&
+              panel.liveBrush().channels.densityTarget == 77.f / 255.f,
+          "temporary Alt sampling keeps mode and suppresses trailing contacts");
+    panel.liveBrush() = savedTip;
     frame(400, true);
     frame(480, true, 340);
     frame(560, true, 400);

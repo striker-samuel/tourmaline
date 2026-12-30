@@ -19,6 +19,7 @@
 // passes render per-view-mode previews.)
 
 #include "editor_app.h"
+#include "editor_brush_cursor.h"
 #include "editor_brush_trace.h"
 #include <Engine/Graph/world_effects.h>
 #include <Engine/Renderer/static_vertex_heap.h>
@@ -154,28 +155,6 @@ bool EditorApp::EnsureShaders() {
                  "editorBakedFS",
                  m_bakedFsModule,
                  m_bakedProgram);
-    // Meshlet debug view (F4): App's meshdebug program (position-only VS +
-    // flat push color). Failure is non-fatal: the view falls back to Lit.
-    if (m_meshDebugProgram.shaderCount != 2) {
-        try {
-            if (m_meshDebugVsModule.empty())
-                m_meshDebugVsModule = m_context->CreateShaderModule(
-                    LoadSpv("content/shaders/meshdebug.vert.hlsl.spv"), "editorMeshDebugVS");
-            if (m_meshDebugFsModule.empty())
-                m_meshDebugFsModule = m_context->CreateShaderModule(
-                    LoadSpv("content/shaders/meshdebug.frag.hlsl.spv"), "editorMeshDebugFS");
-        } catch (const std::exception& e) {
-            std::cerr << "[Editor] meshdebug shader unavailable: " << e.what() << "\n";
-        }
-        if (!m_meshDebugVsModule.empty() && !m_meshDebugFsModule.empty())
-            m_meshDebugProgram = {.shaders = {{.module = m_meshDebugVsModule,
-                                               .entryPoint = "mainVS",
-                                               .stage = smvk::ShaderStage::Vertex},
-                                              {.module = m_meshDebugFsModule,
-                                               .entryPoint = "mainPS",
-                                               .stage = smvk::ShaderStage::Fragment}},
-                                  .shaderCount = 2};
-    }
     // Commented out by user.
     //// Flat UV views (per-panel type): mesh projected into UV space with
     //// its texture content. Failure is non-fatal: the panel falls back to
@@ -1533,32 +1512,8 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
     const tour::IRenderer::PushConstants& pc = f.pc;
     const bool selectedWireOverlay = f.selectedWireOverlay;
     const bool bakedOnly = f.bakedOnly;
-    const bool meshletDbg = f.meshletDbg;
     const bool uvDbg = f.uvDbg;
     const ViewMode mode = f.mode;
-    // Meshlet debug leg (F4): flat per-meshlet colors, own program +
-    // expanded index buffer; skips the shaded legs entirely.
-    if (meshletDbg) {
-        self->DrawMeshletNodes(cmd);
-        // Still show the selection highlight on top.
-        if (selectedWireOverlay && self->m_selected != UINT32_MAX &&
-            self->m_wireProgram.shaderCount == 2) {
-            cmd.BindRenderPipeline(self->m_wireProgram,
-                                   ::tour::Static,
-                                   smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
-                                                       .writeEnable = false,
-                                                       .depthTestEnable = true},
-                                   smvk::StencilSettings{},
-                                   smvk::BlendSettings{},
-                                   smvk::MSAASettings{},
-                                   smvk::RasterSettings{.polygonMode = smvk::PolygonMode::Line,
-                                                        .cullMode = smvk::CullMode::None});
-            cmd.PushConstants(0, sizeof(pc), &pc, smvk::ShaderStage::All);
-            self->DrawWorldNodes(cmd, pc, false, true, false, false, f.draws);
-            self->DrawWorldNodes(cmd, pc, true, true, false, false, f.draws);
-        }
-        return;
-    }
     if (f.lightGround) {
         cmd.BindRenderPipeline(self->m_clayGroundProgram,
                                tour::Empty,
@@ -1753,9 +1708,7 @@ void EditorApp::RecordMainPass(smvk::LogicalImageViewHandle swapView,
         return;
     const ViewMode mode = clay ? ViewMode::Unlit : m_viewports[vpIdx].viewMode;
     smvk::ShaderProgram& prog = clay ? m_clayProgram : MainProgram(mode);
-    // Meshlet view has its own program + draw path (no material legs).
-    const bool meshletDbg = (mode == ViewMode::Meshlets) && m_meshDebugProgram.shaderCount == 2;
-    if (!meshletDbg && prog.shaderCount != 2)
+    if (prog.shaderCount != 2)
         return;
     // Baked view draws baked meshes only (see DrawWorldNodes).
     const bool bakedOnly = (mode == ViewMode::Baked);
@@ -1822,7 +1775,6 @@ void EditorApp::RecordMainPass(smvk::LogicalImageViewHandle swapView,
     frame.lightGround = clay ? PrepareLightGround(pass, flight) : 0;
     frame.selectedWireOverlay = !clay && selectedWireOverlay;
     frame.bakedOnly = bakedOnly;
-    frame.meshletDbg = meshletDbg;
     frame.uvDbg = uvDbg;
     frame.mode = mode;
     frame.draws = nullptr;
@@ -1927,243 +1879,9 @@ void EditorApp::RecordInsetPass(smvk::LogicalImageViewHandle swapView, uint32_t 
             "EditorInsetTonemap");
 }
 
-// ---- meshlet debug view (F4) -------------------------------------------
-// Expansion of every cooked meshlet into one shared UINT32 index buffer
-// of monoblock-absolute vertex ids (mesh-local ids + the mesh's
-// baseVertex, same rebase tour::RegisterMeshFromCooked performs), with a
-// per-meshlet draw range so each meshlet gets a flat stable color from
-// the meshdebug program (App's F3 view, editor port without the GPU
-// filter). Meshes without cooked meshlets draw their normal surfaces in
-// a dim fallback color so nothing vanishes.
-
-namespace {
-// Editor meshlet palette: 0 = random-but-stable hue per (mesh, meshlet),
-// 1 = cone-cutoff heat (-1 flat/backfacing-safe -> blue, 1 needle -> red).
-void MeshletDebugColor(uint32_t mesh, uint32_t meshlet, float coneCutoff, int mode, float out[4]) {
-    if (mode == 1) {
-        const float t = std::clamp((coneCutoff + 1.0f) * 0.5f, 0.0f, 1.0f);
-        // Blue -> cyan -> green -> yellow -> red piecewise ramp.
-        if (t < 0.25f) {
-            const float k = t / 0.25f;
-            out[0] = 0.15f;
-            out[1] = 0.35f * k;
-            out[2] = 0.95f;
-        } else if (t < 0.5f) {
-            const float k = (t - 0.25f) / 0.25f;
-            out[0] = 0.15f;
-            out[1] = 0.35f + 0.6f * k;
-            out[2] = 0.95f - 0.8f * k;
-        } else if (t < 0.75f) {
-            const float k = (t - 0.5f) / 0.25f;
-            out[0] = 0.15f + 0.8f * k;
-            out[1] = 0.95f;
-            out[2] = 0.15f + 0.4f * (1.0f - k) * 0.0f;
-        } else {
-            const float k = (t - 0.75f) / 0.25f;
-            out[0] = 0.95f;
-            out[1] = 0.95f - 0.75f * k;
-            out[2] = 0.15f;
-        }
-    } else {
-        uint32_t h = (mesh * 0x9E3779B1u) ^ (meshlet * 0x85EBCA6Bu);
-        h ^= h >> 13;
-        h *= 0xC2B2AE35u;
-        h ^= h >> 11;
-        const float hue = float(h % 1000u) / 1000.0f;
-        // HSV -> RGB (S 0.62, V 1.0): compact sector interpolation.
-        const float s = 0.62f, v = 1.0f;
-        const int sector = int(hue * 6.0f);
-        const float f = hue * 6.0f - float(sector);
-        const float p = v * (1.0f - s);
-        const float q = v * (1.0f - s * f);
-        const float t = v * (1.0f - s * (1.0f - f));
-        switch (sector % 6) {
-        case 0:
-            out[0] = v;
-            out[1] = t;
-            out[2] = p;
-            break;
-        case 1:
-            out[0] = q;
-            out[1] = v;
-            out[2] = p;
-            break;
-        case 2:
-            out[0] = p;
-            out[1] = v;
-            out[2] = t;
-            break;
-        case 3:
-            out[0] = p;
-            out[1] = q;
-            out[2] = v;
-            break;
-        case 4:
-            out[0] = t;
-            out[1] = p;
-            out[2] = v;
-            break;
-        default:
-            out[0] = v;
-            out[1] = p;
-            out[2] = q;
-            break;
-        }
-    }
-    out[3] = 1.0f;
-}
-} // namespace
-
-void EditorApp::ResetMeshletDebug() {
-    m_meshletRanges.clear();
-    m_meshletRangesByMesh.clear();
-    m_meshletIndices = {};
-    m_meshletIndexCap = 0;
-    m_meshletDebugBuilt = false;
-    m_meshletDebugHasData = false;
-}
-
-bool EditorApp::EnsureMeshletDebug() {
-    if (!m_world || !m_context)
-        return false;
-    if (m_meshletDebugBuilt)
-        return true;
-    m_meshletDebugBuilt = true;
-    std::vector<uint32_t> indices;
-    uint32_t meshletCount = 0;
-    for (uint32_t mi = 0; mi < uint32_t(m_world->meshLocations.size()); ++mi) {
-        const tour::StaticMesh* mesh = m_world->GetMesh(mi);
-        if (!mesh || !mesh->meshlets || mesh->meshlets->empty())
-            continue;
-        const smvk::CookedMeshlets& cooked = *mesh->meshlets;
-        const uint32_t baseVertex =
-            mesh->geometry.surfaces.empty()
-                ? 0u
-                : uint32_t(std::max<int32_t>(mesh->geometry.surfaces[0].baseVertex, 0));
-        std::vector<uint32_t> meshIndices;
-        std::vector<smvk::MeshletDrawCommand> cmds;
-        smvk::BuildMeshletIndirectCommands(cooked, meshIndices, cmds);
-        for (const auto& c : cmds) {
-            MeshletRange r{};
-            r.firstIndex = uint32_t(indices.size()) + c.firstIndex;
-            r.indexCount = c.indexCount;
-            r.meshlet = c.meshletIndex;
-            r.coneCutoff = c.meshletIndex < cooked.meshlets.size()
-                               ? cooked.meshlets[c.meshletIndex].coneCutoff
-                               : 1.0f;
-            m_meshletRangesByMesh[mi].push_back(uint32_t(m_meshletRanges.size()));
-            m_meshletRanges.push_back(r);
-        }
-        for (uint32_t v : meshIndices)
-            indices.push_back(v + baseVertex);
-        meshletCount += uint32_t(cooked.meshlets.size());
-    }
-    m_meshletDebugHasData = !m_meshletRanges.empty();
-    if (indices.empty())
-        return true; // fallback-only view (no cooked meshlets)
-    const size_t bytes = indices.size() * sizeof(uint32_t);
-    if (m_meshletIndices.empty() || m_meshletIndexCap < uint32_t(indices.size())) {
-        m_meshletIndices =
-            m_context->CreateBuffer(bytes, smvk::BufferType_Index, "editor meshlet dbg indices");
-        m_meshletIndexCap = uint32_t(indices.size());
-    }
-    if (m_meshletIndices.empty()) {
-        m_meshletDebugBuilt = false;
-        return false;
-    }
-    m_context->UploadDataToBuffer(m_meshletIndices,
-                                  indices.data(),
-                                  bytes,
-                                  smvk::PipelineStageBit_Vertex,
-                                  smvk::AccessFlags::IndexRead);
-    Log("Meshlet debug: " + std::to_string(meshletCount) + " meshlets across " +
-        std::to_string(m_meshletRangesByMesh.size()) + " meshes (" +
-        std::to_string(indices.size() / 3) + " triangles).");
-    return true;
-}
-
-void EditorApp::DrawMeshletNodes(smvk::CommandBuffer& cmd) {
-    if (!m_world || !EnsureMeshletDebug())
-        return;
-    // The meshdebug contract (meshdebug.frag.hlsl): the C++ side
-    // pre-scales the push color by 1/frame exposure so the
-    // tonemapper's hdr * exposure reproduces the authored display
-    // color (App parity - the preview's tonemap layer applies the
-    // same exposure, see PreviewExposure).
-    const float meshletColorPreScale = 1.0f / PreviewExposure();
-    const smvk::VertexLayoutDesc& fmt = HasDrawItems() ? ::tour::Static : ::tour::Empty;
-    if (&fmt == &::tour::Static)
-        cmd.BindStaticVertexFmt();
-    cmd.BindRenderPipeline(m_meshDebugProgram,
-                           fmt,
-                           smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
-                                               .writeEnable = true,
-                                               .depthTestEnable = true},
-                           smvk::StencilSettings{},
-                           smvk::BlendSettings{},
-                           smvk::MSAASettings{},
-                           smvk::RasterSettings{.polygonMode = m_wireframeAll
-                                                                   ? smvk::PolygonMode::Line
-                                                                   : smvk::PolygonMode::Fill,
-                                                .cullMode = smvk::CullMode::None});
-    tour::MeshDebugPush dp{};
-    std::memcpy(dp.viewProj, glm::value_ptr(m_lastViewProj), sizeof(dp.viewProj));
-    const tour::IteratorFlags req =
-        tour::IteratorFlags(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
-                            tour::IteratorFlagBit_StaticVertexFmt);
-    // Fallback leg (static monoblock indices): meshes without cooked
-    // meshlets draw dim gray — nothing vanishes in the debug view.
-    // (Pre-scaled per the contract above, like the palette leg below.)
-    dp.color[0] = 0.45f * meshletColorPreScale;
-    dp.color[1] = 0.45f * meshletColorPreScale;
-    dp.color[2] = 0.5f * meshletColorPreScale;
-    dp.color[3] = 1.0f;
-    m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
-        if (item.material == tour::World::kInvalidIndex)
-            return;
-        if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
-            return;
-        const tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
-        if (!mesh || (mesh->meshlets && !mesh->meshlets->empty()))
-            return; // meshlet leg below
-        std::memcpy(dp.model,
-                    glm::value_ptr(m_world->m_hierarchy.globalTransform[item.node]),
-                    sizeof(dp.model));
-        cmd.PushConstants(0, sizeof(dp), &dp, smvk::ShaderStage::All);
-        for (const auto& s : mesh->geometry.surfaces)
-            cmd.DrawIndexed(s.indexCount, 1, s.firstIndex, s.baseVertex);
-    });
-    if (m_meshletRanges.empty())
-        return;
-    // Meshlet leg: switch the index binding to the expanded buffer
-    // (monoblock-absolute ids, vertexOffset 0) and flat-color each range.
-    cmd.BindIndexBuffer(m_meshletIndices);
-    m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
-        if (item.material == tour::World::kInvalidIndex)
-            return;
-        if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
-            return;
-        auto bit = m_meshletRangesByMesh.find(item.mesh);
-        if (bit == m_meshletRangesByMesh.end())
-            return;
-        std::memcpy(dp.model,
-                    glm::value_ptr(m_world->m_hierarchy.globalTransform[item.node]),
-                    sizeof(dp.model));
-        for (uint32_t ri : bit->second) {
-            const MeshletRange& r = m_meshletRanges[ri];
-            MeshletDebugColor(item.mesh, r.meshlet, r.coneCutoff, m_debugMeshletMode, dp.color);
-            // Contract pre-scale (see DrawMeshletNodes top): rgb only,
-            // the alpha carries no color.
-            dp.color[0] *= meshletColorPreScale;
-            dp.color[1] *= meshletColorPreScale;
-            dp.color[2] *= meshletColorPreScale;
-            cmd.PushConstants(0, sizeof(dp), &dp, smvk::ShaderStage::All);
-            cmd.DrawIndexed(r.indexCount, 1, r.firstIndex, 0);
-        }
-    });
-}
-
-void EditorApp::ApplyBrushInput(const BrushPointerInput& brushPointer, bool brushAllowed) {
+void EditorApp::ApplyBrushInput(const BrushPointerInput& brushPointer,
+                                bool brushAllowed,
+                                bool reverse) {
     // Latch the gesture at press. Even a miss or releasing Shift during
     // the drag must never start a paint transaction.
     if (brushAllowed && brushPointer.pressed && brushPointer.shift && !m_brushPressed &&
@@ -2218,7 +1936,8 @@ void EditorApp::ApplyBrushInput(const BrushPointerInput& brushPointer, bool brus
                      brushStrengthScale,
                      brushRadiusScale,
                      brushPointer.eraser || (m_tool == Tool::Channels && brushPointer.ctrl),
-                     brushPointer.shift});
+                     brushPointer.shift,
+                     reverse});
     } else if (m_brushPressed) {
         BrushGap();
     }
@@ -2587,9 +2306,26 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             const bool visible = !m_uiMode || m_dockViewportVisible;
             const bool captured = !replay && m_imgui && m_imgui->WantsCaptureMouse() &&
                                   !(m_uiMode && m_dockViewportHovered);
-            const bool allowed = visible && p.inViewport && !inset && !navigating && !captured;
+            const bool overCanvas = visible && p.inViewport && !inset && !captured;
+            // Alt is recorded per pointer contact, including quick pen taps. Never
+            // begin a stroke on release, nor sample halfway through a paint drag.
+            if (navigating && m_tool == Tool::Channels && !m_brushPressed &&
+                !m_viewRadiusDrag.active) {
+                glm::vec3 hit;
+                if (p.pressed && overCanvas && m_ecotopes.bound(m_landscape.directory) &&
+                    BrushHit(p.viewport, p.x, p.y, hit)) {
+                    m_landscape.samplePoint = {hit.x, hit.z};
+                    m_ecotopes.pick(m_landscape.samplePoint, !m_ecotopes.pickingSample());
+                }
+                return;
+            }
+            const bool allowed = overCanvas && (!navigating || m_tool != Tool::Channels);
             const bool start = !replay && resize && p.pressed && allowed && !m_brushPressed;
             if (start || m_viewRadiusDrag.active) {
+                if (start) {
+                    m_sizingPointer = p;
+                    m_brushTap = false;
+                }
                 auto* doc = m_tool == Tool::Channels ? m_ecotopes.document() : nullptr;
                 if (m_tool == Tool::Channels && !doc) {
                     m_viewRadiusDrag = {};
@@ -2604,9 +2340,11 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                                         radius,
                                         doc ? doc->pitch() : .5f,
                                         doc ? doc->maxBrushRadius() : 256.f);
+                if (p.released && !p.pen && !replay && p.inViewport)
+                    RestoreBrushCursor(m_sizingPointer.screenX, m_sizingPointer.screenY);
                 return;
             }
-            ApplyBrushInput(p, allowed);
+            ApplyBrushInput(p, allowed, navigating && m_tool != Tool::Channels);
         };
         if (replay || !contacts) {
             apply(brushPointer, altNav, m_input.isKeyHeld(tour::Key::B));
@@ -2681,6 +2419,8 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                     // otherwise.
                     std::optional<PickHit> hit =
                         PickGizmoMarker(m_activeVp, m_vpBoxX1, m_vpBoxY1, vpExt);
+                    if (!m_vpBoxAdditive)
+                        ActiveCam().terrainFocus.reset();
                     if (!hit) {
                         hit = PickNode(m_activeVp, m_vpBoxX1, m_vpBoxY1, vpExt);
                         if (!m_vpBoxAdditive &&
@@ -3204,13 +2944,17 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     if (wantLive && m_wysiwyg) {
         const bool matCap = m_viewports[liveVp].viewMode == ViewMode::MatCap;
         const bool lods = m_viewports[liveVp].viewMode == ViewMode::Lods;
-        const bool unlit = matCap || lods || m_viewports[liveVp].viewMode == ViewMode::Unlit;
+        const bool meshlets = m_viewports[liveVp].viewMode == ViewMode::Meshlets;
+        const bool unlit =
+            meshlets || matCap || lods || m_viewports[liveVp].viewMode == ViewMode::Unlit;
         auto passes =
-            unlit ? m_litPasses.UnlitEditing(m_unlitDetail) : m_litPreview.passes(m_litPasses);
+            unlit ? m_litPasses.UnlitEditing(meshlets ? m_litPreview.placement : m_unlitDetail)
+                  : m_litPreview.passes(m_litPasses);
         passes.placementLimit = m_litPreview.placementLimit;
         const float scale = unlit ? m_unlitScale : m_renderQuality.renderScale;
         if (unlit != m_previewUnlit || m_previewScale != scale ||
             m_appliedPreview != m_litPreview ||
+            passes.proceduralPlacement != m_wysiwyg->Passes().proceduralPlacement ||
             passes.terrainDetail != m_wysiwyg->Passes().terrainDetail) {
             m_appliedPreview = m_litPreview;
             m_wysiwyg->NotifyCameraCut();
@@ -3232,9 +2976,11 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
         }
         // F5 shares the editing pass set with Unlit and MatCap. A switch
         // between these modes need not rebuild the quality settings.
-        m_wysiwyg->SetDebugView(lods    ? tour::ViewMode::Lods
-                                : unlit ? tour::ViewMode::Unlit
-                                        : tour::ViewMode::Lit);
+        m_wysiwyg->SetMeshletPalette(m_debugMeshletMode);
+        m_wysiwyg->SetDebugView(meshlets ? tour::ViewMode::Meshlets
+                                : lods   ? tour::ViewMode::Lods
+                                : unlit  ? tour::ViewMode::Unlit
+                                         : tour::ViewMode::Lit);
         // Reapply session diagnostics after the normal debug view reset.
         // Leave helpers, unlit tools and bake previews on their own path.
         const bool inspectRays = m_rayPanel && !unlit && m_litView == 0;
@@ -3244,7 +2990,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
         constexpr View views[] = {View::Ecotope, View::Density, View::Coverage};
         const bool show = m_tool == Tool::Channels && m_ecotopes.showOverlay &&
                           m_ecotopes.bound(m_landscape.directory);
-        const View view = lods     ? View::Lods
+        const View view = meshlets ? View::Albedo
+                          : lods   ? View::Lods
                           : show   ? views[m_ecotopes.previewChannel()]
                           : matCap ? View::MatCap
                           : unlit  ? View::Albedo

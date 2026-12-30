@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_ecotope_panel.h"
+#include "editor_brush_cursor.h"
 #include "editor_brush_path.h"
 #include "editor_brush_presets.h"
 #include "editor_brush_tip_ui.h"
@@ -83,6 +84,7 @@ bool Panel::attach(std::unique_ptr<Document> source) {
     ++documentGeneration;
     canopy = {};
     active = true;
+    overlay = 1.f;
     map = {};
     paintChange.reset();
     map.ecotopes = true;
@@ -159,7 +161,7 @@ bool Panel::bindScene(const std::filesystem::path& directory) {
     return false;
 }
 
-bool Panel::pick(glm::vec2 p) {
+bool Panel::pick(glm::vec2 p, bool temporary) {
     if (!doc || doc->drawing())
         return false;
     const auto origin = doc->origin();
@@ -175,8 +177,10 @@ bool Panel::pick(glm::vec2 p) {
     c.useSample(doc->painted(p));
     c.densityOp = c.coverageOp = "set";
     setTargets(sample.g / 255.f, sample.a / 255.f);
-    brush.mode = Mode::Paint;
-    map.tool = wm::Tool::Sculpt;
+    if (!temporary) {
+        brush.mode = Mode::Paint;
+        map.tool = wm::Tool::Sculpt;
+    }
     picking = suppress = false;
     return true;
 }
@@ -533,8 +537,7 @@ void Panel::channelControls(glm::vec2 p, bool onMap) {
     ImGui::SameLine();
     if (ImGui::Button(picking ? "Picking" : "Pick"))
         togglePick();
-    ImGui::SetItemTooltip(
-        "Sample palette and scalar targets at the next map or viewport click. Esc cancels.");
+    ImGui::SetItemTooltip("Sample palette and channel values. Alt + click samples temporarily.");
     editor::brush::Value(
         "Radius", brush.radius, doc->pitch(), doc->maxBrushRadius(), "%.2f m", true);
     editor::brush::Value("Flow", brush.flow, .01f, 1.f);
@@ -719,15 +722,36 @@ bool Panel::applyPreset(const editor::brush::Preset& p) {
 
 void Panel::presets() {
     namespace assets = editor::brush;
-    if (ImGui::BeginCombo("Brush preset", presetMenu.name)) {
-        if (ImGui::IsWindowAppearing())
-            presetMenu.entries = assets::Choices(assets::Kind::WorldChannels, SDL_GetBasePath());
-        for (const auto& [name, p] : presetMenu.entries) {
-            if (ImGui::Selectable(name.c_str(), name == presetMenu.name) && !applyPreset(p))
+    assets::DrawPresetAsset(
+        presetMenu,
+        assets::Kind::WorldChannels,
+        brush.tip,
+        brush.radius,
+        false,
+        false,
+        brush.hardness,
+        [&](const assets::Preset& p) {
+            if (!applyPreset(p))
                 message = "This preset needs a palette row missing from the current terrain.";
-        }
-        ImGui::EndCombo();
-    }
+        },
+        [&] {
+            assets::Preset p;
+            p.operation = int(brush.mode);
+            p.channels = brush.channels;
+            p.tip = brush.tip;
+            p.pressureRadius = pressureSize;
+            p.pressureStrength = pressureStrength;
+            p.hardness = brush.hardness;
+            p.radius = brush.radius;
+            p.strength = brush.flow;
+            p.spacing = brush.spacing;
+            p.low = brush.low;
+            p.high = brush.high;
+            p.filterHeight = brush.filterHeight;
+            p.filterSlope = brush.filterSlope;
+            p.slope = brush.slope;
+            return p;
+        });
     if (ImGui::TreeNode("World channel weights and targets")) {
         ImGui::Checkbox("Pressure affects strength", &pressureStrength);
         ImGui::Checkbox("Pressure affects radius", &pressureSize);
@@ -771,81 +795,289 @@ void Panel::presets() {
         if (knob("Coverage weight", coverageValue))
             setWeights(c.ecotope, c.density, coverageValue);
         ImGui::TextWrapped("Zero weight locks a channel. Adjust active targets above.");
-        ImGui::Separator();
-        ImGui::InputText("Asset name", presetMenu.name, sizeof(presetMenu.name));
-        if (ImGui::Button("Save preset")) {
-            assets::Preset p;
-            p.kind = assets::Kind::WorldChannels;
-            p.name = presetMenu.name;
-            p.operation = int(brush.mode);
-            p.channels = brush.channels;
-            p.tip = brush.tip;
-            p.pressureRadius = pressureSize;
-            p.pressureStrength = pressureStrength;
-            p.hardness = brush.hardness;
-            p.radius = brush.radius;
-            p.strength = brush.flow;
-            p.spacing = brush.spacing;
-            p.low = brush.low;
-            p.high = brush.high;
-            p.filterHeight = brush.filterHeight;
-            p.filterSlope = brush.filterSlope;
-            p.slope = brush.slope;
-            message = assets::Save(p) ? "Saved preset " + p.name
-                                      : "Check the preset name, filters and write permissions.";
-        }
-        wm::hint("Change the name to save a copy. Existing presets of the same kind and name are "
-                 "updated.");
         ImGui::TreePop();
     }
 }
 
-bool Panel::resolutions(bool scene, bool busy) {
+std::vector<GridChannel> Panel::gridChannels(const tour::World* world) const {
     using namespace tour::worldchannels;
-    if (!doc || !ImGui::TreeNode("World resolution"))
+    std::vector<GridChannel> rows;
+    if (!doc)
+        return rows;
+    const auto& g = doc->grid;
+    const auto& profile = doc->resolution;
+    const auto masks = profile.Textures(SourceGrid::maskTile);
+    // S numbers are the serialized resolution slots, not invented registry IDs.
+    auto surface = [&](Surface kind, std::string packing, std::string precision) {
+        const auto i = size_t(kind);
+        const auto width = kind == Surface::Height ? g.width() : g.maskWidth();
+        rows.push_back({"S" + std::to_string(i),
+                        std::string(profile.names[i]),
+                        std::move(packing),
+                        std::move(precision),
+                        width,
+                        profile.Cells(kind, width),
+                        g.metres});
+    };
+    surface(Surface::Height, "RG hi/lo > R16", "UNORM16");
+    surface(Surface::Ecotope, masks.count == 1 ? "RB > RGBA.RB" : "RB > RG.RG", "2 x UNORM8");
+    surface(Surface::Density,
+            masks.count == 1   ? "G > RGBA.G"
+            : masks.count == 2 ? "G > RG.R"
+                               : "G > R",
+            "UNORM8");
+    surface(Surface::Coverage,
+            masks.count == 1   ? "A > RGBA.A"
+            : masks.count == 2 ? "A > RG.G"
+                               : "A > R",
+            "UNORM8");
+    const auto nav = unsigned(Surface::Navigation);
+    rows.push_back({"S" + std::to_string(nav),
+                    std::string(profile.names[nav]),
+                    "Walkable cells",
+                    "Mesh",
+                    64,
+                    profile.Cells(Surface::Navigation, 64),
+                    64.});
+    rows.push_back({"ECO2",
+                    "Painted ecotopes",
+                    "RLE IDs + weights",
+                    "4 x U8 + 4 x U8",
+                    g.maskWidth(),
+                    0,
+                    g.metres});
+    // Descriptors with shared border samples cover N-1 intervals. Only
+    // terrain-bound fields acquire the new extent. Others keep their own.
+    if (world && world->channels)
+        world->channels->ForEachDescriptor([&](const ChannelDesc& d) {
+            char id[24];
+            std::snprintf(id, sizeof(id), "%016llX", static_cast<unsigned long long>(d.id));
+            const unsigned cells =
+                d.domain == Domain::Surface2D && d.samplesPerAxis ? d.samplesPerAxis - 1 : 0;
+            GridChannel row{id, d.name, "Provider", "Opaque", cells, 0, d.cellSizeMeters};
+            if (d.id == CloudCoverChannel::Id) {
+                const auto* clouds = world->channels->Get<CloudCoverChannel>(d.id);
+                const bool convection = clouds && !clouds->Map().convection.empty();
+                row.packing = convection ? "Cover + convection" : "Cover";
+                row.precision = convection ? "2 x UNORM8" : "UNORM8";
+                row.metres = g.metres;
+            } else if (d.id == WindChannel::Id) {
+                row.packing = "Velocity XZ";
+                row.precision = "2 x SNORM8";
+                row.metres = g.metres;
+            } else if (d.id == WeatherChannel::Id) {
+                row.packing = "Derived profile";
+                row.precision = "Float32";
+                row.width = 0;
+            } else {
+                if (d.domain == Domain::SpatialObjects)
+                    row.packing = "Spatial objects";
+                else if (d.domain == Domain::Volume3D)
+                    row.packing = "Volume";
+                else if (d.values != ValueKind::Opaque)
+                    row.packing = "Surface";
+                switch (d.values) {
+                case ValueKind::Float32:
+                    row.precision = "Float32";
+                    break;
+                case ValueKind::UInt8:
+                    row.precision = "UInt8";
+                    break;
+                case ValueKind::Vector2:
+                    row.precision = "Vector2";
+                    break;
+                case ValueKind::Vector3:
+                    row.precision = "Vector3";
+                    break;
+                case ValueKind::Opaque:
+                    break;
+                }
+            }
+            rows.push_back(std::move(row));
+        });
+    for (size_t i = 0; i < doc->ecotopes.rows.size(); ++i)
+        rows.push_back({"E" + std::to_string(i),
+                        doc->ecotopes.rows[i].Name(),
+                        "ECO2 row weight",
+                        "UNORM8",
+                        g.maskWidth(),
+                        0,
+                        g.metres});
+    return rows;
+}
+
+namespace {
+void channelTable(const std::vector<GridChannel>& rows) {
+    const auto line = ImGui::GetTextLineHeightWithSpacing();
+    if (!ImGui::BeginTable("##resize_channels",
+                           7,
+                           ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
+                               ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
+                               ImGuiTableFlags_Resizable,
+                           {0, line * std::min(11.f, float(rows.size() + 2))}))
+        return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    auto col = [](const char* title, float width) {
+        ImGui::TableSetupColumn(title, ImGuiTableColumnFlags_WidthFixed, width);
+    };
+    col("Channel", 198);
+    col("# ID", 183);
+    col("Packing", 173);
+    col("Precision", 141);
+    col("Cells/side", 95);
+    col("Texels/m", 101);
+    col("Cooked/m", 101);
+    ImGui::TableHeadersRow();
+    for (const auto& row : rows) {
+        ImGui::TableNextRow();
+        auto cell = [](const std::string& value) {
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(value.c_str());
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", value.c_str());
+        };
+        cell(row.name);
+        cell(row.id);
+        cell(row.packing);
+        cell(row.precision);
+        ImGui::TableNextColumn();
+        if (row.width)
+            ImGui::Text("%u", row.width);
+        else
+            ImGui::TextDisabled("-");
+        for (auto n : {row.width, row.cooked}) {
+            ImGui::TableNextColumn();
+            if (n && row.metres > 0)
+                ImGui::Text("%.6g", row.density(n));
+            else
+                ImGui::TextDisabled("-");
+        }
+    }
+    ImGui::EndTable();
+}
+} // namespace
+
+bool Panel::resizeWorld(const std::filesystem::path& directory,
+                        bool busy,
+                        const tour::World* world) {
+    if (std::exchange(requestResize, false)) {
+        resizeBound = false;
+        ImGui::OpenPopup("Resize World");
+    }
+    const auto* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, {.5f, .5f});
+    ImGui::SetNextWindowSize({std::min(1120.f, viewport->WorkSize.x * .95f), 0}, ImGuiCond_Always);
+    ImGui::SetNextWindowSizeConstraints({0, 0},
+                                        {viewport->WorkSize.x, viewport->WorkSize.y * .94f});
+    if (!ImGui::BeginPopupModal("Resize World", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         return false;
     bool copy = false;
+    if (directory.empty() || !bindScene(directory)) {
+        ImGui::TextWrapped("%s",
+                           directory.empty() ? "Open a terrain scene first." : message.c_str());
+        if (ImGui::Button("Close"))
+            ImGui::CloseCurrentPopup();
+    } else {
+        auto& grid = doc->grid;
+        if (!resizeBound) {
+            beforeResize = grid;
+            resizeBound = true;
+        }
+        const auto src = doc->originalGrid();
+        ImGui::TextDisabled("Source   %.2f m square    %u height    %u channels",
+                            src.metres,
+                            src.width(),
+                            src.maskWidth());
+        const bool columns =
+            ImGui::GetContentRegionAvail().x > 960 && ImGui::BeginTable("##resizefields", 2);
+        if (columns)
+            ImGui::TableNextColumn();
+        ImGui::SeparatorText("Dimensions");
+        ImGui::PushItemWidth(278);
+        float extent = grid.metres;
+        if (ImGui::InputFloat("World side (m)", &extent, 0, 0, "%.2f") && std::isfinite(extent))
+            grid.metres = extent;
+        auto samples = [](const char* title, unsigned& n, unsigned tile, unsigned max) {
+            int pixels = int(n * tile);
+            if (ImGui::InputInt(title, &pixels, int(tile), int(tile) * 4)) {
+                const auto clamped = std::clamp(pixels, int(tile), int(max * tile));
+                n = unsigned(clamped + tile / 2) / tile;
+            }
+            ImGui::SetItemTooltip("Square grid in steps of %u pixels, up to %u.", tile, max * tile);
+        };
+        samples("Height samples", grid.tiles, SourceGrid::tile, SourceGrid::maxTiles);
+        samples("Channel texels", grid.blocks, SourceGrid::maskTile, SourceGrid::maxBlocks);
+        float pitch = grid.pitch(grid.metres);
+        if (ImGui::InputFloat("Metres / height sample", &pitch, 0, 0, "%.4f"))
+            grid.setPitch(grid.metres, pitch);
+        int filter = int(grid.filter);
+        if (ImGui::Combo(
+                "Resample", &filter, "Adaptive (area / bilinear)\0Nearest neighbour\0Bilinear\0"))
+            grid.filter = Resample(filter);
+        ImGui::PopItemWidth();
+        if (ImGui::Button("Half maps")) {
+            grid.tiles = std::max(1u, grid.tiles / 2);
+            grid.blocks = std::max(1u, grid.blocks / 2);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Double maps")) {
+            grid.tiles = std::min(SourceGrid::maxTiles, grid.tiles * 2);
+            grid.blocks = std::min(SourceGrid::maxBlocks, grid.blocks * 2);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reset"))
+            grid = src;
+        if (columns)
+            ImGui::TableNextColumn();
+        ImGui::SeparatorText("New terrain and scene");
+        ImGui::Text("Heights    %u x %u    %.4f m/sample",
+                    grid.width(),
+                    grid.width(),
+                    grid.pitch(grid.metres));
+        ImGui::Text("Channels   %u x %u    %.4f m/texel",
+                    grid.maskWidth(),
+                    grid.maskWidth(),
+                    grid.metres / grid.maskWidth());
+        ImGui::TextDisabled("Raw channel data   %.1f MiB",
+                            double(grid.maskWidth()) * grid.maskWidth() * 4 / 1048576.);
+        ImGui::TextWrapped("The terrain stays centred. Elevations, scene objects and splines keep "
+                           "their world units. Ecotope IDs use nearest neighbour.");
+        if (columns)
+            ImGui::EndTable();
+        ImGui::SeparatorText("Channels at the proposed size");
+        channelTable(gridChannels(world));
+        ImGui::TextDisabled("S = surface slot    E = ecotope row    Hex = registry ID    > = "
+                            "source to cook    - = no separate grid");
+        if (!grid.valid())
+            ImGui::TextWrapped("Choose a positive side up to %.0f metres.",
+                               tour::limits::MaxTerrainWorldSizeMeters);
+        if (dirty())
+            ImGui::TextWrapped("Save channel changes before resizing.");
+        ImGui::Separator();
+        ImGui::BeginDisabled(!grid.valid() || !doc->resizing() || dirty() || doc->drawing() ||
+                             busy);
+        if (ImGui::Button("Create resized copy")) {
+            copy = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            grid = beforeResize;
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::EndPopup();
+    return copy;
+}
+
+void Panel::resolutions() {
+    using namespace tour::worldchannels;
+    if (!doc || !ImGui::TreeNode("World resolution"))
+        return;
     const auto world = doc->meta.worldSize;
     const auto width = doc->sourceWidth();
-    ImGui::PushTextWrapPos(0.f);
-    ImGui::TextDisabled(
-        "%.0f m square   %u x %u   %.3f m/sample", world, width, width, world / width);
-    ImGui::PopTextWrapPos();
-    auto& grid = doc->grid;
-    const auto label = [](unsigned w) { return std::to_string(w) + " x " + std::to_string(w); };
-    // Size the value separately from the dropdown arrow at desktop font sizes.
-    const auto widest = label(SourceGrid::maxTiles * SourceGrid::tile);
-    ImGui::PushItemWidth(ImGui::CalcTextSize(widest.c_str()).x + ImGui::GetFrameHeight() +
-                         2 * ImGui::GetStyle().FramePadding.x);
-    if (ImGui::BeginCombo("Source grid", label(grid.width()).c_str())) {
-        for (unsigned n = 1; n <= SourceGrid::maxTiles; ++n) {
-            unsigned w = n * SourceGrid::tile;
-            if (ImGui::Selectable(label(w).c_str(), w == grid.width()))
-                grid.setWidth(w);
-        }
-        ImGui::EndCombo();
-    }
-    float pitch = grid.pitch(world);
-    if (ImGui::InputFloat("Metres / sample", &pitch, 0, 0, "%.4f"))
-        grid.setPitch(world, pitch);
-    ImGui::SetItemTooltip("Snaps to whole 1024-sample tiles. World size stays fixed.");
-    ImGui::PopItemWidth();
-    if (grid.width() != width) {
-        ImGui::TextWrapped(
-            "New grid  %u x %u   %.4f m/sample", grid.width(), grid.width(), grid.pitch(world));
-        ImGui::TextWrapped(grid.width() < width ? "Reduces fine relief in the new terrain."
-                                                : "Interpolates heights for finer sculpting.");
-        if (scene) {
-            ImGui::BeginDisabled(dirty() || doc->drawing() || busy);
-            copy = ImGui::Button("Create resized copy");
-            ImGui::EndDisabled();
-            ImGui::SetItemTooltip("Creates a new terrain and scene with current sculpt edits baked "
-                                  "into the heights.");
-            if (dirty())
-                ImGui::TextWrapped("Save or revert the shared source first.");
-        } else
-            ImGui::TextWrapped("Use World Channels in the open terrain scene to create the copy.");
-    }
+    ImGui::TextDisabled("%.1f m square   %u x %u", world, width, width);
     ImGui::SeparatorText("Channel cooking");
     auto& r = doc->resolution;
     const char* current = "Custom";
@@ -872,11 +1104,11 @@ bool Panel::resolutions(bool scene, bool busy) {
     ImGui::PopTextWrapPos();
     if (ImGui::Button("Reset to saved resolution")) {
         r = doc->meta.resolution;
-        grid.setWidth(width);
+        doc->grid = doc->originalGrid();
     }
     if (!ImGui::TreeNode("Channel overrides")) {
         ImGui::TreePop();
-        return copy;
+        return;
     }
     auto choice = [](const char* label, Resolution& value, bool inherit) {
         if (ImGui::BeginCombo(label, ResolutionProfile::Label(value).data())) {
@@ -922,7 +1154,7 @@ bool Panel::resolutions(bool scene, bool busy) {
     ImGui::TextDisabled("Height R16 UNORM  %.1f KiB per tile", r.HeightTexture().Bytes() / 1024.);
     ImGui::TreePop();
     ImGui::TreePop();
-    return copy;
+    return;
 }
 
 void Panel::sourceControls() {
@@ -1148,6 +1380,8 @@ void Panel::selectMap(bool enabled) {
         return;
     deactivate();
     active = enabled;
+    if (enabled)
+        overlay = 1.f;
     picking = false;
 }
 
@@ -1246,7 +1480,9 @@ bool Panel::draw(glm::vec3& target,
         ImGui::PopID();
         return true;
     }
-    const auto p = canvas.cursor;
+    if (!radiusDrag.active)
+        radiusDrag.anchor(canvas.cursor.x, canvas.cursor.y);
+    const auto p = glm::vec2(radiusDrag.worldX, radiusDrag.worldZ);
     const auto& io = ImGui::GetIO();
     const bool inside = canvas.hovered && bounds.contains(p);
     if (inside)
@@ -1276,15 +1512,21 @@ bool Panel::draw(glm::vec3& target,
                           d.pitch(),
                           d.maxBrushRadius());
     if (resizing) {
+        if (ImGui::IsMouseClicked(0))
+            radiusStartY = canvas.mouse.y;
+        if (ImGui::IsMouseReleased(0))
+            RestoreMapBrushCursor(radiusDrag.startX, radiusStartY);
         suppress = true;
         ImGui::SetTooltip("Radius %.2f m", brush.radius);
     }
-    const bool sampling = picking || io.KeyAlt;
+    const bool sampling = picking || (io.KeyAlt && !d.drawing() && !resizing);
+    if (sampling && inside && map.tool == wm::Tool::Sculpt)
+        ImGui::SetTooltip("Sample channels   Alt + click");
     const bool captured = d.drawing() && !sampling && MapDragCaptured(canvas, released);
     if (!viewportStroke && ((inside && (canvas.painting || released)) || captured) && !suppress) {
         if (sampling) {
             d.finish();
-            pick(p);
+            pick(p, io.KeyAlt && !picking);
             suppress = true;
         } else {
             if (!d.drawing())
@@ -1550,15 +1792,20 @@ bool Panel::draw(glm::vec3& target,
             }
             if (!sampling)
                 MapTipOutline(canvas,
-                              canvas.cursor,
+                              p,
                               applied.tip.oriented(d.strokeDirection().x, d.strokeDirection().y),
                               applied.radius,
                               false,
                               wm::mint);
-            const ImVec2 cursor = wm::pixel(canvas.mouse);
-            canvas.dl->AddCircle(cursor, radius, wm::ink, 64, 3);
-            canvas.dl->AddCircle(cursor, radius, wm::paper, 64, 1.5f);
-            canvas.dl->AddCircle(cursor, radius * applied.hardness, wm::gold, 48);
+            const ImVec2 cursor = canvas.project(p);
+            if (sampling) {
+                canvas.dl->AddCircle(cursor, 6.f, wm::paper, 16, 2);
+                canvas.dl->AddLine(cursor, {cursor.x + 14, cursor.y - 14}, wm::gold, 3);
+            } else {
+                canvas.dl->AddCircle(cursor, radius, wm::ink, 64, 3);
+                canvas.dl->AddCircle(cursor, radius, wm::paper, 64, 1.5f);
+                canvas.dl->AddCircle(cursor, radius * applied.hardness, wm::gold, 48);
+            }
         }
     }
     canvas.finish(

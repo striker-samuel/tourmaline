@@ -258,7 +258,7 @@ bool EditorApp::PaintScatterAt(const glm::vec3& hit,
             hit.z,
             BrushRadius(radiusScale),
             std::clamp(m_scatterBrushStrength * strengthScale, 0.0f, 1.0f),
-            m_eraseScatter || penEraser,
+            penEraser,
             m_scatterPaintLast.x < -1e8f ? m_scatterTip
                                          : m_scatterTip.oriented(hit.x - m_scatterPaintLast.x,
                                                                  hit.z - m_scatterPaintLast.y)})) {

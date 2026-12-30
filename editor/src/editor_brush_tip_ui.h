@@ -4,9 +4,11 @@
 
 #include "editor_brush_presets.h"
 #include "editor_stroke.h"
+#include <SDL3/SDL_filesystem.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <imgui.h>
 #include <stb_image.h>
 #include <string>
@@ -83,6 +85,100 @@ inline void DrawFootprint(const tour::brush::Tip& tip,
                               {a.x + scale, a.y + scale},
                               f < 0 ? IM_COL32(2 * v, v, v / 2, 255) : IM_COL32(v, v, v, 255));
         }
+}
+
+// The same asset header is used for height, scatter and channel brushes.
+// The thumbnail is the live stamp. Enumerate files only on opening a menu.
+template <class Apply, class Snapshot>
+inline void DrawPresetAsset(PresetMenu& menu,
+                            Kind kind,
+                            const tour::brush::Tip& tip,
+                            float radius,
+                            bool rake,
+                            bool signedForce,
+                            float hardness,
+                            Apply apply,
+                            Snapshot snapshot) {
+    ImGui::PushID(&menu);
+    const auto gap = ImGui::GetStyle().ItemSpacing.x;
+    const auto button = ImGui::GetFrameHeight();
+    DrawFootprint(tip, radius, rake, signedForce, 16, 2, hardness);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(std::max(64.f, ImGui::GetContentRegionAvail().x - button - gap));
+    if (ImGui::BeginCombo("##preset", menu.name, ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::IsWindowAppearing())
+            menu.entries = Choices(kind, SDL_GetBasePath());
+        if (menu.entries.empty())
+            ImGui::TextDisabled("No saved presets");
+        for (const auto& [name, p] : menu.entries) {
+            ImGui::PushID(name.c_str());
+            const auto pos = ImGui::GetCursorScreenPos();
+            const auto row = std::max(32.f, ImGui::GetTextLineHeight());
+            const bool chosen = ImGui::Selectable("##choose", name == menu.name, 0, {0, row});
+            if (ImGui::IsItemVisible()) {
+                DrawFootprint(p.tip,
+                              p.radius,
+                              kind == Kind::Terrain && p.operation == 4,
+                              kind == Kind::Terrain && p.operation < 2,
+                              16,
+                              2,
+                              kind == Kind::WorldChannels ? p.hardness : 0.f,
+                              &pos);
+                ImGui::GetWindowDrawList()->AddText(
+                    {pos.x + 32 + gap, pos.y + (row - ImGui::GetTextLineHeight()) * .5f},
+                    ImGui::GetColorU32(ImGuiCol_Text),
+                    name.c_str());
+                ImGui::SetItemTooltip("%s", name.c_str());
+            }
+            ImGui::PopID();
+            if (chosen)
+                apply(p);
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("%s", menu.name);
+    ImGui::SameLine();
+    if (ImGui::Button("...", {button, button})) {
+        std::snprintf(menu.draft, sizeof(menu.draft), "%s", menu.name);
+        menu.issue.clear();
+        menu.entries = Choices(kind, SDL_GetBasePath());
+        ImGui::OpenPopup("Preset asset");
+    }
+    ImGui::SetItemTooltip("Manage brush preset");
+    if (ImGui::BeginPopup("Preset asset")) {
+        ImGui::SeparatorText("Brush preset");
+        ImGui::SetNextItemWidth(240);
+        ImGui::InputText("Name", menu.draft, sizeof(menu.draft));
+        const auto found = menu.entries.find(menu.draft);
+        const bool exists = found != menu.entries.end();
+        const bool conflict = exists && std::strcmp(menu.draft, menu.name) != 0;
+        if (conflict)
+            ImGui::TextDisabled("Choose an unused name for a copy.");
+        ImGui::BeginDisabled(!menu.draft[0] || conflict);
+        if (ImGui::Button(exists ? "Update preset" : "Create preset")) {
+            auto p = snapshot();
+            p.kind = kind;
+            p.name = menu.draft;
+            if (Save(p)) {
+                std::snprintf(menu.name, sizeof(menu.name), "%s", menu.draft);
+                ImGui::CloseCurrentPopup();
+            } else
+                menu.issue = "Check the name, brush ranges and write access.";
+        }
+        ImGui::EndDisabled();
+        const auto current = menu.entries.find(menu.name);
+        if (current != menu.entries.end()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Reload")) {
+                apply(current->second);
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        if (!menu.issue.empty())
+            ImGui::TextWrapped("%s", menu.issue.c_str());
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
 }
 
 // Shared by every terrain brush in the 2D and 3D Inspector. Keep numbers
@@ -233,130 +329,140 @@ inline void DrawTipControls(tour::brush::Tip& tip,
     constexpr const char* profiles[] = {"Smooth", "Bell", "Plateau", "Crease", "Linear"};
     constexpr const char* shapes[] = {"Off", "Square", "Chisel"};
     ImGui::PushID(&tip);
+    ImGui::SeparatorText("Brush footprint");
     const auto width = ImGui::GetContentRegionAvail().x;
     const auto gap = ImGui::GetStyle().ItemSpacing.x;
-    const float w = std::max(40.f, std::floor((width - 2 * gap) / 3.f));
-    // Keep the 2D canvas usable even at narrow dock widths. All three
-    // slots open the same inspector with a live composite stamp.
-    const auto slot = [&](const char* name, const char* value) {
-        char label[80];
-        std::snprintf(label, sizeof(label), "%s\n%s###%s", name, value, name);
-        if (ImGui::Button(label, {w, 0}))
-            ImGui::OpenPopup("Tip");
-        ImGui::SetItemTooltip("Edit %s, depth and the combined brush footprint.", name);
-    };
-    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
-    slot("Profile", profiles[int(tip.profile)]);
+    const int size = std::clamp(int(width * .12f), 22, 40);
+    DrawFootprint(tip, radius, rake, signedForce, size, 2, hardness);
     ImGui::SameLine();
-    slot("Alpha", tip.alpha ? "Image" : shapes[int(tip.stencil)]);
-    ImGui::SameLine();
-    slot("Texture", tip.texture ? "Image" : "Off");
-    ImGui::PopStyleColor();
-
-    ImGui::SetNextWindowSizeConstraints({320, 0},
-                                        {360, ImGui::GetMainViewport()->WorkSize.y * .84f});
-    if (ImGui::BeginPopup("Tip")) {
-        ImGui::SeparatorText("Brush footprint");
-        DrawFootprint(tip, radius, rake, signedForce, 40, 2, hardness);
-        ImGui::SameLine();
-        const auto p = ImGui::GetCursorScreenPos();
-        const float span = std::max(110.f, ImGui::GetContentRegionAvail().x);
-        ImGui::Dummy({span, 80});
-        auto* dl = ImGui::GetWindowDrawList();
-        const tour::brush::TipSampler sampler(tip);
-        dl->AddRectFilled(p, {p.x + span, p.y + 80}, IM_COL32(17, 21, 24, 255));
-        dl->AddLine({p.x, p.y + 59}, {p.x + span, p.y + 59}, IM_COL32(90, 95, 98, 255));
-        ImVec2 prev;
-        for (int i = 0; i <= 100; ++i) {
-            const float f = sampler.falloff(std::abs(i - 50) * .02f, signedForce);
-            const ImVec2 pt(p.x + span * i * .01f, p.y + 59 - 54 * f);
-            if (i)
-                dl->AddLine(
-                    prev, pt, f < 0 ? IM_COL32(241, 159, 81, 255) : IM_COL32(98, 211, 198, 255), 2);
-            prev = pt;
+    const auto p = ImGui::GetCursorScreenPos();
+    const float h = float(size * 2);
+    const float span = std::max(32.f, width - h - gap);
+    ImGui::InvisibleButton("Falloff", {span, h});
+    if (ImGui::IsItemVisible()) {
+        auto* storage = ImGui::GetStateStorage();
+        const auto key = ImGui::GetItemID();
+        if (ImGui::IsItemActivated())
+            storage->SetFloat(key, tip.focus);
+        if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0))
+            tip.focus = std::clamp(
+                storage->GetFloat(key) + 2.f * ImGui::GetMouseDragDelta().x / span, -.95f, .95f);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            if (ImGui::IsMouseDoubleClicked(0))
+                tip.focus = 0;
         }
         ImGui::SetItemTooltip(
-            "Radial force before alpha and texture. Orange reverses the displacement.");
-        ImGui::PushItemWidth(-116.f);
-        int profile = int(tip.profile);
-        if (ImGui::Combo("Profile", &profile, profiles, IM_ARRAYSIZE(profiles)))
-            tip.profile = Profile(profile);
-        constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
-        ImGui::SliderFloat("Focal shift", &tip.focus, -.95f, .95f, "%.2f", clamp);
-        ImGui::SetItemTooltip("Negative values narrow the tip. Positive values broaden it.");
-        if (allowDepth) {
-            bool enabled = tip.depth > 0;
-            if (ImGui::Checkbox("Depth mask", &enabled))
-                tip.depth = enabled ? std::max(.1f, radius * .25f) : 0;
-            ImGui::SetItemTooltip(
-                "Protect slopes beyond this height band relative to each dab's center.");
-            if (enabled) {
-                DrawDepthPlacement(tip);
-                ImGui::SameLine();
-                ImGui::BeginGroup();
-                ImGui::TextUnformatted("Height band");
-                ImGui::Text("Top     %+.2f m", tip.depth - tip.imbed);
-                ImGui::Text("Bottom  %+.2f m", -tip.depth - tip.imbed);
-                if (ImGui::SmallButton("Center"))
-                    tip.imbed = 0;
-                ImGui::EndGroup();
-                ImGui::DragFloat("Half depth", &tip.depth, .1f, .01f, 4096, "%.2f m", clamp);
-                ImGui::DragFloat("Imbed", &tip.imbed, .1f, -4096, 4096, "%.2f m", clamp);
-                ImGui::SetItemTooltip("Positive values move the band down into the surface.");
+            "Drag to adjust focal shift. Double-click to reset. Orange shows reverse force.");
+        auto* dl = ImGui::GetWindowDrawList();
+        const tour::brush::TipSampler sampler(tip);
+        const float zero = p.y + h * (signedForce ? .76f : .94f);
+        dl->AddRectFilled(p, {p.x + span, p.y + h}, ImGui::GetColorU32(ImGuiCol_FrameBg), 2);
+        const auto grid = ImGui::GetColorU32(ImGuiCol_TextDisabled, .22f);
+        for (int i = 1; i < 4; i++) {
+            const float x = p.x + span * .25f * i, y = p.y + h * .25f * i;
+            dl->AddLine({x, p.y}, {x, p.y + h}, grid);
+            dl->AddLine({p.x, y}, {p.x + span, y}, grid);
+        }
+        dl->AddLine(
+            {p.x, zero}, {p.x + span, zero}, ImGui::GetColorU32(ImGuiCol_TextDisabled, .65f));
+        ImVec2 prev;
+        for (int i = 0; i <= 96; ++i) {
+            const float d = std::abs(i - 48) / 48.f;
+            const float r = d >= 1 ? 1.f : hardness >= 1 ? 0.f : (d - hardness) / (1 - hardness);
+            const float f = sampler.falloff(r, signedForce);
+            const ImVec2 point(p.x + span * i / 96, zero - (zero - p.y - 4) * f);
+            if (i) {
+                const auto color =
+                    f < 0 ? IM_COL32(241, 159, 81, 255) : ImGui::GetColorU32(ImGuiCol_Text);
+                dl->AddQuadFilled({prev.x, zero},
+                                  prev,
+                                  point,
+                                  {point.x, zero},
+                                  (color & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 32));
+                dl->AddLine(prev, point, color, 1.7f);
             }
+            prev = point;
         }
-        ImGui::SeparatorText("Alpha");
-        const auto import = [&](bool alpha) {
-            std::string path;
-            if (NativeOpenFile(path, true, false) &&
-                !(alpha ? ImportAlpha(path, tip) : ImportMask(path, tip.texture)))
-                ImGui::OpenPopup("Cannot read mask");
-        };
-        if (ImGui::BeginCombo("Shape", tip.alpha ? "Image" : shapes[int(tip.stencil)])) {
-            for (int i = 0; i < IM_ARRAYSIZE(shapes); ++i)
-                if (ImGui::Selectable(shapes[i], !tip.alpha && i == int(tip.stencil))) {
-                    SelectStencil(tip, Stencil(i));
-                }
-            ImGui::EndCombo();
+    }
+    ImGui::PushItemWidth(-std::min(width * .48f, ImGui::CalcTextSize("Half depth   ").x));
+    int profile = int(tip.profile);
+    if (ImGui::Combo("Profile", &profile, profiles, IM_ARRAYSIZE(profiles)))
+        tip.profile = Profile(profile);
+    constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
+    ImGui::SliderFloat("Focal shift", &tip.focus, -.95f, .95f, "%.2f", clamp);
+    ImGui::SetItemTooltip("Negative values narrow the tip. Positive values broaden it.");
+    if (allowDepth) {
+        bool enabled = tip.depth > 0;
+        if (ImGui::Checkbox("Depth mask", &enabled))
+            tip.depth = enabled ? std::max(.1f, radius * .25f) : 0;
+        ImGui::SetItemTooltip(
+            "Protect slopes beyond this height band relative to each dab's center.");
+        if (enabled) {
+            DrawDepthPlacement(tip);
+            if (width > ImGui::GetFontSize() * 15)
+                ImGui::SameLine();
+            ImGui::BeginGroup();
+            ImGui::TextUnformatted("Height band");
+            ImGui::Text("Top     %+.2f m", tip.depth - tip.imbed);
+            ImGui::Text("Bottom  %+.2f m", -tip.depth - tip.imbed);
+            if (ImGui::SmallButton("Center"))
+                tip.imbed = 0;
+            ImGui::EndGroup();
+            ImGui::DragFloat("Half depth", &tip.depth, .1f, .01f, 4096, "%.2f m", clamp);
+            ImGui::DragFloat("Imbed", &tip.imbed, .1f, -4096, 4096, "%.2f m", clamp);
+            ImGui::SetItemTooltip("Positive values move the band down into the surface.");
         }
-        if (ImGui::Button("Import alpha..."))
-            import(true);
-        if (tip.alpha || tip.stencil != Stencil::None) {
-            ImGui::SameLine();
-            ImGui::Checkbox("Invert", &tip.invert);
-        }
-        if (rake) {
-            ImGui::SliderInt("Teeth", &tip.teeth, 2, 24, "%d", clamp);
-            ImGui::SliderFloat("Tooth width", &tip.width, .05f, 1, "%.2f", clamp);
-        }
-        if (rake || tip.alpha || tip.stencil != Stencil::None) {
-            ImGui::Checkbox("Follow stroke", &tip.follow);
-            ImGui::SliderFloat("Rotation", &tip.angle, -180, 180, "%.0f deg", clamp);
-        }
-        ImGui::SeparatorText("World texture");
-        if (ImGui::Button("Import texture..."))
-            import(false);
-        if (tip.texture) {
-            ImGui::SameLine();
-            if (ImGui::Button("Clear texture"))
-                tip.texture.reset();
-            ImGui::DragFloat("Tile size", &tip.textureMeters, .25f, .1f, 40000.f, "%.2f m", clamp);
-            ImGui::SliderFloat("Influence", &tip.textureMix, 0, 1, "%.2f", clamp);
-        }
-        ImGui::TextWrapped("White applies the brush. Black protects the surface. The texture "
-                           "repeats in world space.");
-        if (ImGui::BeginPopup("Cannot read mask")) {
-            ImGui::TextUnformatted("Use a PNG, JPEG or TGA up to 64 megapixels.");
-            ImGui::EndPopup();
-        }
-        ImGui::PopItemWidth();
-        if (ImGui::Button("Reset tip"))
-            tip = {};
+    }
+    ImGui::SeparatorText("Alpha");
+    const auto import = [&](bool alpha) {
+        std::string path;
+        if (NativeOpenFile(path, true, false) &&
+            !(alpha ? ImportAlpha(path, tip) : ImportMask(path, tip.texture)))
+            ImGui::OpenPopup("Cannot read mask");
+    };
+    if (ImGui::BeginCombo("Shape", tip.alpha ? "Image" : shapes[int(tip.stencil)])) {
+        for (int i = 0; i < IM_ARRAYSIZE(shapes); ++i)
+            if (ImGui::Selectable(shapes[i], !tip.alpha && i == int(tip.stencil))) {
+                SelectStencil(tip, Stencil(i));
+            }
+        ImGui::EndCombo();
+    }
+    if (ImGui::Button("Import alpha..."))
+        import(true);
+    ImGui::SetItemTooltip("White applies the brush. Black protects the surface.");
+    if (tip.alpha || tip.stencil != Stencil::None) {
         ImGui::SameLine();
-        if (ImGui::Button("Done"))
-            ImGui::CloseCurrentPopup();
+        ImGui::Checkbox("Invert", &tip.invert);
+    }
+    if (rake) {
+        ImGui::SliderInt("Teeth", &tip.teeth, 2, 24, "%d", clamp);
+        ImGui::SliderFloat("Tooth width", &tip.width, .05f, 1, "%.2f", clamp);
+    }
+    if (rake || tip.alpha || tip.stencil != Stencil::None) {
+        ImGui::Checkbox("Follow stroke", &tip.follow);
+        ImGui::SliderFloat("Rotation", &tip.angle, -180, 180, "%.0f deg", clamp);
+    }
+    ImGui::SeparatorText("World texture");
+    if (ImGui::Button("Import texture..."))
+        import(false);
+    ImGui::SetItemTooltip("The texture repeats in world space. Black protects the surface.");
+    if (tip.texture) {
+        if (width > ImGui::CalcTextSize("Import texture...   Clear texture").x + 26)
+            ImGui::SameLine();
+        if (ImGui::Button("Clear texture"))
+            tip.texture.reset();
+        ImGui::DragFloat("Tile size", &tip.textureMeters, .25f, .1f, 40000.f, "%.2f m", clamp);
+        ImGui::SliderFloat("Influence", &tip.textureMix, 0, 1, "%.2f", clamp);
+    }
+
+    if (ImGui::BeginPopup("Cannot read mask")) {
+        ImGui::TextUnformatted("Use a PNG, JPEG or TGA up to 64 megapixels.");
         ImGui::EndPopup();
     }
+    ImGui::PopItemWidth();
+    if (ImGui::Button("Reset tip"))
+        tip = {};
     ImGui::PopID();
 }
 } // namespace brush

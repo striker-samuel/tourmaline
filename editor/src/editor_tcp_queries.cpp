@@ -530,11 +530,13 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                            a.preview == tcp::PreviewSetting::Pass};
         return result;
     }
+    // World Map has its own painting mode, independent of the hidden 3D tool.
+    const bool channelMap = a.verb == Verb::Brush && MapChannels();
     if (a.verb == Verb::Brush && a.setting >= tcp::BrushSetting::Presets) {
         using tcp::BrushSetting;
-        const bool channels = m_tool == Tool::Channels;
-        const bool scatter = m_tool == Tool::Scatter;
-        if (!BrushActive() || !BrushOnLandscape())
+        const bool channels = channelMap || m_tool == Tool::Channels;
+        const bool scatter = !channels && m_tool == Tool::Scatter;
+        if (!channelMap && (!BrushActive() || !BrushOnLandscape()))
             return {"no_brush"};
         if ((channels && !m_ecotopes.bound(m_landscape.directory)) ||
             (scatter && !m_placement.current()))
@@ -621,11 +623,11 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                    channels ? 0u : unsigned(gesture)};
         return result;
     }
-    if (a.verb == Verb::Brush && m_tool == Tool::Channels) {
+    if (a.verb == Verb::Brush && (channelMap || m_tool == Tool::Channels)) {
         using tcp::BrushSetting;
         using tcp::Channel;
         const auto* doc = m_ecotopes.bound(m_landscape.directory);
-        if (!doc || !BrushOnLandscape())
+        if (!doc || (!channelMap && !BrushOnLandscape()))
             return {"not_ready"};
         auto& b = m_ecotopes.liveBrush();
         auto& c = b.channels;
@@ -1548,7 +1550,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             return {"readback_failed"};
         return result;
     }
-    if (a.verb == Verb::View || a.verb == Verb::Frame || a.verb == Verb::FrameAll) {
+    if (a.verb == Verb::View || a.verb == Verb::Frame || a.verb == Verb::FrameAll ||
+        a.verb == Verb::FrameCamera || a.verb == Verb::FrameTerrain) {
         // Most keyboard commands address the hovered view. Script coordinates
         // always refer to the primary view, without changing user focus.
         struct Restore {
@@ -1560,14 +1563,35 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         } restore{m_activeVp, m_activeVp};
         m_activeVp = 0;
         if (a.verb != Verb::View) {
-            const bool all = a.verb == Verb::FrameAll;
-            if (!all &&
-                (m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected)))
-                return {"no_selection"};
+            auto& cam = ActiveCam();
             if ((m_uiMode && !m_dockViewportVisible) || rect.w < 1 || rect.h < 1 ||
-                !(all ? FrameAll() : FrameSelection()))
+                m_viewports[0].boundNode >= 0)
                 return {"no_viewport"};
-            const auto& cam = ActiveCam();
+            if (a.verb == Verb::FrameCamera) {
+                const auto& p = a.points;
+                const auto forward = glm::normalize(glm::vec3(p[3], p[4], p[5]));
+                cam.type = EditorCam::Type::Perspective;
+                cam.dist = 10.f;
+                cam.target = glm::vec3(p[0], p[1], p[2]) + forward * cam.dist;
+                cam.yaw = std::atan2(-forward.x, -forward.z);
+                cam.pitch = std::asin(std::clamp(forward.y, -1.f, 1.f));
+                cam.terrainFocus.reset();
+                if (m_wysiwyg)
+                    m_wysiwyg->NotifyCameraCut();
+            } else if (a.verb == Verb::FrameTerrain) {
+                const auto x = a.points[0] * rect.w, y = a.points[1] * rect.h;
+                const auto mesh = PickNode(0, x, y, {uint32_t(rect.w), uint32_t(rect.h)});
+                if (!FocusTerrain(0, x, y, mesh ? mesh->t : FLT_MAX))
+                    return {"miss"};
+                ClearSelection();
+            } else {
+                const bool all = a.verb == Verb::FrameAll;
+                if (!all && !cam.terrainFocus &&
+                    (m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected)))
+                    return {"no_selection"};
+                if (!(all ? FrameAll() : FrameSelection()))
+                    return {"no_viewport"};
+            }
             result.data = tcp::FrameInfo{xyz(cam.target),
                                          cam.dist,
                                          cam.orthoHalfH,

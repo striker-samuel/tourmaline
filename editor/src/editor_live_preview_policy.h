@@ -22,13 +22,17 @@ constexpr int SelectLivePreviewViewport(int count,
                                         Mode baked,
                                         Mode unlit,
                                         Mode matCap,
-                                        Mode lods) {
+                                        Mode lods,
+                                        Mode meshlets) {
     if (count <= 0)
         return -1;
-    if (active >= 0 && active < count && modeAt(active) == baked)
+    if (active >= 0 && active < count && (modeAt(active) == baked || modeAt(active) == meshlets))
         return active;
     for (int vp = 0; vp < count; ++vp)
         if (modeAt(vp) == baked)
+            return vp;
+    for (int vp = 0; vp < count; ++vp)
+        if (modeAt(vp) == meshlets)
             return vp;
     const auto primary = modeAt(0);
     return primary == lit || primary == unlit || primary == matCap || primary == lods ? 0 : -1;

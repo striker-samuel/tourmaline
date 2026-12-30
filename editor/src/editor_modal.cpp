@@ -955,11 +955,9 @@ void EditorApp::ModalSunIntensityPos() {
 
 // ---- debug views ----
 void EditorApp::ModalViewMeshlets() {
+    // Never expand the entire scene to a second index stream. The inline
+    // renderer colors the same visible clusters as the regular camera.
     ActiveViewMode() = ViewMode::Meshlets;
-    if (!m_meshletDebugHasData && !EnsureMeshletDebug())
-        Log("Meshlet view: no cooked meshlets in this scene "
-            "(cook with --meshlets or a pak cooked with meshlets); "
-            "meshes show as flat fallbacks.");
 }
 
 void EditorApp::ModalViewVertexColors() {

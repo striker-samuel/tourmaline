@@ -76,6 +76,7 @@
 #include <Engine/Renderer/gpu_scene_validation.h>
 #include <Engine/Renderer/gpu_scene_world.h>
 #include <Engine/Renderer/gpu_visibility_runtime.h>
+#include <Engine/Renderer/local_shadow_cull.h>
 #include <Engine/Renderer/planar_draw_bounds.h>
 #include <Engine/Renderer/procedural_paths.h>
 #include <Engine/Renderer/ray_hull_asset.h>
@@ -2371,6 +2372,9 @@ class WorldRenderer : public IRenderer {
     // through this path returns to the full PBR reference. The
     // env-parse pin (TOURMALINE_DEBUGVIEW) assigns the member raw —
     // startup, no overlays exist yet.
+    void SetMeshletPalette(int palette) {
+        m_debugMeshletMode = palette >= 0 && palette <= 2 ? palette : 0;
+    }
     void SetDebugView(ViewMode v) {
         m_debugView = v;
         m_giDebug = 0;
@@ -4567,6 +4571,7 @@ class WorldRenderer : public IRenderer {
     // MakeCasterContributionView). Consumed by BOTH caster paths: the
     // direct item-level cull (RecordShadowCastersDirect) and the indirect
     // mesh-bound discard (tour::BeginShadowView's contributionView).
+    LocalShadowCandidates m_localShadowCandidates;
     smvk::RenderView m_casterContributionView{};
     bool m_casterContributionViewValid = false;
     // ---- EVSM (Exponential Variance Shadow Maps, prefiltered async) ----

@@ -34,7 +34,7 @@ inline bool MapDragCaptured(const tour::worldmap::Canvas& canvas, bool released)
 }
 
 struct MapSample : tour::ui::PenSample {
-    bool shift{}, ctrl{};
+    bool shift{}, ctrl{}, alt{};
 };
 
 // ImGui exposes the last position in IO. For a drag already owned by
@@ -55,11 +55,12 @@ void MapStroke(const tour::worldmap::Canvas& canvas,
         return pen && event ? tour::ui::PenAtEvent(event->EventId).value_or(fallback) : fallback;
     };
     auto& io = ImGui::GetIO();
-    MapSample last{fallback, io.KeyShift, io.KeyCtrl};
+    MapSample last{fallback, io.KeyShift, io.KeyCtrl, io.KeyAlt};
     const ImGuiInputEvent* previous = nullptr;
     if (pen || source == ImGuiMouseSource_Mouse) {
         // Start from the prior frame. The final IO modifiers can include
         // key transitions that arrived after a motion or a release.
+        bool alt = ImGui::GetKeyData(ImGuiMod_Alt)->DownDurationPrev >= 0.f;
         bool ctrl = ImGui::GetKeyData(ImGuiMod_Ctrl)->DownDurationPrev >= 0.f;
         bool shift = ImGui::GetKeyData(ImGuiMod_Shift)->DownDurationPrev >= 0.f;
         const auto& events = ImGui::GetCurrentContext()->InputEventsTrail;
@@ -90,6 +91,8 @@ void MapStroke(const tour::worldmap::Canvas& canvas,
         int phase = budget / 2;
         for (const auto& event : events) {
             if (event.Type == ImGuiInputEventType_Key) {
+                if (event.Key.Key == ImGuiMod_Alt)
+                    alt = event.Key.Down;
                 if (event.Key.Key == ImGuiMod_Ctrl)
                     ctrl = event.Key.Down;
                 if (event.Key.Key == ImGuiMod_Shift)
@@ -97,7 +100,7 @@ void MapStroke(const tour::worldmap::Canvas& canvas,
             }
             if (boundary(event)) {
                 if (event.MouseButton.MouseSource == source)
-                    last = {input(&event), shift, ctrl};
+                    last = {input(&event), shift, ctrl, alt};
                 break;
             }
             if (!motion(event))
@@ -106,7 +109,7 @@ void MapStroke(const tour::worldmap::Canvas& canvas,
             const auto* sample = previous;
             const auto prior = last;
             previous = &event;
-            last = {input(&event), shift, ctrl};
+            last = {input(&event), shift, ctrl, alt};
             if (!replay || !sample)
                 continue;
             const glm::vec2 at{sample->MousePos.PosX, sample->MousePos.PosY};

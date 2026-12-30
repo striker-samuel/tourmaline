@@ -217,6 +217,8 @@ struct EditorCam {
     float farClip = kEditorFarClip;
     // Orthographic half-height (meters); zoom maps the wheel onto this.
     float orthoHalfH = 10.0f;
+    // A clicked surface is an orbit pivot, independent of node selection.
+    std::optional<glm::vec3> terrainFocus;
 };
 
 // Eye position (orbit). For ortho the distance only positions the eye;
@@ -607,27 +609,6 @@ class EditorApp : public tour::App {
     // True when the world holds anything to draw (guards vertex bindings).
     bool HasDrawItems() const;
 
-    // ---- meshlet debug view (F4, editor_render.cpp) ----
-    // Expansion of every cooked meshlet into global-vertex-id triangles
-    // in ONE shared index buffer (per-meshlet draw ranges, flat colors
-    // via the meshdebug program). Meshes without cooked meshlets fall
-    // back to their normal surfaces in a dim color (nothing vanishes).
-    struct MeshletRange {
-        uint32_t firstIndex = 0; // absolute into m_meshletIndices
-        uint32_t indexCount = 0;
-        uint32_t meshlet = 0;    // meshlet index (stable color hash)
-        float coneCutoff = 1.0f; // heat-mode color
-    };
-    std::vector<MeshletRange> m_meshletRanges;
-    std::unordered_map<uint32_t, std::vector<uint32_t>> m_meshletRangesByMesh;
-    smvk::Holder<smvk::BufferHandle> m_meshletIndices;
-    uint32_t m_meshletIndexCap = 0;
-    bool m_meshletDebugBuilt = false;
-    bool m_meshletDebugHasData = false; // any mesh actually carries meshlets
-    void ResetMeshletDebug();           // scene change / shutdown
-    bool EnsureMeshletDebug();          // lazy build (first F4 frame)
-    void DrawMeshletNodes(smvk::CommandBuffer& cmd);
-
     // ---- picking (editor_pick.cpp) ----
     // mouseX/mouseY are VIEWPORT-LOCAL pixels of the given viewport;
     // viewProj is that viewport's frame (per-viewport cameras).
@@ -723,7 +704,9 @@ class EditorApp : public tour::App {
     BrushPath m_brushPath;
     void LocateBrushPointer(BrushPointerInput& out) const;
     BrushPointerInput GetBrushPointerInput() const;
-    void ApplyBrushInput(const BrushPointerInput& brushPointer, bool brushAllowed);
+    void ApplyBrushInput(const BrushPointerInput& brushPointer,
+                         bool brushAllowed,
+                         bool reverse = false);
     void ReplayMarquee();
     bool ReplayBrush(BrushPointerInput& pointer);
     struct {
@@ -747,9 +730,8 @@ class EditorApp : public tour::App {
         if (m_vpLayout == 2 && &vp == &m_viewports[1])
             return true;
         return &vp != &m_viewports[0] && vp.frame.proj[3][3] > .5f &&
-               vp.viewMode != ViewMode::Meshlets && vp.viewMode != ViewMode::Uv0 &&
-               vp.viewMode != ViewMode::Uv1 && vp.viewMode != ViewMode::FlatUv0 &&
-               vp.viewMode != ViewMode::FlatUv1;
+               vp.viewMode != ViewMode::Uv0 && vp.viewMode != ViewMode::Uv1 &&
+               vp.viewMode != ViewMode::FlatUv0 && vp.viewMode != ViewMode::FlatUv1;
     }
     std::optional<glm::mat4> HelperMain(const EditorViewport& vp) const {
         if (m_vpLayout != 2 && m_helpersMainOnly && CullHelper(vp) && LiveViewViewport() == 0)
@@ -1578,6 +1560,7 @@ class EditorApp : public tour::App {
         float strength, radius;
         bool eraser;
         bool smooth{};
+        bool reverse{};
     };
     using SurfaceInteraction = tour::brush::StrokeInteraction<EditorApp, BrushContact>;
     using SurfaceTargets = tour::brush::Interactions<SurfaceInteraction>;
@@ -1594,6 +1577,7 @@ class EditorApp : public tour::App {
     void EndBrush(tour::brush::StrokeEnd reason);
     void CancelGesture();
     RadiusDrag m_viewRadiusDrag, m_mapRadiusDrag;
+    float m_mapRadiusStartY{};
     bool m_brushPressed = false;
     int m_dragVp = -1;
     int m_paintOp = 0; // 0 raise, 1 lower, 2 flatten, 3 smooth, 4 rake
@@ -2056,7 +2040,8 @@ class EditorApp : public tour::App {
             ViewMode::Baked,
             ViewMode::Unlit,
             ViewMode::MatCap,
-            ViewMode::Lods);
+            ViewMode::Lods,
+            ViewMode::Meshlets);
     }
     bool LiveViewActive() const {
         return LiveViewViewport() >= 0;
@@ -3650,7 +3635,7 @@ class EditorApp : public tour::App {
     // the octree retirement. Cubemap density above is the live half.)
     void DrawBakeDensityOverlay(ImDrawList* dl); // viewport markers + captions
     bool m_wireframeAll = false;                 // Z: whole-scene wireframe (wire program)
-    int m_debugMeshletMode = 0;                  // F4 color mode: 0 random, 1 cone heat
+    int m_debugMeshletMode = 0;                  // F3 color mode: 0 random, 1 cone heat
     // ---- dockable editor workspace -----------------------------------
     // ImGui owns user positioning/tabbing. The Vulkan renderer reads the
     // last completed Viewport client rectangle (one-frame drag latency).
@@ -3784,8 +3769,6 @@ class EditorApp : public tour::App {
     smvk::Holder<smvk::ShaderModuleHandle> m_uv1FsModule;
     smvk::Holder<smvk::ShaderModuleHandle> m_vcolorFsModule;
     smvk::Holder<smvk::ShaderModuleHandle> m_bakedFsModule;
-    smvk::Holder<smvk::ShaderModuleHandle> m_meshDebugVsModule; // F4 view
-    smvk::Holder<smvk::ShaderModuleHandle> m_meshDebugFsModule;
     smvk::Holder<smvk::ShaderModuleHandle> m_flatUv0VsModule; // Flat UV views
     smvk::Holder<smvk::ShaderModuleHandle> m_flatUv0FsModule;
     smvk::Holder<smvk::ShaderModuleHandle> m_flatUv1VsModule;
@@ -3799,7 +3782,6 @@ class EditorApp : public tour::App {
     smvk::ShaderProgram m_uv1Program{};         // lightmap-UV debug (falls back to Lit)
     smvk::ShaderProgram m_vcolorProgram{};      // vertex-color debug (falls back to Lit)
     smvk::ShaderProgram m_bakedProgram{};       // baked-irradiance debug (falls back to Lit)
-    smvk::ShaderProgram m_meshDebugProgram{};   // F4 meshlet view (meshdebug vert+frag)
     smvk::ShaderProgram m_flatUv0Program{};     // Flat UV: uvflat0.vert + uvflat0.frag
     smvk::ShaderProgram m_flatUv1Program{};     // Flat UV: uvflat1.vert + uvflat1.frag
     smvk::ShaderProgram m_flatUvCoordProgram{}; // export only: uvflat1.vert + uvflat1uv.frag
@@ -3901,7 +3883,6 @@ class EditorApp : public tour::App {
         tour::IRenderer::PushConstants pc{};
         bool selectedWireOverlay = false;
         bool bakedOnly = false;
-        bool meshletDbg = false;
         bool uvDbg = false;
         ViewMode mode = ViewMode::Lit;
     };
