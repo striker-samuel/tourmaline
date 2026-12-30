@@ -535,7 +535,7 @@ class DdgiContractTests(unittest.TestCase):
         self.assertIn("float bakedWeight;", common)
         self.assertIn("keys * stride, params.bakedWeight", sample)
         self.assertIn("lerp(value.rgb, other.rgb, keyWeight)", sample)
-        self.assertIn("ddgiParams.bakedPageCount != 0u && dynamicWeight < 1.0f", lit)
+        self.assertIn("ddgiParams.bakedPageCount != 0u || ddgiParams.farMask != 0u) && dynamicWeight < 1.0f", lit)
         self.assertIn("const float coverage = page.valid > 0.0f ? 1.0f : live;", lit)
         self.assertNotIn("bakedNearInvExtent", sample)
         upload = renderer.split("void WorldRenderer::UploadDdgiParams(", 1)[1].split("\n}", 1)[0]

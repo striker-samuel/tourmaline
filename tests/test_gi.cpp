@@ -3663,6 +3663,12 @@ void TestBakeInputHashFolds() {
     synth.flags = ::tour::SceneLight::kSceneLightFlag_Static;
     addLightNode(synth, "sun/world");
     Check(tour::BakeLightsHash(*cluster) == lightsBefore, "bakehash sun/world excluded");
+    ::tour::SceneLight lamp{};
+    lamp.intensity = 3500.f;
+    lamp.flags = ::tour::SceneLight::kSceneLightFlag_DdgiBounce;
+    addLightNode(lamp, "light/porch");
+    Check(tour::BakeLightsHash(*cluster) == lightsBefore, "DDGI lamp leaves static bake unchanged");
+    Check(tour::BakeLightsHash(*cluster, true) != lightsBefore, "DDGI lamp changes page input");
     // The authored twin: same light, its own uri -> folds (an authored
     // directional is scene CONTENT and must invalidate the bakes).
     addLightNode(synth, "sun/authored");

@@ -59,11 +59,13 @@ std::string BakeEnvHash(const ::tour::TransformHierarchy& scene) {
     return hs.str();
 }
 
-std::string BakeLightsHash(const WorldPage& cluster) {
+std::string BakeLightsHash(const WorldPage& cluster, bool includeDdgiBounce) {
     // Every STATIC-MARKED light (the bake light set), sorted by node id:
     // the light's own fields + the node's global transform bits (the
-    // position/direction ride the transform) + the cookie uri. Non-static
-    // lights are runtime-only — never bake inputs.
+    // position/direction ride the transform) + the cookie uri. A DDGI
+    // bounce flag must not invalidate unrelated lightmaps or cubemaps.
+    const uint32_t mask = SceneLight::kSceneLightFlag_Static |
+                          (includeDdgiBounce ? SceneLight::kSceneLightFlag_DdgiBounce : 0u);
     const ::tour::TransformHierarchy& scene = cluster.m_hierarchy;
     if (scene.tables.lights.empty())
         return BakeInputHash(std::string("lights-none"));
@@ -83,7 +85,7 @@ std::string BakeLightsHash(const WorldPage& cluster) {
         if (!handle.valid())
             continue;
         const ::tour::SceneLight* L = cluster.lights.get(handle);
-        if (!L || !(L->flags & ::tour::SceneLight::kSceneLightFlag_Static))
+        if (!L || !(L->flags & mask))
             continue;
         // The tool-synthesized WorldSun is NOT authored content: the
         // cook and the pak add it (EnsureWorldSun, uri "sun/world") so a
@@ -108,7 +110,8 @@ std::string BakeLightsHash(const WorldPage& cluster) {
         hs.feedPod(L->range);
         hs.feedPod(L->innerConeAngle);
         hs.feedPod(L->outerConeAngle);
-        hs.feedPod(L->flags);
+        hs.feedPod(includeDdgiBounce ? L->flags
+                                     : (L->flags & ~SceneLight::kSceneLightFlag_DdgiBounce));
         hs.feed(L->cookieUri);
         hs.feedPod(g);
     }

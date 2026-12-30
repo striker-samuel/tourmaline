@@ -723,7 +723,7 @@ static void WriteCommandLine(std::ostream& f,
             f << " -type \"double3\" -t " << c.vec4.x << " " << c.vec4.y << " " << c.vec4.z;
         else if (c.text == "name" || c.text == "cookie")
             f << " -type \"string\" -v " << Quote(c.name);
-        else if (c.text == "static" || c.text == "shadow")
+        else if (c.text == "static" || c.text == "shadow" || c.text == "ddgiBounce")
             f << " -type \"bool\" -v " << (c.flag ? "on" : "off");
         else if (c.text == "layerMask" || c.text == "receiverMask")
             f << " -v " << uint32_t(c.number); // exact 32-bit mask (no float precision loss)
@@ -3133,6 +3133,7 @@ bool LoadTourFromString(const std::string& text,
                                            "outer",
                                            "static",
                                            "shadow",
+                                           "ddgiBounce",
                                            "name",
                                            "position",
                                            "rotation",
@@ -3170,7 +3171,7 @@ bool LoadTourFromString(const std::string& text,
             } else if (fl.at == "name" || fl.at == "cookie") {
                 // String attrs: -v (quoted) or a bare -t token (the name form).
                 c.name = fl.hasV ? fl.v : (fl.t.empty() ? "" : fl.t[0]);
-            } else if (fl.at == "static" || fl.at == "shadow") {
+            } else if (fl.at == "static" || fl.at == "shadow" || fl.at == "ddgiBounce") {
                 bool on = false;
                 const std::string& w = fl.hasV ? fl.v : (fl.t.empty() ? "" : fl.t[0]);
                 if (!ParseFlagWord(w, on)) {
@@ -5690,6 +5691,11 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     def->flags |= ::tour::SceneLight::kSceneLightFlag_Static;
                 else
                     def->flags &= ~::tour::SceneLight::kSceneLightFlag_Static;
+            } else if (c.text == "ddgiBounce") {
+                if (c.flag)
+                    def->flags |= ::tour::SceneLight::kSceneLightFlag_DdgiBounce;
+                else
+                    def->flags &= ~::tour::SceneLight::kSceneLightFlag_DdgiBounce;
             } else if (c.text == "shadow") {
                 if (c.flag)
                     def->flags |= ::tour::SceneLight::kSceneLightFlag_CastShadow;

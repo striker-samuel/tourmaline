@@ -19,6 +19,8 @@ import tempfile
 
 
 KEYS = 10
+SPACINGS = (2, 4, 16, 192)
+MAX_FAR_PAGES = 464  # Engine/GI/ddgi_far_field.h, one 64 MiB directional field
 HEADER = struct.Struct("<II3i4f4I4x8Q")
 
 
@@ -59,6 +61,65 @@ class Heightfield:
         lower = (1 - a) * tap(i, j) + a * tap(i + 1, j)
         upper = (1 - a) * tap(i, j + 1) + a * tap(i + 1, j + 1)
         return self.base + self.scale * ((1 - b) * lower + b * upper)
+
+
+def terrain_pages(field, sea, level=3, bounds=None, canopy=64., margin=24.):
+    """Cover every land texel, including the bilinear footprint at page edges."""
+    import numpy as np
+    if (level not in range(len(SPACINGS)) or not all(map(math.isfinite, (sea, canopy, margin)))
+            or min(canopy, margin) < 0):
+        raise ValueError("Invalid DDGI terrain envelope")
+    ox, oz = field.origin
+    left, top, right, bottom = bounds or (ox, oz, ox + field.size, oz + field.size)
+    if not (ox <= left < right <= ox + field.size and oz <= top < bottom <= oz + field.size):
+        raise ValueError("Bounds must lie inside the terrain")
+    side = 7 * SPACINGS[level]
+    pitch = field.pitch / field.res
+    def axis(a, b):
+        return range(math.floor(a / side), math.ceil(b / side))
+    xs, zs = axis(left, right), axis(top, bottom)
+    if len(xs) * len(zs) > 4000000:
+        raise ValueError("Choose coarser pages or split the bounds")
+    @lru_cache(maxsize=8)
+    def heights(i, j):
+        image = np.asarray(field.tile(i, j))
+        return 256 * image[:, :, 0].astype(np.uint16) + image[:, :, 1]
+
+    def footprint(key, origin):
+        # Extend past both edges by the bilinear support, even across source tiles.
+        a = max(0, math.floor((key * side - origin) / pitch - .5))
+        b = min(field.samples, math.floor(((key + 1) * side - origin) / pitch - .5) + 2)
+        for t in range(a // field.res, (b - 1) // field.res + 1):
+            yield t, slice(max(0, a - t * field.res), min(field.res, b - t * field.res))
+
+    for z in zs:
+        for x in xs:
+            low, high = 65535, 0
+            for j, rows in footprint(z, oz):
+                for i, cols in footprint(x, ox):
+                    h = heights(i, j)[rows, cols]
+                    low, high = min(low, int(h.min())), max(high, int(h.max()))
+            lo = max(sea, field.base + low * field.scale)
+            hi = field.base + high * field.scale
+            if hi < sea:
+                continue
+            for y in range(math.floor((lo - margin) / side), math.floor((hi + canopy) / side) + 1):
+                yield (x, y, z, level)
+
+
+def coverage_plan(field, sea, level, bounds, canopy, margin, batch):
+    if not 1 <= batch <= 512:
+        raise ValueError("Choose 1..512 DDGI pages per job")
+    jobs, count = [], 0
+    for page in terrain_pages(field, sea, level, bounds, canopy, margin):
+        if count % batch == 0:
+            eye = [(n + .5) * 7 * SPACINGS[level] for n in page[:3]]
+            jobs.append(dict(id=f"level{level}_{len(jobs)}", eye=eye, probes=[], pages=[]))
+        jobs[-1]["pages"].append(page)
+        count += 1
+    if not count:
+        raise ValueError("No land in this DDGI region")
+    return dict(pins=[], jobs=jobs, pages=count, probes=0)
 
 
 def valid_probe(row):
@@ -130,7 +191,15 @@ def plan(field, pins, step, sea, batch, bounds=None):
     return dict(pins=manual, jobs=jobs, pages=len(seen), probes=len(sites))
 
 
+def check_far_budget(jobs):
+    count = sum(key[3] == 3 for job in jobs for key in job.get("pages", ()))
+    if count > MAX_FAR_PAGES:
+        raise ValueError(f"{count} level 3 DDGI pages exceed the {MAX_FAR_PAGES}-page "
+                         "resident field budget across all districts")
+
+
 def write_jobs(root, data):
+    check_far_budget(data["jobs"])
     root.mkdir(parents=True, exist_ok=False)
     for job in data["jobs"]:
         folder = job_folder(root, job)
@@ -145,9 +214,9 @@ def write_jobs(root, data):
 
 def page_name(key):
     x, y, z, level = key
-    if level not in (0, 1) or any(type(n) is not int for n in key):
+    if level not in range(len(SPACINGS)) or any(type(n) is not int for n in key):
         raise ValueError("Invalid signed page key")
-    return ("c1_" if level else "") + f"{x}_{y}_{z}.ddgipage"
+    return (f"c{level}_" if level else "") + f"{x}_{y}_{z}.ddgipage"
 
 
 def validate_page(path, key):
@@ -158,7 +227,7 @@ def validate_page(path, key):
         if len(raw) != HEADER.size:
             raise ValueError(f"Truncated solar header {path}")
         fields = HEADER.unpack(raw)
-    size = 2 << key[3]
+    size = SPACINGS[key[3]]
     if (fields[:5] != (0x44444750, 2, *key[:3])
             or fields[5:9] != (*(v * 7 * size for v in key[:3]), size)
             or fields[9:13] != (8, 8, 8, 512) or fields[-4:-1] != (5324800, 1048576, 0)
@@ -174,9 +243,10 @@ def job_folder(root, job):
     return folder
 
 
-def bake_jobs(root, exe, pak, selected):
+def bake_jobs(root, exe, pak, selected, compact_preview=False):
     """Run each GPU job with fresh outputs. Never reuse faces after a failed sweep."""
     jobs = json.loads((root / "districts.json").read_text(encoding="ascii"))["jobs"]
+    check_far_budget(jobs)
     if selected and set(selected) - {job["id"] for job in jobs}:
         raise ValueError("Unknown job ID")
     for job in jobs:
@@ -198,12 +268,17 @@ def bake_jobs(root, exe, pak, selected):
 
         count = len(job["pages"])
         if count:
+            rows = "".join("%d %d %d %d\n" % tuple(p) for p in job["pages"])
+            if (folder / "pages.txt").read_text(encoding="ascii") != rows:
+                raise ValueError(f"Plan and page list disagree in {folder}")
             run("solar", 128 + count * 184,
                 dict(DDGI=1, DDGI_BAKE_PLAN=folder / "pages.txt", DDGI_BAKE_SOLAR=folder,
                      CAM_POS=",".join(map(str, job["eye"])), CAM_FWD=".98,-.1,.15",
-                     BENCH_OUTPUT="3840x2160", RENDER_SCALE=.75))
+                     BENCH_OUTPUT="640x360" if compact_preview else "3840x2160", RENDER_SCALE=.75))
             for key in job["pages"]:
                 validate_page(folder / page_name(key), key)
+        if not job["probes"]:
+            continue
         # 48 settling frames for the first face of each probe, then 12 per face.
         faces = len(job["probes"]) * KEYS * 6
         run("capture", 32 + 36 * len(job["probes"]) + 12 * faces,
@@ -246,22 +321,28 @@ def collection_jobs(roots):
             jobs.append((folder, job))
     if len(pins) > 64 or any(tuple(p[:3]) not in sites for p in pins):
         raise ValueError("Pinned site missing or over budget")
+    check_far_budget(job for _, job in jobs)
     return jobs, len(sites)
 
 
 def collect(root, out, additional=()):
-    import numpy as np
-    from forest_descent import probe_face
     jobs, count = collection_jobs((root, *additional))
-    if not count or out.exists():
+    if (not count and not any(job["pages"] for _, job in jobs)) or out.exists():
         raise ValueError("Expected nonempty plan and fresh output path")
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         staging = Path(tmp) / "joined"
         staging.mkdir()
         collect_pages(jobs, staging)
+        if not count:
+            staging.rename(out)
+            return
+        import numpy as np
+        from forest_descent import probe_face
         with (staging / "capture.radiance").open("xb") as file:
             file.write(struct.pack("<4sIII", b"RCF2", 128, count, KEYS))
             for parent, job in jobs:
+                if not job["probes"]:
+                    continue
                 folder = job_folder(parent, job)
                 sweep = json.loads((folder / "sweep.json").read_text(encoding="ascii"))
                 if sweep != dict(positions=[p[:3] for p in job["probes"]], keyCount=KEYS):
@@ -285,7 +366,18 @@ def main():
     survey.add_argument("--sea-level", type=float, required=True)
     survey.add_argument("--batch", type=int, default=16)
     survey.add_argument("--bounds", type=float, nargs=4, metavar=("XMIN", "ZMIN", "XMAX", "ZMAX"))
+    cover = commands.add_parser("coverage", help="Contiguous terrain DDGI without cubemap captures")
+    cover.add_argument("terrain", type=Path)
+    cover.add_argument("--out", type=Path)
+    cover.add_argument("--sea-level", type=float, required=True)
+    cover.add_argument("--level", type=int, choices=range(len(SPACINGS)), default=3)
+    cover.add_argument("--bounds", type=float, nargs=4, metavar=("XMIN", "ZMIN", "XMAX", "ZMAX"))
+    cover.add_argument("--canopy", type=float, default=64)
+    cover.add_argument("--margin", type=float, default=24)
+    cover.add_argument("--batch", type=int, default=384)
     bake = commands.add_parser("bake")
+    bake.add_argument("--compact-preview", action="store_true",
+                      help="Reduce only the offline DDGI host's raster preview to 640x360")
     bake.add_argument("root", type=Path)
     bake.add_argument("--exe", type=Path, required=True)
     bake.add_argument("--pak", type=Path, required=True)
@@ -297,14 +389,18 @@ def main():
                       help="Additional nonoverlapping jobs baked from the same world")
     args = parser.parse_args()
     if args.command == "bake":
-        bake_jobs(args.root.resolve(), args.exe.resolve(), args.pak.resolve(), args.job)
+        bake_jobs(args.root.resolve(), args.exe.resolve(), args.pak.resolve(), args.job, args.compact_preview)
         return
     if args.command == "collect":
         collect(args.root, args.output, args.also)
         return
-    pins = json.loads(args.pins.read_text(encoding="utf-8")) if args.pins else []
-    data = plan(Heightfield(args.terrain), pins, args.spacing, args.sea_level, args.batch, args.bounds)
-    print(json.dumps(dict(jobs=len(data["jobs"]), pins=len(pins), captures=data["probes"],
+    if args.command == "coverage":
+        data = coverage_plan(Heightfield(args.terrain), args.sea_level, args.level, args.bounds,
+                             args.canopy, args.margin, args.batch)
+    else:
+        pins = json.loads(args.pins.read_text(encoding="utf-8")) if args.pins else []
+        data = plan(Heightfield(args.terrain), pins, args.spacing, args.sea_level, args.batch, args.bounds)
+    print(json.dumps(dict(jobs=len(data["jobs"]), pins=len(data["pins"]), captures=data["probes"],
                           pages=data["pages"], solarPageBytes=data["pages"] * (6373376 + 120),
                           rawSweepBytes=data["probes"] * 60 * 512**2 * 16)))
     if args.out:

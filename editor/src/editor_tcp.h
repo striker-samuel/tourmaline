@@ -271,6 +271,7 @@ enum class Lighting {
     Range,
     Inner,
     Outer,
+    Bounce,
     Face,
     Lens,
     Off,
@@ -897,7 +898,7 @@ struct LightingInfo {
     uint32_t width{}, height{}, tiles{}, affected{}, overlap{}, p95{}, peak{};
     uint32_t added{}, removed{}, retained{};
     uint32_t approximate{}, accurate{}, final{};
-    bool member{}, detailed{}, dual{}, valid{}, readback{};
+    bool member{}, detailed{}, dual{}, valid{}, readback{}, ddgiBounce{};
     uint32_t face{};
     float range{}, inner{}, outer{}, fov{};
     Triple eye{}, forward{};

@@ -480,7 +480,7 @@ bool ListDdgiInputs(const std::string& directory,
             name.pop_back();
         constexpr std::string_view suffix = ".ddgipage";
         std::string_view cell(name);
-        if (cell.starts_with("c1_"))
+        if (cell.starts_with("c1_") || cell.starts_with("c2_") || cell.starts_with("c3_"))
             cell.remove_prefix(3);
         if (!cell.ends_with(suffix) || cell.size() > 35 + suffix.size() ||
             cell.find_first_not_of("-0123456789_") != cell.size() - suffix.size()) {

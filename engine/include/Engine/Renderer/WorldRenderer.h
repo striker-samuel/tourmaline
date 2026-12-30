@@ -43,6 +43,7 @@
 #include <Engine/GI/bake.h>
 #include <Engine/GI/bc6h.h>
 #include <Engine/GI/cubemap_volume.h>
+#include <Engine/GI/ddgi_emitters.h>
 #include <Engine/GI/ddgi_prototype_plan.h>
 #include <Engine/GI/lightmap.h>
 #include <Engine/GI/probe_census.h>
@@ -969,10 +970,14 @@ struct ResolvedSceneLights {
     // there is no authored-vs-default sun state to retain. The election
     // lives in RefreshSceneLights locals and dies on return.
     std::vector<smvk::ForwardPlusLight> forwardPlusLights;
+    std::vector<gi::DdgiEmitter> bounceLights;
+    bool bounceOverflow = false;
     uint32_t directionalMask = 0xffffffffu;
     void clear() {
         directionalMask = 0xffffffffu;
         forwardPlusLights.clear();
+        bounceLights.clear();
+        bounceOverflow = false;
     }
     bool hasLights() const {
         return !forwardPlusLights.empty();
@@ -6073,7 +6078,10 @@ class WorldRenderer : public IRenderer {
     void StreamDdgiPages(uint32_t flight, smvk::ddgi::DdgiParams& params);
     void FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& header);
     std::shared_ptr<DdgiBakeFingerprintCache> m_ddgiBakeFingerprintCache;
-    void UploadDdgiParams(uint32_t flight, bool dynamicReady);
+    void UploadDdgiParams(uint32_t flight,
+                          bool dynamicReady,
+                          const smvk::EnvironmentSettings& dry,
+                          float daylight);
     // ---- Interactive DDGI page baking (ddgi_bake_pages.h +
     // ddgi_bake_service.h). The renderer owns one working volume,
     // a per-frame iteration budget, and the blocking readback +

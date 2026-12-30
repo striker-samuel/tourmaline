@@ -1229,7 +1229,7 @@ Request control(Text rest, Text token, bool& authorized) {
             a.pages = args[2] == "plan" ? PageOp::Plan : PageOp::Start;
             constexpr std::array<Text, 3> areas{"pivot", "terrain", "pins"};
             if (!choice(args[3], areas, p.area) || !number(args[4], p.cascade) || p.cascade < 0 ||
-                p.cascade > 1 || !number(args[5], p.radius) || p.radius < 0 || p.radius > 4 ||
+                p.cascade > 3 || !number(args[5], p.radius) || p.radius < 0 || p.radius > 4 ||
                 (p.area == PageArea::Pins && p.radius) ||
                 (args[6] != "solar" && args[6] != "fixed") || !number(args[7], p.iterations) ||
                 p.iterations < 1 || p.iterations > 64 || !number(args[8], p.budget) ||
@@ -1327,6 +1327,8 @@ Request control(Text rest, Text token, bool& authorized) {
             const float x = a.points[0];
             if (args[2] == "range" && x >= 0 && x <= 500)
                 a.lighting = L::Range;
+            else if (args[2] == "bounce" && (x == 0 || x == 1))
+                a.lighting = L::Bounce;
             else if (args[2] == "inner" && x >= 0 && x <= 89)
                 a.lighting = L::Inner;
             else if (args[2] == "outer" && x >= 0 && x <= 89)
@@ -2361,6 +2363,10 @@ std::string format(const Result& r) {
         auto line = prefix + " view=" + v->view + " node=" + id(v->node) + " type=" + v->type;
         using L = Lighting;
         line += " readback=" + decimal(unsigned(v->readback));
+        if (v->op == L::Status || v->op == L::Bounce)
+            line += " bounce=" + decimal(unsigned(v->ddgiBounce));
+        if (v->op == L::Bounce)
+            return line + "\n";
         if (v->op == L::Lens || v->op == L::Face) {
             line += " dual=" + decimal(unsigned(v->dual)) +
                     " valid=" + decimal(unsigned(v->valid)) + " face=" + decimal(v->face);

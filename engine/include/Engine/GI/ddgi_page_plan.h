@@ -25,9 +25,9 @@ inline std::set<smvk::ddgi::BakePageKey> ReadDdgiPagePlan(std::istream& input) {
         smvk::ddgi::BakePageKey key{};
         int cascade = -1;
         std::string extra;
-        if (!(row >> key.x >> key.y >> key.z >> cascade) || cascade < 0 || cascade > 1 ||
-            (row >> extra))
-            throw std::runtime_error("Expected x y z cascade (0 or 1) on DDGI plan line " +
+        if (!(row >> key.x >> key.y >> key.z >> cascade) || cascade < 0 ||
+            size_t(cascade) >= smvk::ddgi::kBakeScale.size() || (row >> extra))
+            throw std::runtime_error("Expected x y z cascade (0 to 3) on DDGI plan line " +
                                      std::to_string(number));
         key.cascade = uint32_t(cascade);
         result.insert(key);

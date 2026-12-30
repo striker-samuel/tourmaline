@@ -6,7 +6,7 @@
 #define SSGI_DIFFUSE_PASS
 #include "common.hlsli"
 #include "ssr_receiver.hlsli"
-#include "ddgi_sample.hlsli"
+#include "ddgi_surface.hlsli"
 
 struct DdgiInspectPush
 {
@@ -42,19 +42,9 @@ float4 mainPS(float4 pos : SV_Position) : SV_Target0
         return float4(SanitizeHdr(DdgiCascadeDebugColor(c, saturate(p.strength)) * reference), 1.f);
     }
 
-    DdgiSampleResult live = (DdgiSampleResult)0;
-    float weight = 0.f;
-    if (inspect.view != 37u) {
-        weight = DdgiOuterWeight(p, frame.cameraPos, world);
-        if (weight > 0.f)
-            live = DdgiSampleIrradiance(p, frame.cameraPos, world, n, n, n, false).diffuse;
-        weight *= live.valid;
-    }
-    DdgiSampleResult page = (DdgiSampleResult)0;
-    if (weight < 1.f && p.bakedPageCount != 0u)
-        page = DdgiSampleBakedPages(p, world, n, n);
-    float3 E = page.valid > 0.f ? lerp(page.irradiance, live.irradiance, weight) : live.irradiance;
-    const float coverage = page.valid > 0.f ? 1.f : weight;
+    DdgiSampleResult field = DdgiSurfaceField(p, frame.cameraPos, world, n, n, inspect.view == 37u);
+    const float3 E = field.irradiance;
+    const float coverage = field.valid;
     if (inspect.view == 44u) {
         // The probe portion of a matte dielectric. Zero coverage is black.
         const float3 bounce = E * (0.72f * 0.96f / PI) * coverage * saturate(p.strength);

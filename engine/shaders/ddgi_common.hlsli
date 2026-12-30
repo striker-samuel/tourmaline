@@ -60,7 +60,7 @@ struct DdgiVolumeDesc {
 };
 struct DdgiVolumeDescBuffer { DdgiVolumeDesc values[1]; };
 // The lit shader's DDGI sampling params (mirror of smvk::ddgi::DdgiParams,
-// 176 bytes) — reached through FrameUniforms::ddgiParams.Get(). The two
+// 224 bytes) — reached through FrameUniforms::ddgiParams.Get(). The two
 // camera-following descriptors are per-flight data; baked pages remain a
 // separate immutable descriptor table.
 struct DdgiParams {
@@ -77,6 +77,14 @@ struct DdgiParams {
     float shadowLift;
     uint bakedKeys;
     float bakedWeight;
+    uint64_t farField;
+    uint farMask;
+    float farSpacing;
+    uint64_t pageMasks;
+    uint64_t emitters;
+    uint64_t bakeClimate;
+    float bakeSunIntensity;
+    uint reserved;
 };
 
 

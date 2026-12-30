@@ -3063,6 +3063,8 @@ bool EditorApp::ReadNodeLightAttr(uint32_t node,
         num = double(glm::degrees(L->outerConeAngle));
     } else if (attr == "static") {
         flag = (L->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0;
+    } else if (attr == "ddgiBounce") {
+        flag = (L->flags & ::tour::SceneLight::kSceneLightFlag_DdgiBounce) != 0;
     } else if (attr == "shadow") {
         flag = (L->flags & ::tour::SceneLight::kSceneLightFlag_CastShadow) != 0;
     } else if (attr == "name") {
@@ -3131,6 +3133,11 @@ bool EditorApp::WriteNodeLightAttr(uint32_t node,
             L->flags |= ::tour::SceneLight::kSceneLightFlag_Static;
         else
             L->flags &= ~::tour::SceneLight::kSceneLightFlag_Static;
+    } else if (attr == "ddgiBounce") {
+        if (flag)
+            L->flags |= ::tour::SceneLight::kSceneLightFlag_DdgiBounce;
+        else
+            L->flags &= ~::tour::SceneLight::kSceneLightFlag_DdgiBounce;
     } else if (attr == "shadow") {
         if (flag)
             L->flags |= ::tour::SceneLight::kSceneLightFlag_CastShadow;
@@ -4639,7 +4646,8 @@ bool EditorApp::CmdToTour(const EditorApp& app,
         } else if (c.lightAttr == "name" || c.lightAttr == "cookie") {
             // String attrs ride the name slot (cookie = the gobo uri).
             out.name = c.afterText;
-        } else if (c.lightAttr == "static" || c.lightAttr == "shadow") {
+        } else if (c.lightAttr == "static" || c.lightAttr == "shadow" ||
+                   c.lightAttr == "ddgiBounce") {
             out.flag = c.afterFlag;
         } else {
             // Scalars (intensity/range/inner/outer/function/
@@ -6746,7 +6754,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
             out.vec4 = tc.vec4;
         } else if (tc.text == "name" || tc.text == "cookie") {
             out.afterText = tc.name;
-        } else if (tc.text == "static" || tc.text == "shadow") {
+        } else if (tc.text == "static" || tc.text == "shadow" || tc.text == "ddgiBounce") {
             out.afterFlag = tc.flag;
         } else {
             out.number = tc.number;

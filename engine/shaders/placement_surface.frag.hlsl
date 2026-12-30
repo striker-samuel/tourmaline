@@ -6,6 +6,7 @@
 #include "common.hlsli"
 #include "cloud_layers.hlsli"
 #include "environment.hlsli"
+#include "ddgi_surface.hlsli"
 #include "shadows.hlsli"
 #include "placement_canopy.hlsli"
 #include "canopy_lighting.hlsli"
@@ -64,10 +65,6 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
     }
     float3 n = normalize(input.normal) * (frontFace || canopy ? 1.0f : -1.0f);
     float3 l = normalize(env.sunDirection.xyz + 1e-9);
-    if ((frame.surfaceDebugView & 255u) == VIEW_CLAY) {
-        float3 sun = env.sunColor.rgb * max(env.sunColor.w, 0.f) * saturate(dot(n, l));
-        return float4(float3(.72f,.71f,.70f) * (sun / 3.14159265f + EvaluateIrradiance(n, env)), 1.f);
-    }
     float3 crown = n;
     float transmission = 0.f;
     float occlusion = 1.f;
@@ -199,6 +196,11 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         float3 indirect = beam * (incident * .318309886f) * float3(.085f, .098f, .073f);
         sky += min(indirect, dot(sky, float3(.3f, .6f, .1f)) * 8.f) * env.fogEndAndFlags.w;
     }
+#ifndef PLACEMENT_PLANAR
+    sky = DdgiSurfaceDiffuse(frame, input.worldPos, crown, n, sky);
+    if (view == VIEW_CLAY)
+        return float4(.72f * (beam * saturate(nl) * visibility / DDGI_PI + .96f * sky), 1.f);
+#endif
     float wet = frame.clouds.rain * saturate(.32f + .68f * n.y);
 #ifdef PLACEMENT_PLANAR
     float3 localE = 0.f;

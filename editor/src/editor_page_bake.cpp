@@ -186,7 +186,9 @@ void EditorApp::DrawPageBakeTool() {
     ImGui::Combo("Spacing",
                  &p.cascade,
                  "2 m / fine\0"
-                 "4 m / broad\0");
+                 "4 m / broad\0"
+                 "16 m / district\0"
+                 "192 m / island\0");
     if (p.area != PageArea::Pins)
         ImGui::SliderInt("Radius (pages)", &p.radius, 0, 4, "%d", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderInt("Iterations", &p.iterations, 1, 64, "%d", ImGuiSliderFlags_AlwaysClamp);

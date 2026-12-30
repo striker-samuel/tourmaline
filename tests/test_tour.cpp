@@ -1688,6 +1688,12 @@ void TestLightVerbs() {
     c.text = "color";
     c.vec4 = glm::vec4(1.0f, 0.5f, 0.25f, 1.0f);
     doc.commands.push_back(c);
+    c = tour::Command{};
+    c.verb = tour::Verb::SetLightAttr;
+    c.node = tour::kCreateLightRefBase | 0u;
+    c.text = "ddgiBounce";
+    c.flag = true;
+    doc.commands.push_back(c);
     // High-bit and bit-0 mask must round-trip without double text truncation.
     c = tour::Command{};
     c.verb = tour::Verb::SetLightAttr;
@@ -1708,7 +1714,7 @@ void TestLightVerbs() {
     Check(tour::SaveTour(TempTour(), doc, err), "light tour save");
     tour::Doc back;
     Check(tour::LoadTour(TempTour(), back, err, &warns), "light tour load");
-    Check(back.commands.size() == 5, "light tour command count");
+    Check(back.commands.size() == 6, "light tour command count");
     const tour::Command& rc = back.commands[0];
     Check(rc.verb == tour::Verb::CreateLight && rc.node == 0 && rc.text == "Key Spot" &&
               rc.vec4.x == 2.0f && rc.vec4.y == 1500.0f && rc.number == 35.0 && !rc.flag &&
@@ -1739,6 +1745,7 @@ void TestLightVerbs() {
                   std::abs(L->outerConeAngle - glm::radians(35.0f)) < 1e-4f &&
                   (L->flags & ::tour::SceneLight::kSceneLightFlag_CastShadow) != 0 &&
                   (L->flags & ::tour::SceneLight::kSceneLightFlag_Static) == 0 &&
+                  (L->flags & ::tour::SceneLight::kSceneLightFlag_DdgiBounce) != 0 &&
                   L->color == glm::vec3(1.0f, 0.5f, 0.25f) && L->layerMask == 2147483649u;
     Check(params, "light replay params (-ref intensity + color + layer mask)");
     Check(cluster->m_hierarchy.metadata.size() > 0 &&

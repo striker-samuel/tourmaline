@@ -265,7 +265,8 @@ struct Volume {
                    bool reset,
                    uint64_t rayMaterials = 0,
                    uint64_t positions = 0,
-                   uint64_t indices = 0) const {
+                   uint64_t indices = 0,
+                   bool pageBake = false) const {
         if (!ready || !frameAddress || writeSlot > 1)
             return false;
         const History& old = history[writeSlot ^ 1];
@@ -324,7 +325,8 @@ struct Volume {
                                  delta[0],
                                  delta[1],
                                  delta[2],
-                                 uint32_t(reset),
+                                 (reset ? TracePush::Reset : 0u) |
+                                     (pageBake ? TracePush::PageBake : 0u),
                                  positions,
                                  indices,
                                  grid.indirectScale,

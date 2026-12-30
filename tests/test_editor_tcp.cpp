@@ -699,6 +699,11 @@ void renderProtocol(const auto& action, const std::string& guid) {
     const auto plan = action("v2 pages 1 plan terrain 1 4 solar 16 512");
     assert(plan.action && plan.action->plan.area == PageArea::Terrain &&
            plan.action->plan.radius == 4);
+    for (int c : {2, 3}) {
+        auto layer = action("v2 pages 1 plan terrain " + std::to_string(c) + " 0 solar 1 16");
+        assert(layer.action && layer.action->plan.cascade == c);
+    }
+    assert(!action("v2 pages 1 plan terrain 4 0 solar 1 16").action);
     assert(action("v2 pages 1 start pins 0 0 fixed 1 16").action->pages == PageOp::Start);
     assert(action("v2 pages 1 hour 12.5").action->points[0] == 12.5f);
     assert(!action("v2 pages 1 hour nan").action && !action("v2 pages 1 hour 24").action);
@@ -824,6 +829,10 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(action("v2 lighting 1 tile 3 2").action->tileY == 2);
     assert(!action("v2 lighting 1 tile -1 0").action);
     assert(!action("v2 lighting 1 point 1").action);
+    assert(action("v2 lighting 1 bounce 1").action->points[0] == 1.f);
+    assert(action("v2 lighting 1 bounce 0").action->points[0] == 0.f);
+    assert(!action("v2 lighting 1 bounce 0.5").action);
+    assert(!action("v2 lighting 1 bounce 2").action);
     assert(!action("v2 lighting 1 range nan").action);
     assert(!action("v2 lighting 1 outer 90").action);
     assert(!action("v2 lighting 1 face 6").action);

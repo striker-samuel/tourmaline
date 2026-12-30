@@ -20,6 +20,23 @@ class Surface:
 
 
 class ProbePlanTests(unittest.TestCase):
+    def test_world_budget_preflight_and_aggregate(self):
+        def job(name, x, n):
+            return dict(id=name, probes=[], eye=[0, 0, 0],
+                        pages=[[x + i, 0, 0, 3] for i in range(n)])
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a", Path(tmp) / "b"
+            full = job("world", 0, 464)
+            full["pages"].append([0, 0, 0, 2])  # local tiers do not consume the field
+            extra = job("more", 464, 1)
+            with self.assertRaisesRegex(ValueError, "465 level 3"):
+                planner.write_jobs(a, dict(jobs=[full, extra], pins=[]))
+            self.assertFalse(a.exists())
+            for root, item in [(a, full), (b, extra)]:
+                planner.write_jobs(root, dict(jobs=[item], pins=[]))
+            with self.assertRaisesRegex(ValueError, "465 level 3"):
+                planner.collection_jobs([a, b])
+
     def test_world_lattice_is_stable_across_district_rebuilds(self):
         full = planner.plan(Surface(), [], 16, 0, 7)
         self.assertEqual(full["probes"], 2048)
@@ -88,6 +105,33 @@ class ProbePlanTests(unittest.TestCase):
             self.assertEqual(field.height(-2, -2), 0)
             self.assertEqual(field.height(0, 0), 132)
             self.assertEqual(field.height(2, 2), 264)
+
+    def test_contiguous_pages_include_peaks_tile_edges_and_canopy(self):
+        try:
+            import numpy as np
+        except ModuleNotFoundError:
+            self.skipTest("NumPy unavailable")
+
+        class Cliff:
+            origin = (-112., -112.)
+            size, pitch, res, samples = 224., 112., 4, 8
+            base, scale = -1., 1.
+
+            @staticmethod
+            def tile(i, j):
+                a = np.zeros((4, 4, 3), dtype=np.uint8)
+                if i == 0 and j == 0:
+                    a[3, 3, 1] = 220
+                return a
+        data = planner.coverage_plan(Cliff(), 0, 2, None, 18, 0, 5)
+        pages = [p for job in data["jobs"] for p in job["pages"]]
+        self.assertEqual(len(pages), 12)
+        self.assertEqual(len(data["jobs"]), 3)
+        self.assertEqual(set(pages), {(x, y, z, 2) for x in (-1, 0)
+                                      for z in (-1, 0) for y in range(3)})
+        self.assertEqual(planner.page_name([-1, 2, -3, 3]), "c3_-1_2_-3.ddgipage")
+        with self.assertRaises(ValueError):
+            planner.coverage_plan(Cliff(), 230, 2, None, 18, 0, 5)
 
     def test_collector_rejects_bad_keys_missing_data_and_repeated_pages(self):
         with tempfile.TemporaryDirectory() as tmp:

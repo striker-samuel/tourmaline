@@ -40,6 +40,7 @@
 #include <Engine/Asset/pak.h>
 #include <Engine/GI/bake_digest.h>
 #include <Engine/GI/bake_inputs.h>
+#include <Engine/GI/ddgi_far_field.h>
 #include <Engine/GI/ddgi_page_output.h>
 #include <Engine/GI/ddgi_page_plan.h>
 #include <Engine/GI/ddgi_residency.h>
@@ -141,7 +142,26 @@ static uint64_t s_benchComputePasses = 0, s_benchComputeSubmits = 0, s_benchAsyn
 // ---------------------------------------------------------------------------
 namespace tour {
 
+struct DdgiFlight {
+    smvk::ddgi::DdgiParams params;
+    gi::DdgiEmitterSet emitters;
+    glm::vec4 bakeClimate[gi::kDdgiPageDim * gi::kDdgiPageDim];
+};
+static_assert(offsetof(DdgiFlight, bakeClimate) % 16 == 0 && sizeof(glm::vec4) == 16);
+struct StormLighting {
+    glm::vec3 tint;
+    float sun;
+    float sky;
+    explicit StormLighting(float storm)
+        : tint(glm::mix(glm::vec3(1.f), glm::vec3(.76f, .86f, 1.f), storm)),
+          sun(1.f - .78f * storm), sky(1.f - .52f * storm) {}
+};
+static_assert(offsetof(DdgiFlight, emitters) == sizeof(smvk::ddgi::DdgiParams));
+
 struct DdgiPageWindow {
+    smvk::Holder<smvk::BufferHandle> farField;
+    uint64_t farAddress = 0;
+    uint32_t farMask = 0;
     gi::DdgiResidency index;
     std::vector<std::string> paths;
     std::array<smvk::Holder<smvk::BufferHandle>, gi::DdgiResidency::Capacity> data;
@@ -2475,10 +2495,10 @@ bool WorldRenderer::onAttach() {
         m_context->CreateBuffer(sizeof(FramePSHot) * m_swapchain->framesInFlight() * viewSlabs,
                                 smvk::BufferType_Uniform,
                                 "frame hot uniforms");
-    m_resources.ddgiParams = m_context->CreateBuffer(sizeof(smvk::ddgi::DdgiParams) *
-                                                         m_swapchain->framesInFlight() * viewSlabs,
-                                                     smvk::BufferType_Uniform,
-                                                     "ddgi params");
+    m_resources.ddgiParams =
+        m_context->CreateBuffer(sizeof(DdgiFlight) * m_swapchain->framesInFlight() * viewSlabs,
+                                smvk::BufferType_Uniform,
+                                "ddgi params");
     m_resources.lightsBuffer = m_context->CreateBuffer(
         sizeof(smvk::Light) * tour::renderer::limits::MaxSimultaneousLights *
             m_swapchain->framesInFlight() * viewSlabs,
@@ -5304,7 +5324,7 @@ static bool PageRegion(std::shared_ptr<DdgiBakeFingerprintCache>& cache,
             const auto& page = worldData->pages[index];
             if (!page)
                 continue;
-            lights += BakeLightsHash(*page);
+            lights += BakeLightsHash(*page, true);
             for (const auto& [uri, handle] : page->ListTextureUris())
                 cache->textures.try_emplace(
                     uint32_t(handle.index()),
@@ -5444,7 +5464,9 @@ void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
     const glm::vec3 lo(h.origin[0], h.origin[1], h.origin[2]);
     const glm::vec3 hi = lo + glm::vec3(h.dims[0] - 1, h.dims[1] - 1, h.dims[2] - 1) * h.spacing;
     const float influence = smvk::ddgi::BakeInfluenceRadius(
-        m_ddgiBakeMaxDistance, m_headlessPins.ddgiBounces, h.spacing);
+        smvk::ddgi::BakeTraceDistance(m_ddgiBakeMaxDistance, h.spacing),
+        m_headlessPins.ddgiBounces,
+        h.spacing);
     std::string region = DdgiStem();
     PageRegion(cache, m_world, lo, hi, influence, &region);
     // Moving a pin redistributes ground vertices across the entire proxy.
@@ -5453,19 +5475,21 @@ void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
         region += "/ground/";
         AppendDdgiHashWord(region, ground->contentCrc());
     }
-    // A page is local to one resolved climate. Keep that in its regional
-    // fingerprint, not the shared sun hash (neighbours may have other skies).
+    // A change at an edge affects both pages that own those probes.
+    // Daytime IBL and storm cover determine all ten keys. Heat, fog and
+    // wind do not enter the diffuse tracer.
     if (m_world->terrainSource.effects && m_world->terrainSource.effects->weather) {
-        const auto w = SampleWeather(*m_world,
-                                     (lo + hi) * .5f,
-                                     1.f,
-                                     m_settings.Atmosphere().Sanitized(),
-                                     -1.f,
-                                     0.f,
-                                     m_headlessPins.weatherProfile);
-        AppendDdgiHashWord(region, uint32_t(w.state));
-        for (auto v : {w.storm, w.iblScale, w.extinction, w.fogDensityScale, w.sunScatterScale})
-            AppendDdgiHashWord(region, std::bit_cast<uint32_t>(v));
+        region += "/probe-climate-v1/";
+        const auto air = m_settings.Atmosphere().Sanitized();
+        gi::DdgiPageColumns(
+            {h.keyX, h.keyY, h.keyZ, gi::DdgiPageCascade(h)},
+            h.spacing,
+            [&](uint32_t, float x, float z) {
+                const auto climate = SampleWeather(
+                    *m_world, {x, 0.f, z}, 1.f, air, -1.f, 0.f, m_headlessPins.weatherProfile);
+                AppendDdgiHashWord(region, std::bit_cast<uint32_t>(climate.storm));
+                AppendDdgiHashWord(region, std::bit_cast<uint32_t>(climate.iblScale));
+            });
     }
     h.sceneHash = smvk::ddgi::BakePageHash64(region);
     const auto sun = DdgiSunKey(daynight::Evaluate(m_settings.TimeOfDay()));
@@ -5494,7 +5518,9 @@ void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
     }
     AppendDdgiHashWord(config, std::bit_cast<uint32_t>(h.spacing));
     AppendDdgiHashWord(config, m_ddgiBakeRays);
-    AppendDdgiHashWord(config, std::bit_cast<uint32_t>(m_ddgiBakeMaxDistance));
+    AppendDdgiHashWord(
+        config,
+        std::bit_cast<uint32_t>(smvk::ddgi::BakeTraceDistance(m_ddgiBakeMaxDistance, h.spacing)));
     AppendDdgiHashWord(config, std::bit_cast<uint32_t>(m_ddgiIndirectScale));
     AppendDdgiHashWord(config, std::bit_cast<uint32_t>(m_ddgiSunScale));
     h.configHash = smvk::ddgi::BakePageHash64(config);
@@ -5595,6 +5621,42 @@ void WorldRenderer::LoadBakedDdgiPages() {
         m_ddgiBakeQueue.Reserve({hdr.keyX, hdr.keyY, hdr.keyZ, gi::DdgiPageCascade(hdr)});
     }
     if (m_ddgiWindow) {
+        namespace farGrid = gi::far_ddgi;
+        // Never install a companion for a rejected or superseded source page.
+        // Match by coordinates and all four fingerprints, not manifest order.
+        const auto fieldBytes = ReadBakeBytes("gi/" + DdgiStem() + ".ddgifar");
+        auto table = farGrid::BuildIndex(fieldBytes, [&](const auto& h) {
+            return std::any_of(
+                m_ddgiBakedPages.begin(), m_ddgiBakedPages.end(), [&](const auto& page) {
+                    const auto& src = page.header;
+                    return src.keyX == h.keyX && src.keyY == h.keyY && src.keyZ == h.keyZ &&
+                           src.spacing == h.spacing && src.version == h.version &&
+                           src.revision == h.revision && src.sceneHash == h.sceneHash &&
+                           src.configHash == h.configHash && src.envHash == h.envHash &&
+                           src.lightsHash == h.lightsHash;
+                });
+        });
+        if (!table.empty()) {
+            auto& w = *m_ddgiWindow;
+            const size_t prefix = table.size() * sizeof(table[0]);
+            w.farField = m_context->CreateBuffer(
+                prefix + fieldBytes.size(), smvk::BufferType_Storage, "DDGI far lighting");
+            if (w.farField.empty() ||
+                !(w.farAddress = m_context->GetBufferDeviceAddress(w.farField)))
+                throw std::runtime_error("Failed to allocate DDGI far lighting");
+            constexpr auto stage = smvk::PipelineStageBit_Fragment;
+            constexpr auto access = smvk::AccessFlags::ShaderRead;
+            m_context->UploadDataToBuffer(w.farField, table.data(), prefix, stage, access);
+            m_context->UploadDataToBuffer(
+                w.farField, fieldBytes.data(), fieldBytes.size(), stage, access, 0, prefix);
+            w.farMask = uint32_t(table.size() - 1);
+            const auto cells =
+                std::count_if(table.begin(), table.end(), [](auto cell) { return cell.word; });
+            std::cerr << "[DDGI] far lighting " << cells << " cells, "
+                      << (prefix + fieldBytes.size()) << " bytes\n";
+        } else if (!fieldBytes.empty()) {
+            std::cerr << "[DDGI] rejected invalid or stale far lighting\n";
+        }
         std::cerr << "[DDGI] indexed " << m_ddgiBakedPages.size()
                   << " validated pages, active slot limit " << gi::DdgiResidency::Capacity << "\n";
         return;
@@ -5615,7 +5677,7 @@ WorldRenderer::PageBatch WorldRenderer::PlanBakePages(std::span<const smvk::ddgi
     plan.keys = solar ? gi::SolarKeyCount : 1;
     std::set<smvk::ddgi::BakePageKey> unique;
     for (const auto& key : keys) {
-        if (key.cascade > 1)
+        if (key.cascade >= smvk::ddgi::kBakeScale.size())
             plan.error = "invalid_cascade";
         if (!m_ddgiBakeQueue.Reserved(key))
             unique.insert(key);
@@ -5687,7 +5749,9 @@ void WorldRenderer::InvalidateBakeRegion(const float low[3], const float high[3]
                                      {high[0], high[1], high[2]},
                                      pageSize,
                                      influence,
-                                     m_ddgiBakeSpacing);
+                                     m_ddgiBakeSpacing,
+                                     m_ddgiBakeMaxDistance,
+                                     m_headlessPins.ddgiBounces);
 }
 
 void WorldRenderer::InvalidateBakeAll() {
@@ -5696,7 +5760,7 @@ void WorldRenderer::InvalidateBakeAll() {
 }
 
 void WorldRenderer::SetupBakePages(const float low[3], const float high[3], uint32_t cascade) {
-    if (cascade > 1)
+    if (cascade >= smvk::ddgi::kBakeScale.size())
         return;
     const float pageSize = (m_ddgiBakeDims[0] - 1) * gi::DdgiPageSpacing(cascade);
     if (pageSize <= 0.0f)
@@ -5890,7 +5954,7 @@ std::string WorldRenderer::WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
     const std::string name = gi::DdgiPageName(hdr);
     const std::string pageVfs = "gi/" + DdgiStem() + "." + name;
     const std::string manifestVfs = "gi/" + DdgiStem() + ".ddgimanifest";
-    if (m_world) {
+    if (m_world && !m_ddgiBakeAuto) {
         m_world->InjectBakePayload(pageVfs, blob);
         std::string manifest;
         for (const auto& p : m_ddgiBakedPages) {
@@ -6004,7 +6068,13 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
         hdr.distanceBytes = dist->size();
         hdr.offsetBytes = 0; // each irradiance record already carries its offset
         FillDdgiBakeFingerprints(hdr);
-        if (!PublishBakedPage(hdr, irr->data(), dist->data(), m_ddgiBakeQueue.ReservedCount())) {
+        // An offline job publishes to disk only. Keep the same one working
+        // volume for the entire island instead of mirroring every result
+        // back into device memory and the live editor overlay.
+        if (m_ddgiBakeAuto) {
+            m_ddgiBakedPages.push_back({hdr});
+        } else if (!PublishBakedPage(
+                       hdr, irr->data(), dist->data(), m_ddgiBakeQueue.ReservedCount())) {
             m_ddgiBakeQueue.Complete(pending, false);
             if (m_ddgiBakeAuto)
                 throw std::runtime_error("DDGI bake page publication failed");
@@ -6073,7 +6143,7 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
     grid.dims[1] = m_ddgiBakeDims[1];
     grid.dims[2] = m_ddgiBakeDims[2];
     grid.rays = m_ddgiBakeRays;
-    grid.maxDistance = m_ddgiBakeMaxDistance;
+    grid.maxDistance = smvk::ddgi::BakeTraceDistance(m_ddgiBakeMaxDistance, spacing);
     grid.hysteresis = 0.95f;
     grid.bounces = m_headlessPins.ddgiBounces;
     grid.indirectScale = m_ddgiIndirectScale;
@@ -7173,7 +7243,7 @@ const char* WorldRenderer::DebugViewUnavailable(ViewMode mode) const {
 bool WorldRenderer::HasNearbyBakedDdgi() const {
     if (!BakedDdgiAvailable())
         return false;
-    if (!m_ddgiWindow)
+    if (!m_ddgiWindow || m_ddgiWindow->farMask)
         return true;
     const glm::vec3 eye(m_cameraPositioner.cameraPosition_);
     const auto radius = m_headlessPins.ddgiStreamRadius;
@@ -7185,6 +7255,9 @@ void WorldRenderer::StreamDdgiPages(uint32_t flight, smvk::ddgi::DdgiParams& par
     using Window = gi::DdgiResidency;
     static_assert(smvk::limits::MaxFramesInFlight <= 32);
     auto& w = *m_ddgiWindow;
+    params.farField = w.farAddress;
+    params.farMask = w.farMask;
+    params.farSpacing = gi::DdgiPageSpacing(gi::far_ddgi::Level);
     const glm::vec3 eye(m_cameraPositioner.cameraPosition_);
     const auto radius = m_headlessPins.ddgiStreamRadius;
     const auto request = w.index.Select({eye.x, eye.y, eye.z}, radius > 0 ? radius : 128.f, flight);
@@ -7248,9 +7321,15 @@ void WorldRenderer::StreamDdgiPages(uint32_t flight, smvk::ddgi::DdgiParams& par
         return std::tie(w.descriptors[a].spacing, w.index.Slots()[a].page) <
                std::tie(w.descriptors[b].spacing, w.index.Slots()[b].page);
     });
-    std::array<smvk::ddgi::VolumeDesc, Window::Capacity> rows{};
-    for (uint32_t i = 0; i < count; ++i)
-        rows[i] = w.descriptors[order[i]];
+    // Keep masks and descriptor indices in one immutable per-flight slice.
+    struct PublishedPages {
+        std::array<smvk::ddgi::VolumeDesc, Window::Capacity> pages;
+        gi::DdgiPageMasks masks;
+    } rows{};
+    for (uint32_t i = 0; i < count; ++i) {
+        rows.pages[i] = w.descriptors[order[i]];
+        rows.masks.Add(rows.pages[i], i);
+    }
     if (m_ddgiBakedPageDescBuf.empty()) {
         m_ddgiBakedPageDescBuf =
             m_context->CreateBuffer(sizeof(rows) * smvk::limits::MaxFramesInFlight,
@@ -7262,14 +7341,19 @@ void WorldRenderer::StreamDdgiPages(uint32_t flight, smvk::ddgi::DdgiParams& par
     }
     const size_t offset = flight * sizeof(rows);
     m_context->UploadDataToBuffer(
-        m_ddgiBakedPageDescBuf, rows.data(), count * sizeof(rows[0]), stage, access, 0, offset);
+        m_ddgiBakedPageDescBuf, &rows, sizeof(rows), stage, access, 0, offset);
     w.index.Publish(flight);
     params.bakedPages = m_ddgiBakedPageDescBda + offset;
+    params.pageMasks = params.bakedPages + offsetof(PublishedPages, masks);
     params.bakedPageCount = count;
 }
 
-void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
-    smvk::ddgi::DdgiParams ddgiParams{};
+void WorldRenderer::UploadDdgiParams(uint32_t flight,
+                                     bool dynamicReady,
+                                     const smvk::EnvironmentSettings& dry,
+                                     float daylight) {
+    DdgiFlight data{};
+    auto& ddgiParams = data.params;
     if (dynamicReady) {
         ddgiParams.volumeCount =
             std::min<uint32_t>(uint32_t(m_ddgiVolumeDescs.size()), smvk::ddgi::kDdgiCascadeCount);
@@ -7312,7 +7396,7 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
     }
     // Screen-space probes share DDGI's shadow response even without a volume.
     ddgiParams.shadowLift = m_settings.DdgiShadowLift();
-    if (ddgiParams.enabled || ddgiParams.bakedPageCount) {
+    if (ddgiParams.enabled || ddgiParams.bakedPageCount || ddgiParams.farMask) {
         ddgiParams.strength = m_ddgiStrength;
         ddgiParams.debug = (m_debugView == ViewMode::DdgiIrradiance)        ? 1u
                            : (m_debugView == ViewMode::DdgiCascades)        ? 2u
@@ -7320,13 +7404,58 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
                            : (m_debugView == ViewMode::DdgiBakedOnly)       ? 4u
                                                                             : 0u;
     }
-    m_context->UploadDataToBuffer(m_resources.ddgiParams,
-                                  &ddgiParams,
-                                  sizeof(ddgiParams),
-                                  smvk::PipelineStageBit_Fragment,
-                                  smvk::AccessFlags::ShaderRead,
-                                  0,
-                                  flight * sizeof(smvk::ddgi::DdgiParams));
+    const size_t offset = flight * sizeof(DdgiFlight);
+    size_t bytes = sizeof(ddgiParams);
+    const bool baking = m_ddgiBakeVolume.ready && (m_ddgiBakeEnabled || m_ddgiBakePendingDownload);
+    if ((dynamicReady || baking) && !m_sceneLights.bounceLights.empty()) {
+        for (const auto& lamp : m_sceneLights.bounceLights) {
+            const bool live =
+                dynamicReady &&
+                std::any_of(m_ddgiVolumes.begin(), m_ddgiVolumes.end(), [&](const auto& v) {
+                    return gi::CanLightGrid(lamp, v.grid);
+                });
+            if (!live && !(baking && gi::CanLightGrid(lamp, m_ddgiBakeVolume.grid)))
+                continue;
+            if (!data.emitters.Add(lamp)) {
+                if (!m_sceneLights.bounceOverflow)
+                    std::cerr << "[DDGI] Fixed bounce lamp limit exceeded (64 per flight)\n";
+                m_sceneLights.bounceOverflow = true;
+                break;
+            }
+        }
+        if (data.emitters.count) {
+            ddgiParams.emitters = m_context->GetBufferDeviceAddress(m_resources.ddgiParams) +
+                                  offset + offsetof(DdgiFlight, emitters);
+            bytes += data.emitters.Bytes();
+        }
+    }
+    if (baking && m_world && m_world->terrainSource.effects &&
+        m_world->terrainSource.effects->weather) {
+        const auto& grid = m_ddgiBakeVolume.grid;
+        if (grid.dims[0] != gi::kDdgiPageDim || grid.dims[2] != gi::kDdgiPageDim)
+            throw std::runtime_error("Unexpected DDGI page climate dimensions");
+        const auto air = m_settings.Atmosphere().Sanitized();
+        gi::DdgiPageColumns(m_ddgiBakeKey, grid.spacing, [&](uint32_t i, float x, float z) {
+            const auto climate = SampleWeather(
+                *m_world, {x, 0.f, z}, daylight, air, -1.f, 0.f, m_headlessPins.weatherProfile);
+            const StormLighting factors(climate.storm);
+            data.bakeClimate[i] =
+                glm::vec4(dry.sunColor * factors.tint * factors.sun,
+                          dry.iblEnabled ? dry.iblIntensity * climate.iblScale * factors.sky : 0.f);
+        });
+        ddgiParams.bakeSunIntensity = dry.sunIntensity;
+        ddgiParams.bakeClimate = m_context->GetBufferDeviceAddress(m_resources.ddgiParams) +
+                                 offset + offsetof(DdgiFlight, bakeClimate);
+        bytes = sizeof(data);
+    }
+    m_context->UploadDataToBuffer(
+        m_resources.ddgiParams,
+        &data,
+        bytes,
+        smvk::PipelineStage(smvk::PipelineStageBit_Fragment | smvk::PipelineStageBit_Compute),
+        smvk::AccessFlags::ShaderRead,
+        0,
+        offset);
 }
 
 // Both camera-following cascades use inline TLAS queries for relocation and
@@ -7357,8 +7486,12 @@ void WorldRenderer::RebuildDdgiVolumes(uint32_t count) {
         float spacing;
         float maxDistance;
     };
+    // The outdoor lattice grows horizontally without losing close-up density.
+    // 9 * 24 * 18 = 3888 atlas rows fits the 4096-row filtering budget.
+    constexpr uint32_t outdoorFine[3] = {24, 9, 24};
+    const bool outdoor = m_world && m_world->terrainSource.hasTerrain;
     const CascadeDef cascades[smvk::ddgi::kDdgiCascadeCount] = {
-        {smvk::ddgi::kDdgiFineDims, m_ddgiFineSpacing, kLiveRayLength},
+        {outdoor ? outdoorFine : smvk::ddgi::kDdgiFineDims, m_ddgiFineSpacing, kLiveRayLength},
         {smvk::ddgi::kDdgiCoarseDims, m_ddgiCoarseSpacing, kLiveRayLength},
     };
 
@@ -7410,7 +7543,8 @@ void WorldRenderer::RebuildDdgiVolumes(uint32_t count) {
     }
 
     std::cerr << "[DDGI] " << m_ddgiVolumes.size() << " camera-following cascade(s), fine spacing "
-              << m_ddgiFineSpacing << " m";
+              << m_ddgiFineSpacing << " m, " << cascades[0].dims[0] << "x" << cascades[0].dims[1]
+              << "x" << cascades[0].dims[2];
     if (count > 1)
         std::cerr << ", coarse spacing " << m_ddgiCoarseSpacing << " m";
     else
@@ -8526,7 +8660,7 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     // The address is stable. Fill the slab after the graph has accepted the
     // current frame's DDGI passes and the camera-following origins are known.
     data.ddgiParams = m_context->GetBufferDeviceAddress(m_resources.ddgiParams) +
-                      currentFrame * sizeof(smvk::ddgi::DdgiParams);
+                      currentFrame * sizeof(DdgiFlight);
     // The full frame is uploaded after streaming and the TLAS update so
     // screen probes can publish their current resource indices.
     // Upload FramePSHot - tiny hot struct for pixel shader register pressure reduction.
@@ -10556,6 +10690,24 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             continue;
         const ::tour::SceneLight& L = *Lp;
         const glm::mat4& G = scene.globalTransform[node];
+        if ((L.flags & SceneLight::kSceneLightFlag_DdgiBounce) && L.intensity > 0.f &&
+            L.type != SceneLight::Type::Directional) {
+            gi::DdgiEmitter lamp{};
+            const bool spot = L.type == SceneLight::Type::Spot;
+            const glm::vec3 axis = spot ? tour::PunctualEmission(G) : glm::vec3(0.f);
+            const float len = glm::length(axis);
+            if (!spot || len > 1.e-6f) {
+                for (int i = 0; i < 3; ++i) {
+                    lamp.position[i] = G[3][i];
+                    lamp.energy[i] = L.color[i] * L.intensity;
+                    lamp.axis[i] = spot ? axis[i] / len : 0.f;
+                }
+                lamp.range = L.range;
+                lamp.outerCos = spot ? std::cos(L.outerConeAngle) : -2.f;
+                lamp.innerCos = std::cos(L.innerConeAngle);
+                m_sceneLights.bounceLights.push_back(lamp);
+            }
+        }
         // Static-flagged punctual lights are bake-only: their direct +
         // bounced term is carried by the lightmap/probe sources for
         // covered pixels (see ::tour::CollectStaticBakeLights), so rendering
@@ -19273,7 +19425,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const float side = float(gi::kDdgiPageDim - 1) * spacing;
         const glm::vec3 lo = glm::vec3(key.x, key.y, key.z) * side;
         const float influence = smvk::ddgi::BakeInfluenceRadius(
-            m_ddgiBakeMaxDistance, m_headlessPins.ddgiBounces, spacing);
+            smvk::ddgi::BakeTraceDistance(m_ddgiBakeMaxDistance, spacing),
+            m_headlessPins.ddgiBounces,
+            spacing);
         if (!PageRegion(
                 m_ddgiBakeFingerprintCache, m_world, lo, lo + side, influence, nullptr, key)) {
             climateJob.reset();
@@ -19335,12 +19489,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_previousStorm = climate.storm;
     }
     const float frameDensity = m_volumetricDensity * climateScale.x + climate.extinction;
+    const auto dryEnvironment = frameEnv;
     frameEnv.iblIntensity *= climateScale.z;
     if (climate.storm > 0.f) {
-        frameEnv.sunIntensity *= 1.f - .78f * climate.storm;
-        frameEnv.sunColor *= glm::mix(glm::vec3(1.f), glm::vec3(.76f, .86f, 1.f), climate.storm);
-        frameEnv.skyIntensity *= 1.f - .52f * climate.storm;
-        frameEnv.iblIntensity *= 1.f - .52f * climate.storm;
+        const StormLighting factors(climate.storm);
+        frameEnv.sunIntensity *= factors.sun;
+        frameEnv.sunColor *= factors.tint;
+        frameEnv.skyIntensity *= factors.sky;
+        frameEnv.iblIntensity *= factors.sky;
         frameEnv.fogDensity += climate.extinction;
         frameEnv.fogColor *= glm::mix(glm::vec3(1.f), glm::vec3(.43f, .52f, .65f), climate.storm);
     }
@@ -19422,6 +19578,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // (dynamic diffuse GI) shares the SAME TLAS for its probe ray
     // queries, so the build also runs when DDGI is enabled even without
     // ray-traced sun shadows.
+    // Keep the hierarchy bounds and the live cascade allocation in sync.
+    // Automatic GI and indoor near GI use the fine grid. An explicit
+    // outdoor field keeps a second grid to bridge to the district pages.
+    const bool fineOnly = NearDdgiRequested() && (m_ambientMode == AmbientMode::All || !m_world ||
+                                                  !m_world->terrainSource.hasTerrain);
+    const uint32_t ddgiCount = fineOnly ? 1u : smvk::ddgi::kDdgiCascadeCount;
     const bool needRayScene =
         (m_rayTracedSunShadowsEnabled || RayCamera() || LiveDdgiRequested() || BakeBusy()) &&
         m_context->SupportsRayQueries() && m_world;
@@ -19445,7 +19607,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     if (!sources.empty() && sources.size() == m_gpuSceneDatabase.hierarchyTransforms.Size()) {
         const auto eye = m_cameraPositioner.cameraPosition_;
         const double spacing =
-            m_ddgiFineSpacing * (NearDdgiRequested() ? 1.0 : smvk::ddgi::kDdgiCoarseMaxScale);
+            m_ddgiFineSpacing * (fineOnly ? 1.0 : smvk::ddgi::kDdgiCoarseMaxScale);
         region = tour::gi::ProbeRegion(eye.x,
                                        eye.y,
                                        eye.z,
@@ -24831,7 +24993,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     m_sdsmStatsArmed = false; // set true below iff the pass ran this frame
     // DDGI fits its coarse probe spacing to the same depth histogram,
     // even when the sun uses fixed splits on the terrain flight.
-    const uint32_t ddgiCount = NearDdgiRequested() ? 1u : smvk::ddgi::kDdgiCascadeCount;
     const bool ddgiWants =
         LiveDdgiRequested() && m_context && m_context->SupportsRayQueries() && m_world;
     const bool ddgiNeedsStats = ddgiWants && ddgiCount > 1 && m_ddgiFarOverride < 0.0f;
@@ -26487,7 +26648,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     if (!ddgiRecorded)
         m_ddgiReset = true;
-    UploadDdgiParams(fb.frameIndex, ddgiRecorded);
+    UploadDdgiParams(fb.frameIndex, ddgiRecorded, dryEnvironment, daylight);
 
     // Resolve the world cache into the grid published in this flight's frame uniforms.
     const uint32_t ssProbesSlot = m_ssProbesWriteSlot;

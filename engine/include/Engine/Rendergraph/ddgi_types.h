@@ -75,7 +75,7 @@ static_assert(sizeof(VolumeDesc) == 64 && offsetof(VolumeDesc, dims) == 48);
 // FrameUniforms::ddgiParams.Get(). Kept OUT of the monolithic FrameUniforms
 // (a 6-field growth there would recompile every shader and bloat the
 // per-flight uniform buffer; the single BDA fits the struct's tail pad).
-// Mirrored in ddgi_common.hlsli as DdgiParams (176 bytes).
+// Mirrored in ddgi_common.hlsli as DdgiParams (224 bytes).
 struct alignas(16) DdgiParams {
     VolumeDesc volumes[kDdgiCascadeCount] = {}; // 0 two per-flight dynamic descriptors
     uint32_t volumeCount = 0;                   // 128 live dynamic volumes
@@ -96,8 +96,20 @@ struct alignas(16) DdgiParams {
     float shadowLift = 0;        // 164 display adjustment for dim diffuse GI
     uint32_t bakedKeys = 0;      // 168 packed key A (low byte), B (next byte)
     float bakedWeight = 0;       // 172 interpolation toward B in linear irradiance
+    uint64_t farField = 0;       // 176 immutable hash table and compact outer probes
+    uint32_t farMask = 0;        // 184 zero disables horizon lookup
+    float farSpacing = 0;        // 188 metres between probes
+    uint64_t pageMasks = 0;      // 192 optional per-axis candidates for a streamed flight
+    uint64_t emitters = 0;       // 200 optional fixed local lights for diffuse ray hits
+    uint64_t bakeClimate = 0;    // 208 page-only sun RGB and sky intensity per XZ column
+    float bakeSunIntensity = 0;  // 216 solar intensity before weather
+    uint32_t reserved = 0;
 };
-static_assert(sizeof(DdgiParams) == 176 && offsetof(DdgiParams, bakedPages) == 152 &&
+static_assert(sizeof(DdgiParams) == 224 && offsetof(DdgiParams, bakeClimate) == 208 &&
+              offsetof(DdgiParams, bakeSunIntensity) == 216 &&
+              offsetof(DdgiParams, pageMasks) == 192 && offsetof(DdgiParams, emitters) == 200 &&
+              offsetof(DdgiParams, farField) == 176 && offsetof(DdgiParams, farMask) == 184 &&
+              offsetof(DdgiParams, farSpacing) == 188 && offsetof(DdgiParams, bakedPages) == 152 &&
               offsetof(DdgiParams, shadowLift) == 164 && offsetof(DdgiParams, bakedKeys) == 168 &&
               offsetof(DdgiParams, bakedWeight) == 172);
 
@@ -174,8 +186,8 @@ inline constexpr uint32_t TracePhaseMask(uint32_t updateIndex,
                                          const int32_t* scroll,
                                          const uint32_t* dims,
                                          bool traceAll) {
-    const uint32_t origin = uint32_t(scroll[0]) +
-                            dims[0] * (uint32_t(scroll[1]) + dims[1] * uint32_t(scroll[2]));
+    const uint32_t origin =
+        uint32_t(scroll[0]) + dims[0] * (uint32_t(scroll[1]) + dims[1] * uint32_t(scroll[2]));
     return traceAll ? 0xfu : 1u << ((updateIndex - origin) & 3u);
 }
 
@@ -198,7 +210,8 @@ struct TracePush {
     // except the rotating subset, so only scrolled-in + a rotating 1/N of
     // carried probes are re-traced each frame (incremental tracing).
     int32_t deltaX = 0, deltaY = 0, deltaZ = 0;
-    uint32_t reset = 0;
+    static constexpr uint32_t Reset = 1u, PageBake = 2u;
+    uint32_t flags = 0;
     // Static vertex-position + triangle-index monoblock BDAs for the hardware
     // RT hit-normal fetch (the same buffers the BLAS references).
     uint64_t positions = 0, indices = 0;

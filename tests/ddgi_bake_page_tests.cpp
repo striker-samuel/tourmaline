@@ -2,6 +2,8 @@
 // CPU-only round-trip + validation contract for the DDGI baked-page payload
 // (ddgi_bake_page.h): the immutable, world-space, versioned on-disk form the
 // interactive bake persists and the non-RT / far-cascade reader reloads.
+#include <Engine/GI/ddgi_emitters.h>
+#include <Engine/GI/ddgi_far_field.h>
 #include <Engine/GI/ddgi_page.h>
 #include <Engine/GI/ddgi_page_output.h>
 #include <Engine/GI/ddgi_page_plan.h>
@@ -21,7 +23,49 @@
 
 using namespace smvk::ddgi;
 
+static void TestFarField(BakePageHeader h) {
+    namespace farGrid = tour::gi::far_ddgi;
+    const auto keyCount = h.Solar() ? tour::gi::SolarKeyCount : 1u;
+    std::vector<Irradiance> light(512 * kIrrStride * keyCount);
+    std::vector<DistanceMoments> geometry(512 * kDistanceBins, {192.f, 192.f * 192.f});
+    for (unsigned k = 0; k < keyCount; ++k)
+        for (auto tap : farGrid::Axis(5, kIrrResolution))
+            light[512 * kIrrStride * k + tap] = {{1024.f * (k + 1), 0.f, 4096.f}, 1.f};
+    light[kIrrBins].rgb[0] = 3.5f;
+    std::vector<uint8_t> data;
+    auto append = [&] {
+        return farGrid::Append(data,
+                               h,
+                               reinterpret_cast<const uint8_t*>(light.data()),
+                               reinterpret_cast<const uint8_t*>(geometry.data()));
+    };
+    assert(!append()); // fine pages never supply horizon data
+    h.spacing = tour::gi::DdgiPageSpacing(3);
+    for (float& axis : h.origin)
+        axis *= h.spacing / 2;
+    assert(append());
+    const auto accept = [](const auto&) { return true; };
+    const auto rows = farGrid::BuildIndex(data, accept);
+    assert(rows.size() == 4);
+    const auto& item = rows[farGrid::Hash(2, -1, 5) & 3];
+    assert(item.x == 2 && item.y == -1 && item.z == 5 && item.word);
+    const auto probe =
+        farGrid::Read<farGrid::Probe>(data.data() + item.word * 4 - rows.size() * sizeof(item));
+    assert(probe.valid == 32 && probe.offset[0] == 3.5f);
+    assert((probe.visibility[0] & 65535) == 16384);
+    for (unsigned k = 0; k < keyCount; ++k) {
+        const auto rgb = probe.irradiance[k][5];
+        assert(std::ldexp(float(rgb & 511), int(rgb >> 27) - 20) == 1024.f * (k + 1));
+        assert(std::ldexp(float((rgb >> 18) & 511), int(rgb >> 27) - 20) == 4096.f);
+    }
+    assert(farGrid::BuildIndex(data, [](const auto&) { return false; }).empty());
+    assert(append() && farGrid::BuildIndex(data, accept).empty()); // duplicate cell
+    data.pop_back();
+    assert(farGrid::BuildIndex(data, accept).empty());
+}
+
 static void TestPagePublication(BakePageHeader page) {
+    TestFarField(page);
     namespace fs = std::filesystem;
     using File = tour::io::StagedOutput;
     using namespace tour::gi;
@@ -131,7 +175,118 @@ static void TestDdgiHierarchy() {
     assert(plan.prototypes.at(plan.placements[1].prototype)[1] == 11);
 }
 
+static void TestDdgiPageMasks() {
+    using Masks = tour::gi::DdgiPageMasks;
+    Masks mask{};
+    auto hits = [&](float x, float y, float z) {
+        return mask.axes[0][Masks::Bucket(x)] & mask.axes[1][Masks::Bucket(y)] &
+               mask.axes[2][Masks::Bucket(z)];
+    };
+    VolumeDesc d{};
+    for (auto& dim : d.dims)
+        dim = 8;
+    for (uint32_t i = 0; i < 32; ++i) {
+        d.spacing = tour::gi::DdgiPageSpacing(i % 4);
+        const float side = 7.f * d.spacing;
+        d.origin[0] = (int(i) - 16) * side;
+        d.origin[1] = -side;
+        d.origin[2] = 3.f * side;
+        mask.Add(d, i);
+        for (int k = 0; k <= 64; ++k) {
+            const float t = float(k) / 64;
+            assert(hits(d.origin[0] + side * t, -side * t, d.origin[2] + side * t) & (1u << i));
+        }
+    }
+    // Shared endpoints must retain both bits, including the sign bit.
+    mask = {};
+    d.spacing = 2.f;
+    d.origin[0] = -14.f;
+    d.origin[1] = d.origin[2] = 0.f;
+    mask.Add(d, 1);
+    d.origin[0] = 0.f;
+    mask.Add(d, 31);
+    assert(hits(0, 0, 0) == 0x80000002u);
+    assert(hits(-.001f, 0, 0) == 2u);
+    assert(hits(0, 32, 0) == 0u);
+}
+
+static void TestDdgiEmitters() {
+    Grid grid{};
+    grid.origin[0] = 100.f;
+    grid.spacing = 2.f;
+    grid.bounces = 1;
+    grid.maxDistance = 10.f;
+    tour::gi::DdgiEmitter lamp{};
+    lamp.range = 3.f;
+    lamp.position[0] = 74.f;
+    assert(!tour::gi::CanLightGrid(lamp, grid));
+    lamp.position[0] = 75.f;
+    assert(tour::gi::CanLightGrid(lamp, grid));
+    tour::gi::DdgiEmitterSet table;
+    assert(table.Add(lamp) && table.count == 1 && table.low[0] == 72.f && table.high[0] == 78.f);
+    lamp.position[0] = -9.f;
+    lamp.range = 0.f;
+    assert(tour::gi::CanLightGrid(lamp, grid));
+    while (table.count < table.Capacity) {
+        if (!table.Add(lamp))
+            break;
+    }
+    assert(table.unlimited && table.count == table.Capacity && !table.Add(lamp));
+    assert(table.Bytes() == sizeof(table));
+}
+
+static void TestClimateLattice() {
+    using namespace tour::gi;
+    const auto columns = [](int x, int z, float spacing) {
+        std::array<std::array<float, 2>, kDdgiPageDim * kDdgiPageDim> p{};
+        DdgiPageColumns({x, 0, z}, spacing, [&](uint32_t i, float a, float b) {
+            assert(i < p.size());
+            p[i] = {a, b};
+        });
+        return p;
+    };
+    for (float spacing : {2.f, 4.f, 16.f, 192.f}) {
+        const auto page = columns(-1, -3, spacing);
+        const auto east = columns(0, -3, spacing);
+        const auto north = columns(-1, -2, spacing);
+        for (unsigned i = 0; i < kDdgiPageDim; ++i) {
+            assert(page[8 * i + 7] == east[8 * i]);
+            assert(page[56 + i] == north[i]);
+            assert(page[i][0] == (float(i) - 7.f) * spacing);
+            assert(page[i * 8][1] == (float(i) - 21.f) * spacing);
+        }
+    }
+}
+
 int main() {
+    TestClimateLattice();
+    TestDdgiEmitters();
+    TestDdgiPageMasks();
+    {
+        using Index = tour::gi::DdgiResidency;
+        Index world;
+        BakePageHeader h{};
+        h.spacing = tour::gi::DdgiPageSpacing(3);
+        h.origin[0] = h.origin[2] = -1344;
+        world.Add(h, 300);
+        // The opposite corner is twelve 112 m hash buckets away.
+        assert(world.HasCandidate({-1, 200, -1}, 128));
+        for (unsigned i = 0; i < Index::Capacity; ++i) {
+            h.spacing = 2;
+            h.origin[0] = -14 * (1.f + float(i));
+            h.origin[2] = -14;
+            world.Add(h, i);
+        }
+        auto first = world.Select({-1, 2, -1}, 512, 0);
+        assert(first.page == 300);
+        world.Commit(first);
+        auto second = world.Select({-1, 2, -1}, 512, 1);
+        assert(second.page == 0 && world.Slots()[first.slot].active);
+        assert(BakeTraceDistance(60, 192) >= 192 * std::sqrt(3.f));
+        assert(BakeTraceDistance(60, 16) == 60);
+        std::istringstream plan("-1 0 -1 3\n-1 0 -1 2\n");
+        assert(tour::gi::ReadDdgiPagePlan(plan).size() == 2);
+    }
     {
         using Index = tour::gi::DdgiResidency;
         Index cells;
@@ -199,7 +354,7 @@ int main() {
                                 "# empty",
                                 "1 2 3",
                                 "1 2 3 -1",
-                                "1 2 3 2",
+                                "1 2 3 4",
                                 "1 2 3 0 extra",
                                 "1 2 3 0\n4 a 5 1",
                                 huge.c_str()}) {
@@ -376,12 +531,21 @@ int main() {
             axis *= 2;
         assert(tour::gi::DdgiPageLayoutMatches(coarse));
         assert(tour::gi::DdgiPageName(coarse) == "c1_2_-1_5.ddgipage");
+        for (uint32_t level : {2u, 3u}) {
+            auto outside = h;
+            outside.spacing = tour::gi::DdgiPageSpacing(level);
+            for (float& axis : outside.origin)
+                axis *= outside.spacing / 2;
+            assert(tour::gi::DdgiPageLayoutMatches(outside));
+            assert(tour::gi::DdgiPageName(outside) ==
+                   "c" + std::to_string(level) + "_2_-1_5.ddgipage");
+        }
         coarse.spacing = 3.f;
         assert(!tour::gi::DdgiPageLayoutMatches(coarse));
         BakePageQueue queue;
         assert(queue.Register({1, 0, 0}));
         assert(queue.Register({1, 0, 0, 1}));
-        assert(!queue.Register({1, 0, 0, 2}));
+        assert(!queue.Register({1, 0, 0, 4}));
         assert(queue.Size() == 2);
         for (int i = 0; i < 2; ++i) {
             auto job = queue.Acquire({}, 1);

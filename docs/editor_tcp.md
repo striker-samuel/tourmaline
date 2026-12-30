@@ -398,7 +398,8 @@ anything. All other operations require active work.
 | `hour H` | Pause the preview clock at 0 ≤ H < 24 while idle. |
 | `export` | Save the complete page set to a new project folder. Requires `--editor-tcp-project`. |
 
-After the area, specify cascade (0 for 2 m, 1 for 4 m), radius (0–4 pages,
+After the area, specify cascade (0 for 2 m, 1 for 4 m, 2 for 16 m,
+3 for 192 m), radius (0–4 pages,
 always 0 for pins), solar or fixed, iterations per sun key (1–64), and the
 total published pool cap (1–1024 MiB). Each page gets one local weather
 profile. The clear, storm and heavy counts sum to the proposed area. The
@@ -2292,6 +2293,10 @@ Inspector's light creation, property and undo handlers.
 - `lighting S point` and `lighting S spot` create and select a light.
   `lighting S range R` sets metres in [0,500]. Spot `inner A` and `outer A`
   set half-angles in degrees in [0,89].
+- `lighting S bounce 1` includes the selected point or spot lamp in diffuse
+  DDGI transport. Use `0` to remove it. The status reply from `lighting S`
+  includes `bounce=0` or `bounce=1`. Changes use the Inspector undo history.
+  See [fixed lamps](world_probes.md#fixed-lamps) for bake requirements.
 - `layout S light` opens the dual view. `lighting S lens` reports validity,
   world eye, forward and full vertical field of view. For a point light,
   `lighting S face N` chooses +X, -X, +Y, -Y, +Z or -Z (0 through 5).

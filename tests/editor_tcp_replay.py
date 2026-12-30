@@ -2174,6 +2174,8 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
             expect(f"{pages} hour 11.25", hour=11.25)
             fixed = expect(f"{pages} plan pivot 0 0 fixed 1 64", pages=1, keys=1)
             assert int(fixed["bytes"]) >= 8 * 1024**2
+            for level in (2, 3):
+                expect(f"{pages} plan pivot {level} 0 solar 2 64", pages=1, keys=10, issue="none")
             large = expect(f"{pages} plan terrain 1 4 solar 2 64", pages=81, keys=10, issue="over_budget")
             assert sum(int(large[k]) for k in ("clear", "storm", "heavy")) == 81
             assert client.request(f"v2 {pages} start terrain 1 4 solar 2 64") == "v2 error over_budget"

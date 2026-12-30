@@ -496,6 +496,20 @@ void EditorApp::DrawInspector() {
                         node, "shadow", c.beforeVec4, c.beforeNum, c.beforeFlag, c.beforeText);
                     Do(c);
                 }
+                const bool bounce = (li->flags & tour::SceneLight::kSceneLightFlag_DdgiBounce) != 0;
+                if (attr::Bool("DDGI bounce",
+                               bounce,
+                               "Fixed local lamps only. Adds indirect light to live probes and "
+                               "page bakes. Rebuild lighting after edits. Uses the steady, "
+                               "unfiltered light colour and cone.")) {
+                    EditCmd c{};
+                    c.verb = EditVerb::SetLightAttr;
+                    c.node = node;
+                    c.lightAttr = "ddgiBounce";
+                    c.beforeFlag = bounce;
+                    c.afterFlag = !bounce;
+                    Do(c);
+                }
             }
             if (isSpot) {
                 // Spot COOKIE (gobo): a .texture asset path (or image URI)

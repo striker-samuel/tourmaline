@@ -1,12 +1,15 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "light.hlsli"
 #include "common.hlsli"
+#include "shadows.hlsli"
 #include "material_coverage.hlsli"
 #include "environment.hlsli"
+#include "ddgi_surface.hlsli"
 
 // Gray clay debug view (combo/env only — no free F-key; see ViewMode::Clay):
-// a uniform neutral-gray Lambert material (sun + analytic sky, no textures,
+// a uniform neutral-gray Lambert material (sun + diffuse GI, no textures,
 // no specular, no emissive) so the geometry FORM and lighting read without
 // albedo noise — the lookdev "clay render" discipline. Pairs with the flat
 // FS family contract: same PSIn as default_unlit over default.vert (direct
@@ -90,16 +93,22 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     if (FlipMaterialNormal(mat, IN.isFrontFace))
         n = -n;
 
-    // Neutral clay albedo (a warm matte gray — reads as the "clay" tone).
-    const float3 clay = float3(0.72f, 0.71f, 0.70f);
+    // Match the diffuse albedo used for the probe-only view.
+    const float3 clay = 0.72f;
 
-    // Sun Lambert diffuse + analytic sky ambient. The sun rides the env
+    // Shadowed Lambert diffuse plus indirect light. The sun rides the env
     // block (same values the lit path's sky/IBL read), so the clay's form
     // and terminator match F1 without textures or specular.
     const float3 sunDir = normalize(env.sunDirection.xyz + 1e-9f);
     const float ndl = max(dot(n, sunDir), 0.0f);
-    const float3 sunLight = env.sunColor.rgb * max(env.sunColor.w, 0.0f) * ndl;
-    const float3 sky = EvaluateIrradiance(n, env);
+    float visibility = 1.f;
+    if (ndl > 0.f && pc.numCascades > 0) {
+        Light sun = pc.bLights.Get().lights[0];
+        if (sun.shadow_map_index >= 0)
+            visibility = GetShadowFactorCascadedFromPC(pc.comparisonSamplerId, IN.worldPos, n, sun);
+    }
+    const float3 sunLight = env.sunColor.rgb * max(env.sunColor.w, 0.0f) * (ndl * visibility);
+    const float3 sky = .96f * DdgiSurfaceDiffuse(frame, IN.worldPos, n, n, EvaluateIrradiance(n, env));
 
     float3 color = clay * (sunLight / 3.14159265f + sky);
 

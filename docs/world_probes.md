@@ -37,11 +37,75 @@ A cell contains 8 × 8 × 8 probes at 2 or 4 m spacing. To add vertical
 layers or contiguous corridors, extend the job's `pages` array in
 `districts.json` and its matching `pages.txt` before baking. Each line in
 the text file is `x y z cascade` with integer grid coordinates and cascade
-0 or 1. Registration uses floor division even west or south of the origin.
+from the table below. Registration uses floor division even west or south
+of the origin.
 The renderer rejects more than 512 unique pages per bake. Keep jobs local
 to the camera and small enough for available memory. Each ten-key page
 uses 6.08 MiB before packaging. The planner groups sites into 256 m
 districts, with up to 16 sites per job by default.
+
+## Continuous terrain coverage
+
+Use `coverage` for diffuse lighting across a landmass. The planner needs
+NumPy and Pillow. It scans every height texel in the footprint of each
+cell, including the bilinear filter support on either side of tile seams.
+It excludes regions wholly below sea level. The vertical envelope runs
+from the higher of sea level and the lowest sample, less `--margin`
+(default 24 m), to the highest sample plus `--canopy` (default 64 m).
+An envelope includes space for structures, but it does not inspect their
+meshes. Check basements, towers and bridges separately.
+
+| Level | Probe spacing | Cell side | Typical use |
+| --- | ---: | ---: | --- |
+| 0 | 2 m | 14 m | Rooms and doors |
+| 1 | 4 m | 28 m | Streets and courtyards |
+| 2 | 16 m | 112 m | Approaches and hillsides |
+| 3 | 192 m | 1344 m | Distant terrain |
+
+```powershell
+python tools/world_probe_plan.py coverage $terrain --sea-level 29
+python tools/world_probe_plan.py coverage $terrain --sea-level 29 --level 3 --out island
+python tools/world_probe_plan.py coverage $terrain --sea-level 29 --level 2 --bounds -3680 9700 -3100 10280 --out approach
+```
+
+Leave off `--out` for a count and byte estimate. The level 3 field has a
+464-page limit so its resident directional copy fits a single 64 MiB pool.
+The planner checks this budget before writing or baking a plan and again
+when combining plans. `--batch` sets the number of
+pages per bake job (default 384, maximum 512). Coverage jobs have no
+cubemap sites. A separate `plan` job can supply authored pins and local
+detail. Keep each signed XYZ and level combination unique across jobs.
+
+## Weather on shared faces
+
+A bake samples the weather channel at the 8 × 8 world lattice columns
+of each page. All heights in a column use the same local ground climate.
+This keeps a shared probe independent of the page and the baking camera.
+Sky intensity interpolates with daylight. The local storm response tints
+and attenuates the sun. The DDGI fingerprint includes the storm and
+daylight sky multipliers from those columns. Recook previous bakes on
+worlds with weather. The runtime reads the same probe records as before.
+
+## Fixed lamps
+
+Enable **DDGI bounce** in the light Inspector on stationary spot and point
+lights that should illuminate nearby surfaces indirectly. New lights default
+to off. The scene stores the choice on the light, for example
+
+```text
+setLightAttr -ref 0 -at ddgiBounce -type "bool" -v on;
+```
+
+The live trace and the offline bake sample the fixed colour, intensity,
+range and cone at each diffuse hit. They trace a shadow segment to the lamp
+against the ray scene. Cookies and animated light functions affect direct
+lighting only. The separate static flag controls whether a light is omitted
+from forward shading. Leave it off for a lamp that also needs direct light.
+
+The renderer filters lamps against the reach of the active probe grids.
+Up to 64 qualifying lamps participate per flight. Additional lamps are
+skipped in scene order with a warning. A fixed lamp contributes at every
+solar key. Rebake the pages after moving a lamp or changing its settings.
 
 ## Bake, collect and package
 
@@ -61,13 +125,17 @@ Use `--job=-16_27_0` to select an individual job by ID. Completed jobs
 can stay in the same survey while new ones run. Existing output logs and
 face paths prevent accidental overwrites. Jobs use the same ten sun keys
 for both lighting systems. The DDGI run uses 3840 × 2160 at 0.75 scale.
-The separate cubemap sweep renders 512 × 512 linear HDR faces and resolves
+For a long offline bake, `--compact-preview` reduces the DDGI host window
+to 640 × 360 while retaining the probe dimensions, ray count and sun keys.
+Use the normal size for performance comparisons. The separate cubemap sweep renders 512 × 512 linear HDR faces and resolves
 to 128 × 128 before filtering. Allow 240 MiB of raw faces per site.
 
 Use `collect survey joined --also survey2` for disjoint districts from
 the same world. Collection checks expected page names, layout, solar
 headers, lengths, duplicate positions and the face data before publishing
-the output. Use a fresh output path. Copy `joined/capture.radiance` to the
+the output. Use a fresh output path. A DDGI-only collection produces
+`ddgimanifest` and the page files. For collections with reflection sites,
+copy `joined/capture.radiance` to the
 registered capture source plus the suffix `.radiance`, e.g.
 `content/gi/cubemaps/<guid>.cubemanifest.radiance` for a `giAsset` of kind
 `captures`. Supply these options to the normal project cook and package steps.
@@ -94,6 +162,18 @@ otherwise use full residency. The streamed table selects at most 32 nearby
 pages, transfers one immutable page per frame within the shared 8 MiB
 scene upload allowance and waits for readers before reusing a slot.
 Previously uploaded pages can remain cached outside the active table.
+The window reserves up to ten entries for horizon pages, prioritizing the
+nearest broad page at startup. The remaining entries follow the closest
+local cells. Full pages win in order of increasing spacing, with manifest
+order breaking ties at a shared face.
+
+Pak projects the coarsest level onto six directional lobes for each probe
+and sun key. The compact `.ddgifar` record also stores relocation and
+directional visibility moments. The renderer accepts only records matching
+validated source pages and uses this resident field when the full window
+misses. Missing or invalid data can still leave holes. An indexed page
+count measures which inputs loaded, while the cascade view shows which
+probes contributed at the visible surfaces.
 Enable `TOURMALINE_HITCH_LOG` with a positive millisecond threshold for
 `DdgiStream` events. Use the cascade view to check actual coverage.
 

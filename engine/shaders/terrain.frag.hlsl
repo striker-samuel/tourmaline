@@ -20,6 +20,7 @@
 #include "gpu_scene_palette.hlsli"
 #include "cloud_layers.hlsli"
 #include "environment.hlsli"
+#include "ddgi_surface.hlsli"
 #include "canopy_lighting.hlsli"
 #include "local_lighting.hlsli"
 
@@ -354,10 +355,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         if (DebugSurfaceColor(view, albedo, geometric, N, frame.exposure, debugColor))
             return float4(debugColor, 1.f);
         if (view == VIEW_CLAY)
-        {
-            float3 sun = env.sunColor.rgb * max(env.sunColor.w, 0.f) * saturate(dot(geometric, L));
-            return float4(float3(.72f,.71f,.70f) * (sun / 3.14159265f + EvaluateIrradiance(geometric, env)), 1.f);
-        }
+            N = ground.shadowNormal;
         // TerrainGroundSurface is dielectric. Use the actual G-buffer roughness.
         float gain = 1.f / max(frame.exposure, 1.e-6f);
         if (view == VIEW_VERTEX_COLORS)
@@ -508,6 +506,11 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         float ridge = clamp(relief * 2.4f, -1.f, 1.f);
         float fade = smoothstep(180.f / 600.f, 1.f, viewDepth / frame.terrainRidgeDistance);
         skyE *= 1.f + fade * (.34f * ridge - .22f * abs(ridge));
+    }
+    skyE = DdgiSurfaceDiffuse(frame, IN.worldPos, ground.shadowNormal, N, skyE);
+    if (view == VIEW_CLAY) {
+        float3 direct = beam * shadow * NdotL;
+        return float4(.72f * (direct / PI + .96f * skyE), 1.f);
     }
     float3 diffuse = sunE;
     [branch] if (ground.scatter > 0.f)

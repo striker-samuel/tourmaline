@@ -191,7 +191,9 @@ float DdgiOuterWeight(DdgiParams params, float3 cameraPos, float3 worldPos)
     // (EMA re-convergence on scroll) while the baked pages are a frozen
     // snapshot, so the two differ at the seam. A tight fade turns that
     // mismatch into a moving brightness pop; a wide one spreads it out.
-    return 1.0f - smoothstep(0.55f * min(saturate(params.crossFade), 0.8f), 1.0f, reach);
+    const float start = params.volumeCount == 1u ? saturate(params.crossFade)
+                                                : 0.55f * min(saturate(params.crossFade), 0.8f);
+    return 1.0f - smoothstep(start, 1.0f, reach);
 }
 
 DdgiSampleResult DdgiCombineSamples(DdgiSampleResult fine, DdgiSampleResult coarse, float t)
@@ -352,20 +354,35 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
     return result;
 }
 
+#include "ddgi_far.hlsli"
+
 // Sample the published world-space pages. Both slots address the same
 // snapshot. At shared boundaries the first valid page wins.
 DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
                                       float3 geomN, float3 N)
 {
-    DdgiSampleResult r;
-    r.irradiance = float3(0.0, 0.0, 0.0);
-    r.valid = 0.0;
-    if (params.bakedPageCount == 0u)
-        return r;
     const uint count = min(params.bakedPageCount, DDGI_MAX_BAKED_PAGES);
-    [loop]
-    for (uint v = 0; v < count; ++v)
+    // DdgiPageMasks. The first set bit always names the highest-priority
+    // remaining descriptor. Small resident/editor sets have no table.
+    uint candidates = 0u;
+    [branch] if (params.pageMasks != 0u)
     {
+        uint3 bin = uint3(int3(floor(worldPos * (1.f / 32.f)))) & 127u;
+        uint3 bytes = (bin + uint3(0u, 128u, 256u)) * 4u;
+        candidates = vk::RawBufferLoad<uint>(params.pageMasks + bytes.x)
+                   & vk::RawBufferLoad<uint>(params.pageMasks + bytes.y)
+                   & vk::RawBufferLoad<uint>(params.pageMasks + bytes.z);
+    }
+    [loop]
+    for (uint row = 0u; row < count; ++row)
+    {
+        uint v = row;
+        if (params.pageMasks != 0u) {
+            if (!candidates)
+                break;
+            v = firstbitlow(candidates);
+            candidates &= candidates - 1u;
+        }
         const DdgiVolumeDesc d = params.bakedPages.Get().values[v];
         const float3 vmin = float3(d.originX, d.originY, d.originZ);
         const float3 vmax = vmin + (float3(d.dimX, d.dimY, d.dimZ) - 1.0f) * d.spacing;
@@ -381,7 +398,7 @@ DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
                 return s;
         }
     }
-    return r;
+    return DdgiFarField(params, worldPos, geomN, N);
 }
 
 // Per-cascade contribution for the color-coded cascade debug view: the fine
