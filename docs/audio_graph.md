@@ -431,6 +431,28 @@ Profile character{"character", graphId, steps, 2};
 GraphBackend backend(ctx.audio(), &character, 1);
 ```
 
+### Weighted variations
+
+Use relative integer weights to make a common impact more frequent than
+two rare variants. The profile borrows both arrays until binding completes.
+
+```cpp
+using namespace app::audio;
+const char* variants[] = {"common", "crack", "ring"};
+const uint32_t chances[] = {8, 1, 1};
+Route hit{"Impact", "", "", variants, 3, Selection::Weighted, 0, chances, 3};
+```
+
+Weighted draws with replacement, giving the common impact an 80% chance on
+each post. WeightedNoRepeat removes the previous cue and redistributes its
+probability among the remaining choices in proportion to their weights.
+This changes long-run frequencies. Two choices alternate and a single cue
+can repeat. The seed and route order determine the sequence.
+
+Both modes require distinct cues and one positive weight per cue. The sum
+must fit in uint32_t. Omit the weight table for Sequence and RandomNoRepeat.
+A failed bind preserves the previous program and its variation history.
+
 ### Adding a Wwise adapter
 
 Implement the two interfaces in a separate SDK-dependent target. Replace
@@ -470,3 +492,30 @@ The existing offline mixer suite additionally checks that an event transition
 changes PCM levels, stop silences playback and destroying one emitter leaves
 another instance intact. In Sample 04 the bells start in clear weather,
 darken over ten seconds and transition to the storm over two seconds.
+
+### Inspecting event decisions
+
+On the game thread, enable tracing on a suspect emitter before reproducing
+the problem. Query through the interface without casting to GraphEmitter.
+
+```cpp
+emitter.enableTrace(true);
+emitter.post("WeatherChanged");
+app::audio::TraceEntry row;
+if (const auto* trace = emitter.trace(); trace && trace->read(0, row)) {
+    // row.outcome, row.cue and row.fadeSeconds describe the latest request.
+}
+auto state = emitter.playback(); // latest published mixer snapshot
+emitter.enableTrace(false);
+```
+
+The graph adapter allocates a 64-entry ring on enable. Re-enabling keeps
+history. Disabling releases the ring and invalidates its pointer. Read by
+age (zero is newest). Serial numbers and rejection counts survive wrap.
+Names are copied up to 63 bytes with a truncation flag. Parameter entries
+record the input and number of writes. A rejected post has no cue
+(UINT32_MAX) and leaves the previous successful dispatch intact.
+
+Playback can lag requests by a mixer update. Playing does not imply audible
+output. Inactive means an invalid instance. Other backends can return Unknown
+and a null trace. The history records gameplay decisions, not mixer voices.

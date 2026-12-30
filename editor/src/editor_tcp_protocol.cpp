@@ -1345,10 +1345,10 @@ Request control(Text rest, Text token, bool& authorized) {
             a.pages = PageOp::Hour;
         else if (n == 9 && (args[2] == "plan" || args[2] == "start")) {
             a.pages = args[2] == "plan" ? PageOp::Plan : PageOp::Start;
-            constexpr std::array<Text, 3> areas{"pivot", "terrain", "pins"};
+            constexpr std::array<Text, 5> areas{"pivot", "terrain", "pins", "volumes", "landscape"};
             if (!choice(args[3], areas, p.area) || !number(args[4], p.cascade) || p.cascade < 0 ||
                 p.cascade > 3 || !number(args[5], p.radius) || p.radius < 0 || p.radius > 4 ||
-                (p.area == PageArea::Pins && p.radius) ||
+                ((p.area == PageArea::Pins || p.area == PageArea::Volumes) && p.radius) ||
                 (args[6] != "solar" && args[6] != "fixed") || !number(args[7], p.iterations) ||
                 p.iterations < 1 || p.iterations > 64 || !number(args[8], p.budget) ||
                 p.budget < 1 || p.budget > 1024)

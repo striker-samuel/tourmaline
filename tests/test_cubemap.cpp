@@ -48,14 +48,13 @@ void TestProbeCensus() {
     row.solar = true;
     row.diffuse.resize(SolarKeyCount);
     level.Capture(row, [](uint8_t key) { return key != 8; });
-    Check(level.sites.diffuse == 1 && level.sites.reflections == 1 &&
-              level.solar[8].diffuse == 1 && level.solar[8].reflections == 0 &&
-              level.missingTextures == 1,
+    Check(level.sites.diffuse == 1 && level.sites.reflections == 1 && level.solar[8].diffuse == 1 &&
+              level.solar[8].reflections == 0 && level.missingTextures == 1,
           "census.one-site-multiple-keys");
     row.diffuseOnly = true;
     level.Capture(row, [](uint8_t) { return true; });
-    Check(level.sites.diffuse == 2 && level.sites.reflections == 1 &&
-              level.solar[4].diffuse == 2 && level.solar[4].reflections == 1,
+    Check(level.sites.diffuse == 2 && level.sites.reflections == 1 && level.solar[4].diffuse == 2 &&
+              level.solar[4].reflections == 1,
           "census.diffuse-only");
     live.Resident(true, false, {7, 8, .25f}, true, true);
     live.Resident(true, false, {4, 4, 0}, true, false);
@@ -65,13 +64,14 @@ void TestProbeCensus() {
           "census.actual-resident-keys");
     live.Resident(false, true, {0, 1, .2f}, true, true);
     live.Resident(false, false, {}, true, false);
-    Check(live.fixed.reflections == 1 && live.day.reflections == 1 &&
-              live.night.reflections == 1 && live.solar[1].reflections == 0,
+    Check(live.fixed.reflections == 1 && live.day.reflections == 1 && live.night.reflections == 1 &&
+              live.solar[1].reflections == 0,
           "census.separate-legacy-pairs");
     level.Page(true, 512);
     level.Page(false, 512);
     Check(level.sites.ddgi == 1024 && level.fixed.ddgi == 512 &&
-              std::all_of(level.solar.begin(), level.solar.end(),
+              std::all_of(level.solar.begin(),
+                          level.solar.end(),
                           [](const auto& k) { return k.ddgi == 512; }),
           "census.ddgi-counts-sites-once");
 }
@@ -95,6 +95,30 @@ void TestSolarDiffuseProbes() {
     Check(rising.a == 3 && rising.b == 4 && setting.a == 9 && setting.b == 8 &&
               std::abs(rising.weight - .5f) < 1e-5f && rising.weight == setting.weight,
           "solar.separate-azimuths-same-elevation");
+    // Deliberately dissimilar synthetic east/west irradiances expose an
+    // instantaneous swap even when the elevation interpolation is correct.
+    auto solarSample = [](float azimuth, float elevation, bool physical) {
+        tour::daynight::Lighting l{};
+        l.active = true;
+        l.sun = {azimuth, elevation};
+        const auto p = SolarPair(l);
+        const auto bits = PackDdgiKeys(p, l, physical);
+        const auto endpoint = [](unsigned k) { return k >= 3 && k <= 9 ? 12u - k : k; };
+        const auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
+        const unsigned a = bits & 255u, b = (bits >> 8) & 255u;
+        return mix(mix(a, b, p.weight),
+                   mix(endpoint(a), endpoint(b), p.weight),
+                   float(bits >> 16) / 65536.f);
+    };
+    for (float h : {1.f, 3.f, 7.5f, 12.f, 32.f, 50.f, 75.f}) {
+        Check(std::abs(solarSample(179.999f, h, true) - solarSample(180.001f, h, true)) < .001f,
+              "ddgi.physical-south-continuity");
+        Check(std::abs(solarSample(359.999f, h, true) - solarSample(.001f, h, true)) < .001f,
+              "ddgi.physical-north-continuity");
+    }
+    Check(solarSample(180.f, 12.f, true) == 6.f && solarSample(180.f, 12.f, false) == 4.f &&
+              solarSample(270.f, 12.f, true) == 8.f && PackDdgiKeys({}, light, true) == 0,
+          "ddgi.half-at-meridian-preserve-artistic-away-and-authored");
     light.sun.elevation = -15;
     Check(SolarPair(light).a == 1 && SolarPair(light).weight == 0, "solar.night-clamp");
 

@@ -402,6 +402,8 @@ anything. All other operations require active work.
 | Action after `pages S` | Result |
 | --- | --- |
 | `plan terrain 1 1 solar 16 64` | Preview a 3 × 3 patch of broad pages following the local ground. |
+| `plan volumes 0 0 solar 16 256` | Preview every SpatialVolume_DDGI_ box, including upper floors. |
+| `plan landscape 1 1 solar 16 256` | Combine local terrain relief with all DDGI boxes in the scene. |
 | `start pivot 0 0 solar 16 64` | Add one fine page at the pivot, using adaptive sun samples. |
 | `start pins 0 0 fixed 16 64` | Add the unique cells containing reflection pins under a paused sun. |
 | `pause` or `resume` | Stop after draining the pending readback, or continue dirty work. |
@@ -411,7 +413,7 @@ anything. All other operations require active work.
 
 After the area, specify cascade (0 for 2 m, 1 for 4 m, 2 for 16 m,
 3 for 192 m), radius (0–4 pages,
-always 0 for pins), solar or fixed, iterations per sun key (1–64), and the
+always 0 for pins and volumes), solar or fixed, iterations per sun key (1–64), and the
 total published pool cap (1–1024 MiB). Each page gets one local weather
 profile. The clear, storm and heavy counts sum to the proposed area. The
 budget includes existing pools and their unused capacity. A refused batch

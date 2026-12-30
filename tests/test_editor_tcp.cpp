@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
+#include "editor_ddgi_coverage.h"
 #include "editor_tcp_names.h"
 #include "editor_tcp_pixels.h"
 #include "editor_tcp_protocol.h"
@@ -776,7 +777,30 @@ void renderProtocol(const auto& action, const std::string& guid) {
                              "v2 resolution 1 grid 20.5",
                              "v2 resolution 1 preset /x"})
         assert(!action(line).action);
+    {
+        using editor::coverage::AddBox;
+        struct Cell {
+            int32_t x, y, z;
+            uint32_t cascade;
+            auto operator<=>(const Cell&) const = default;
+        };
+        std::set<Cell> cells;
+        assert(!AddBox(cells, {-14, -14, 0}, {0, 28, 14}, 14, 0, 512));
+        assert(cells.size() == 3 && cells.contains({-1, -1, 0, 0}) && cells.contains({-1, 1, 0, 0}));
+        assert(!AddBox(cells, {-12, 0, 2}, {-1, 28, 10}, 14, 0, 512) && cells.size() == 3);
+        assert(!AddBox(cells, {-14, -14, 0}, {0, 28, 14}, 28, 1, 512) && cells.size() == 5);
+        assert(AddBox(cells, {0, 0, 0}, {0, 1, 1}, 14, 0, 512));
+        assert(AddBox(cells, {0, 0, 0}, {1e30, 1, 1}, 14, 0, 512));
+        assert(AddBox(cells, {0, 0, 0}, {14, 14 * 513, 14}, 14, 0, 512));
+        assert(cells.size() == 5);
+        assert(AddBox(cells, {0, 0, 0}, {1, 1, 1}, 14, 0, 5));
+    }
     assert(action("v2 pages 1").action->pages == PageOp::Status);
+    const auto volumes = action("v2 pages 1 plan volumes 0 0 solar 16 512");
+    assert(volumes.action && volumes.action->plan.area == PageArea::Volumes);
+    assert(!action("v2 pages 1 plan volumes 0 1 solar 16 512").action);
+    const auto relief = action("v2 pages 1 start landscape 1 4 fixed 16 512");
+    assert(relief.action && relief.action->plan.area == PageArea::Landscape);
     const auto plan = action("v2 pages 1 plan terrain 1 4 solar 16 512");
     assert(plan.action && plan.action->plan.area == PageArea::Terrain &&
            plan.action->plan.radius == 4);

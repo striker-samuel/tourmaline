@@ -418,13 +418,17 @@ void TestInstances() {
         using namespace app::audio;
         const char* names[] = {"calm", "storm"};
         const Route routes[] = {{"Weather", "", "", names, 2, Selection::Sequence, 0.1f}};
-        const Profile profile{"forest", 1, routes, 1};
+        const Point points[] = {{0, 0}, {1, 1}};
+        const Curve curve{"Strength", "wind", points, 2};
+        const Profile profile{"forest", 1, routes, 1, &curve, 1};
         Program program;
         Check(program.bind(profile, doc, 42, err), "ag.events.bind");
         const auto h = audio.CreateInstance(doc, ResolveClip, &resolver, &err);
         {
             GraphEmitter owner(audio, AudioInstance(audio, h), std::move(program));
             IEmitter& emitter = owner;
+            Check(!emitter.trace(), "ag.trace.disabled");
+            emitter.enableTrace(true);
             Check(emitter.post("Weather"), "ag.events.start");
             const float calm = pump(4);
             Check(!emitter.post("Missing") && !emitter.post("Weather", -1.0f),
@@ -434,7 +438,26 @@ void TestInstances() {
                       Near(owner.lastDispatch()->fadeSeconds, 0.15f),
                   "ag.events.diagnostic");
             Check(pump(12) > calm + 0.05f, "ag.events.audible-transition");
+            TraceEntry entry{};
+            const auto* history = emitter.trace();
+            Check(history && history->rejected() == 2 && history->read(0, entry) &&
+                      entry.cue == 1 && Near(entry.fadeSeconds, 0.15f) &&
+                      history->read(1, entry) && entry.outcome == Outcome::InvalidFade &&
+                      history->read(2, entry) && entry.outcome == Outcome::NoRoute,
+                  "ag.trace.routing");
+            Check(emitter.playback() == Playback::Playing, "ag.trace.playing");
             Check(emitter.stop() && pump(4) < 0.001f, "ag.events.stop");
+            Check(emitter.playback() == Playback::Stopped && history &&
+                      history->read(0, entry) && entry.operation == Operation::Stop,
+                  "ag.trace.stopped");
+            Check(!emitter.setSwitch("Unknown", "Ice") && history &&
+                      history->read(0, entry) && entry.outcome == Outcome::UnknownSwitch,
+                  "ag.trace.switch");
+            Check(emitter.setParameter("Strength", 0.5f) && history &&
+                      history->read(0, entry) && entry.writes == 1 && Near(entry.input, 0.5f),
+                  "ag.trace.parameter");
+            emitter.enableTrace(false);
+            Check(!emitter.trace(), "ag.trace.released");
         }
         Check(!audio.IsInstanceAlive(h) && audio.IsInstanceAlive(handle), "ag.events.ownership");
         pump(1);

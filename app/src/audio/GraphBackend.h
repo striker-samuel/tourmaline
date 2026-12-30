@@ -38,13 +38,36 @@ class GraphEmitter final : public IEmitter {
     GraphEmitter& operator=(const GraphEmitter&) = delete;
     ~GraphEmitter() override { engine_.DestroyInstance(instance_.handle()); }
 
+    void enableTrace(bool enabled) override {
+        if (!enabled)
+            trace_.reset();
+        else if (!trace_)
+            trace_ = std::make_unique<EventTrace>();
+    }
+    const EventTrace* trace() const override { return trace_.get(); }
+    Playback playback() const override {
+        if (!instance_)
+            return Playback::Inactive;
+        return instance_.playing() ? Playback::Playing : Playback::Stopped;
+    }
+
     bool post(const char* event, std::optional<float> fadeSeconds = std::nullopt) override {
+        Dispatch d{UINT32_MAX, 0};
+        Outcome result = Outcome::Accepted;
         if (fadeSeconds && (!std::isfinite(*fadeSeconds) || *fadeSeconds < 0))
-            return false;
-        Dispatch d{};
-        if (!instance_ || !program_.resolve(event, d))
-            return false;
+            result = Outcome::InvalidFade;
+        else if (!instance_)
+            result = Outcome::Inactive;
+        else if (!program_.resolve(event, d))
+            result = Outcome::NoRoute;
         d.fadeSeconds = fadeSeconds.value_or(d.fadeSeconds);
+        if (trace_) {
+            auto& e = trace_->record(Operation::Post, result, event);
+            e.cue = d.cue;
+            e.fadeSeconds = d.fadeSeconds;
+        }
+        if (result != Outcome::Accepted)
+            return false;
         last_ = d;
         if (d.fadeSeconds > 0)
             instance_.crossFade(d.cue, d.fadeSeconds);
@@ -57,21 +80,46 @@ class GraphEmitter final : public IEmitter {
     const Dispatch* lastDispatch() const { return last_.cue == UINT32_MAX ? nullptr : &last_; }
 
     bool setSwitch(const char* group, const char* value) override {
-        return instance_ && program_.setSwitch(group, value);
+        Outcome result = Outcome::Accepted;
+        if (!instance_)
+            result = Outcome::Inactive;
+        else if (!program_.setSwitch(group, value))
+            result = Outcome::UnknownSwitch;
+        if (trace_)
+            trace_->record(Operation::Switch, result, group, value);
+        return result == Outcome::Accepted;
     }
     bool setParameter(const char* name, float value) override {
-        return instance_ && program_.apply(name, value, [&](uint32_t id, float v) {
+        Outcome result = Outcome::Accepted;
+        uint32_t writes = 0;
+        auto write = [&](uint32_t id, float v) {
             instance_.set(id, v);
-        });
+            ++writes;
+        };
+        if (!instance_)
+            result = Outcome::Inactive;
+        else if (!std::isfinite(value))
+            result = Outcome::InvalidInput;
+        else if (!program_.apply(name, value, write))
+            result = Outcome::UnknownControl;
+        if (trace_) {
+            auto& e = trace_->record(Operation::Parameter, result, name);
+            e.input = value;
+            e.writes = writes;
+        }
+        return result == Outcome::Accepted;
     }
     bool stop() override {
-        if (!instance_)
-            return false;
-        instance_.stop();
-        return true;
+        const bool active = bool(instance_);
+        if (trace_)
+            trace_->record(Operation::Stop, active ? Outcome::Accepted : Outcome::Inactive);
+        if (active)
+            instance_.stop();
+        return active;
     }
 
   private:
+    std::unique_ptr<EventTrace> trace_;
     tour::AudioEngine& engine_;
     tour::AudioInstance instance_;
     Program program_;

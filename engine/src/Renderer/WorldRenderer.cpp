@@ -7384,10 +7384,12 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight,
     if (usePages && DdgiRequested() && BakedDdgiAvailable()) {
         if (m_ddgiBakedPages.front().header.Solar()) {
             const auto pair = CurrentSolarPair();
-            ddgiParams.bakedKeys = uint32_t(pair.a) | (uint32_t(pair.b) << 8);
+            ddgiParams.bakedKeys =
+                gi::PackDdgiKeys(pair, m_clockLighting, m_settings.TimeOfDay().physical);
             ddgiParams.bakedWeight = pair.weight;
-            if (m_headlessPins.hitchLogMs > 0 && m_ddgiLoggedKeys != ddgiParams.bakedKeys) {
-                m_ddgiLoggedKeys = ddgiParams.bakedKeys;
+            const uint32_t keyIds = ddgiParams.bakedKeys & 0xffffu;
+            if (m_headlessPins.hitchLogMs > 0 && m_ddgiLoggedKeys != keyIds) {
+                m_ddgiLoggedKeys = keyIds;
                 if (!m_clockLighting.active || !m_settings.TimeOfDay().blendProbes) {
                     // Slot zero uses the authored light. A disabled clock holds
                     // placeholder angles that do not describe the selected bake.
