@@ -20,6 +20,45 @@ class Surface:
 
 
 class ProbePlanTests(unittest.TestCase):
+    def test_weather_override_is_shared_by_the_trace_and_the_cube_sweep(self):
+        from unittest.mock import patch
+
+        def run(*cmd, env, stdout, **kwargs):
+            calls.append(env.get("TOURMALINE_WEATHER"))
+            self.assertEqual(env["TOURMALINE_PIPELINE_CACHE_DIR"], "warm")
+            if "TOURMALINE_PROBE_SWEEP" in env:
+                Path(stdout.name).with_name("59.rgba32f").touch()
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.dict(planner.os.environ, TOURMALINE_WEATHER="heavyStorm",
+                        TOURMALINE_PIPELINE_CACHE_DIR="warm"), \
+             patch.object(planner.subprocess, "run", run), patch.object(planner, "validate_page"):
+            for name in (None, *planner.WEATHER_PROFILES):
+                root = Path(tmp) / str(name)
+                calls = []
+                job = dict(id="pier", pages=[[0, 0, 0, 0]], eye=[0, 1, 0],
+                           probes=[[0, 1, 0, 10]])
+                planner.write_jobs(root, dict(weather=name, jobs=[job], pins=[]))
+                planner.bake_jobs(root, root / "benchmark", root / "input.pak", [])
+                self.assertEqual(calls, [name, name])
+                self.assertEqual(planner.collection_jobs([root])[1], 1)
+                # A subsequent change cannot relabel a completed district.
+                (root / "districts.json").write_text(json.dumps(dict(
+                    weather=None if name else "storm", jobs=[job], pins=[])))
+                with self.assertRaisesRegex(ValueError, "weather|Weather"):
+                    planner.collection_jobs([root])
+
+    def test_mixed_weather_and_unknown_weather_fail_before_collection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a", Path(tmp) / "b"
+            with self.assertRaisesRegex(ValueError, "Unknown weather"):
+                planner.write_jobs(a, dict(weather="mist", jobs=[], pins=[]))
+            self.assertFalse(a.exists())
+            planner.write_jobs(a, dict(weather="storm", jobs=[], pins=[]))
+            planner.write_jobs(b, dict(jobs=[], pins=[]))
+            with self.assertRaisesRegex(ValueError, "different weather"):
+                planner.collection_jobs([a, b])
+
     def test_world_budget_preflight_and_aggregate(self):
         def job(name, x, n):
             return dict(id=name, probes=[], eye=[0, 0, 0],

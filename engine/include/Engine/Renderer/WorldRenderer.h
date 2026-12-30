@@ -3796,6 +3796,14 @@ class WorldRenderer : public IRenderer {
     void FlushBenchmarkReport();
     // Capture only scalar values and static names. Printing during uniform
     // preparation makes a blocked diagnostic stream look like rendering work.
+    // Mirror the small set of lighting inputs published for shading. This is
+    // CPU-side metadata, independent of the requested mode and any GPU readback.
+    struct DdgiPublication {
+        uint32_t liveGrids = 0;
+        uint32_t bakedPages = 0;
+        bool farField = false;
+    };
+    DdgiPublication m_ddgiPublished{};
     struct LightingSample {
         uint64_t frame;
         const char* profile;
@@ -3803,6 +3811,7 @@ class WorldRenderer : public IRenderer {
         float temperature, storm, rain, wind, extinction, heat, ibl;
         bool ssr, ssgi, grid;
         int steps;
+        DdgiPublication ddgi;
         void Print() const;
     };
     std::vector<LightingSample> m_benchLighting;

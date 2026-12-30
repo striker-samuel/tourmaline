@@ -4254,15 +4254,18 @@ void WorldRenderer::LightingSample::Print() const {
                      heat,
                      ibl,
                      (unsigned long long)frame);
-    std::fprintf(
-        stderr,
-        "[WorldLighting] source=%s ssr=%d ssgi=%d terrainSH9=%d hfRaySteps=%d frame=%llu\n",
-        source,
-        ssr,
-        ssgi,
-        grid,
-        steps,
-        (unsigned long long)frame);
+    std::fprintf(stderr,
+                 "[WorldLighting] requested=%s liveGrids=%u bakedPages=%u farField=%d "
+                 "ssr=%d ssgi=%d terrainSH9=%d hfRaySteps=%d frame=%llu\n",
+                 source,
+                 ddgi.liveGrids,
+                 ddgi.bakedPages,
+                 ddgi.farField,
+                 ssr,
+                 ssgi,
+                 grid,
+                 steps,
+                 (unsigned long long)frame);
 }
 
 void WorldRenderer::onDetach() {
@@ -4340,6 +4343,7 @@ void WorldRenderer::onDetach() {
     m_ddgiBakedPages.clear();
     m_ddgiSavedManifest.clear();
     m_ddgiPageDescriptors.clear();
+    m_ddgiPublished = {};
     m_ddgiBakedPagesLoaded = false;
     m_ddgiBakedPageDescBuf = {};
     m_ddgiBakedPageDescBda = 0;
@@ -5536,6 +5540,7 @@ void WorldRenderer::LoadBakedDdgiPages() {
     m_ddgiWindow.reset();
     m_ddgiBakeFingerprintCache.reset();
     m_ddgiLoggedKeys = UINT32_MAX;
+    m_ddgiPublished = {};
     m_ddgiBakedPagesLoaded = false;
     m_ddgiBakedPages.clear();
     m_ddgiSavedManifest.clear();
@@ -5575,6 +5580,7 @@ void WorldRenderer::LoadBakedDdgiPages() {
     // resident rows. Small sets retain the full-resident/editor workflow.
     if (m_headlessPins.ddgiStreamRadius > 0.f || lines.size() > gi::DdgiResidency::Capacity)
         m_ddgiWindow = std::make_shared<DdgiPageWindow>();
+    size_t stalePages = 0;
     for (const std::string& line : lines) {
         const std::span<const uint8_t> blob = ReadBakeBytes(line);
         if (blob.empty()) {
@@ -5600,12 +5606,17 @@ void WorldRenderer::LoadBakedDdgiPages() {
         if (!hdr.configHash || hdr.configHash != expected.configHash ||
             hdr.sceneHash != expected.sceneHash || hdr.envHash != expected.envHash ||
             hdr.lightsHash != expected.lightsHash) {
-            std::cerr << "[DDGI] stale or missing fingerprints in '" << line << "' ("
-                      << (hdr.sceneHash != expected.sceneHash ? "geometry/material " : "")
-                      << (hdr.envHash != expected.envHash ? "environment/sun " : "")
-                      << (hdr.lightsHash != expected.lightsHash ? "lights " : "")
-                      << (hdr.configHash != expected.configHash ? "transport " : "")
-                      << ") - rebake required\n";
+            // Sample a few paths. Large weather overrides can invalidate the whole world.
+            if (++stalePages <= 3) {
+                std::cerr << "[DDGI] stale or missing fingerprints in '" << line << "' ("
+                          << (hdr.sceneHash != expected.sceneHash
+                                  ? "geometry/material/ground/climate "
+                                  : "")
+                          << (hdr.envHash != expected.envHash ? "environment/sun " : "")
+                          << (hdr.lightsHash != expected.lightsHash ? "lights " : "")
+                          << (hdr.configHash != expected.configHash ? "transport " : "")
+                          << ") - rebake required\n";
+            }
             continue;
         }
         if (m_ddgiWindow) {
@@ -5623,6 +5634,14 @@ void WorldRenderer::LoadBakedDdgiPages() {
             break;
         }
         m_ddgiBakeQueue.Reserve({hdr.keyX, hdr.keyY, hdr.keyZ, gi::DdgiPageCascade(hdr)});
+    }
+    if (stalePages) {
+        std::cerr << "[DDGI] rejected " << stalePages << " of " << lines.size()
+                  << " pages for stale fingerprints. Weather profile: "
+                  << (m_headlessPins.weatherProfile
+                          ? worldchannels::WeatherNames[size_t(*m_headlessPins.weatherProfile)]
+                          : "authored")
+                  << "\n";
     }
     if (m_ddgiWindow) {
         namespace farGrid = gi::far_ddgi;
@@ -7469,6 +7488,7 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight,
         smvk::AccessFlags::ShaderRead,
         0,
         offset);
+    m_ddgiPublished = {ddgiParams.volumeCount, ddgiParams.bakedPageCount, ddgiParams.farMask != 0};
 }
 
 // Both camera-following cascades use inline TLAS queries for relocation and
@@ -30629,7 +30649,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                   ssrEmitted,
                                   ssgiDiffuseEmitted,
                                   frameData.diffuseGrid != 0,
-                                  terrainActive && m_terrainHfShadow >= 2 ? m_terrainHfSteps : 0};
+                                  terrainActive && m_terrainHfShadow >= 2 ? m_terrainHfSteps : 0,
+                                  m_ddgiPublished};
             const int budget = m_host.GetFrameBudget();
             if (budget > 0) {
                 if (m_benchLighting.empty())

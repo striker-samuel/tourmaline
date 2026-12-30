@@ -1202,15 +1202,16 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                         "Fill gaps in diffuse probe lighting with sky light.\n"
                                         "The visible sky, reflections and probe captures stay "
                                         "unchanged.");
-                                if (!LiveDdgiRequested() ||
-                                    !(m_context && m_context->SupportsRayQueries()))
-                                    ImGui::TextDisabled(BakedDdgiAvailable()
-                                                            ? "Using baked DDGI probes"
-                                                            : "No matching DDGI bake");
-                                else if (NearDdgiRequested() && BakedDdgiAvailable())
-                                    ImGui::TextDisabled("Live DDGI blends into baked DDGI");
-                                else
-                                    ImGui::TextDisabled("Live DDGI probes");
+                                ImGui::TextDisabled(
+                                    "Live grids %u  |  Baked pages %u  |  Far field %s",
+                                    m_ddgiPublished.liveGrids,
+                                    m_ddgiPublished.bakedPages,
+                                    m_ddgiPublished.farField ? "on" : "off");
+                                if (!BakedDdgiAvailable() &&
+                                    (NearDdgiRequested() || !LiveDdgiRequested() ||
+                                     !(m_context && m_context->SupportsRayQueries())))
+                                    ImGui::TextWrapped(
+                                        "No matching DDGI bake. Check scene lighting and weather.");
                                 if (ProbesWanted() && m_giVolumesLoaded)
                                     ImGui::Checkbox("Distant GI volumes (convex)",
                                                     &m_giVolumesEnabled);

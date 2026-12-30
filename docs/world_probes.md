@@ -121,6 +121,19 @@ python tools/world_probe_plan.py bake survey --exe $benchmark --pak $inputPak
 python tools/world_probe_plan.py collect survey joined
 ```
 
+To preview a fixed weather state, pass `--weather clear`, `--weather storm` or
+`--weather heavyStorm` when creating a `plan` or `coverage` directory. Omit
+it to use authored weather at each location. The saved plan controls both
+DDGI and the cube sweep. The baker ignores the shell's weather override.
+Use separate plan and output directories for each profile. The collector
+rejects mixed profiles and changes to a baked district's weather setting.
+
+Keep each profile's pages and filtered reflections together in a separate
+package. Launch it with the matching `TOURMALINE_WEATHER` setting. The
+runtime checks probe climate in the DDGI fingerprint. A storm override can
+invalidate all the pages of a daylight bake even when the mesh is unchanged.
+Check the validated page count and far field in the log after loading.
+
 Use `--job=-16_27_0` to select an individual job by ID. Completed jobs
 can stay in the same survey while new ones run. Existing output logs and
 face paths prevent accidental overwrites. Jobs use the same ten sun keys

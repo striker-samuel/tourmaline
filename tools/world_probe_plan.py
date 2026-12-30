@@ -19,6 +19,7 @@ import tempfile
 
 
 KEYS = 10
+WEATHER_PROFILES = ("clear", "storm", "heavyStorm")  # Engine/WorldPartition/WeatherState.h
 SPACINGS = (2, 4, 16, 192)
 MAX_FAR_PAGES = 464  # Engine/GI/ddgi_far_field.h, one 64 MiB directional field
 HEADER = struct.Struct("<II3i4f4I4x8Q")
@@ -198,7 +199,15 @@ def check_far_budget(jobs):
                          "resident field budget across all districts")
 
 
+def plan_weather(data):
+    profile = data.get("weather")
+    if profile is not None and profile not in WEATHER_PROFILES:
+        raise ValueError(f"Unknown weather profile {profile!r}")
+    return profile
+
+
 def write_jobs(root, data):
+    plan_weather(data)
     check_far_budget(data["jobs"])
     root.mkdir(parents=True, exist_ok=False)
     for job in data["jobs"]:
@@ -245,7 +254,9 @@ def job_folder(root, job):
 
 def bake_jobs(root, exe, pak, selected, compact_preview=False):
     """Run each GPU job with fresh outputs. Never reuse faces after a failed sweep."""
-    jobs = json.loads((root / "districts.json").read_text(encoding="ascii"))["jobs"]
+    plan = json.loads((root / "districts.json").read_text(encoding="ascii"))
+    weather = plan_weather(plan)
+    jobs = plan["jobs"]
     check_far_budget(jobs)
     if selected and set(selected) - {job["id"] for job in jobs}:
         raise ValueError("Unknown job ID")
@@ -254,12 +265,18 @@ def bake_jobs(root, exe, pak, selected, compact_preview=False):
             continue
         folder = job_folder(root, job)
         print(f"Baking {folder.name}", flush=True)
+        # A partial rerun must never put storm faces next to daylight irradiance.
+        check_bake_weather(folder, weather)
+        if weather is not None and not (folder / "weather.txt").exists():
+            (folder / "weather.txt").write_text(weather, encoding="ascii")
 
         def run(tag, frames, pins, *extra):
             env = {k: v for k, v in os.environ.items()
                    if not k.startswith("TOURMALINE_") or k == "TOURMALINE_PIPELINE_CACHE_DIR"}
             common = dict(AA="off", BENCH_HIDDEN=1, RNG_SEED=42, RAY_HULLS=1,
                           CANOPY_FULL=1, CANOPY_BATCH=1, VOLUMETRIC=1)
+            if weather is not None:
+                common["WEATHER"] = weather
             env.update({"TOURMALINE_"+key: str(v) for key, v in {**common, **pins}.items()})
             with (folder / (tag + ".log")).open("xb") as log:
                 subprocess.run([exe, "--pak", pak, "--bench", str(frames), "--disable_control",
@@ -374,12 +391,28 @@ def audit_pages(jobs):
                 emptyPages=empty, sharedFaces=faces, mismatchedFaces=mismatches, examples=examples)
 
 
+def check_bake_weather(folder, expected):
+    stamp = folder / "weather.txt"
+    if stamp.exists():
+        if stamp.read_text(encoding="ascii") != expected:
+            raise ValueError(f"Weather profile changed after baking {folder}")
+    elif expected is not None and (any(folder.glob("*.log")) or any(folder.glob("*.ddgipage"))
+                                    or any(folder.glob("*.rgba32f"))):
+        raise ValueError(f"Missing weather stamp for baked output in {folder}")
+
+
 def collection_jobs(roots):
     jobs, sites, pins = [], set(), []
+    profiles = set()
     for folder in roots:
         data = json.loads((folder / "districts.json").read_text(encoding="ascii"))
+        weather = plan_weather(data)
+        profiles.add(weather)
+        if len(profiles) > 1:
+            raise ValueError("Cannot combine lighting plans with different weather profiles")
         pins.extend(valid_probe(dict(position=p[:3], radius=p[3])) for p in data["pins"])
         for job in data["jobs"]:
+            check_bake_weather(job_folder(folder, job), weather)
             for probe in job["probes"]:
                 x, y, z, radius = valid_probe(dict(position=probe[:3], radius=probe[3]))
                 if (x, y, z) in sites:
@@ -442,6 +475,9 @@ def main():
     cover.add_argument("--canopy", type=float, default=64)
     cover.add_argument("--margin", type=float, default=24)
     cover.add_argument("--batch", type=int, default=384)
+    for sub in (survey, cover):
+        sub.add_argument("--weather", choices=WEATHER_PROFILES,
+                         help="Pin one profile for both DDGI and cubemaps. Omit for authored weather.")
     bake = commands.add_parser("bake")
     bake.add_argument("--compact-preview", action="store_true",
                       help="Reduce only the offline DDGI host's raster preview to 640x360")
@@ -483,6 +519,8 @@ def main():
     else:
         pins = json.loads(args.pins.read_text(encoding="utf-8")) if args.pins else []
         data = plan(Heightfield(args.terrain), pins, args.spacing, args.sea_level, args.batch, args.bounds)
+    if args.weather:
+        data["weather"] = args.weather
     print(json.dumps(dict(jobs=len(data["jobs"]), pins=len(data["pins"]), captures=data["probes"],
                           pages=data["pages"], solarPageBytes=data["pages"] * (6373376 + 120),
                           rawSweepBytes=data["probes"] * 60 * 512**2 * 16)))
