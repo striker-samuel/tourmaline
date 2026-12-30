@@ -1572,6 +1572,42 @@ void TestTourReferences() {
         Check(restored->m_hierarchy.hierarchy.size() == beforeCount &&
                   layout.liveNode(sibling) == uint32_t(sibling) && !layout.partial(),
               "reloading both occurrences restores full layout");
+        const auto* binding = layout.prefab(0);
+        Check(binding && !binding->localEdits.empty(), "capture loaded source edits");
+        if (binding) {
+            tour::Doc imported;
+            auto& local = imported.references.emplace_back(pair.references.front());
+            local.local = local.asset = true;
+            local.localRoot = binding->firstLocalNode != 0;
+            local.localEdits = binding->localEdits;
+            local.source = "sub.geometry";
+            local.nameSpace = "mine";
+            std::string err;
+            tour::Doc back;
+            Check(tour::SaveTour(TempTour(), imported, err) &&
+                      tour::LoadTour(TempTour(), back, err) && back.references.size() == 1 &&
+                      back.references[0].local &&
+                      back.references[0].localEdits == local.localEdits &&
+                      back.references[0].nameSpace == local.nameSpace,
+                  "local edit stream roundtrip");
+            // Remove the prefab while binding the saved parent. Only the
+            // mesh and nested gear asset should be needed from disk.
+            std::filesystem::rename(dir / "sub.tour", dir / "moved.tour");
+            auto standalone = bind(back, 2);
+            std::filesystem::rename(dir / "moved.tour", dir / "sub.tour");
+            const auto& tree = standalone->m_hierarchy;
+            Check(!layout.prefab(0) && ::tour::findNodeByName(tree, "sub") == 1 &&
+                      ::tour::findNodeByName(tree, "mine:BoxRenamed") == 2 &&
+                      tree.localTransform[1][3].x == 7.f && tree.localTransform[2][3].x == 5.f &&
+                      ::tour::findNodeByName(tree, "mine:gear:Gear") > 4,
+                  "local geometry, placement and nested source remain independent of old prefab");
+            const auto* row = FindLight(tree, 4);
+            const auto* light =
+                row ? standalone->lights.get(standalone->lights.getHandle(row->light)) : nullptr;
+            Check(light && light->intensity == 200.f, "imported light and -ref edit retained");
+            Check(!tour::LoadTourFromString("sourceEdit \"rename -n 0 x;\";\n", back, err),
+                  "reject orphan local edits");
+        }
     }
 
     // Multiple instances of the SAME .tour source must remain distinct:

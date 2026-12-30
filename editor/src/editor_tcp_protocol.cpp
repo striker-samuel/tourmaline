@@ -674,6 +674,8 @@ Request control(Text rest, Text token, bool& authorized) {
                 a.reference = ReferenceOp::Unload;
             else if (args[3] == "reload")
                 a.reference = ReferenceOp::Reload;
+            else if (args[3] == "import")
+                a.reference = ReferenceOp::Import;
             else if (args[3] == "open_prefab")
                 a.reference = ReferenceOp::OpenPrefab;
             else if (args[3] == "open_beside")
@@ -2043,6 +2045,7 @@ std::string format(const Result& r) {
                 " index=" + std::to_string(ref->index) +
                 " anchor=" + (ref->anchor == UINT32_MAX ? "none" : std::to_string(ref->anchor)) +
                 " root=" + std::to_string(ref->root) + " loaded=" + std::to_string(ref->loaded) +
+                " local=" + std::to_string(ref->local) +
                 " visible=" + std::to_string(ref->visible) + " name=" + label +
                 " truncated=" + std::to_string(cut);
         }

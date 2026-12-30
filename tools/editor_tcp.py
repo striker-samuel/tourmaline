@@ -536,7 +536,7 @@ def main():
                                  help="lower each anchor by 0 to 100 percent of its own world height")
         elif name == "reference":
             cmd.add_argument("index", type=int, nargs="?")
-            cmd.add_argument("mode", nargs="?", choices=("load", "unload", "reload"))
+            cmd.add_argument("mode", nargs="?", choices=("load", "unload", "reload", "import", "open_prefab", "open_beside", "edit_prefab"))
         elif name == "gizmo":
             cmd.add_argument("mode", nargs="?", choices=("mode", "space", "pivot"))
             cmd.add_argument("value", nargs="?")

@@ -252,12 +252,12 @@ void EditorApp::WriteSharedMatAttr(uint32_t matWorld,
         mat->doubleSided = (num != 0.0);
     else if (attr == "castsShadows")
         mat->castsShadows = (num != 0.0);
-    else if (attr == "windowInterior" || attr == "contactShadows" ||
-             attr == "clothSheen" || attr == "skinDualLobe") {
-        const uint32_t bit = attr == "windowInterior" ? tour::kMaterialFlagWindowInterior
+    else if (attr == "windowInterior" || attr == "contactShadows" || attr == "clothSheen" ||
+             attr == "skinDualLobe") {
+        const uint32_t bit = attr == "windowInterior"   ? tour::kMaterialFlagWindowInterior
                              : attr == "contactShadows" ? tour::kMaterialFlagReceiveContactShadows
-                             : attr == "clothSheen"   ? tour::kMaterialFlagClothSheen
-                                                      : tour::kMaterialFlagSkinDualLobe;
+                             : attr == "clothSheen"     ? tour::kMaterialFlagClothSheen
+                                                        : tour::kMaterialFlagSkinDualLobe;
         uint32_t flags = tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w);
         flags = num != 0.0 ? (flags | bit) : (flags & ~bit);
         mat->values.emissiveFactor.w = tour::MaterialFlagsToWord(flags);
@@ -368,6 +368,11 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
     if (!m_world)
         return;
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
+    if (c.verb == EditVerb::ImportReference) {
+        if (c.referenceImport)
+            ApplyReferenceImport(*c.referenceImport, forward);
+        return;
+    }
     if (c.hierarchy) {
         const bool group = c.verb == EditVerb::CreateTransform;
         if (group && forward) {
@@ -5831,6 +5836,9 @@ bool EditorApp::BuildTourDoc(tour::Doc& doc, const SceneTerrain* terrainCopy) {
     };
     for (size_t i : kept) {
         const auto& edit = m_history[i];
+        // The current reference table below carries the imported source.
+        if (edit.verb == EditVerb::ImportReference)
+            continue;
         const auto info = DescribeEdit(edit.verb);
         if (info.persistence == EditPersistence::Transient ||
             (edit.verb != EditVerb::SetMatAttr && !edit.hierarchy &&

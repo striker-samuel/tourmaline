@@ -189,6 +189,7 @@ enum class EditVerb : uint8_t {
     SetExportAttr,        // Same profile key. exportAttr picks the field,
                           // number, afterFlag or afterText supplies the value.
     SetVertexColors,      // beforeText and afterText hold topology-keyed RGBA8 streams.
+    ImportReference,
     Count
 };
 
@@ -250,6 +251,7 @@ inline constexpr EditDescription editDescriptions[] = {
     {EditVerb::CreateExportSettings, "create export settings", EditPersistence::Required},
     {EditVerb::SetExportAttr, "export setting", EditPersistence::Required},
     {EditVerb::SetVertexColors, "paint vertex colours", EditPersistence::Required},
+    {EditVerb::ImportReference, "import into scene", EditPersistence::Expanded},
 };
 static_assert(
     [] {
@@ -277,8 +279,10 @@ struct TransformChange {
 
 struct HierarchyGesture;
 
+struct ReferenceImport;
 struct EditCmd {
     EditVerb verb = EditVerb::Rename;
+    std::shared_ptr<const ReferenceImport> referenceImport;
     uint32_t node = UINT32_MAX;     // world node
     uint32_t node2 = UINT32_MAX;    // Parent: new parent (world);
                                     // CreateLight: parent (world)

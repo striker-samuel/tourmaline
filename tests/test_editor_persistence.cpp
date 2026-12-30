@@ -49,6 +49,52 @@ struct CommandPersistenceFixture {
         return app;
     }
 
+    static void importReference(const fs::path& path) {
+        auto app = open(path);
+        app->m_projectRoot = path.parent_path().generic_string();
+        const auto mesh = path.parent_path() / "Lab.geometry";
+        std::ofstream(mesh) << "geometry";
+        app->m_references.resize(2);
+        app->m_references[0].root = true;
+        app->m_references[0].source = "Root.geometry";
+        auto& ref = app->m_references[1];
+        ref.name = "Lab";
+        ref.guid = "0123456789abcdef0123456789abcdef";
+        ref.hasTranslate = true;
+        ref.translate.x = 7.f;
+        app->m_refResolved = {"", mesh.generic_string()};
+        app->m_refPlaceholders = {UINT32_MAX, 1};
+        ::tour::setNodeName(app->m_world->m_hierarchy, 1, "REF Lab", false);
+        auto& binding = app->m_referenceLayout.prefabs[1];
+        binding.layers.push_back({"Lab.tour", 123});
+        binding.firstLocalNode = 1;
+        binding.localEdits = "rename -n 1 \"Work lamp\";\n";
+        app->SetSelection(1);
+        require(!app->ImportSceneReference(0), "reject root import");
+        app->m_referenceLayout.unloaded.insert(1);
+        require(!app->ImportSceneReference(1), "reject unloaded import");
+        app->m_referenceLayout.unloaded.clear();
+        require(app->ImportSceneReference(1) && app->m_selected == 1 && app->TourDirty() &&
+                    ::tour::getNodeName(app->m_world->m_hierarchy, 1) == "Lab" &&
+                    !app->IsRefPlaceholder(1) && app->ReferenceForNode(1) == SIZE_MAX &&
+                    !app->IsPrefabReference(1) && !app->ImportSceneReference(1),
+                "import detaches once without disturbing selection");
+        require(app->Undo() && app->IsPrefabReference(1) && app->ReferenceForNode(1) == 1 &&
+                    ::tour::getNodeName(app->m_world->m_hierarchy, 1) == "REF Lab" &&
+                    app->m_references[1].guid == "0123456789abcdef0123456789abcdef",
+                "undo restores occurrence and prefab identity");
+        require(app->Redo() && app->SaveTour(), "redo and save imported source");
+        std::string err;
+        tour::Doc saved;
+        require(tour::LoadTour(path.string(), saved, err) && saved.references.size() == 2 &&
+                    saved.references[1].local && saved.references[1].localRoot &&
+                    saved.references[1].source == "Lab.geometry" &&
+                    saved.references[1].translate.x == 7.f &&
+                    saved.references[1].localEdits.find("Work lamp") != std::string::npos &&
+                    bytes(path).find("0123456789abcdef0123456789abcdef") == std::string::npos,
+                "saved scene owns the placement and edits without the prefab GUID");
+    }
+
     static inline int starts = 0, stops = 0, ticks = 0;
     static inline std::vector<tour_node_v1> captured;
     static inline std::vector<uint8_t> recording;
@@ -547,6 +593,7 @@ int main() {
         editor::CommandPersistenceFixture::thumbnails(root / "Rock.material");
         editor::CommandPersistenceFixture::play(root / "Play.tour");
         editor::CommandPersistenceFixture::run(root / "RoundTrip.tour");
+        editor::CommandPersistenceFixture::importReference(root / "Imported.tour");
         editor::CommandPersistenceFixture::orphan(root / "Orphan.tour");
         editor::CommandPersistenceFixture::structural(root / "Structural.tour");
         editor::CommandPersistenceFixture::terrain(root / "Terrain.tour");

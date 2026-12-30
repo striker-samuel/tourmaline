@@ -438,6 +438,10 @@ struct OverrideRule {
 // occurrence through the existing machinery (referenced nodes are normal
 // nodes once inlined), so a wheel override in the shot never touches the
 // wheel asset.
+struct Doc;
+// The scene-local part of a resolved prefab, without its file or variant link.
+std::string LocalSourceEdits(const Doc& doc);
+
 struct ReferenceCmd {
     uint32_t parent = 0;       // placeholder's parent (cluster node id)
     std::string source;        // referenced scene: .gltf (raw geometry) or
@@ -488,6 +492,12 @@ struct ReferenceCmd {
     // Per-node source -resident keeps an unsplit mesh asset in the owning
     // page. Useful for a shared skyline needed beyond the streaming radius.
     bool resident = false;
+    // Imported occurrences own their edits in the parent document. The
+    // geometry stays an asset. Preserve the old local addressing convention
+    // so instance edits and following siblings retain their identities.
+    bool local = false;
+    bool localRoot = false;
+    std::string localEdits;
 };
 
 struct Command {

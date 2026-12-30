@@ -84,7 +84,7 @@ create (human tabulation only — parse order is file order).
 Minimal grammar (informal):
 
 ```
-tour      := header? bakeGuid* legacySource? (reference|nodeSource)*
+tour      := header? bakeGuid* legacySource? (reference|nodeSource sourceEdit*)*
              fileInfo* fileNode* materialAsset* textureAsset* lightCookieBake*
              giAsset* command* override* connectAttr* editorSet*
 header    := "//Name:" TEXT NL "//Last modified:" TEXT NL
@@ -131,6 +131,19 @@ reference -n 0 -guid 21bbd909e2ba4477814b69d6e4b84442 -name "shotA" -t 1 0 3 -en
 | `-name` | Placeholder node name (`REF <name>`) |
 | `-t x y z` | Optional placement offset |
 | `-enabled off` | Hide the subtree. Its nodes stay bound and addressable. |
+
+Right-click a loaded prefab or one of its children and choose **Import into Scene**
+to make that occurrence local. The placement, source edits, variant layers and
+scene overrides stay in place. The source prefab and its other occurrences are
+unchanged. Undo restores the link. Scene roots, unloaded or disabled references
+and shared prototype instances cannot be imported this way.
+
+The scene saves an imported occurrence as a per-node geometry `source`.
+The flag `-local 1` preserves an explicit root slot in the imported commands,
+while `-local 0` means their local IDs start at the first child. Each following
+`sourceEdit` holds one quoted line from the resolved prefab. Nested references
+remain linked, and geometry and textures remain shared project assets. An
+imported occurrence no longer needs its former prefab or variant files.
 
 Right-click the placeholder or a child in the Outliner and choose **Reference > Unload**.
 The editor retains a dimmed placeholder and its transform while releasing the

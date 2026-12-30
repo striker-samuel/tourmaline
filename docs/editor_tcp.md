@@ -1030,6 +1030,7 @@ stays the same.
 | `matrix S N` | Inspect the live world affine transform. Columns `x`, `y`, `z` include scale and shear. `o` is the world origin in metres. |
 | `reference S` | Count top-level reference entries, including the root source when present. |
 | `reference S INDEX` | Inspect a zero-based occurrence. `anchor` is the current scene node or `none`. `visible` reports authored visibility independently of `loaded`. |
+| `reference S INDEX import` | Same as **Import into Scene** in the Outliner. Requires a loaded, enabled prefab in the active session. Keeps the anchor, local edits, geometry assets and nested references. The containing scene owns this copy. Undo restores the link. Inspect returns `local=1` for an imported slot. |
 | `reference S INDEX open_prefab` | Open the source as the active world with its own Outliner, Inspector, picking and history. Wait for the new scene generation. |
 | `reference S INDEX open_beside` | Open this source in a second pane with independent picking and its own node tree. The parent stays active. |
 | `reference S INDEX edit_prefab` | Same active-world action as `open_prefab`. The usual unsaved-change checks apply. |

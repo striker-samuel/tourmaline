@@ -19,6 +19,9 @@ struct PrefabBinding {
     };
     std::vector<Layer> layers;
     std::string scope;
+    // Exact edit stream from the loaded layers. Importing must not pick up
+    // a newer, unseen prefab revision when detaching an occurrence.
+    std::string localEdits;
     uint32_t firstNode{}, nodeEnd{};
     // Only explicit root references reserve a synthetic document slot.
     uint32_t firstLocalNode{};

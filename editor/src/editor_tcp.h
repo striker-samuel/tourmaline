@@ -154,7 +154,16 @@ struct PrefabInfo {
     bool local{}, pending{}, truncated{};
     std::array<char, 101> source{}, property{}, value{};
 };
-enum class ReferenceOp { Inspect, Load, Unload, Reload, OpenPrefab, EditPrefab, PrefabBeside };
+enum class ReferenceOp {
+    Inspect,
+    Load,
+    Unload,
+    Reload,
+    OpenPrefab,
+    EditPrefab,
+    PrefabBeside,
+    Import
+};
 enum class GizmoSetting { Current, Node, Bounds, Local, World, Move, Rotate, Scale, Cycle };
 enum class PreviewSetting {
     Current,
@@ -696,7 +705,7 @@ struct GroundInfo {
 };
 struct ReferenceInfo {
     uint32_t count{}, index = UINT32_MAX, anchor = UINT32_MAX;
-    bool root{}, loaded{}, visible{}, pending{}, truncated{};
+    bool root{}, loaded{}, visible{}, pending{}, truncated{}, local{};
     std::array<char, 101> name{};
 };
 struct GizmoInfo {

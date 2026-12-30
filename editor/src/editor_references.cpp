@@ -91,9 +91,12 @@ std::string RefExt(const std::string& path) {
 } // namespace
 
 bool EditorApp::IsRefPlaceholder(uint32_t node) const {
-    return node != UINT32_MAX &&
-           std::find(m_refPlaceholders.begin(), m_refPlaceholders.end(), node) !=
-               m_refPlaceholders.end();
+    if (node == UINT32_MAX)
+        return false;
+    const auto it = std::find(m_refPlaceholders.begin(), m_refPlaceholders.end(), node);
+    const auto index = size_t(it - m_refPlaceholders.begin());
+    return it != m_refPlaceholders.end() && index < m_references.size() &&
+           !m_references[index].local;
 }
 
 namespace {
@@ -644,8 +647,10 @@ size_t EditorApp::ReferenceForNode(uint32_t node) const {
     const auto& links = m_world->m_hierarchy.hierarchy;
     while (node < links.size()) {
         const auto it = std::find(m_refPlaceholders.begin(), m_refPlaceholders.end(), node);
-        if (it != m_refPlaceholders.end())
-            return size_t(it - m_refPlaceholders.begin());
+        if (it != m_refPlaceholders.end()) {
+            const size_t index = size_t(it - m_refPlaceholders.begin());
+            return index < m_references.size() && !m_references[index].local ? index : SIZE_MAX;
+        }
         node = uint32_t(links[node].parent);
     }
     return SIZE_MAX;
@@ -667,6 +672,103 @@ bool EditorApp::IsPrefabReference(size_t index) const {
     return index < m_references.size() && !m_references[index].root &&
            (m_referenceLayout.prefab(index) ||
             std::filesystem::path(m_references[index].source).extension() == ".tour");
+}
+
+struct ReferenceImport {
+    size_t index{};
+    tour::ReferenceCmd original, local;
+    tour::PrefabBinding binding;
+    bool defaultName{};
+};
+
+bool EditorApp::CanImportReference(size_t index) const {
+    return m_world && !m_pendingReference && !m_cookRunning && m_pendingGltf.empty() &&
+           index < m_references.size() && !m_references[index].root &&
+           !m_references[index].instance && m_references[index].enabled &&
+           !m_references[index].local && !m_referenceLayout.unloaded.contains(index) &&
+           RefPlaceholderNode(index) != UINT32_MAX && m_referenceLayout.prefab(index) &&
+           index < m_refResolved.size() && !m_refResolved[index].empty();
+}
+
+bool EditorApp::ImportSceneReference(size_t index) {
+    if (!CanImportReference(index))
+        return false;
+    const auto& resolved = m_refResolved[index];
+    const auto path = ProjectRelativePath(resolved);
+    if (path.empty() || RefExt(path) == "tour") {
+        Log("The loaded geometry must belong to this project.", console::Level::Warning);
+        return false;
+    }
+    auto edit = std::make_shared<ReferenceImport>();
+    edit->index = index;
+    edit->binding = *m_referenceLayout.prefab(index);
+    edit->original = m_references[index];
+    edit->defaultName = ::tour::getNodeName(m_world->m_hierarchy, int(RefPlaceholderNode(index))) ==
+                        "REF " + edit->original.name;
+    auto& local = edit->local;
+    local = edit->original;
+    local.asset = local.local = true;
+    local.source = path;
+    local.guid.clear();
+    m_assetDb.GuidForPath(resolved, local.guid);
+    local.localRoot = edit->binding.firstLocalNode != 0;
+    local.localEdits = edit->binding.localEdits;
+    // A nested path relative to the old prefab would otherwise resolve
+    // relative to the parent scene after import. IDs already stand alone.
+    if (!local.localEdits.empty() && !edit->binding.layers.empty()) {
+        tour::Doc body;
+        std::string error;
+        if (!tour::LoadTourFromString(local.localEdits, body, error)) {
+            Log(error, console::Level::Error);
+            return false;
+        }
+        const auto owner = std::filesystem::path(edit->binding.layers.back().path).parent_path();
+        bool changed = false;
+        for (auto& nested : body.references) {
+            if (tour::PrefabById(nested) || nested.source.empty())
+                continue;
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(
+                    std::filesystem::path(m_projectRoot) / nested.source, ec))
+                continue;
+            const auto absolute = owner / nested.source;
+            const auto relative = ProjectRelativePath(absolute.generic_string());
+            if (relative.empty() || !std::filesystem::is_regular_file(absolute, ec)) {
+                Log("Resolve the nested asset before importing: " + nested.source,
+                    console::Level::Error);
+                return false;
+            }
+            nested.source = relative;
+            changed = true;
+        }
+        if (changed)
+            local.localEdits = tour::LocalSourceEdits(body);
+    }
+    EditCmd command{};
+    command.verb = EditVerb::ImportReference;
+    command.node = RefPlaceholderNode(index);
+    command.referenceImport = std::move(edit);
+    Do(std::move(command));
+    return true;
+}
+
+void EditorApp::ApplyReferenceImport(const ReferenceImport& edit, bool forward) {
+    if (edit.index >= m_references.size())
+        return;
+    // Keep the occurrence's slot, node range and material pool intact. A
+    // rebuild would disturb selection and sibling overrides for no gain.
+    m_references[edit.index] = forward ? edit.local : edit.original;
+    const auto anchor = RefPlaceholderNode(edit.index);
+    if (edit.defaultName && anchor != UINT32_MAX)
+        ::tour::setNodeName(m_world->m_hierarchy,
+                            int(anchor),
+                            forward ? edit.local.name : "REF " + edit.original.name,
+                            false);
+    if (forward)
+        m_referenceLayout.prefabs.erase(edit.index);
+    else
+        m_referenceLayout.prefabs[edit.index] = edit.binding;
+    m_outliner.invalidate();
 }
 
 bool EditorApp::OpenReferencePrefab(size_t index, bool full) {
@@ -695,7 +797,7 @@ bool EditorApp::QueueReference(size_t index, RefAction action) {
         (m_gltfPath.empty() && TourTarget().empty()))
         return false;
     if (action != RefAction::Rebind) {
-        if (index >= m_references.size() ||
+        if (index >= m_references.size() || m_references[index].local ||
             (m_references[index].root && action != RefAction::Layer))
             return false;
         const bool unloaded = m_referenceLayout.unloaded.contains(index);
@@ -908,6 +1010,8 @@ void EditorApp::DrawReferencesPanel() {
         ImGui::TableHeadersRow();
         for (size_t i = 0; i < m_references.size(); ++i) {
             const tour::ReferenceCmd& r = m_references[i];
+            if (r.local)
+                continue;
             const bool isRoot = r.root; // the scene's own source
             const uint32_t ph = RefPlaceholderNode(i);
             const bool bound = ph != UINT32_MAX;

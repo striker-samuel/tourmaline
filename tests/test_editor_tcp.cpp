@@ -228,6 +228,7 @@ void editingProtocol(const auto& action) {
     assert(!action("v2 flags 7 8 enabled 2").action);
     assert(action("v2 preview 7 passes").action->preview == PreviewSetting::Passes);
     assert(action("v2 preview 7 lit 0").action->preview == PreviewSetting::Lit);
+    assert(action("v2 reference 7 3 import").action->reference == ReferenceOp::Import);
     assert(action("v2 reference 7 3 open_prefab").action->reference == ReferenceOp::OpenPrefab);
     assert(action("v2 reference 7 3 open_beside").action->reference == ReferenceOp::PrefabBeside);
     assert(action("v2 reference 7 3 edit_prefab").action->reference == ReferenceOp::EditPrefab);

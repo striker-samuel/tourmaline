@@ -2498,6 +2498,9 @@ class EditorApp : public tour::App {
     size_t ReferenceForNode(uint32_t node) const;
     std::string PrefabSource(size_t index) const;
     bool IsPrefabReference(size_t index) const;
+    bool CanImportReference(size_t index) const;
+    bool ImportSceneReference(size_t index);
+    void ApplyReferenceImport(const ReferenceImport& edit, bool forward);
     bool OpenReferencePrefab(size_t index, bool full);
     bool QueueReference(size_t index = SIZE_MAX, RefAction action = RefAction::Rebind);
     void ProcessReferenceRequest();

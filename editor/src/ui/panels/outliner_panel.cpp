@@ -377,6 +377,10 @@ void EditorApp::DrawOutlinerNode(uint32_t node, bool filtering) {
                 OpenReferencePrefab(index, false);
             if (m_referenceLayout.prefab(index) && ImGui::MenuItem("Prefab overrides..."))
                 ShowPrefabOverrides(index);
+            if (ImGui::MenuItem("Import into Scene", nullptr, false, CanImportReference(index)))
+                ImportSceneReference(index);
+            ImGui::SetItemTooltip(
+                "Keep this copy and its edits in the scene. Stop following the prefab.");
             ImGui::Separator();
         }
         if (index < m_references.size() && ImGui::BeginMenu("Reference")) {
