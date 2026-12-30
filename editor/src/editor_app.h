@@ -2564,6 +2564,7 @@ class EditorApp : public tour::App {
     using EditorEnv = tour::SceneEnv;
     uint32_t m_envCurrent = UINT32_MAX; // UINT32_MAX = default block renders
     tour::AtmosphereSettings m_atmosphere;
+    FixedSun m_fixedSun;
     daynight::Settings m_dayNight; // authored clock/solar parameters; playback is preview-only
 
     EditorEnv& CurrentEnv(); // the source that renders (scene-backed)
