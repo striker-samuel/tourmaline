@@ -712,6 +712,7 @@ void WorldRenderer::Configure(WorldRendererConfig passes, const RunConfig& run) 
     clock.playing = run.daySeconds.has_value();
     clock.daySeconds = run.daySeconds.value_or(1200.f);
     m_camFovDegOverride = run.camFovDeg;
+    m_hideTransparent = !run.blendedGeometry;
     // Resolve the transparent submit mode ONCE here (RecordMain runs after the
     // frame's producers, so it is too late to select the path for RenderFrame).
     // Keep the reference ordering unless a bucket approximation is requested.
@@ -14735,8 +14736,13 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     const bool gpuBucketTransparent =
         self->m_transparentSubmitMode == tour::TransparentSubmitMode::GpuBucket &&
         self->m_transparentMode == tour::TransparentMode::Blended && f.sceneTransparentActive;
-    if (gpuBucketTransparent) {
+    // One timing interval per frame, regardless of the scene blend submission path.
+    // The sorted path can issue a counted draw with zero visible survivors.
+    const bool sortedTransparent = f.sortedBlends && !f.sortedBlendRuns.empty();
+    const bool indirectTransparent = gpuBucketTransparent || sortedTransparent;
+    if (indirectTransparent)
         cmd.WriteStageTimestamp(smvk::kGpuStageTransparent, /*begin=*/true);
+    if (gpuBucketTransparent) {
         cmd.BindStaticVertexFmt();
         cmd.BindRenderPipeline(self->m_gpuSceneRasterProgram,
                                ::tour::Static,
@@ -14758,9 +14764,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                      f.sceneTransparentCountOffset,
                                      f.sceneTransparentMaxCount,
                                      sizeof(tour::gpu_scene::RasterIndirectCommand));
-        cmd.WriteStageTimestamp(smvk::kGpuStageTransparent, /*begin=*/false);
     }
-    if (f.sortedBlends && !f.sortedBlendRuns.empty()) {
+    if (sortedTransparent) {
         auto& program = f.sceneGiVariant ? self->m_gpuSceneRasterGiPrograms[f.sceneGiVariant]
                                          : self->m_gpuSceneRasterProgram;
         cmd.BindStaticVertexFmt();
@@ -14804,6 +14809,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             }
         }
     }
+    if (indirectTransparent)
+        cmd.WriteStageTimestamp(smvk::kGpuStageTransparent, /*begin=*/false);
     if (!gpuBucketTransparent && !f.sortedBlends) {
         const bool ditheredTransp = (self->m_transparentMode == tour::TransparentMode::Dithered);
         auto draws = self->CollectGpuSceneTransparentDraws(
@@ -14844,6 +14851,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &f.pc, smvk::ShaderStage::All);
         uint32_t boundMaterial = UINT32_MAX;
         smvk::ShaderProgram* boundProgram = nullptr;
+        if (!draws.empty())
+            cmd.WriteStageTimestamp(smvk::kGpuStageTransparent, /*begin=*/true);
         for (const auto& d : draws) {
             if (lodDbg) {
                 uint32_t lod = 0;
@@ -15011,6 +15020,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             }
             drawNode(d.node, d.meshId, d.materialId, self->m_world->MaterialUserData(d.materialId));
         }
+        if (!draws.empty())
+            cmd.WriteStageTimestamp(smvk::kGpuStageTransparent, /*begin=*/false);
     }
 
     if (!f.debugDrawRanges.empty() && f.debugDrawFlight < self->m_debugDrawGpuLines.size() &&

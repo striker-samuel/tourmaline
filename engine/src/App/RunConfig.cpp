@@ -940,6 +940,14 @@ RunConfig RunConfig::Parse() {
         c.shaderLodKilled = std::atoi(v) == 0;
     if ((v = Get("TOURMALINE_SPLIT")) != nullptr)
         c.splitKilled = std::atoi(v) == 0;
+    if ((v = Get("TOURMALINE_BLENDED_GEOMETRY")) != nullptr) {
+        bool on = true;
+        if (IsOnOff(Trimmed(v), on))
+            c.blendedGeometry = on;
+        else
+            std::fprintf(
+                stderr, "[RunConfig] bad TOURMALINE_BLENDED_GEOMETRY (want 1|on|0|off): %s\n", v);
+    }
     if ((v = Get("TOURMALINE_WIREFRAME")) != nullptr)
         c.wireframe = std::atoi(v) == 1;
     if ((v = Get("TOURMALINE_CULLFLAGS")) != nullptr) {
@@ -1220,6 +1228,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " FOV=%.1f", *camFovDeg);
     if (meshSet && !mesh)
         std::fprintf(stderr, " MESH=0");
+    if (!blendedGeometry)
+        std::fprintf(stderr, " BLENDED_GEOMETRY=0");
     if (wireframe)
         std::fprintf(stderr, " WIREFRAME=1");
     if (leanStartup)
@@ -1360,6 +1370,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_LODFULL",
         "TOURMALINE_SHADERLOD",
         "TOURMALINE_SPLIT",
+        "TOURMALINE_BLENDED_GEOMETRY",
         "TOURMALINE_WIREFRAME",
         "TOURMALINE_CULLFLAGS",
         "TOURMALINE_FREEZE_CULL",

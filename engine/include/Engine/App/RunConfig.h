@@ -280,6 +280,7 @@ struct RunConfig {
     bool shaderLodKilled = false;
     bool splitKilled = false; // SPLIT=0 legacy prepass flow
     bool wireframe = false;
+    bool blendedGeometry = true; // BLENDED_GEOMETRY=0 isolates the opaque and masked scene.
     uint64_t cullFlags = 0;
     bool cullFlagsSet = false;
     bool freezeCull = false;

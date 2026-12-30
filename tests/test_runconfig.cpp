@@ -956,6 +956,25 @@ int main() {
     UnsetVar("TOURMALINE_GPU_SCENE_VISIBILITY");
     UnsetVar("TOURMALINE_GPU_SCENE_VISIBILITY_PROD");
 
+    // A/B glass and decal captures use the same visibility switch as the inspector.
+    {
+        constexpr auto key = "TOURMALINE_BLENDED_GEOMETRY";
+        const char* old = std::getenv(key);
+        const std::string saved = old ? old : "";
+        UnsetVar(key);
+        Check(tour::RunConfig::Parse().blendedGeometry, "blend.default-visible");
+        SetVar(key, "off");
+        Check(!tour::RunConfig::Parse().blendedGeometry, "blend.hide");
+        SetVar(key, "1");
+        Check(tour::RunConfig::Parse().blendedGeometry, "blend.show");
+        SetVar(key, "bad");
+        Check(tour::RunConfig::Parse().blendedGeometry, "blend.bad-keeps-visible");
+        if (saved.empty())
+            UnsetVar(key);
+        else
+            SetVar(key, saved.c_str());
+    }
+
     // (6) GPU-cull baseline dump frame (TOURMALINE_CULL_DUMP): default
     // off (-1), a valid frame parses, and a frame below 2 warns and
     // stays off (the verdict readback accepts one flight of staleness —
