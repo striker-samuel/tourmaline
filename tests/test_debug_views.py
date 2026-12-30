@@ -209,6 +209,13 @@ class DebugViewTests(unittest.TestCase):
         self.assertNotIn("TLAS / BLAS inspector", quality)
         self.assertIn("TLAS / BLAS inspector", debug)
 
+    def test_clay_keeps_transparent_glazing_and_layered_coverage(self):
+        clay = (SHADERS / "default_clay.frag.hlsl").read_text(encoding="utf-8")
+        self.assertIn("TM_LayeredCoverageAlpha(IN.meshMaterial, IN.color, IN.uv)", clay)
+        self.assertIn("TM_CoverageKeep(baseAlpha,", clay)
+        self.assertIn("alphaModeF == 2.0f && !ditheredTransp", clay)
+        self.assertIn("blended ? baseAlpha : 1.0f", clay)
+
     def test_clay_uses_shadowed_local_light_only_for_full_shading(self):
         for name in ("default_clay", "terrain", "placement_surface"):
             shader = (SHADERS / f"{name}.frag.hlsl").read_text(encoding="utf-8")

@@ -72,14 +72,9 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     const float alphaModeF = mat.params2.w;
     const bool ditheredTransp = (pc.pad_pc == 0);
 
-    float texelAlpha = 1.0f;
-    const int baseColorIdx = mat.tex.x;
-    if (baseColorIdx >= 0)
-    {
-        texelAlpha = textures[NonUniformResourceIndex((uint)baseColorIdx)]
-                         .Sample(samplers[0], IN.uv).a;
-    }
-    const float baseAlpha = TM_CoverageAlpha(mat.diffuse.a, texelAlpha, IN.color.a);
+    // A painted layer's fourth weight is not opacity. Evaluate cutout and
+    // blend coverage exactly as the masked depth pass does.
+    const float baseAlpha = TM_LayeredCoverageAlpha(IN.meshMaterial, IN.color, IN.uv);
     if (!TM_CoverageKeep(baseAlpha, alphaCutoff, shadingModelF, alphaModeF,
                          ditheredTransp, clipPos.xy))
         discard;
@@ -114,6 +109,9 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
         (uint2)clipPos.xy, IN.worldPos, n, 0.f, IN.lightLayerMask);
     float3 color = clay * ((sunLight + lamps) / DDGI_PI + sky);
 
-    OUT.outColor = float4(SanitizeHdr(color), 1.0f);
+    // Surviving dithered samples are opaque. Preserve fractional coverage
+    // for the sorted BLEND pass, including glazing and feathered decals.
+    const bool blended = alphaModeF == 2.0f && !ditheredTransp;
+    OUT.outColor = float4(SanitizeHdr(color), blended ? baseAlpha : 1.0f);
     return OUT;
 }
