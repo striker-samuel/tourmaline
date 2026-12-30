@@ -46,7 +46,8 @@ DdgiSampleResult DdgiNormalizeSample(float3 weighted, float weight)
 
 DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 worldPos,
                                     float3 geomN, float3 N, float3 R, bool wantSpecular,
-                                    uint2 keyOffsets, float keyWeight, bool bakedPage)
+                                    uint2 keyOffsets, float keyWeight,
+                                    uint2 oppositeOffsets, float oppositeWeight, bool bakedPage)
 {
     const float spacing = max(desc.spacing, 1e-4f);
     const float3 origin = float3(desc.originX, desc.originY, desc.originZ);
@@ -109,6 +110,13 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
                 const float4 other = desc.irradiance[slot].address.Get().values[keyOffsets.y + index];
                 value.rgb = lerp(value.rgb, other.rgb, keyWeight);
             }
+            // All solar endpoints share validity, relocation and visibility.
+            [branch]
+            if (oppositeWeight > 0.0f) {
+                const float3 a = desc.irradiance[slot].address.Get().values[oppositeOffsets.x + index].rgb;
+                const float3 b = desc.irradiance[slot].address.Get().values[oppositeOffsets.y + index].rgb;
+                value.rgb = lerp(value.rgb, lerp(a, b, keyWeight), oppositeWeight);
+            }
             irr += value * irrW[t];
         }
         if (wantSpecular) {
@@ -162,7 +170,7 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
 DdgiSampleResult DdgiSampleVolume(DdgiVolumeDesc desc, uint slot, float3 worldPos,
                                   float3 geomN, float3 N)
 {
-    return DdgiSampleVolumePair(desc, slot, worldPos, geomN, N, N, false, uint2(0, 0), 0.0f, false).diffuse;
+    return DdgiSampleVolumePair(desc, slot, worldPos, geomN, N, N, false, uint2(0, 0), 0.0f, uint2(0, 0), 0.0f, false).diffuse;
 }
 
 // Keep the blend continuous when the world-locked lattice scrolls. Its
@@ -359,8 +367,7 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
         if (d.atlasPlusOne != 0u)
             samplePair = DdgiGatherAtlas(d, params.slot, receiver, geomN, N, R, wantSpecular);
         else
-            samplePair = DdgiSampleVolumePair(d, params.slot, receiver, geomN, N, R,
-                                             wantSpecular, uint2(0, 0), 0.0f, false);
+            samplePair = DdgiSampleVolumePair(d, params.slot, receiver, geomN, N, R, wantSpecular, uint2(0, 0), 0.0f, uint2(0, 0), 0.0f, false);
         if (v == 0u) {
             result = samplePair;
             if (dist < fadeStart && result.diffuse.valid > 0.0f &&
@@ -413,8 +420,13 @@ DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
             // distance moments, probe positions and the visibility walk.
             const uint stride = d.dimX * d.dimY * d.dimZ * DDGI_IRR_STRIDE;
             const uint2 keys = uint2(params.bakedKeys & 255u, (params.bakedKeys >> 8u) & 255u);
+            // Solar slots 3..5 mirror 9..7. The other slots are shared.
+            const uint2 mirror = uint2(keys.x >= 3u && keys.x <= 9u ? 12u - keys.x : keys.x,
+                                       keys.y >= 3u && keys.y <= 9u ? 12u - keys.y : keys.y);
+            const float crossWeight = float(params.bakedKeys >> 16u) / 65536.0f;
             DdgiSampleResult s = DdgiSampleVolumePair(d, 0u, worldPos, geomN, N, N,
-                false, keys * stride, params.bakedWeight, true).diffuse;
+                false, keys * stride, params.bakedWeight,
+                mirror * stride, crossWeight, true).diffuse;
             if (s.valid > 0.0f)
                 return s;
         }

@@ -50,4 +50,19 @@ inline ProbePair SolarPair(const daynight::Lighting& light) {
     return {6, 6, 0};
 }
 
+// DDGI keeps all keys resident. Physical noon can cross the meridian at
+// any altitude, where the rising and setting pairs can be unrelated.
+// Blend toward the opposite pair within 10 degrees of the meridian plane.
+// The east component stays continuous at north wrap and near the zenith.
+inline uint32_t PackDdgiKeys(ProbePair pair, const daynight::Lighting& light, bool physical) {
+    const uint32_t keys = uint32_t(pair.a) | (uint32_t(pair.b) << 8);
+    if (!physical || !light.active || pair.b <= 2 || pair.a == pair.b)
+        return keys;
+    const float east = std::abs(std::sin(daynight::Radians(light.sun.azimuth)) *
+                                std::cos(daynight::Radians(light.sun.elevation)));
+    const float mix = .5f * (1.f - daynight::Smooth(0.f, std::sin(daynight::Radians(10.f)), east));
+    // 65536 gives an exactly representable half at the crossover.
+    return keys | (uint32_t(mix * 65536.f + .5f) << 16);
+}
+
 } // namespace tour::gi

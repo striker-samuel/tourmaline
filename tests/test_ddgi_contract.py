@@ -413,8 +413,9 @@ class DdgiContractTests(unittest.TestCase):
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
         self.assertEqual(sample.count("DdgiSurfaceConfidence("), 1)
         self.assertRegex(sample, r"if \(bakedPage\)\s+visibility = min\(visibility, DdgiSurfaceConfidence\(")
-        self.assertIn("keys * stride, params.bakedWeight, true)", sample)
-        self.assertEqual(sample.count("uint2(0, 0), 0.0f, false)"), 2)
+        calls = " ".join(sample.split())
+        self.assertEqual(calls.count("keys * stride, params.bakedWeight, mirror * stride, crossWeight, true)"), 1)
+        self.assertEqual(calls.count("uint2(0, 0), 0.0f, uint2(0, 0), 0.0f, false)"), 2)
         for file in ("ddgi_far.hlsli", "ssprobes_cache.cs.hlsl"):
             other = (SHADERS / file).read_text(encoding="utf-8")
             self.assertNotIn("DdgiSurfaceConfidence(", other)
@@ -551,6 +552,13 @@ class DdgiContractTests(unittest.TestCase):
         self.assertNotIn("bakedNearInvExtent", sample)
         upload = renderer.split("void WorldRenderer::UploadDdgiParams(", 1)[1].split("\n}", 1)[0]
         self.assertIn("CurrentSolarPair()", upload)
+        self.assertIn("PackDdgiKeys(pair, m_clockLighting", upload)
+        self.assertIn("12u - keys.x", sample)
+        self.assertIn("12u - keys.y", sample)
+        self.assertIn("float(params.bakedKeys >> 16u) / 65536.0f", sample)
+        self.assertIn("lerp(value.rgb, lerp(a, b, keyWeight), oppositeWeight)", sample)
+        for key in ("x", "y"):
+            self.assertIn(f"desc.irradiance[slot].address.Get().values[oppositeOffsets.{key} + index]", sample)
         self.assertIn("ddgiParams.bakedWeight = pair.weight;", upload)
         self.assertEqual(upload.count("UploadDataToBuffer("), 1)
         self.assertNotIn("ReadBakeBytes(", upload)

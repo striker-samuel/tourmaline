@@ -80,7 +80,7 @@ struct DdgiParams {
     GPU_PTR_READ(DdgiVolumeDescBuffer) bakedPages;
     uint bakedPageCount;
     float shadowLift;
-    uint bakedKeys;
+    uint bakedKeys; // A, B bytes then 16-bit opposite-pair weight / 65536
     float bakedWeight;
     uint64_t farField;
     uint farMask;
