@@ -990,7 +990,7 @@ uint decalCount;                                         // 776 0 = decals off
     // tail: every pinned offset above stays put. ----
     uint64_t worldFields;                                          // 1976 field/page-table BDA (0 = off)
     uint worldFieldCount;                                          // 1984 live GPU fields
-    uint surfaceDebugView;                                          // 1988 ViewMode for dedicated surface shaders
+    uint surfaceDebugView;                                          // 1988 low byte ViewMode, next byte F3 ScenePaletteMode
     // ---- GI-volume VISIBILITY layers (the through-wall rejection —
     // see sg_gi_volume.hlsli's SgGiVolumeSample): 2 RGBA8_UNORM 3D
     // textures per volume (visA = +x,-x,+y,-y obstacle distances;

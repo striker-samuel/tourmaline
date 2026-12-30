@@ -35,6 +35,8 @@ class Client:
 
     def request(self, line):
         limit = MAX_BRUSH_LINE if line.startswith(("v2 paint ", "v2 stroke ")) else 128
+        if line.startswith("v2 notes "):
+            limit = 1408
         if line.startswith("v2 anim "):
             limit = 896
         if line.startswith("v2 brush ") and " preset " in line:
@@ -139,6 +141,36 @@ def _queries(client, scene):
         return values
 
     return query
+
+
+def inspect_notes(client, scene):
+    """Read one revision, following bounded UTF-8 chunks without mixing rows."""
+    query = _queries(client, scene)
+    result = query("notes")
+    revision, total = int(result["rev"]), int(result["total"])
+    if not 0 <= total <= 256:
+        raise ValueError("invalid note count")
+    result["notes"] = []
+    for index in range(total):
+        parts, offset = [], 0
+        while True:
+            row = query("notes", "get", revision, index, offset)
+            if int(row["rev"]) != revision or int(row["index"]) != index:
+                raise ValueError("notes changed during inspection")
+            chunk = unquote(row["text"], errors="strict")
+            offset += len(chunk.encode("utf-8"))
+            next_offset = int(row["next"])
+            if not chunk or offset > 384 or next_offset not in (0, offset):
+                raise ValueError("invalid note chunk")
+            parts.append(chunk)
+            if not next_offset:
+                result["notes"].append(dict(index=index, kind=row["kind"],
+                                            point=list(map(float, row["xyz"].split(","))),
+                                            text="".join(parts)))
+                break
+    if int(query("notes")["rev"]) != revision:
+        raise ValueError("notes changed during inspection")
+    return result
 
 
 def inspect_gpu(client, scene):
@@ -317,9 +349,9 @@ def main():
     nodes = ("select", "toggle", "range", "node", "textures", "children", "transform", "matrix", "ground", "translate", "rotate", "scale")
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
-              "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "reference", "prefab", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
-                 "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
+              "terrain": 2, "canopy": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
+    for name in (*nodes, "screen", "bounds", "frame", "reference", "prefab", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "notes", "levelpages", "thumbnail", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "theme", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
+                 "ray", "trace", "project", "terrain", "canopy", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
         if name == "orient":
@@ -353,7 +385,7 @@ def main():
             cmd.add_argument("operation", nargs="*", help=(
                 "node [ID] | link [ID] | param ID PROPERTY [VALUES...] | select ID | add KIND [PEER] | "
                 "insert LINK | move ID X Y | connect FROM TO | disconnect LINK | remove ID | undo | redo | "
-                "motion ID [continuous|wall|surface|fracture|FIELD VALUE] | "
+                "motion ID [continuous|wall|surface|skinned|fracture|FIELD VALUE] | "
                 "stage [status ID|solo ID|graph|off|pause|play|step|restart|camera YAW PITCH DISTANCE|pixels]. "
                 "Edit the graph using an active block."))
         elif name == "exchange":
@@ -371,6 +403,9 @@ def main():
                              help="select the viewport grid or hide/restore the workspace")
         elif name == "panel":
             cmd.add_argument("mode", help="panel key to inspect, use block to show, hide, detach or dock")
+        elif name == "theme":
+            cmd.add_argument("mode", nargs="?", choices=("graphite", "light", "midnight", "evergreen"),
+                             help="select the editor palette or inspect it and the loaded icon count")
         elif name == "workspace":
             cmd.add_argument("mode", nargs="?", choices=("world", "assets", "animation", "graph", "particles"))
         elif name == "select":
@@ -384,8 +419,12 @@ def main():
             if name == "graph":
                 paging.add_argument("--move", nargs=4, metavar=("GRAPH", "NODE", "X", "Y"),
                                     help="set an absolute placement node position on the canvas")
+                paging.add_argument("--bundle", nargs=3, metavar=("GRAPH", "NODE", "STEM"),
+                                    help="bind an RT world output to a project crown sample bundle")
         if name == "marquee":
             cmd.add_argument("mode", choices=("replace", "add"))
+        if name == "canopy":
+            cmd.add_argument("--stand", action="store_true", help="inspect the packed species mix and tint")
         if name in counts:
             cmd.add_argument("points", type=float, nargs=counts[name])
         elif name == "prototype":
@@ -414,6 +453,26 @@ def main():
             cmd.add_argument("mode", nargs="?", choices=("clear", "pick", "map", "id", "value"))
             cmd.add_argument("points", nargs="*", metavar="ARG",
                              help="pick U V, map X Z PX_PER_M, id HEX32, or value SLOT")
+        elif name == "thumbnail":
+            cmd.add_argument("operation", nargs="*", help=(
+                "show GUID sphere|cube, save GUID sphere|cube, close or omit to inspect"))
+        elif name == "levelpages":
+            cmd.add_argument("operation", nargs="*", help=(
+                "open | close | refresh | selection | service | workspace GUID | compare ATTEMPT | page WS X Z | "
+                "placement | select-node WS GUID | position WS REVIEW X Y Z | "
+                "commit WS X Z | review-group WS X Z | group-at REVIEW N | commit-group WS REVIEW | "
+                "undo/redo WS | sync WS X Z REVISION | "
+                "merge/keep-local/take-incoming/shelve/submit WS ATTEMPT | preview/dismiss WS ID | "
+                "shelves WS | next-shelves REVIEW | shelf | shelf-at N | review-shelf REVIEW N | "
+                "share-shelf/unshare-shelf REVIEW RECIPIENT | apply-shelf REVIEW | "
+                "connect NAME | disconnect | watch WS X Z notify/refresh/ignore | unwatch | "
+                "reserve/exclusive WS X Z TTL | renew WS X Z FENCE TTL | release WS X Z FENCE"))
+        elif name == "rayscene":
+            cmd.add_argument("mode", nargs="?", choices=("inspect", "close", "graph", "rebuild", "rebuild-crowns", "save", "load", "stats", "ground", "rebuild-ground"))
+            cmd.add_argument("hit", nargs="?", choices=("lit", "layers", "base", "probe", "diffuse", "metallic", "roughness", "emissive"))
+            cmd.add_argument("cell", nargs="?", choices=("off", "auto", "2", "4", "8"))
+            cmd.add_argument("openings", nargs="?", type=int)
+            cmd.add_argument("radius", nargs="?", type=int, choices=range(33))
         elif name == "gpu":
             cmd.add_argument("--passes", action="store_true",
                              help="retrieve the same frame's individual GPU timers as JSON")
@@ -451,6 +510,8 @@ def main():
             cmd.add_argument("mode", nargs="?", metavar="NODE", help="default to current selection")
             cmd.add_argument("--region", action="store_true", help="include render settings and nine hit tests")
             cmd.add_argument("--pixels", action="store_true", help="also read back RGB statistics for the projected area")
+        elif name == "memory":
+            cmd.add_argument("mode", nargs="?", choices=("uploads",), help="mapped staging capacity by ring")
         elif name == "bounds":
             cmd.add_argument("mode", nargs="?", metavar="NODE|all",
                              help="node subtree or all mesh instances, default is selection")
@@ -542,6 +603,12 @@ def main():
                 len(op) == 3 and op[0] == "variant" and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", op[1])
                 and (rows(op[2]) or op[2] == "empty"))):
             parser.error("prefab expects INDEX [row N | layer L | revert N|all | apply L N|all | variant NAME N|all|empty]")
+    if args.command == "thumbnail":
+        parts = args.operation
+        if parts not in ([], ["close"]) and not (
+                len(parts) == 3 and parts[0] in ("show", "save") and
+                re.fullmatch(r"[a-f0-9]{32}", parts[1]) and parts[2] in ("sphere", "cube")):
+            parser.error("thumbnail expects show|save GUID sphere|cube, close or no arguments")
     if args.command == "game":
         parts = args.operation
         if parts not in ([], ["status"], ["restart"], ["stop"]):
@@ -550,7 +617,7 @@ def main():
                       re.fullmatch(r"(?:[a-fA-F0-9]{2}){1,32}", parts[2]))) or
                     not re.fullmatch(r"[1-9][0-9]{0,9}", parts[1]) or int(parts[1]) > 0xffffffff):
                 parser.error("game expects play INSTANCE, replay INSTANCE HEX, status, stop or restart")
-    if args.command in ("machine", "clip", "particle", "effect", "probe", "pages"):
+    if args.command in ("machine", "clip", "particle", "effect", "probe", "pages", "levelpages"):
         if args.command == "clip" and args.operation[:1] in (["add"], ["set"]) and len(args.operation) >= 3:
             label = args.operation[-1]
             if not label.strip() or any(ord(c) < 32 or ord(c) == 127 for c in label):
@@ -574,6 +641,12 @@ def main():
             parser.error(str(exc))
     if args.command == "graph" and not 0 <= args.cursor <= 0xffffffff:
         parser.error("graph cursor must be an unsigned 32-bit node ID")
+    if args.command == "graph" and args.bundle:
+        graph, node, stem = args.bundle
+        if not (re.fullmatch("[0-9]{1,20}", graph) and 0 < int(graph) < 1 << 64
+                and re.fullmatch("[0-9]{1,10}", node) and 0 < int(node) < 1 << 32
+                and re.fullmatch("[a-zA-Z0-9_]{1,64}", stem)):
+            parser.error("expected graph and node IDs and a bundle name without a path or extension")
     if args.command == "graph" and args.move:
         try:
             graph, node = map(int, args.move[:2])
@@ -671,6 +744,10 @@ def main():
         gesture = " ".join(["v2", args.command, str(args.scene), args.mode, *map(str, args.points)])
         if len(gesture) > MAX_BRUSH_LINE:
             parser.error(f"gesture exceeds {MAX_BRUSH_LINE} bytes, use fewer points or shorter coordinates")
+    if args.command == "rayscene" and args.hit:
+        if (args.mode != "inspect" or not args.cell or args.openings is None
+                or not 0 <= args.openings <= 100):
+            parser.error("use rayscene SCENE inspect VIEW CELL OPENINGS (0..100)")
     if args.command == "pacing" and args.mode and (args.limit is None or not 0 <= args.limit <= 1000):
         parser.error("pacing requires both a mode and FPS limit in 0..1000")
     if args.command == "preview" and args.mode == "matcap":
@@ -799,6 +876,9 @@ def main():
                 if args.command == "gpu" and args.passes:
                     print(json.dumps(inspect_gpu(client, args.scene), indent=2))
                     return 0
+                if args.command == "notes":
+                    print(json.dumps(inspect_notes(client, args.scene), indent=2))
+                    return 0
                 if args.command == "inspect":
                     report = inspect_view(client, args.scene, args.u, args.v, args.span,
                                           args.pixels, args.neighbors, args.scatter, args.nearby,
@@ -816,6 +896,10 @@ def main():
                     fields.append(args.mode)
                     if args.command == "pacing":
                         fields.append(str(args.limit))
+                if args.command == "rayscene" and args.hit:
+                    fields.extend((args.hit, args.cell, str(args.openings)))
+                    if args.radius is not None:
+                        fields.append(str(args.radius))
                 if args.command == "snap":
                     if args.clearance is not None or args.embed is not None:
                         fields.append(str(args.clearance or 0.0))
@@ -852,7 +936,9 @@ def main():
                         fields.extend(map(str, args.values))
                 if args.command == "wire":
                     fields.extend((str(args.graph), str(args.to), args.input, *args.source))
-                if args.command == "graph" and args.move:
+                if args.command == "graph" and args.bundle:
+                    fields.extend(("bundle", *args.bundle))
+                elif args.command == "graph" and args.move:
                     fields.extend(("move", *map(str, args.move)))
                 elif args.command in ("box", "selection", "children", "graph"):
                     fields.append(str(args.cursor))
@@ -860,10 +946,12 @@ def main():
                     fields = search.split()
                 if args.command=="orient":
                     fields.extend((args.target, args.direction))
-                elif args.command in ("machine", "clip", "exchange", "resolution", "particle", "effect", "probe", "pages", "game"):
+                elif args.command in ("machine", "clip", "exchange", "resolution", "particle", "effect", "probe", "pages", "game", "levelpages", "thumbnail"):
                     fields.extend(args.operation)
                 if args.command in ("resolve", "openasset", "openprefab"):
                     fields.append(args.guid)
+                if args.command == "canopy" and args.stand:
+                    fields.append("stand")
                 if hasattr(args, "points"):
                     fields.extend(map(str, args.points))
                 reply = client.request(" ".join(fields))

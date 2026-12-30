@@ -20,31 +20,53 @@ struct PSIn {
     [[vk::location(3)]] float3 normal : TEXCOORD2;
     [[vk::location(4)]] float4 tangent : TANGENT;
     [[vk::location(5)]] float3 cardOffset : TEXCOORD3;
+    [[vk::location(6)]] nointerpolation uint meshletColor : TEXCOORD4;
     // 7/8 are the standard meshMaterial/ditherCloseup debug channels
     // (unconsumed here); the crown atlases moved up to 9/10/11.
     [[vk::location(9)]] float2 alternateB : TEXCOORD8;
     [[vk::location(10)]] float2 alternateC : TEXCOORD9;
-    [[vk::location(11)]] nointerpolation float2 split : TEXCOORD10;
+    [[vk::location(11)]] nointerpolation float4 split : TEXCOORD10;
 };
 
+// Water mirrors have one HDR target. The camera has two additional
+// outputs and owns the cascade maps and screen-space light lists.
+#ifdef PLACEMENT_PLANAR
+float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
+#else
 float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
               out float4 aoTerm : SV_Target1, out float4 envSpec : SV_Target2) : SV_Target0 {
     // Vegetation replaces the ground. Keep tree contact darkening off.
     aoTerm = envSpec = float4(0,0,0,1);
+#endif
     FrameUniforms frame = pc.frameUniforms.Get();
     EnvironmentFrameData env = frame.env;
     MaterialValues mat = pc.bMats.Get().mats[pc.materialId];
     float3 albedo = mat.diffuse.rgb;
     bool canopy = input.color.r < 0;
-    float2 uv = CrownSelect(input.uv, input.alternateB, input.alternateC, input.split, input.pos.xy);
+    CrownSampling sampling;
+    float2 uv = CrownSelect(input.uv, input.alternateB, input.alternateC, input.split, input.pos.xy,
+                            mat.tex.x, sampling.gradients);
+    sampling.bias = CrownMipBias(uv, input.color, input.cardOffset);
     if (mat.tex.x >= 0) {
-        float4 texel = textures[NonUniformResourceIndex(uint(mat.tex.x))].Sample(samplers[0], uv);
-        if (canopy && !PlacementCrownCovered(mat, texel.a, input.uv, input.color, input.pos, input.cardOffset))
+        float4 texel = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.x))], uv, sampling);
+        if (canopy && !PlacementCrownCovered(mat, texel.a, uv, input.color, input.pos, input.cardOffset))
             discard;
         albedo *= texel.rgb;
     }
+    // Keep the lit cutout and card LOD fade, even for indexed fallback.
+    [branch] if ((frame.surfaceDebugView & 255u) == VIEW_MESHLETS) {
+        uint packed = input.meshletColor;
+        float3 rgb = float3(uint3(packed, packed >> 8u, packed >> 16u) & 255u) / 255.f;
+        if (packed == 0xffffffffu)
+            rgb = .45f;
+        return float4(SanitizeHdr(rgb / max(frame.exposure, 1.e-6f)), 1.f);
+    }
     float3 n = normalize(input.normal) * (frontFace || canopy ? 1.0f : -1.0f);
     float3 l = normalize(env.sunDirection.xyz + 1e-9);
+    if ((frame.surfaceDebugView & 255u) == VIEW_CLAY) {
+        float3 sun = env.sunColor.rgb * max(env.sunColor.w, 0.f) * saturate(dot(n, l));
+        return float4(float3(.72f,.71f,.70f) * (sun / 3.14159265f + EvaluateIrradiance(n, env)), 1.f);
+    }
     float3 crown = n;
     float transmission = 0.f;
     float occlusion = 1.f;
@@ -60,7 +82,7 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         float spray = mask;
         transmission = .45f * mask;
         if ((asuint(mat.emissiveFactor.w) & MATERIAL_VEGETATION) != 0u && mat.tex.y >= 0) {
-            float4 surface = textures[NonUniformResourceIndex(uint(mat.tex.y))].Sample(samplers[0], uv);
+            float4 surface = SampleCrown(textures[NonUniformResourceIndex(uint(mat.tex.y))], uv, sampling);
             mask = surface.a;
             occlusion = surface.r;
             spray = surface.b;
@@ -69,7 +91,7 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         float accent;
         albedo = PlacementCrownTint(albedo, input.color.b, mask, pc.frameUniforms, accent);
         transmission = min(spray, transmission * (1.f + .22f * accent));
-        n = PlacementCrownNormal(mat, n, input.tangent, uv, input.color.g < 0.f);
+        n = PlacementCrownNormal(mat, n, input.tangent, uv, sampling, input.color.g < 0.f);
         if (input.color.g < 0.f)
             crown = n;
         float attachment = input.color.g >= 0.f ? input.cardOffset.x : 0.f;
@@ -83,8 +105,18 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
     float3 debugColor;
     if (DebugSurfaceColor(frame.surfaceDebugView, albedo, crown, n, frame.exposure, debugColor))
         return float4(debugColor, 1.f);
+#ifndef PLACEMENT_PLANAR
+    [branch] if (frame.cubemapDebug != 0u)
+    {
+        float3 probe = ProbeFieldDebug(frame, input.pos.xy, input.worldPos, n,
+            pc.fpTileSize, pc.fpTileCountX, pc.fpLightCount, pc.fpMaxPerTile,
+            pc.fpTileCounts, pc.fpTileIndices, pc.fpLights);
+        return float4(SanitizeHdr(probe), 1.f);
+    }
+#endif
     float nl = dot(n, l);
     float visibility = 1.f;
+#ifndef PLACEMENT_PLANAR
     if (pc.numCascades > 0 && (nl > 0.f || transmission > 0.f || footing)) {
         Light light = pc.bLights.Get().lights[0];
         if (light.shadow_map_index >= 0) {
@@ -103,6 +135,7 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
                 : GetShadowFactorCascadedFromPC(pc.comparisonSamplerId, receiver, crown, light);
         }
     }
+#endif
     // A front layer can shadow several cards representing the same crown.
     // Approximate light scattered through intervening leaves, weighted by
     // both the local leaf thickness and the illuminated side of the crown.
@@ -136,8 +169,12 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         sky += min(indirect, dot(sky, float3(.3f, .6f, .1f)) * 8.f) * env.fogEndAndFlags.w;
     }
     float wet = frame.clouds.rain * saturate(.32f + .68f * n.y);
+#ifdef PLACEMENT_PLANAR
+    float3 localE = 0.f;
+#else
     float3 localE = LocalDiffuseIrradiance(frame, pc.fpLights, pc.fpLightCount,
         (uint2)input.pos.xy, input.worldPos, n, transmission);
+#endif
     float3 color = albedo * (1.f - .26f * wet) * ((sun + localE) * 0.318309886f + sky * occlusion);
     if (wet > 0.f) {
         float3 V = normalize(frame.cameraPos.xyz - input.worldPos);
@@ -146,7 +183,9 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
     }
     float depth = length(input.worldPos - frame.cameraPos.xyz);
     float fog = ComputeFogFactorDensity(depth, input.worldPos.y, env, fogDensity);
+#ifndef PLACEMENT_PLANAR
     if (footing)
         aoTerm.rgb = albedo * (1.f - .26f * wet) * sky * occlusion * (1.f - fog);
+#endif
     return float4(lerp(color, fogHdr, fog), 1.0f);
 }

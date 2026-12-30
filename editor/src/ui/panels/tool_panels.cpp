@@ -14,6 +14,7 @@
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
+#include "editor_change_ui.h"
 #include "modal_bindings.h"
 #include "ui/dialogs/system_modal.h"
 #include "ui/layout.h"
@@ -233,9 +234,9 @@ void EditorApp::DrawConsolePanel() {
     while (clip.Step()) {
         for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
             const auto& line = m_console.at(m_console.level, size_t(i));
-            const auto col = line.level == console::Level::Error ? ImVec4(1, .48f, .38f, 1)
+            const auto col = line.level == console::Level::Error ? ui::changeColors.conflict
                              : line.level == console::Level::Warning
-                                 ? ImVec4(1, .77f, .35f, 1)
+                                 ? ui::feedbackColors.warning
                                  : ImGui::GetStyleColorVec4(line.level == console::Level::Trace
                                                                 ? ImGuiCol_TextDisabled
                                                                 : ImGuiCol_Text);
@@ -274,7 +275,7 @@ void EditorApp::DrawImagesTab() {
         ImGui::PushID(int(i));
         ImGui::Separator();
         if (m_imageFocus == i) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.65f, 0.25f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
             ImGui::TextUnformatted(">> outliner selection");
             ImGui::PopStyleColor();
             ImGui::SetScrollHereY(0.5f);
@@ -677,11 +678,10 @@ void EditorApp::DrawCookPanel() {
     }
 
     ImGui::Separator();
-    ImGui::Text("GI (probes) - baked ON DEMAND, never with the cook");
+    ImGui::TextUnformatted("GI probes");
     ImGui::TextDisabled("%u GI volume node(s) authored in this scene",
                         m_world ? uint32_t(m_world->m_hierarchy.tables.giVolumes.size()) : 0u);
-    ImGui::TextDisabled("Bake GI uses the authored scene volumes; "
-                        "no ExportSettings node or prior cook is required.");
+    ImGui::TextWrapped("Bake GI now or refresh it during a regular cook.");
     if (!m_giBakedHash.empty()) {
         const bool fresh = !m_cookDefHash.empty() && m_giBakedHash == m_cookDefHash;
         ImGui::TextDisabled("GI baked (%s)",
@@ -696,7 +696,7 @@ void EditorApp::DrawCookPanel() {
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Run GiBaker over the current definition tour.\n"
                           "Bake files land next to the cook's out pak; the live view\n"
-                          "rebinds itself on completion. Cooks stay GI-free.");
+                          "rebinds itself on completion.");
 
     ImGui::Separator();
     ImGui::Text("DDGI page bake (interactive, GPU)");
@@ -805,15 +805,15 @@ void EditorApp::DrawCookPanel() {
     DrawCubeFaceStrip();
 
     ImGui::Separator();
-    ImGui::TextDisabled("Cook = PRODUCT step: a .pak for the game/App "
-                        "(Run in App loads it). The editor is unaffected by cooks.");
+    ImGui::TextWrapped("Cook refreshes lighting and excludes notes. A review candidate includes "
+                       "saved notes and reuses existing lighting.");
     if (m_cookRunning) {
         ImGui::Text("Cooking... (detail in the task window)");
         ImGui::ProgressBar(-1.0f, ImVec2(-1, 0), "Cooking..."); // indeterminate
     } else {
         if (m_cookJustFinished) {
             ImGui::TextColored(
-                m_cookLastOk ? ImVec4(0.4f, 1.0f, 0.5f, 1.0f) : ImVec4(1.0f, 0.45f, 0.4f, 1.0f),
+                m_cookLastOk ? ui::feedbackColors.success : ui::changeColors.conflict,
                 "%s",
                 m_cookLastOk ? "Last cook finished OK." : "Last cook FAILED (see Console).");
         }
@@ -822,6 +822,13 @@ void EditorApp::DrawCookPanel() {
             CookToPak();
         }
         ImGui::SameLine();
+        if (ImGui::Button("Cook candidate")) {
+            m_cook.outPak = m_cookOutPakBuf;
+            CookToPak(false, false, true);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Include saved notes in review-candidates. Reuse existing lighting "
+                              "without rebaking.");
         if (ImGui::Button("Update bakes (no pak)")) {
             m_cook.outPak = m_cookOutPakBuf;
             CookToPak(true);

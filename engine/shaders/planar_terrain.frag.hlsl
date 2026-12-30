@@ -42,7 +42,7 @@ float4 mainPS(VSOut IN) : SV_Target0 {
     // mountain shading it in Main. Only read the resident heightfield.
     if (pcT.hfShadow >= 2 && L.y > 0 && dot(N, L) > 0)
     {
-        float ground = pcT.baseY + TerrainHeight01(pcT.atlasSlot, uv) * pcT.range;
+        float ground = pcT.baseY + SunBedHeight01(pcT.atlasSlot, uv, pcT.invAtlasRes) * pcT.range;
         sunE *= TerrainRaymarchShadow(uv, ground, L, length(IN.worldPos - frame.cameraPos));
     }
     if (frame.clouds.cloudUvScale > 0.f && env.sunColor.w > 0.f && dot(N, L) > 0.f)

@@ -293,16 +293,22 @@ struct Fixture {
     }
     void benchmark() {
         swap.SetDetailedGpuPassTiming(true);
-        for (bool reference : {false, true})
+        enum class Case { Wall, Spin, Rigid, Skinned, Hidden };
+        for (auto mode : {Case::Wall, Case::Spin, Case::Rigid, Case::Skinned, Case::Hidden})
             for (unsigned size : {0, 256, 4096, 65536}) {
-                if (reference && !size)
+                const bool reference = mode == Case::Spin;
+                const bool panel = mode >= Case::Rigid;
+                const bool visible = mode != Case::Hidden;
+                if ((reference && !size) || (panel && size != 4096))
                     continue;
                 budget = {};
                 uint32_t generation = 0, tick = 0;
                 if (size) {
-                    auto source = Program::preset(Kernel::Wall);
+                    auto source = Program::preset(panel ? Kernel::Surface : Kernel::Wall);
+                    if (mode == Case::Skinned || mode == Case::Hidden)
+                        source.target = skinnedPanel;
                     source.count = size;
-                    auto asset = builtInBinding(compile("wall", 2, source));
+                    auto asset = builtInBinding(compile("bench", 2, source));
                     check(burst.create(rm, rg, swap.framesInFlight(), asset, budget, true),
                           "benchmark allocation");
                 }
@@ -331,6 +337,9 @@ struct Fixture {
                 if (reference)
                     referenceProgram = burst.mesh()->simProgram;
                 legacy = reference;
+                PoseProvider pose;
+                if (mode == Case::Rigid)
+                    pose = [](uint32_t t) { return Sample{panelPose(t), 1, false}; };
                 for (unsigned run = 0; run < 3; ++run) {
                     std::map<std::string, std::vector<double>> samples;
                     for (uint32_t i = 0; i < 720; ++i, ++tick) {
@@ -342,7 +351,8 @@ struct Fixture {
                                     std::chrono::duration<double, std::milli>(Clock::now() - start)
                                         .count());
                         }
-                        check(frame(reference ? 0 : tick) == bool(size), "benchmark ready");
+                        check(frame(reference ? 0 : tick, pose, visible) == bool(size),
+                              "benchmark ready");
                         if (i >= 120) {
                             samples["CPUdeclare"].push_back(submitMs);
                             auto retired = swap.GetRetiredGpuTimings();
@@ -354,9 +364,12 @@ struct Fixture {
                         }
                     }
                     std::cerr << "[bench] mode="
-                              << (reference ? "legacy"
-                                  : size    ? "wall"
-                                            : "idle")
+                              << (!visible                ? "hidden"
+                                  : mode == Case::Skinned ? "skinned"
+                                  : panel                 ? "rigid"
+                                  : reference             ? "legacy"
+                                  : size                  ? "wall"
+                                                          : "idle")
                               << " slots=" << size << " run=" << run + 1
                               << " bytes=" << burst.stats().bytes;
                     for (auto& [key, v] : samples) {
@@ -368,25 +381,55 @@ struct Fixture {
                     if (size) {
                         auto cmd =
                             read<tour::PlacementIndirectCmd>(burst.mesh()->indirectBuffer, 1)[0];
-                        check(cmd.instanceCount == size, "benchmark visibility");
+                        check(cmd.instanceCount == (visible ? size : 0), "benchmark visibility");
                     }
                 }
                 legacy = false;
                 burst.destroy(rg, budget);
             }
     }
-    void verifySurface(bool removed) {
+    void verifySurface(bool removed, bool skinned = false) {
         auto prog = Program::preset(Kernel::Surface);
         prog.values[3] = 0.5f;
+        if (skinned)
+            prog.target = skinnedPanel;
         auto b = builtInBinding(compile("follow", 2, prog));
         budget.limit = 512;
+        if (skinned) {
+            check(!burst.create(rm, rg, swap.framesInFlight(), b, budget, true, panelVertices - 1),
+                  "invalid pose index");
+            budget.poseLimitBytes = 1;
+            check(!burst.create(rm, rg, swap.framesInFlight(), b, budget, true) &&
+                      !budget.poseBytes && !budget.reserved,
+                  "reject oversized pose");
+            budget.poseLimitBytes = Budget{}.poseLimitBytes;
+        }
         check(burst.create(rm, rg, swap.framesInFlight(), b, budget, true), "surface create");
+        check(burst.stats().poseBytes == budget.poseBytes &&
+                  budget.poseBytes ==
+                      (skinned ? sizeof(glm::vec4) * panelVertices * 8 * swap.framesInFlight() : 0),
+              "pose reservation");
         Event e{2, 7, 9, 2, 0, 1};
         check(burst.trigger(e), "surface event");
+        glm::vec4 points[panelVertices];
         auto source = [&](uint32_t t) {
-            auto m = panelPose(t >= 8 && t < 12 ? 8 : t);
+            auto tick = t >= 8 && t < 12 ? 8 : t;
+            auto m = panelPose(tick);
             m[0] = -m[0];
-            return Sample{m, removed && t >= 18 ? 0u : 1u, false};
+            if (!skinned)
+                return Sample{m, removed && t >= 18 ? 0u : 1u, false};
+            check(skinPanel(tick, points), "panel skinning");
+            // Reuse a single CPU scratch span across catch-up ticks.
+            return Sample{
+                m,
+                b.source.topology,
+                false,
+                std::span(points).first(removed && t >= 18 ? panelVertices - 1 : panelVertices)};
+        };
+        uint32_t samples = 0;
+        PoseProvider provider = [&](uint32_t t) {
+            check(t == samples++, "missing or repeated simulation tick");
+            return source(t);
         };
         std::vector<Tracker> reference(256);
         std::vector<Attachment> refs;
@@ -401,11 +444,12 @@ struct Fixture {
                                   sample.model,
                                   b.plan.params.offset,
                                   b.plan.params.speedLimit,
-                                  t == 30);
-            if (t % 3)
+                                  t == 30 || (removed && t >= 18),
+                                  sample.positions);
+            if (t % (skinned ? 8 : 3) && t != 60)
                 continue;
             bool visible = t < 6 || t > 21;
-            check(frame(t, source, visible), "surface frame");
+            check(frame(t, provider, visible), "surface frame");
             auto particles = read<MeshParticleGpu>(burst.mesh()->particlesBuffer, 256);
             auto ids = read<Identity>(burst.identities(), 256);
             auto cmd = read<tour::PlacementIndirectCmd>(burst.mesh()->indirectBuffer, 1)[0];
@@ -422,12 +466,38 @@ struct Fixture {
                     std::max(vel, glm::length(glm::vec3(p.velSize) - reference[i].state.velocity));
             }
         }
-        std::cerr << "[motion] surface " << (removed ? "removed" : "timed")
-                  << " max position delta " << worst << " m, velocity " << vel << " m/s\n";
+        check(samples == (removed ? 19u : 30u), "sampling beyond release");
+        std::cerr << "[motion] surface " << (skinned ? "skinned " : "rigid ")
+                  << (removed ? "removed" : "timed") << " max position delta " << worst
+                  << " m, velocity " << vel << " m/s\n";
         check(worst < .001f && vel < .001f && burst.stats().released, "surface mismatch");
         if (removed)
             check(!burst.stats().warning.empty(), "missing source diagnostic");
+        if (skinned) {
+            ++e.generation;
+            check(burst.trigger(e) && !frame(0, [](uint32_t) { return Sample{}; }) &&
+                      burst.stats().expired && !burst.stats().counts.granted,
+                  "absent at spawn");
+            ++e.generation;
+            check(burst.trigger(e) && frame(0) && frame(8) && !burst.stats().released &&
+                      burst.stats().warning.empty(),
+                  "built-in panel restart");
+            auto panelState = read<MeshParticleGpu>(burst.mesh()->particlesBuffer, 256);
+            check(skinPanel(8, points), "restart panel skinning");
+            Tracker restart;
+            restart.tick(&b.source,
+                         refs.front(),
+                         glm::mat4(1),
+                         b.plan.params.offset,
+                         b.plan.params.speedLimit,
+                         false,
+                         points);
+            check(glm::distance(glm::vec3(panelState.back().posLife), restart.state.position) <
+                      .001f,
+                  "built-in panel position after restart");
+        }
         burst.destroy(rg, budget);
+        check(!budget.poseBytes, "return pose storage");
     }
     void verifyPack(const char* path) {
         tour::ContentRegistry registry;
@@ -622,6 +692,8 @@ int TestParticleMotionGpu(smvk::ResourceManager& rm,
     f.verifyWall(200);
     f.verifySurface(false);
     f.verifySurface(true);
+    f.verifySurface(false, true);
+    f.verifySurface(true, true);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "[motion] FAIL " << e.what() << '\n';

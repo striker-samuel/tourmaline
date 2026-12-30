@@ -79,7 +79,7 @@ void EditorApp::PumpTcp() {
             clipResult = tcp::Result{"action_failed"};
         }
     }
-    m_tcp.publish({m_tourDirty, m_selection.size()}, std::move(liveResult), std::move(clipResult));
+    m_tcp.publish({TourDirty(), m_selection.size()}, std::move(liveResult), std::move(clipResult));
     SetTcpOwner(m_tcp.owner());
 }
 
@@ -123,6 +123,7 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
     if (!a.contactCount || a.contactCount > a.contacts.size())
         return "bad_request";
     const auto path = std::span(a.contacts).first(a.contactCount);
+    glm::vec3 endpoint{};
     const auto& field = m_world->terrainSource.hfield;
     if (a.verb == tcp::Verb::Paint) {
         const auto& m = field.meta;
@@ -135,7 +136,8 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
         for (const auto& c : path) {
             const auto h = smvk::terrain::SampleHeight(field, c.x, c.y);
             const auto scales = TipPressure(c.pressure);
-            SampleBrush({{c.x, h, c.y}, scales.strength, scales.radius, eraser});
+            endpoint = {c.x, h, c.y};
+            SampleBrush({endpoint, scales.strength, scales.radius, eraser});
         }
         ReleaseBrush();
         FinishMapStroke();
@@ -146,8 +148,7 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
         // Preflight every contact before pressing. A miss in the middle
         // must not commit a partial gesture or leave a pending history item.
         for (const auto& c : path) {
-            glm::vec3 hit;
-            if (!BrushHit(0, c.x * rect.w, c.y * rect.h, hit))
+            if (!BrushHit(0, c.x * rect.w, c.y * rect.h, endpoint))
                 return "miss";
         }
         BrushPointerInput pointer{};
@@ -166,6 +167,7 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
             ApplyBrushInput(pointer, true);
         }
     }
+    m_presence.mark(m_tcpScene, a.session, endpoint);
     return nullptr;
 }
 
@@ -290,6 +292,10 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         }
         return result;
     }
+    if (a.verb == Verb::Thumbnail)
+        return TcpThumbnail(a);
+    if (a.verb == Verb::LevelPages)
+        return TcpLevelPages(a);
     // Project operations and window pacing are available without a world.
     if (a.verb == Verb::Asset || a.verb == Verb::AssetId || a.verb == Verb::Pacing ||
         a.verb == Verb::Memory)
@@ -298,6 +304,21 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         if (m_prefabRequestClose || !m_prefabRequestedPath.empty())
             return {"busy"};
         return TcpAnimation(a);
+    }
+    if (a.verb == Verb::Theme) {
+        if (a.theme) {
+            if (*a.theme >= themeNames.size())
+                return {"invalid_theme"};
+            SetEditorTheme(*a.theme);
+        }
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        auto& info = result.data.emplace<tcp::ThemeInfo>();
+        info.index = m_theme;
+        info.total = std::size(m_icons);
+        for (const auto& icon : m_icons)
+            info.loaded += icon.imgui != 0;
+        return result;
     }
     if (a.verb == Verb::WorkspaceMode || a.verb == Verb::OpenAsset || a.verb == Verb::OpenPrefab) {
         if (a.workspace && !SetWorkspace(*a.workspace))
@@ -395,6 +416,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
                                                                         : S::Mesh};
         return result;
     }
+    if (a.verb == Verb::Notes)
+        return TcpNotes(a);
     if (a.verb == Verb::Lighting)
         return TcpLighting(a);
     if (a.verb == Verb::Exchange)
@@ -648,6 +671,31 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     }
     tcp::Result result;
     result.scene = m_tcpScene;
+    // Only completed spatial commands supply a target. Polls, history and
+    // failed actions must never refresh another edit's pointer.
+    switch (a.verb) {
+    case Verb::Select:
+    case Verb::Toggle:
+    case Verb::Range:
+        if (tour::IsLiveSlot(m_world->m_hierarchy, a.node))
+            m_presence.mark(
+                m_tcpScene, a.session, glm::vec3(m_world->m_hierarchy.globalTransform[a.node][3]));
+        break;
+    case Verb::Marquee:
+    case Verb::AddMarquee:
+    case Verb::Group:
+    case Verb::Parent:
+    case Verb::Unparent:
+    case Verb::Snap:
+    case Verb::Offset:
+    case Verb::Spin:
+    case Verb::Resize:
+        if (!m_selection.empty() && tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
+            m_presence.mark(m_tcpScene, a.session, GizmoPivotPoint());
+        break;
+    default:
+        break;
+    }
     result.selected = m_selection.size();
     result.primary = m_selected;
     switch (ActiveInspectorPage()) {
@@ -687,7 +735,7 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         if (stroke && m_tool == Tool::Channels)
             result.changed = doc->lastStrokeTiles();
     }
-    result.tourDirty = m_tourDirty;
+    result.tourDirty = TourDirty();
     return result;
 }
 } // namespace editor

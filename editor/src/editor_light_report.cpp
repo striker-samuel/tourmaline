@@ -92,6 +92,7 @@ struct Buffer {
 };
 struct Flight {
     Token stamp;
+    tour::ProceduralPaths paths;
     uint64_t epoch{}, version{}, timingEpoch{};
     bool pending{}, detailed{};
     Buffer result, baseline;
@@ -173,7 +174,8 @@ void Report::record(smvk::ResourceManager& ctx,
                     const glm::mat4& vp,
                     smvk::Extent2D render,
                     smvk::Extent2D output,
-                    smvk::LogicalImageViewHandle target) {
+                    smvk::LogicalImageViewHandle target,
+                    tour::ProceduralPaths currentPaths) {
     using namespace smvk;
     auto& view = next.view;
     view.width = render.width;
@@ -194,10 +196,12 @@ void Report::record(smvk::ResourceManager& ctx,
     }
     auto& slot = gpu->flights[flight];
     const uint64_t epoch = session.epoch;
+    const bool retainTimings = mode != Mode::Compare && session.current.sameTimingContext(next);
     session.begin(next);
     if (epoch != session.epoch) {
         words.clear();
-        resetTimings();
+        if (!retainTimings)
+            resetTimings();
     }
     if (!session.pinned() && mode == Mode::Compare)
         mode = Mode::Affected;
@@ -221,8 +225,10 @@ void Report::record(smvk::ResourceManager& ctx,
         if (slot.detailed && performance && slot.timingEpoch == timingEpoch) {
             history.add(slot.stamp.frame, "Frame", timings.frameMs);
             for (const auto& pass : timings.passes)
-                if (pass.valid)
+                if (pass.valid && pass.name != "Frame")
                     history.add(slot.stamp.frame, pass.name, pass.milliseconds);
+            if (history.newest == slot.stamp.frame)
+                paths = slot.paths;
         }
     }
     const bool compare = mode == Mode::Compare && session.pinned();
@@ -283,6 +289,7 @@ void Report::record(smvk::ResourceManager& ctx,
             .install(rg, draw);
     }
     slot.stamp = next;
+    slot.paths = currentPaths;
     slot.epoch = session.epoch;
     slot.detailed = performance;
     slot.timingEpoch = timingEpoch;

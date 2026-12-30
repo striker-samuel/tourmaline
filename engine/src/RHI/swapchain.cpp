@@ -153,6 +153,9 @@ std::vector<PresentMode> Swapchain::GetAvailablePresentModes() const {
 double Swapchain::GetGpuFrameMs() const {
     return impl_->vulkan->GetLastGpuMs();
 }
+double Swapchain::GetRetiredGpuFrameMs() const {
+    return impl_->vulkan->GetRetiredGpuFrameMs();
+}
 bool Swapchain::HasGpuTiming() const {
     return impl_->vulkan->HasGpuTiming();
 }

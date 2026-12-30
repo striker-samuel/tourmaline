@@ -54,8 +54,18 @@ namespace {
 // executor owns sequencing; this adapter owns HOW each stage runs.
 // That is the whole CLI/editor unification: one plan, two invocation
 // mechanisms, zero second cooking implementations.
+// A review snapshot consumes the saved lighting. Rebaking here would
+// retire GI artifacts still referenced by the live scene and by release
+// builds. Pin both switches because a tour's export node can enable them.
+static void KeepReviewBakes(cooktool::CookArgs& args) {
+    args.cubemap = args.lightmap = false;
+    args.explicitSet.insert("cubemap");
+    args.explicitSet.insert("lightmap");
+}
+
 class EditorStageAdapter final : public smvk::project::StageAdapter {
   public:
+    std::string candidateNotes;
     int Cook(const smvk::project::CookStageArgs& a, std::string&) override {
         cooktool::CookArgs args;
         args.contentDir = a.contentDir;
@@ -64,6 +74,8 @@ class EditorStageAdapter final : public smvk::project::StageAdapter {
         args.lightmap = a.lightmap;
         args.lods = a.lods;
         args.explicitSet.insert("lods");
+        if (!candidateNotes.empty())
+            KeepReviewBakes(args);
         args.registryDir = a.registryDir;
         return cooktool::Run(args);
     }
@@ -80,8 +92,10 @@ class EditorStageAdapter final : public smvk::project::StageAdapter {
         args.inVfsList = a.extraArtifacts;
         args.tour = a.tour;
         for (const auto& world : a.worlds)
-            args.worlds.push_back({world.name, world.scene, world.ddgiPages});
+            args.worlds.push_back({world.name, world.scene, world.ddgiPages, world.rayHulls});
         args.outPak = a.outPak;
+        if (!a.tour.empty())
+            args.candidateNotes = candidateNotes;
         args.verify = a.verify;
         args.levelName = a.levelName;
         args.registryDir = a.registryDir;
@@ -156,7 +170,7 @@ void EditorApp::CookCubemapsNow() {
     CookToPak(true, true);
 }
 
-void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
+void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly, bool candidate) {
     // Definition scenes only — with pak opens gone (paks run in the App),
     // every open editor scene is definition-backed; the gate left is
     // content (empty sourceless worlds have nothing to cook — the cooker
@@ -171,12 +185,34 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
             "loose GI bakes it writes are the ones this cook embeds).");
         return;
     }
+    // Only the candidate action reads review data. Freeze the saved file on
+    // the UI thread, so edits or scene changes cannot race the cook worker.
+    std::string candidateNotes;
+    if (candidate) {
+        BindWorldNotes();
+        if (m_notes.dirty() || m_notes.conflict || m_notes.loadError) {
+            Log("Candidate: save or discard the note draft and resolve conflicts first.");
+            return;
+        }
+        const auto target = TourTarget();
+        tour::notes::List saved;
+        if (target.empty() || !tour::notes::load(target + ".notes", saved) || saved.empty()) {
+            Log("Candidate: save at least one world note first (Window > World notes).");
+            return;
+        }
+        if (saved != m_notes.list) {
+            Log("Candidate: notes changed on disk. Reload them before sharing.");
+            return;
+        }
+        candidateNotes = tour::notes::serialize(saved);
+    }
     // TEMP coalesced tour snapshot (shared with Bake GI below).
     std::string tempTourPath, defHash;
     if (!SnapshotTourForProcess("Cook", tempTourPath, defHash))
         return;
     // Definition fingerprint: the scene artifact's cache source key.
-    m_cookDefHash = defHash;
+    if (!candidate)
+        m_cookDefHash = defHash;
     // The current stage adapters use project-root-mounted VFS keys
     // ("content/models/..."), but authored content paths may be
     // content-relative ("models/..."). Resolve the two domains explicitly.
@@ -220,8 +256,9 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
     // gi/ dir from, so it must be resolved on the MEMBER, not the local
     // copy): the project paks dir when a project is open, else
     // paks/<stem>.pak under the selected content root.
-    if (m_cook.outPak.empty() && !m_gltfPath.empty()) {
-        const std::string stem = std::filesystem::path(m_gltfPath).stem().string();
+    if (m_cook.outPak.empty() && (!m_gltfPath.empty() || !TourTarget().empty())) {
+        const std::string stem =
+            std::filesystem::path(m_gltfPath.empty() ? TourTarget() : m_gltfPath).stem().string();
         std::string def = ProjectCookOutPak(stem);
         if (def.empty())
             def = (std::filesystem::path(m_runConfig.LooseContentRoot()) / "paks" / (stem + ".pak"))
@@ -230,7 +267,24 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
         std::snprintf(m_cookOutPakBuf, sizeof(m_cookOutPakBuf), "%s", def.c_str());
     }
     cook.outPak = m_cook.outPak;
-    // FULL GI bake FROM 0 rides the cook (the pak carries its own GI):
+    if (candidate) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const auto release = fs::absolute(cook.outPak, ec).lexically_normal();
+        const auto dir = release.parent_path().parent_path() / "review-candidates";
+        // A first-time cook may not have a release directory yet.
+        if (!ec && release.has_filename())
+            fs::create_directories(dir, ec);
+        const bool present = !ec && fs::exists(release.parent_path(), ec);
+        if (ec || !release.has_filename() ||
+            (present && fs::equivalent(dir, release.parent_path(), ec)) || ec) {
+            Log("Candidate: cannot isolate output from the release directory.");
+            fs::remove(tempTourPath, ec);
+            return;
+        }
+        cook.outPak = (dir / release.filename()).generic_string();
+    }
+    // Except for review candidates, a full GI bake rides the cook (the pak carries its own GI):
     // GiBaker — the tour's authored convex volumes, fresh, nothing
     // reused — minting RANDOM artifacts (a fresh guid per bake; the
     // binding record IS the identity, no stem-keyed file name anywhere)
@@ -255,10 +309,11 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
     m_cubeRunActive = true;
     // Blocking progress surface (modal task window): the stage flips to
     // the pak half when the drain below sees the cooker stage start.
-    TaskWindowBegin("Cook to .pak",
-                    cubemapsOnly ? "Updating cubemaps (capture-only refresh, no pak write)..."
-                    : quickBakes ? "Updating bakes (GI + captures, no pak write)..."
-                                 : "Cook stage 1/2: GI bake...");
+    TaskWindowBegin(candidate ? "Cook review candidate" : "Cook to .pak",
+                    candidate      ? "Packing saved notes and existing lighting..."
+                    : cubemapsOnly ? "Updating cubemaps (capture-only refresh, no pak write)..."
+                    : quickBakes   ? "Updating bakes (GI + captures, no pak write)..."
+                                   : "Cook stage 1/2: GI bake...");
     // Label honesty: the cook UPDATES the scene's bake in place — GiBaker
     // re-runs it at the stable stem paths (overwrites; RecordBakeAssets-
     // FromCook overwrites the bake guid reference in the current scene's
@@ -267,7 +322,9 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
     // (capture-only refresh — the loose bake files are the output; no pak
     // is written).
     Log(std::string(quickBakes ? "Update bakes started -> " : "Cook started -> ") + cook.outPak +
-        (cubemapsOnly ? std::string(" (cubemap captures refreshed, GiBaker skipped; no pak write)")
+        (candidate ? std::string(" (review copy with notes and existing lighting)")
+         : cubemapsOnly
+             ? std::string(" (cubemap captures refreshed, GiBaker skipped; no pak write)")
          : quickBakes ? std::string(" (GI bake updated in place + cubemap captures "
                                     "refreshed; no pak write)")
                       : std::string(" (GI bake updated in place: convex volumes, "
@@ -314,6 +371,7 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
     m_fibers.Post(
         quickBakes ? "update-bakes" : "cook",
         [cook,
+         candidateNotes = std::move(candidateNotes),
          feed,
          bakeLog,
          registryDir,
@@ -376,8 +434,8 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
                 recipe.version = smvk::project::kRecipeGrammarVersion;
                 recipe.projectName = proj.name;
                 recipe.entry = projectRelTour;
-                recipe.bakeGi = true;                   // the cook always refreshed the bake
-                recipe.bakeCubemaps = bakeCubemapsFlag; // the session's node
+                recipe.bakeGi = candidateNotes.empty();
+                recipe.bakeCubemaps = candidateNotes.empty() && bakeCubemapsFlag;
                 smvk::project::RecipePak rpak;
                 rpak.id = "scene";
                 rpak.output = std::filesystem::path(cook.outPak).filename().generic_string();
@@ -400,9 +458,14 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
                 opts.registryDir = registryDir;
                 opts.sceneSnapshot = tempTourPath; // EDT-02: never the authored doc
                 EditorStageAdapter adapter;
-                push("cook: executing the plan (Cook -> GiBaker -> Pak:"
-                     " verified + policed; import freshness first)");
-                push("cook: stage 1/2 (bakes) starting");
+                adapter.candidateNotes = candidateNotes;
+                if (candidateNotes.empty()) {
+                    push("cook: executing the plan (Cook -> GiBaker -> Pak:"
+                         " verified + policed; import freshness first)");
+                    push("cook: stage 1/2 (bakes) starting");
+                } else {
+                    push("cook: candidate plan (Cook -> Pak, no lighting rebuild)");
+                }
                 tool::SetLineSink([&push](const std::string& line, bool err) { push(line, err); });
                 smvk::project::BuildPlanReport report;
                 const bool ok =
@@ -416,7 +479,7 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
                 // dies: GiBaker (a plan stage) stamped the SNAPSHOT tour;
                 // read them back so the live-doc mirror follows on success
                 // (the bake owner is the one authority on the records).
-                if (ok) {
+                if (ok && candidateNotes.empty()) {
                     tour::Doc stamped;
                     std::string lerr;
                     std::vector<std::string> lwarn;
@@ -449,7 +512,7 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
             // Runs IN-PROCESS (GiBakerLib): the CLI stays a thin user
             // interface over the same Run. Baker lines stream through the
             // tool line sink into this feed (same lines the pipe carried).
-            if (!cubemapsOnly) {
+            if (!cubemapsOnly && candidateNotes.empty()) {
                 gibaker::Args gargs;
                 gargs.contentDir = contentDir;
                 gargs.tour = tempTourPath;
@@ -519,6 +582,8 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
             if (!registryDir.empty())
                 cookArgs.registryDir = registryDir;
             cookArgs.quickBakes = quickBakes;
+            if (!candidateNotes.empty())
+                KeepReviewBakes(cookArgs);
             push("cook: Cook (in-process)" + std::string(quickBakes ? " --quick-bakes" : ""));
             tool::SetLineSink([&push](const std::string& line, bool err) { push(line, err); });
             int rc = cooktool::Run(cookArgs);
@@ -539,6 +604,7 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
                 if (!registryDir.empty())
                     pargs.registryDir = registryDir;
                 pargs.outPak = cook.outPak;
+                pargs.candidateNotes = candidateNotes;
                 // Level blob (the playable unit; see Engine/Asset/level.h):
                 // every editor cook packs one, keyed by the pak stem — the
                 // LEVEL owns the scene + baked data, the scene-stem bake-file
@@ -568,7 +634,7 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
             push("cook: job epilogue — result recorded");
             *result = r;
         },
-        [this, result](const editor::FiberBackend::Completion& c) {
+        [this, result, candidate](const editor::FiberBackend::Completion& c) {
             // Job threw (the tools normally catch their own; this is
             // the fiber-level guard): fail the cook loud.
             if (!c.ok) {
@@ -634,7 +700,7 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
             Log(r.ok ? "Cook finished OK." : "Cook FAILED (" + failSummary + "; detail above).");
             TaskWindowFinish(r.ok,
                              r.ok ? "Cook finished OK." : "Cook FAILED (" + failSummary + ")");
-            if (r.ok) {
+            if (r.ok && !candidate) {
                 // The bake's giAsset records into the LIVE-doc mirror
                 // (the session state SaveTourTo writes; the bake owner
                 // stamped the snapshot — the job read them back). The
@@ -682,7 +748,7 @@ void EditorApp::StartProjectRecipeBuild(const std::string& recipePath,
         m_projectExportStatus = "Cannot build: no open project or a task is running.";
         return;
     }
-    if (m_world && m_tourDirty) {
+    if (m_world && TourDirty()) {
         m_projectExportStatus = "Save current scene changes before building.";
         return;
     }

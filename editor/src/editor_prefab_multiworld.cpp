@@ -98,6 +98,12 @@ void EditorApp::RequestReturnFromPrefab(bool save) {
 }
 
 void EditorApp::ProcessFullPrefabNavigation() {
+    if ((m_fullPrefabReturnRequested || !m_fullPrefabRequestedPath.empty()) &&
+        !AllowHullReplacement()) {
+        m_fullPrefabReturnRequested = false;
+        m_fullPrefabRequestedPath.clear();
+        return;
+    }
     if (m_fullPrefabReturnRequested) {
         m_fullPrefabReturnRequested = false;
         if (m_fullPrefabParentSnapshot.empty())
@@ -117,7 +123,7 @@ void EditorApp::ProcessFullPrefabNavigation() {
             return;
         }
         m_tourPath = target;
-        m_tourDirty = dirty;
+        SetTourDirty(dirty);
         if (!parentCameras.empty())
             m_editorCams = parentCameras;
         const auto restored = editor::world_session::RestoreSelection(
@@ -164,7 +170,7 @@ void EditorApp::ProcessFullPrefabNavigation() {
     // Save a copy of the live document, preserving original path and
     // dirty flag. Never call CloseScene (which writes the parent file).
     const std::string previousTarget = TourTarget();
-    const bool previousDirty = m_tourDirty;
+    const bool previousDirty = TourDirty();
     const std::vector<EditorCam> previousCameras = m_editorCams;
     const std::vector<uint32_t> previousSelection = m_selection;
     const uint32_t previousSelected = m_selected;
@@ -185,7 +191,7 @@ void EditorApp::ProcessFullPrefabNavigation() {
             return;
         }
         m_tourPath = previousTarget;
-        m_tourDirty = previousDirty;
+        SetTourDirty(previousDirty);
         m_editorCams = previousCameras;
         const auto restored = editor::world_session::RestoreSelection(
             previousSelected,

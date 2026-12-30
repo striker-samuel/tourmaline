@@ -20,6 +20,7 @@ struct DeviceCapabilities {
     // commands are invalid — see the feature gate in VulkanCore init.
     bool multiDrawIndirectFirstInstance = false;
     uint32_t maxDrawIndirectCount = 0;
+    bool shaderDrawParameters = false;
     bool drawIndirectCount = false;
     // True when the device supports shaderDemoteToHelperInvocation (the MASK
     // alpha-test shaders compile clip/discard to OpDemoteToHelperInvocation).

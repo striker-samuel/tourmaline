@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <limits>
 #include <sstream>
+#include <tuple>
 #include <utility>
 
 namespace editor::placement {
@@ -478,7 +479,8 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
                                  tour::PlacementSystem::LayerBinding layer,
                                  bool showRejected,
                                  std::vector<PreviewPoint>& accepted,
-                                 std::vector<PreviewPoint>& rejected) {
+                                 std::vector<PreviewPoint>& rejected,
+                                 std::vector<tour::RenderInstance>* offline) {
     accepted.clear();
     rejected.clear();
     rebuilt = 0;
@@ -545,7 +547,11 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
             }
     }
     indexed.insert(indexed.end(), stamps.begin() + indexed.size(), stamps.end());
-    limited = bins.size() > MaxCells;
+    // Offline results must be independent of preview focus and point budgets.
+    // Refuse oversized jobs before reserving per-tile masks or candidates.
+    if (offline && (bins.size() > 256 || bins.size() * n > (1u << 20)))
+        return false;
+    limited = !offline && bins.size() > MaxCells;
     std::vector<Key> order;
     order.reserve(bins.size());
     for (const auto& [id, _] : bins)
@@ -656,6 +662,10 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
     if (spacing > 0 && all.size() > 1)
         tour::ApplyMinDistance(all, ids, spacing, {});
     tour::SortInstancesForDraw(all, ids);
+    if (offline) {
+        *offline = std::move(all);
+        return true;
+    }
     for (size_t i = 0; i < all.size(); ++i) {
         const auto& p = all[i];
         const auto& owner = owners[p.customB / n];
@@ -677,7 +687,9 @@ const char* NodeKindCategory(NodeKind k) {
     const dg::NodeType* t = PlacementType(k);
     return t ? t->category.c_str() : "?";
 }
-uint32_t NodeKindCapabilities(NodeKind) {
+uint32_t NodeKindCapabilities(NodeKind kind) {
+    if (kind == NodeKind::RayWorld || kind == NodeKind::Canopy || kind == NodeKind::Clouds)
+        return ::tour::PlacementCapability_CPU;
     return ::tour::PlacementCapability_CPU | ::tour::PlacementCapability_GPU;
 }
 const char* PinTypeName(PinType t) {
@@ -692,6 +704,8 @@ const char* PinTypeName(PinType t) {
         return "xform";
     case PinType::Spacing:
         return "spacing";
+    case PinType::Instances:
+        return "instances";
     default:
         return "?";
     }
@@ -709,6 +723,8 @@ dg::Channel PinChannel(PinType t) {
         return dg::Channel::Xform;
     case PinType::Spacing:
         return dg::Channel::Spacing;
+    case PinType::Instances:
+        return dg::Channel::Instances;
     }
     return dg::Channel::None;
 }
@@ -724,6 +740,8 @@ PinType ChannelPin(dg::Channel c) {
         return PinType::Xform;
     case dg::Channel::Spacing:
         return PinType::Spacing;
+    case dg::Channel::Instances:
+        return PinType::Instances;
     }
     return PinType::Field;
 }
@@ -885,6 +903,16 @@ void BuildDefaultGraph(GraphDoc& doc) {
     doc.addLink(protos, "protos", layer, "protos");
     doc.addLink(xform, "xform", layer, "xform");
     doc.addLink(spacing, "spacing", layer, "spacing");
+}
+void BuildCanopyGraph(GraphDoc& doc) {
+    doc.nodes.clear();
+    doc.links.clear();
+    doc.nextId = 1;
+    const auto source = doc.addNode(NodeKind::Canopy, 20, 65);
+    const auto output = doc.addNode(NodeKind::RayWorld, 285, 65);
+    doc.addLink(source, "instances", output, "source");
+    WriteKnob(*doc.find(output), "band", 1);
+    WriteKnob(*doc.find(output), "trim", .55f);
 }
 
 // ---- serialization ---------------------------------------------------------------
@@ -1423,6 +1451,33 @@ WireEdit EditorDoc::wire(uint32_t to,
     return WireEdit::Changed;
 }
 
+bool ValidRayBundle(std::string_view stem) {
+    if (stem.empty() || stem.size() > 64 ||
+        stem.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") !=
+            stem.npos)
+        return false;
+    std::string name(stem);
+    for (auto& ch : name)
+        if (ch >= 'a' && ch <= 'z')
+            ch = char(ch - 'a' + 'A');
+    return name != "AUX" && name != "NUL" && name != "CON" && name != "PRN" &&
+           !(name.size() == 4 && (name.starts_with("COM") || name.starts_with("LPT")) &&
+             name[3] >= '0' && name[3] <= '9');
+}
+
+KnobEdit EditorDoc::editRayBundle(uint32_t node, std::string_view stem) {
+    auto* graph = current();
+    auto* n = graph ? graph->find(node) : nullptr;
+    if (!n || n->kind != NodeKind::RayWorld || painting() || !ValidRayBundle(stem))
+        return KnobEdit::Invalid;
+    if (GetAttrS(*n, "bundle") == stem)
+        return KnobEdit::Unchanged;
+    pushUndo();
+    SetAttrS(*n, "bundle", std::string(stem));
+    preview.dirty = true;
+    return KnobEdit::Changed;
+}
+
 CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
     CompileResult r;
     const auto validated = ValidateTopology(doc);
@@ -1430,12 +1485,63 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.error = "placement graph: " + validated.error;
         return r;
     }
-    // Exactly one Layer (MVP: single-layer preview).
+    // Compile offline sinks separately. The normal placement program never
+    // sees their density filters, even when both branches share a Layer.
+    bool hasRayNode = false;
+    for (const auto& [id, n] : doc.nodes) {
+        if (n.kind != NodeKind::RayWorld)
+            continue;
+        hasRayNode = true;
+        const auto shape = ReadKnobAs<int>(n, "representation");
+        const auto band = ReadKnobAs<int>(n, "band");
+        const auto row = ReadKnobAs<int>(n, "prototype");
+        const auto density = ReadKnobAs<float>(n, "density");
+        const auto limit = ReadKnobAs<int>(n, "tileLimit");
+        const auto trim = ReadKnobAs<float>(n, "trim");
+        if (!shape || !band || !row || !density || !limit || !trim) {
+            r.error = "Invalid RT world settings on node " + std::to_string(id);
+            return r;
+        }
+        if (RayShape(*shape) == RayShape::Off || *density == 0)
+            continue;
+        const auto* link = doc.inputLink(id, "source");
+        if (!link) {
+            r.error = "Connect instances to RT world node " + std::to_string(id);
+            return r;
+        }
+        const auto source = doc.nodes.at(link->from).kind;
+        RayOutput out{id,
+                      source,
+                      RayShape(*shape),
+                      *band != 0,
+                      *row,
+                      *density,
+                      *limit,
+                      *trim,
+                      GetAttrS(n, "bundle")};
+        if (out.shape == RayShape::Isosurface && !ValidRayBundle(out.bundle)) {
+            r.error = "Use a project sample bundle name without a path or extension";
+            return r;
+        }
+        for (const auto& other : r.rayOutputs)
+            if (other.overlaps(out)) {
+                r.error = "RT world outputs select overlapping prototype rows";
+                return r;
+            }
+        r.rayOutputs.push_back(out);
+    }
+    // A standalone world-source graph has no raster layer.
     std::vector<uint32_t> layers;
     for (const auto& [id, n] : doc.nodes)
         if (n.kind == NodeKind::Layer)
             layers.push_back(id);
     if (layers.empty()) {
+        if (hasRayNode) {
+            r.gpuOk = false;
+            r.gpuBlocker = "Offline RT world";
+            r.ok = true;
+            return r;
+        }
         r.error = "no Layer (output) node";
         return r;
     }
@@ -1443,6 +1549,7 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.error = "more than one Layer node (MVP: one per graph)";
         return r;
     }
+    r.hasLayer = true;
     const PNode& layer = doc.nodes.at(layers[0]);
     // Domain (required).
     const PLink* dl = doc.inputLink(layer.id, "domain");
@@ -1576,6 +1683,11 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.prototypes.add(p);
         r.warning = "no Prototypes linked: single default prototype";
     }
+    for (const auto& out : r.rayOutputs)
+        if (out.source == NodeKind::Layer && out.prototype >= int(r.prototypes.size())) {
+            r.error = "RT world prototype is outside Layer.protos";
+            return r;
+        }
     // Transform (optional).
     const PLink* xl = doc.inputLink(layer.id, "xform");
     if (xl) {
@@ -1614,8 +1726,88 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         });
     r.program.graphSeed = r.seed ^ (graphId * 0x9e3779b97f4a7c15ull);
     r.ok = true;
-    r.gpuOk = true; // MVP: every kind lowers to both backends
+    r.gpuOk = true;
     return r;
+}
+
+static bool HasRayOutput(const GraphDoc& doc) {
+    return std::any_of(doc.nodes.begin(), doc.nodes.end(), [](const auto& entry) {
+        return entry.second.kind == NodeKind::RayWorld;
+    });
+}
+
+void EditorDoc::rememberRayInputs() {
+    auto& saved = rayInputs.emplace();
+    for (const auto& [id, doc] : graphs) {
+        if (!HasRayOutput(doc))
+            continue;
+        saved.graphs.emplace(id, doc);
+        if (const auto it = paintStamps.find(id); it != paintStamps.end() && !it->second.empty())
+            saved.paint.emplace(id, it->second);
+    }
+    saved.paintChanged = false;
+}
+
+void EditorDoc::forgetRayInputs() {
+    rayInputs.reset();
+}
+
+bool EditorDoc::rayInputsChanged() const {
+    if (!rayInputs)
+        return firstRayOutput().first != 0;
+    const auto& saved = *rayInputs;
+    size_t count = 0;
+    for (const auto& [id, doc] : graphs) {
+        if (!HasRayOutput(doc))
+            continue;
+        const auto old = saved.graphs.find(id);
+        if (old == saved.graphs.end() || !SamePlacementInputs(old->second, doc))
+            return true;
+        ++count;
+        const auto before = saved.paint.find(id);
+        const auto now = paintStamps.find(id);
+        const size_t size = now == paintStamps.end() ? 0 : now->second.size();
+        if (size != (before == saved.paint.end() ? 0 : before->second.size()))
+            return true;
+    }
+    if (count != saved.graphs.size())
+        return true;
+    // Large brush histories only need a full comparison after replacement.
+    // During a drag, append, clear and cancellation are covered by sizes.
+    if (!saved.paintChanged)
+        saved.paintChanged =
+            std::any_of(saved.paint.begin(), saved.paint.end(), [&](const auto& p) {
+                return p.second != paintStamps.at(p.first);
+            });
+    return *saved.paintChanged;
+}
+
+RayPlan CompileRayPlan(const std::map<uint64_t, GraphDoc>& graphs) {
+    RayPlan plan;
+    std::vector<RayOutput> shared;
+    for (const auto& [id, doc] : graphs) {
+        if (!HasRayOutput(doc))
+            continue;
+        auto result = CompileGraph(doc, id);
+        if (!result.ok) {
+            plan.error = doc.name + ": " + result.error;
+            return plan;
+        }
+        for (const auto& output : result.rayOutputs) {
+            plan.measured |= output.shape == RayShape::Isosurface;
+            if (output.source == NodeKind::Layer)
+                continue; // Each Layer belongs to its own graph.
+            for (const auto& other : shared)
+                if (other.overlaps(output)) {
+                    plan.error = doc.name + " duplicates a scene source in another RT graph";
+                    return plan;
+                }
+            shared.push_back(output);
+        }
+        if (!result.rayOutputs.empty())
+            plan.graphs.emplace(id, std::move(result.rayOutputs));
+    }
+    return plan;
 }
 
 // ---- EditorDoc ----------------------------------------------------------------------
@@ -1639,6 +1831,32 @@ uint64_t EditorDoc::addGraph(const std::string& name) {
     active = id;
     return id;
 }
+std::pair<uint64_t, uint32_t> EditorDoc::firstRayOutput() const {
+    for (const auto& [id, graph] : graphs)
+        for (const auto& [node, data] : graph.nodes)
+            if (data.kind == NodeKind::RayWorld)
+                return {id, node};
+    return {};
+}
+
+bool EditorDoc::openRayGraph() {
+    auto [id, node] = firstRayOutput();
+    const bool create = !id;
+    if (create) {
+        pushUndo();
+        addGraph("RT canopy");
+        BuildCanopyGraph(*current());
+        std::tie(id, node) = firstRayOutput();
+    }
+    active = id;
+    showGraph = true;
+    selected = int(node);
+    selectedLink = linkFrom = -1;
+    pan[0] = pan[1] = 0;
+    preview.dirty = true;
+    return create;
+}
+
 EditorDoc::Snapshot EditorDoc::capture() const {
     Snapshot snap{graphs, {}, active, nextGraph};
     const Snapshot* old =
@@ -1669,6 +1887,8 @@ EditorDoc::Snapshot EditorDoc::capture() const {
 }
 
 void EditorDoc::restore(const Snapshot& snap) {
+    if (rayInputs)
+        rayInputs->paintChanged.reset();
     // Keep the property panel on the same node through parameter and
     // stroke edits. IDs are local to a graph and may be reused after deletion.
     if (selected >= 0) {
@@ -1724,6 +1944,8 @@ bool EditorDoc::appendPaint(PaintStamp stamp) {
     if (!stroke)
         stroke = Stroke{active, stamps.size()};
     stamps.push_back(std::move(stamp));
+    if (rayInputs)
+        rayInputs->paintChanged.reset();
     preview.dirty = true;
     return true;
 }

@@ -289,7 +289,7 @@ void EditorApp::UpdateWindowTitle() {
             scene = std::filesystem::path(m_gltfPath).filename().string();
         if (!scene.empty()) {
             title += " — " + scene;
-            if (m_tourDirty)
+            if (TourDirty())
                 title += " *";
         }
     }

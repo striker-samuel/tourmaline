@@ -1082,6 +1082,11 @@ void EditorApp::DrawAssetWorkspace() {
 }
 
 void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
+    // Change the whole palette between frames, outside any transient style stack.
+    if (m_palettePending) {
+        ApplyEditorColors();
+        m_palettePending = false;
+    }
     m_particleLab.focused = false;
     m_particleStageWanted = false;
     // Release can arrive outside the panel or after it was docked/hidden.
@@ -1101,7 +1106,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                        vp->Pos.y + vp->Size.y - size.y - 14);
         dl->AddRectFilled(
             {p.x - 8, p.y - 5}, {p.x + size.x + 8, p.y + size.y + 5}, IM_COL32(23, 37, 48, 248), 5);
-        dl->AddText(p, ImGui::GetColorU32(ImGuiCol_Text), message);
+        dl->AddText(
+            p, IsLightTheme() ? IM_COL32_WHITE : ImGui::GetColorU32(ImGuiCol_Text), message);
     }
     (void)targetExtent;
     // The pinned Vulkan backend waits for the graphics queue on every dirty
@@ -1123,6 +1129,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     DrawImportWindow();
     if (m_uiMode || m_workspace != Workspace::World)
         DrawGpuMemoryPanel();
+    if (m_levelPanel || m_showLevelPages)
+        DrawLevelPagesPanel();
     if (m_workspace != Workspace::World) {
         DrawAssetWorkspace();
         return;
@@ -1583,6 +1591,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     if (m_uiMode && m_showComponentTable)
         DrawComponentTable();
     DrawInsetTag();
+    DrawWorldNotesPanel();
     DrawViewportChrome(); // borders, camera chips, box-select rect
     // The live renderer follows the same rectangle as the viewport overlay.
     DrawLiveViewStage();
@@ -1597,6 +1606,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     if (m_lightReport.open)
         DrawLightingReport();
 #endif
+    if (m_rayPanel)
+        DrawRayInspection();
     DrawCookWindow();      // floating cook/bake tools (View menu)
     DrawSelectionRadial(); // Q radial: Mesh/Face/Vertex highlight modes
     DrawReferencesPanel(); // Maya-style reference list (View menu)
@@ -2225,8 +2236,7 @@ void EditorApp::DrawStatusBar(ui::Rect bar) {
                       false,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     if (m_taskWindow.done && !activeTask)
-        ImGui::TextColored(m_taskWindow.ok ? ImVec4(0.4f, 1.0f, 0.5f, 1.0f)
-                                           : ImVec4(1.0f, 0.45f, 0.4f, 1.0f),
+        ImGui::TextColored(m_taskWindow.ok ? ui::feedbackColors.success : ui::changeColors.conflict,
                            "%s",
                            status.c_str());
     else
@@ -2412,7 +2422,7 @@ void EditorApp::ResetWorkspace() {
     m_requestedPanel = "Viewport";
 }
 
-std::array<EditorApp::PanelBinding, 24> EditorApp::WorkspacePanels() {
+std::array<EditorApp::PanelBinding, 25> EditorApp::WorkspacePanels() {
     return {{{"viewport", "Viewport", m_showViewportPanel},
              {"map", "World Map", m_showWorldMapPanel, "C"},
              {"outliner", "Outliner", m_showOutlinerPanel},
@@ -2429,6 +2439,7 @@ std::array<EditorApp::PanelBinding, 24> EditorApp::WorkspacePanels() {
              {"stage", "Particle Preview", ActiveParticleLab().showStage},
              {"components", "Component Spreadsheet", m_showComponentTable},
              {"paths", "Path editor", m_showPathsPanel},
+             {"notes", "World notes", m_showNotes},
              {"references", "Reference editor", m_showReferencesPanel},
              {"materials", "Material preview", m_showMaterialPreview},
              {"probes", "GI probe viz", m_showGiVizWindow},
@@ -2699,6 +2710,12 @@ void EditorApp::DrawMenuBar() {
             SetWorkspace(Workspace::Graph);
         if (ImGui::MenuItem("Particle effects", nullptr, m_workspace == Workspace::Particles))
             SetWorkspace(Workspace::Particles);
+        ImGui::Separator();
+        DrawThemeMenu();
+        if (HasLevelPages()) {
+            ImGui::Separator();
+            ImGui::MenuItem("Level pages", nullptr, &m_showLevelPages, !m_projectRoot.empty());
+        }
         ImGui::EndMenu();
     }
     if (m_workspace != Workspace::World) {
@@ -2909,6 +2926,7 @@ void EditorApp::DrawMenuBar() {
         }
         if (ImGui::MenuItem("Reference editor...", nullptr, m_showReferencesPanel))
             m_showReferencesPanel = !m_showReferencesPanel;
+        ImGui::MenuItem("World notes...", nullptr, &m_showNotes);
         if (ImGui::MenuItem("Path editor...", nullptr, m_showPathsPanel))
             m_showPathsPanel = !m_showPathsPanel;
         if (ImGui::MenuItem("Cook & bake window", nullptr, m_showCookWindow))
@@ -2967,6 +2985,10 @@ void EditorApp::DrawMenuBar() {
                                 "Shift+F5 (LIGHTING)"))
                 ModalUvInsetCycle();
             ImGui::EndMenu();
+        }
+        if (ImGui::MenuItem("Ray scene...", nullptr, m_rayPanel, bool(m_world))) {
+            const RayInspection initial{2, 0, 15};
+            SetRayInspection(m_rayPanel ? nullptr : &initial);
         }
         // The retained engine visualizers inspect the actual deferred-
         // shadow tile lists (which also consume Forward+ lights). Their
@@ -3138,6 +3160,39 @@ void EditorApp::DrawMenuDialogs() {
         m_showSaveDialog = false;
     }
     DrawSaveDialog();
+    // A replacement may be a file open, a project switch or a reference
+    // reload. Never replay a stale request behind a modal.
+    if (m_showHullPrompt) {
+        ImGui::OpenPopup("Unsaved placement hulls");
+        m_showHullPrompt = false;
+    }
+    ui::PrepareSystemModal();
+    if (ImGui::BeginPopupModal("Unsaved placement hulls",
+                               nullptr,
+                               ui::kSystemModalFlags | ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (ui::SystemModalCloseRequested() || m_pendingHullFile.empty())
+            ImGui::CloseCurrentPopup();
+        else {
+            ImGui::Text("Save bakes/%s before replacing this world?", m_pendingHullFile.c_str());
+            ImGui::TextUnformatted("Save or discard this bake, then retry your action.");
+            if (ImGui::Button("Save bake")) {
+                m_hullIssue = HullAction(tcp::Action::RayOp::Save);
+                if (!m_hullIssue)
+                    ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Discard bake")) {
+                m_pendingHullFile.clear();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel"))
+                ImGui::CloseCurrentPopup();
+            if (m_hullIssue)
+                ImGui::TextWrapped("Check the project and wait for any active bakes to finish.");
+        }
+        ImGui::EndPopup();
+    }
     // Esc exit confirmation: only opened for unsaved scene changes.
     // No implicit write occurs on Cancel or Discard.
     if (m_showExitPrompt) {
@@ -3151,9 +3206,11 @@ void EditorApp::DrawMenuDialogs() {
         if (ui::SystemModalCloseRequested())
             ImGui::CloseCurrentPopup(); // OS X is Cancel, never Discard
         else {
+            if (!m_pendingHullFile.empty())
+                ImGui::Text("Unsaved placement hulls in bakes/%s", m_pendingHullFile.c_str());
             if (m_ecotopes.dirty())
                 ImGui::TextWrapped("World channel settings or paint have unsaved changes.");
-            if (m_tourDirty)
+            if (TourDirty())
                 ImGui::TextWrapped("The current scene has unsaved changes.");
             for (const auto& [path, edits] : m_cueEdits)
                 ImGui::TextWrapped("Animation edits pending in %s", path.c_str());
@@ -3166,11 +3223,12 @@ void EditorApp::DrawMenuDialogs() {
             ImGui::TextWrapped("Save changes before closing Tourmaline Editor?");
             ImGui::Separator();
             if (ImGui::Button("Save and exit", ImVec2(140, 0))) {
-                if (SaveAllCueChanges() &&
+                if ((m_pendingHullFile.empty() || !HullAction(tcp::Action::RayOp::Save)) &&
+                    SaveAllCueChanges() &&
                     (!m_effect.dirty || !EffectAction(particles::FileOp::Save)) &&
                     (!m_stateGraph.Dirty() || m_stateGraph.Save()) &&
                     (!m_prefab.dirty || SavePrefab()) &&
-                    (!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
+                    (!m_ecotopes.dirty() || m_ecotopes.save()) && (!TourDirty() || SaveTour())) {
                     ImGui::CloseCurrentPopup();
                     RequestClose();
                 } else
@@ -3249,9 +3307,9 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         IM_ASSERT(count < storage.size());
         storage[count++] = item;
     };
-    add({A::Save, I::Count, "Save"});
-    add({A::Undo, I::Count, "Undo"});
-    add({A::Redo, I::Count, "Redo"});
+    add({A::Save, I::ToolSave, "Save"});
+    add({A::Undo, I::ToolUndo, "Undo"});
+    add({A::Redo, I::ToolRedo, "Redo"});
     if (map) {
         add({A::Count,
              I::Scene,
@@ -3321,7 +3379,7 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         if (m_tool == Tool::Scatter)
             add({A::OpenPlacementGraph, I::BrushTrees, "Graph", m_placement.showGraph, true});
         add({A::ShowWorldMap, I::Scene, "Map", false, true});
-        add({A::Brush, I::Brush, "Done"});
+        add({A::Brush, I::Brush, "Done", true});
     } else {
         add({A::ShowAssets, I::Folder, "Assets", false, true});
         add({nextSelection, I::ToolObject, SelModeName(m_selMode), m_tool == Tool::Select, true});
@@ -3342,7 +3400,7 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         add({A::Transpose, I::ToolTranspose, "Transpose", m_tool == Tool::Transpose});
         if (m_mode == EditorMode::Lighting) {
             add({A::CreatePointLight, I::Light, "Point", false, true});
-            add({A::CreateSpotLight, I::ToolLighting, "Spot"});
+            add({A::CreateSpotLight, I::Spot, "Spot"});
             add({A::ShowGi, I::GI, "Probes"});
         } else
             add({A::Brush, I::Brush, "Brush", false, true});
@@ -3416,6 +3474,12 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
                                 2);
             }
             const float cx = (lo.x + hi.x) * .5f, cy = lo.y + 14;
+            I icon = t.icon;
+            if (!t.active && icon == I::Brush)
+                icon = I::BrushInactive;
+            if (!t.active && icon == I::ToolTranspose)
+                icon = I::TransposeInactive;
+            const auto tex = icon == I::Count ? ImTextureID{} : m_icons[size_t(icon)].imgui;
             if (t.local == Local::Left || t.local == Local::Right)
                 ui::DrawSideIcon(*dl, cx, cy, fg, t.local == Local::Right);
             else if (t.local == Local::Map && t.command != C::Paint)
@@ -3458,20 +3522,13 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
                     dl->AddLine({cx - 10, y}, {cx + 10, y}, fg, 1.5f);
                     dl->AddCircleFilled({knob, y}, 2.75f, fg);
                 }
-            } else if (t.action == A::Brush && BrushActive()) {
-                dl->AddLine({cx - 9, cy}, {cx - 3, cy + 6}, fg, 2.4f);
-                dl->AddLine({cx - 3, cy + 6}, {cx + 10, cy - 7}, fg, 2.4f);
-            } else if (t.icon != I::Count) {
-                const auto tex = m_icons[size_t(t.icon)].imgui;
-                if (tex)
-                    dl->AddImage(tex, {cx - 11, cy - 11}, {cx + 11, cy + 11}, {0, 0}, {1, 1}, fg);
-                else
-                    DrawAssetIconFallback(dl, {cx - 11, cy - 11}, 22, t.icon);
+            } else if (tex) {
+                dl->AddImage(tex, {cx - 11, cy - 11}, {cx + 11, cy + 11}, {0, 0}, {1, 1}, fg);
             } else if (t.action == A::Save) {
                 dl->AddRect({cx - 9, cy - 9}, {cx + 9, cy + 9}, fg, 2, 0, 1.8f);
                 dl->AddRectFilled({cx - 5, cy - 9}, {cx + 5, cy - 3}, fg);
                 dl->AddRect({cx - 5, cy + 1}, {cx + 5, cy + 9}, fg);
-            } else {
+            } else if (t.action == A::Undo || t.action == A::Redo) {
                 const float d = t.action == A::Undo ? 1.f : -1.f;
                 dl->PathLineTo({cx - 6 * d, cy - 4});
                 dl->PathBezierCubicCurveTo(
@@ -3479,6 +3536,8 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
                 dl->PathStroke(fg, 0, 2);
                 dl->AddTriangleFilled(
                     {cx - 10 * d, cy - 4}, {cx - 3 * d, cy - 10}, {cx - 3 * d, cy + 2}, fg);
+            } else if (t.icon != I::Count) {
+                DrawAssetIconFallback(dl, {cx - 11, cy - 11}, 22, t.icon);
             }
             if (cycle || transform) {
                 // Both cycle buttons keep one stable hit target and show the current mode.

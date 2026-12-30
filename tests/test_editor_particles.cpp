@@ -179,6 +179,12 @@ int main() try {
     require(!fx.lab.apply({Op::Redo}, out) && fx.text() == bound, "redo program edit");
     require(fx.write(file, false) && fx.open(file) && fx.text() == bound, "program round trip");
     require(!behavior(Motion::Surface) && !behavior(Motion::Release, .3f), "attach");
+    const auto surfaceKey = out.motion.key;
+    require(!behavior(Motion::Skinned) && out.motion.key == surfaceKey &&
+                !behavior(Motion::Release, .7f) && fx.write(file, false) && fx.open(file) &&
+                !behavior(Motion::Inspect) && out.motion.kind == Motion::Skinned &&
+                out.motion.release == .7f,
+            "skinned surface round trip");
     require(!behavior(Motion::Fracture) && !behavior(Motion::Strength, 2), "break");
     require(!behavior(Motion::Continuous) && fx.text() == first, "remove program");
     for (auto invalid : {std::string("tourfx 1\n") + first.substr(9),

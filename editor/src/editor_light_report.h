@@ -19,7 +19,8 @@ class Report final : public tour::DsTileObserver {
                 const glm::mat4& unjittered,
                 smvk::Extent2D render,
                 smvk::Extent2D output,
-                smvk::LogicalImageViewHandle target) override;
+                smvk::LogicalImageViewHandle target,
+                tour::ProceduralPaths paths) override;
     void release(smvk::RenderGraph&) override;
     void invalidate(const char* why);
     void select(Mode next);
@@ -29,14 +30,17 @@ class Report final : public tour::DsTileObserver {
     void setReadback(bool enabled);
     void resetTimings() {
         history = {};
+        paths = {};
         ++timingEpoch;
     }
     bool open{}, glyphs{}, overlay{true}, performance{}, readback{};
+    bool proceduralOnly{};
     int ceiling{8};
     Mode mode{};
     uint64_t settings{}, bytes{};
     Session session;
     History history;
+    tour::ProceduralPaths paths;
     Token next;
     std::vector<uint32_t> words;
     smvk::RetiredGpuTimings timings;

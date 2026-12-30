@@ -28,6 +28,147 @@ class DebugViewTests(unittest.TestCase):
             with self.subTest(view=name):
                 self.assertEqual(VIEWS[name.title().replace("_", "")], value)
 
+    def test_rt_world_is_independent_of_contact_view(self):
+        self.assertIn("RayWorld", VIEWS)
+        self.assertNotEqual(VIEWS["RayWorld"], VIEWS["ContactShadows"])
+        inspection = HEADER.split("void SetRayInspection(", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("SetDebugView(ViewMode::RayWorld)", inspection)
+        self.assertNotIn("m_rayTracedSunShadowsEnabled", inspection)
+        self.assertNotIn('Checkbox("RT world', UI)
+
+    def test_main_records_the_prepared_view(self):
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        main = renderer.split("void WorldRenderer::RecordMain(", 1)[1].split("\n}", 1)[0]
+        # The settings panel runs between graph construction and recording.
+        # Reading the new live mode here can select an unbuilt palette PSO.
+        for field in ("debugView", "meshletMode", "wireframe", "rayRaster", "rayRasterLayers",
+                      "rayHullOpacity"):
+            self.assertIn("f." + field, main)
+        for setting in ("m_debugView", "m_debugMeshletMode", "m_wireframe", "m_rayCameraMode",
+                        "m_rayRasterLayers", "m_rayHullOpacity"):
+            self.assertNotIn("self->" + setting, main)
+
+    def test_raster_inspection_does_not_request_camera_rays(self):
+        self.assertIn("int m_rayCameraMode = kRayRaster", HEADER)
+        camera = HEADER.split("bool RayCamera() const", 1)[1].split("}", 1)[0]
+        self.assertIn("m_rayCameraMode != kRayRaster", camera)
+        modes = UI.split("if (m_debugView == ViewMode::RayWorld) {", 1)[1].split(
+            'ImGui::Combo("RT inspection"', 1)[0]
+        raster_id = int(re.search(r"kRayRaster = (\d+)", HEADER).group(1))
+        self.assertEqual(re.findall(r'"([^"]+)"', modes)[raster_id], "Raster proxies + textures")
+        for layer in ("Ground", "Lower", "Upper"):
+            self.assertIn(f'CheckboxFlags("{layer}", &m_rayRasterLayers, kRay{layer})', UI)
+
+    def test_freeze_holds_selection_without_live_depth(self):
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        self.assertIn("Freeze culling (Ctrl+F)", UI)
+        self.assertIn("m_freezeCullingView = !m_freezeCullingView", UI)
+        self.assertIn("cullingFrozen ? m_frozenEye", renderer)
+        self.assertIn("cullingFrozen ? m_frozenRelativeViewProj", renderer)
+        self.assertNotIn("const bool hizOcclusion = !cullingFrozen", renderer)
+        self.assertIn("holdCulling ? m_frozenHizFlight : fb.frameIndex", renderer)
+        self.assertIn("!holdCulling && (taskTemporalActive || gpuTemporalReady)", renderer)
+        self.assertIn("if (holdCulling)\n            return;", renderer.split(
+            "auto appendHizPasses =", 1)[1].split("};", 1)[0])
+        self.assertIn("holdCulling ? m_frozenTerrainValid : prepareHiz()", renderer)
+        self.assertIn("cullingFrozen ? snapshot : tour::Hiz", renderer)
+        self.assertIn("if (info && !holdCulling)", renderer)
+        # Reused graph slots must never alias HzbPush and GfxHizFrame.
+        self.assertRegex(renderer, r'appendPrivateHiz\([^;]*"TerrainHizSnapshot"')
+        self.assertNotRegex(renderer, r'appendPrivateHiz\([^;]*"TerrainHiz"')
+        self.assertIn("m_rendergraph->FreeBuffer(m_frozenTerrainHiz.logical)", renderer)
+        self.assertIn("m_renderViews.AllocateMainView(m_frozenViewProj", renderer)
+        self.assertIn("mainFrame.mainRenderView = cullViewIndex", renderer)
+        self.assertIn("frame.pc.mainRenderView = cullViewIndex", renderer)
+
+    def test_freeze_keeps_live_projection_out_of_occlusion_only(self):
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        task = (SHADERS / "gpu_scene_meshlet.task.hlsl").read_text(encoding="utf-8")
+        frozen = (SHADERS / "gpu_scene_meshlet_frozen.task.hlsl").read_text(encoding="utf-8")
+        self.assertIn("#define GPU_SCENE_FROZEN_SELECTION", frozen)
+        self.assertIn('#include "gpu_scene_meshlet.task.hlsl"', frozen)
+        self.assertIn("#else\n#define GS_SELECTION_VIEW pc.rasterView", task)
+        self.assertIn("#define GS_SELECTION_VIEW pc.params.Get().rasterView", task)
+        self.assertEqual(task.count("rv = GS_SELECTION_VIEW.Get();"), 2)
+        self.assertIn("inputs.rasterView = selectionViewAddress();", renderer)
+        self.assertIn("taskPlan.graphics.prefix.rasterView = liveRasterView;", renderer)
+        self.assertIn("!holdCulling && temporalTaskPlan.previousValid", renderer)
+        self.assertIn("!holdCulling && temporal.previousValid", renderer)
+        self.assertIn("scatterParams.rasterView = selectionViewAddress()", renderer)
+
+    def test_irradiance_inspection_is_material_independent(self):
+        renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        inspect = (SHADERS / "ddgi_inspect.frag.hlsl").read_text(encoding="utf-8")
+        compose = (SHADERS / "ssgi_diffuse_compose.frag.hlsl").read_text(encoding="utf-8")
+        for mode in ("DdgiClay", "DdgiCascades", "DdgiBakedIrradiance"):
+            self.assertIn("inspect.view " + ("!=" if mode == "DdgiBakedIrradiance" else "==")
+                          + " " + VIEWS[mode] + "u", inspect)
+        self.assertIn("fc.depthView, fc.gbufferView", renderer)
+        self.assertIn("vol.AddMainReadHints(pass, m_ddgiWriteSlot ^ 1u)", renderer)
+        self.assertIn("frame.cameraOriginHigh.xyz + (relative + frame.cameraOriginLow.xyz)", inspect)
+        self.assertIn("DdgiSampleBakedPages", inspect)
+        self.assertIn("DdgiSampleIrradiance", inspect)
+        self.assertIn("inspectSsgi && m_passes.ssgiDiffuse", renderer)
+        self.assertIn("case ViewMode::SsgiClay:\n        return 6;", HEADER)
+        self.assertIn("cp.debugView == 6u", compose)
+        self.assertIn("conf * saturate(cp.intensity) * layer", compose)
+        self.assertIn("procDbg == DebugFs::Clay", renderer)
+        self.assertIn("VIEW_CLAY", (SHADERS / "placement_surface.frag.hlsl").read_text(encoding="utf-8"))
+        self.assertIn("Clay exposure (EV)", UI)
+
+    def test_quality_fog_controls_select_one_mode(self):
+        quality = UI.split('BeginTabItem("Quality")', 1)[1].split("BeginTabItem(", 1)[0]
+        self.assertIn('{"Off", "Analytic", "On (volumetric)"}', quality)
+        self.assertIn("m_passes.volumetric ? 3 : 2", quality)
+        self.assertIn("se.fogQuality = fog", quality)
+        self.assertIn("m_volumetricEnabled = fog == 2", quality)
+        self.assertEqual(len(re.findall(r'Combo\(\s*"Fog mode"', UI)), 1)
+
+    def test_quality_sections_and_lighting_controls(self):
+        quality, world = UI.split('BeginTabItem("Quality")', 1)[1].split('BeginTabItem("World")', 1)
+        world, debug = world.split('BeginTabItem("Procedurals")', 1)[0], world.split('BeginTabItem("Debug")', 1)[1]
+        for field in ("m_volumetricSteps", "m_fogSunShadowMode", "m_godraysEnabled",
+                      "m_volumetricDensity", "se.fogColor"):
+            self.assertIn(field, quality)
+            self.assertNotIn(field, world)
+        self.assertIn('Checkbox("Screen-space GI (SSGI)", &ssgi)', quality)
+        self.assertIn("m_passes.ssgiDiffuse && !msaa", quality)
+        self.assertIn("m_ambientMode = AmbientMode::SkyIbl", quality)
+        self.assertIn("m_cubemapResidents.size()", quality)
+        self.assertIn("row.influenceRadius + row.fadeRadius", quality)
+        self.assertNotIn("TLAS / BLAS inspector", quality)
+        self.assertIn("TLAS / BLAS inspector", debug)
+
+    def test_cubemap_debug_reports_local_coverage(self):
+        env = (SHADERS / "environment.hlsli").read_text(encoding="utf-8")
+        # A camera blend and the global fallback both cover the entire
+        # screen. Neither can prove a local hit at the shaded position.
+        self.assertIn("cubeDbg != 2u && frame.probePremixIndex", env)
+        weight = env.index("bestWeight = max(bestWeight, weight)")
+        heat = env.index("covered = bestWeight > 0.f", weight)
+        fallback = env.index("if (!foundProbe && useBaked && frame.cubemapIndex")
+        self.assertLess(heat, fallback)
+        for shader, cutout in (("terrain.frag.hlsl", "TerrainScatterSurface(IN)"),
+                               ("placement_surface.frag.hlsl", "PlacementCrownCovered(")):
+            body = (SHADERS / shader).read_text(encoding="utf-8")
+            self.assertLess(body.index(cutout), body.index("ProbeFieldDebug("))
+            self.assertLess(body.index("ProbeFieldDebug("), body.index("LocalDiffuseIrradiance("))
+        lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
+        isolated = lit.split("rawEnvSpec = EvaluateSpecularEnv(", 1)[1].split(
+            "envSpec = rawEnvSpec * occlusion", 1)[0]
+        for token in ("frame.cubemapDebug", "OUT.outAoTerm", "OUT.outEnvSpec", "return OUT"):
+            self.assertIn(token, isolated)
+        self.assertIn("Strongest local probe", UI)
+
+    def test_placement_meshlets_preserve_alpha(self):
+        fragment = (SHADERS / "placement_surface.frag.hlsl").read_text(encoding="utf-8")
+        self.assertLess(fragment.index("PlacementCrownCovered"), fragment.index("VIEW_MESHLETS"))
+        for stage in ("placement_instanced.mesh.hlsl", "placement_card.mesh.hlsl"):
+            shader = (SHADERS / stage).read_text(encoding="utf-8")
+            self.assertIn("PlacementMeshletColor(", shader)
+        terrain = (SHADERS / "terrain.frag.hlsl").read_text(encoding="utf-8")
+        self.assertLess(terrain.index("TerrainGroundSurface(IN, uv)"), terrain.index("VIEW_MESHLETS"))
+
     def test_palette_is_shared(self):
         for stage in ("gpu_scene_raster.vert.hlsl", "gpu_scene_meshlet.mesh.hlsl"):
             shader = (SHADERS / stage).read_text(encoding="utf-8")

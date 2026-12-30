@@ -121,7 +121,7 @@ class LegacyMapSceneStreaming {
             return;
         }
         std::vector<tour::CookedMapPlacement> records;
-        if (!tour::ReadMapTile(*reader_, descriptor.tile, records)) {
+        if (!tour::ReadManifestTile(*reader_, descriptor, records)) {
             error_ = "MapTile missing or corrupt";
             provider_.ResetPending(descriptor.tile, ticket);
             return;

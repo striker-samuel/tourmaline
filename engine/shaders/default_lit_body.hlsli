@@ -1442,7 +1442,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     float3 rawEnvSpec = float3(0.0f, 0.0f, 0.0f);
     float3 envSpec = float3(0.0f, 0.0f, 0.0f);
     bool envCovered = false; // cubemap probe covered this pixel (specular IBL)
-    if (litSpecular != 0u)
+    if (litSpecular != 0u || frame.cubemapDebug != 0u)
     {
         uint specTileIdx = 0xffffffffu;
         {
@@ -1454,6 +1454,20 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
         }
         rawEnvSpec = EvaluateSpecularEnv(R, Fenv, shadingRoughness, frame.env, IN.worldPos, pc.frameUniforms.Get(), specTileIdx,
             pc.fpLightCount, pc.fpMaxPerTile, pc.fpTileCounts, pc.fpTileIndices, pc.fpLights, metallic, envCovered);
+        // Show the probe result alone. Compositing the ordinary sun, GI
+        // and material response here used to obscure the diagnostic.
+        [branch] if (frame.cubemapDebug != 0u)
+        {
+            OUT.outAoTerm = 0.f;
+            OUT.outEnvSpec = 0.f;
+#if defined(ALPHA_TO_COVERAGE)
+            float alpha = saturate((baseAlpha - alphaCutoff) / max(1.f - alphaCutoff, 1.e-4f)) * closeupKeepA2C;
+#else
+            float alpha = (isBlendMat && ditheredTransp) ? 1.f : baseAlpha;
+#endif
+            OUT.outColor = float4(SanitizeHdr(rawEnvSpec), alpha);
+            return OUT;
+        }
         envSpec = rawEnvSpec * occlusion;
     }
 float envVis = 1.0f;

@@ -181,7 +181,37 @@ void tour::App::SetRelativeMouseMode(bool enabled) {
 
 bool tour::App::PollEvents() {
     SDL_Event e;
-    while (SDL_PollEvent(&e)) {
+    // A long SDL pump can return no event at all. Time the final empty
+    // poll too. The span between calls includes ImGui and input routing,
+    // including the early-continue paths. Never record the input payload.
+    using Clock = std::chrono::steady_clock;
+    using Millis = std::chrono::duration<double, std::milli>;
+    Clock::time_point delivered{};
+    double pumpMs = 0, dispatchMs = 0, maxPump = 0, maxDispatch = 0;
+    uint32_t events = 0, slowestType = 0;
+    const bool tracePoll = m_hitchLogMs > 0;
+    const auto poll = [&]() {
+        if (!tracePoll)
+            return SDL_PollEvent(&e);
+        const auto start = Clock::now();
+        if (events) {
+            const double handled = Millis(start - delivered).count();
+            dispatchMs += handled;
+            if (handled > maxDispatch) {
+                maxDispatch = handled;
+                slowestType = e.type;
+            }
+        }
+        const bool gotEvent = SDL_PollEvent(&e);
+        delivered = Clock::now();
+        const double elapsed = Millis(delivered - start).count();
+        pumpMs += elapsed;
+        maxPump = std::max(maxPump, elapsed);
+        if (gotEvent)
+            ++events;
+        return gotEvent;
+    };
+    while (poll()) {
         // Let ImGui consume UI events first (hook set by ImGuiOverlay::Init).
         if (imguiEventHook_ && m_inputTapeMode != InputTapeMode::Replay)
             imguiEventHook_(&e);
@@ -225,6 +255,17 @@ bool tour::App::PollEvents() {
                 windowShouldClose_ = true;
         }
     }
+    if (tracePoll && pumpMs + dispatchMs > m_hitchLogMs)
+        std::fprintf(stderr,
+                     "[PollHitch] f%llu events %u pump %.3f maxPump %.3f dispatch %.3f "
+                     "maxDispatch %.3f type 0x%x\n",
+                     (unsigned long long)(m_inputTapeFrame + 1),
+                     events,
+                     pumpMs,
+                     maxPump,
+                     dispatchMs,
+                     maxDispatch,
+                     slowestType);
     if (m_inputTapeMode == InputTapeMode::Replay && !windowShouldClose_) {
         const auto* frame = m_inputTape.Frame(m_inputTapeFrame);
         if (!frame) {
@@ -431,11 +472,17 @@ void tour::App::MainLoop() {
             benchDrawMs += ms(t3 - t2).count();
             // Same-frame wall clock, including the final measured draw.
             benchLoopMs.push_back(ms(t3 - t0).count());
-            if (m_hitchLogMs > 0 && benchLoopMs.back() > m_hitchLogMs)
+        }
+        // Editors and interactive hosts also need to separate an OS event
+        // stall from rendering. Keep the ten-frame benchmark warmup private.
+        if (m_hitchLogMs > 0 && (!frameBudget_ || benchWarmup_ >= 10)) {
+            using ms = std::chrono::duration<double, std::milli>;
+            const auto loop = ms(t3 - t0).count();
+            if (loop > m_hitchLogMs)
                 std::fprintf(stderr,
                              "[FrameTiming] f%llu loop %.3f poll %.3f game %.3f draw %.3f\n",
                              (unsigned long long)(m_inputTapeFrame + 1),
-                             benchLoopMs.back(),
+                             loop,
                              ms(t1 - t0).count(),
                              ms(t2 - t1).count(),
                              ms(t3 - t2).count());

@@ -21,6 +21,7 @@ struct WorldInput {
     std::string name;
     std::string tour;
     std::string ddgiPages;
+    std::string rayHulls{}; // explicit editor placement bake
 };
 
 struct PakArgs {
@@ -28,6 +29,9 @@ struct PakArgs {
     std::vector<std::string> inVfsList; // processed .geometry artifacts
     std::string inVfs;                  // primary identity (first artifact / tour ref)
     std::string tour;                   // definition tour (editor scene overlay)
+    // Supplied only by the isolated editor candidate cook. Never scan
+    // adjacent files here: release cooks use the same source tours.
+    std::string candidateNotes;
     std::string mapFile;                // optional world-wide .map placement document
     std::string registryDir;            // explicit programmatic registry root
                                         // (editor store); bare CLI packs derive it
@@ -83,7 +87,8 @@ struct PakArgs {
     glm::vec3 sunColor{1.0f, 0.95f, 0.90f};
     // Probe-volume bake files this pak's scenes sample (repeatable).
     std::vector<std::string> giProbes;
-    std::string ddgiPages; // explicit GPU bake directory containing ddgimanifest
+    std::string rayHulls;           // explicit editor placement bake
+    std::string ddgiPages;          // explicit GPU bake directory containing ddgimanifest
     std::vector<WorldInput> worlds; // independent scenes, mutually exclusive with tour
     // ---- the multi-pak content-set surface (the recipe build) --------
     // VFS paths to embed directly as Texture-kind blobs (an ASSET-ONLY

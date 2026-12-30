@@ -59,9 +59,16 @@ server assigns these numbers. They do not grant access.
 The editor also assigns a display name to each connection. The `work`
 reply includes `name` and `owner_name` (or `none`). Start and end replies
 include `name`. The wire uses percent encoding, such as `Anne%20Bot`.
-The Python work context decodes the name. The editor shuffles 1,024
+The Python work context decodes the name. The editor shuffles 1,056
 first names and appends Bot. Names repeat after one pass and have no
 role in authentication. Use the session number to distinguish owners.
+
+In the 3D view, a colored, named pointer shows the most recent selection,
+hierarchy change, transform, snap, note edit or brush endpoint for up to eight
+connections. It fades after 3.5 seconds and disappears at five seconds.
+Pointers show successful actions, including recently disconnected clients.
+They do not grant editing rights. Use **Window > World notes > TCP pointers**
+to hide them. See [World notes](world_notes.md) for the candidate cook workflow.
 
 | Request | Scope |
 | --- | --- |
@@ -252,6 +259,16 @@ view returns `locked_camera`. The commands only change the editor view.
 Use `panel S memory show` for the live GPU Memory window. Its meters refresh twice per second.
 The independent `memory S` query takes a fresh sample without opening a window.
 
+`memory S uploads` reports the logical capacity of mapped rings across all
+producers in bytes. `upload_frame` covers frame uploads and tickets,
+`upload_compact` and `upload_large` cover active bulk rings, and
+`upload_retiring` covers replaced backings awaiting release. These
+are independent atomic samples. Sampling does not wait for GPU work.
+Temporary oversized buffers are excluded. Staging may use host memory,
+so do not add these totals to device usage. `bulk_initial` and `bulk_limit`
+are the per-producer large allocation floor and ceiling. See
+[bulk uploads](gpu_scene_update_system.md#bulk-uploads) for the controls.
+
 In the world workspace, query `panel S KEY`. The `open` field matches
 the Window menu checkmark. The `visible` field reports the last submitted
 frame, so a docked tab can be open and hidden behind another tab. A tab
@@ -263,6 +280,8 @@ a panel also selects its tab. Detach and dock both open the panel. Wait for
 `separate=0` for a panel in the main window. An editor without platform
 windows returns `windows_unavailable`. A background connection cannot
 change or inspect these windows.
+
+Use `panel S notes show` to open the World notes panel.
 
 Use `panel S left hide` or `panel S right hide` to collapse a side without
 closing its tabs. Use `show` to restore it. These two groups stay in the
@@ -415,7 +434,8 @@ particle {scene}
 
 In Particles, `particle S motion ID` reads an emitter's behavior, kernel
 key and settings. Within an active block append `continuous`, `wall`,
-`surface` or `fracture` to change the program. To edit one parameter
+`surface`, `skinned` or `fracture` to change the program. The skinned
+panel shares the surface controls and bends about a second joint. To edit one parameter
 append a field and a number, for example `particle S motion 2 settle 0.7`.
 All programs accept `count`, `seed` and `life` (seconds). Wall adds
 `radius` (m), `delay` and `settle` (s). Surface adds `offset` (m),
@@ -449,6 +469,34 @@ change graph history or playback in the main view.
 The optional Highlands replay flag `--check-particles` exercises editing,
 undo, rejected wires, filtering, row limits and isolated preview pixels.
 Combine with `--check-windows` for a detached lab.
+
+## World notes
+
+The authenticated controller operates on the open scene. S is its generation,
+R is the revision from `notes S`, and I is a zero-based row in that revision.
+An active block plus `--editor-tcp-project` is required for writes. Background
+clients cannot access scene notes. The commands below omit the `v2` prefix.
+
+| Request | Result |
+| --- | --- |
+| `notes S` | Read `rev`, `total`, `dirty` and `conflict`. |
+| `notes S get R I [OFFSET]` | Read `kind`, `xyz` and percent-encoded `text`. Start at byte zero. Repeat with the returned `next` byte offset until it is zero. |
+| `notes S add R KIND X Y Z TEXT` | Append a note and return the new revision. |
+| `notes S edit R I KIND X Y Z TEXT` | Replace one note and return the new revision. |
+| `notes S delete R I` | Delete the note immediately. Following rows shift down by one. |
+
+KIND is `lore`, `hint`, `danger` or `task`. X, Y and Z are world coordinates.
+Percent-encode the UTF-8 message as one field. Use `%20` for space, `%0A`
+for a line break and `%25` for percent. The limit is 384 decoded bytes
+and 1,408 bytes per authenticated request. Replies stay within 256 bytes.
+For example, after `notes 4` reports `rev=3`, an active controller can send
+`notes 4 add 3 hint 2 4 -8 West%20gate`.
+
+Use `python tools/editor_tcp.py PORT notes S` to inspect the whole list.
+The save handler refuses to overwrite a local draft (`notes_draft`) or
+a changed companion file (`notes_changed`). Resolve these in the panel.
+After `stale_notes`, read the list again and confirm the intended row
+before retrying. Revisions apply only to the current editor process.
 
 ## Requests
 
@@ -528,6 +576,7 @@ workspace. `asset` and `resolve` remain available in all workspaces.
 
 | Command | Behavior |
 | --- | --- |
+| `theme S [graphite/light/midnight/evergreen]` | Inspect or change the editor palette. Returns the selected theme and the loaded and expected SVG counts. The next frame adopts the colors. The editor saves the preference on exit. Available without a world. |
 | `workspace S [assets/animation/graph/particles/world]` | Return or change workspace. Reports whether a world or prefab exists, selected GUID and graph dirtiness. World requires an open scene. |
 | `openasset S GUID` | Select a registered project file. Clips open Animation, state machines open Graph and effects open Particles. |
 | `openprefab S GUID` | Request an existing project `.tour` as a separate preview at the next frame boundary. Check `workspace` for completion. |
@@ -976,8 +1025,24 @@ stays the same.
 | `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
 | `pacing S [MODE FPS]` | Read or change window presentation and the interactive frame limit in any workspace. No scene required. |
 | `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
+| `thumbnail S` | Inspect the live material preview. Returns `open`, `material` (GUID or `none`), `shape`, `ready` and `save`. |
+| `thumbnail S show GUID SHAPE` | Preview a loaded project material in the World workspace. Use an active work unit. |
+| `thumbnail S save GUID SHAPE` | Publish the current preview to the material's Assets tile. Requires an active work unit and `--editor-tcp-project`. |
+| `thumbnail S close` | Close the preview in an active work unit. |
 | `rayscene S` | Read the shared device's ray-query and opacity micromap capabilities, acceleration readiness and revision counters. |
+| `rayscene S inspect` | Inspect the live ray panel, requested settings, published generation and save state. |
+| `rayscene S ground` | Read preview generation, triangle count, stale and upload failure flags while the ray panel is open. Stale counts describe the last bake, which is hidden. |
+| `rayscene S rebuild-ground` | Regenerate the whole terrain preview in an idle Lit viewport. Works with hull cells off. Export cooks saved terrain independently. |
+| `rayscene S stats` | Read the published anchor tile, stamps, occupied cells, holes, splits and triangles. |
+| `rayscene S inspect VIEW CELL OPENINGS [RADIUS]` | Open live ray inspection and set the draft for the next explicit bake. |
+| `rayscene S graph` | Open the first RT world output, creating a canopy graph in the active scene if needed. Requires the live Lit ray panel. |
+| `graph S bundle GRAPH NODE STEM` | Set the RT output's project sample library. The Python CLI uses `graph S --bundle GRAPH NODE STEM`. |
+| `rayscene S rebuild` | Bake all enabled [placement graph outputs](rt_placement_hulls.md#placement-graph-outputs) around the viewport pivot. |
+| `rayscene S rebuild-crowns` | Request the same bake and require an enabled Isosurface output. A missing or invalid source leaves the published result intact. |
+| `rayscene S save` or `rayscene S load` | Save or reload the current world's project bake. Save requires `--editor-tcp-project` and also works after closing inspection. No arbitrary paths. |
+| `rayscene S close` | Leave ray inspection and restore normal rendering. |
 | `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |
+| `memory S uploads` | Sample active and retiring ring capacities without scanning texture mips or querying device budgets. |
 | `memory S` | Return the startup profile and effective `geometry`, `textures` and `working_set` limits. `capacity`, `budget` and `usage` refer to the largest device-local heap. A zero budget means unavailable. When `streaming=1`, `resident` counts resident mips and `full` counts all mip levels. Sizes are bytes. |
 | `gpu S` | Snapshot the last retired GPU frame, returning its submission number, readback frame, primary view, profile, scale, milliseconds and number of valid pass timers. |
 | `gpu S FRAME INDEX` | Fetch one pass timer by zero-based index from that snapshot. |
@@ -1445,6 +1510,32 @@ or `none`. The unpainted source contributes the remainder out of 255.
 Use the returned `rows` count to enumerate the palette. Names are display
 labels. Preserve the ordinal as the identity.
 
+### Inspect a canopy cell
+
+Use the active scene generation from `state` in place of 4. Both requests
+require an authenticated action session and use the same point lookup
+as **World Channels → Source → Canopy candidate**.
+
+```text
+v2 canopy 4 -327.60 -8892.54
+v2 canopy 4 stand -327.60 -8892.54
+```
+
+The Python CLI equivalents are `canopy 4 -327.60 -8892.54` and
+`canopy 4 --stand -327.60 -8892.54`. Each reply identifies the containing
+generation tile, cell and stable ID. The first reports the jittered point,
+density, threshold and random draw. A rejection is a successful query
+with `accepted=0 reason=density`. For accepted sites both replies include
+species and scale. The stand query adds the mask channel, stand index,
+packed word, crown tint and relative tickets in palette order. A zero
+ticket word selects uniformly. Match the stable ID across the two replies
+and repeat both queries after painting.
+
+This lookup brings pending CPU mask tiles up to date if the scene brush
+is open. It leaves the cursor, selection, history and files untouched.
+It never requests a graphics readback. A scene without a canopy returns
+`no_canopy`. Map bounds include the minimum and exclude the maximum.
+
 ### Editing quality and debug views
 
 `preview S` reads the live editor controls. The following requests change
@@ -1471,6 +1562,32 @@ python tools/editor_tcp.py 49321 preview 3 matcap silver -90 2
 python tools/editor_tcp.py 49321 render 3
 python tools/editor_tcp.py 49321 pixels 3 .25 .25 .75 .75
 ```
+
+The ray panel uses the same actions as **View → Ray scene**. Changes require
+an authenticated active work unit. `inspect` without arguments and `stats`
+are queries. `VIEW` accepts `lit`, `layers`, `base`, `probe`, `diffuse`,
+`metallic`, `roughness` or `emissive`. `CELL` accepts `off`, `auto`, `2`, `4`
+or `8`. The opening fraction is an integer percentage from 0 to 100.
+`RADIUS` is 0–32 whole 32 m tiles around the pivot tile, default 7.
+
+Changing the draft never builds geometry. `pending=1` indicates an unapplied
+cell size, radius or opening setting. `unsaved=1` means the published
+geometry has not been saved. A load refuses to discard it. The `generation`
+on both replies identifies the uploaded asset in this renderer instance.
+After a forced rebuild, wait for the next rendered frame before checking
+the device's `world_rev`. See [offline placement hulls](rt_placement_hulls.md).
+
+For thumbnails choose `sphere` or `cube` as `SHAPE`. Find the project material
+GUID with `asset`. The material must be loaded in the current scene. In the
+Material panel, **Open preview** and **Save thumbnail** perform the same
+operations. The preview uses fixed lighting and a 256 × 256 sRGB target.
+Only saving downloads pixels. After `show`, poll `thumbnail S` until
+`ready=1`. A save request must match the displayed GUID and shape. Poll
+again after `save=pending` until `save=saved` or `save=failed`.
+The editor resolves the destination from the registry and checks the
+source GUID before replacing `<name>.material.png`. A changed material
+mapping invalidates the preview. The UI also offers **Save as...** for
+a manually chosen PNG. The TCP command takes no filename.
 
 Use `rayscene` before and after a view switch to detect ray-scene updates.
 `world_rev` advances on builds, transform updates and clears. `texture_rev`
@@ -1833,6 +1950,77 @@ Deadlines are 30 seconds idle, five seconds to finish a partial line
 excluding server pauses, and five seconds without write progress. Shutdown
 joins the worker before editor teardown.
 
+## Level pages
+
+The editor opens [private Level workspaces](world_pages_cli.md) independently
+of the loaded world. Use `v2 levelpages S` followed by the operation below.
+Here `S` is the editor scene token, `WS` and `ATTEMPT` are full 32-digit
+hex IDs, and `X Z` are signed page coordinates. No operation accepts file
+paths, secret keys or a remote host.
+
+| Operation | Meaning |
+| --- | --- |
+| `status` or no argument | Panel state, busy flag, counts and last action outcome. |
+| `selection` | Workspace, attempt, coordinates, cached snapshot, dirty flag and `mergeable` for the whole group. |
+| `service` | Connection, last head, lease count, own fence, watching and first notice ID. |
+| `placement` | Working node GUID, XYZ metres, parent-local flag, review token and linked page count. |
+| `select-node WS NODE` | Select a working node by full GUID on the current page. |
+| `position WS REVIEW X Y Z` | Apply one position edit. For a root the whole subtree follows to the destination page. |
+| `review-group WS X Z` | Review the applied undo groups linked to the selected page. |
+| `group-at REVIEW N` | Inspect linked page N in the current group, including signed coordinates, base snapshot and generation, before and after node counts and the changed flag. |
+| `commit-group WS REVIEW` | Freeze all reviewed pages together, with known exclusive fences. |
+| `open`, `close`, `refresh` | Show, hide or refresh the panel. |
+| `workspace WS`, `page WS X Z`, `compare ATTEMPT` | Select a private workspace, cached page or pending change. |
+| `connect NAME`, `disconnect` | Use a same-user local service. |
+| `sync WS X Z REVISION` | Fetch an exact revision. |
+| `undo WS`, `redo WS` | Apply one complete local undo group. |
+| `commit WS X Z` | Freeze the changed page currently under review. |
+| `shelve WS ATTEMPT`, `submit WS ATTEMPT` | Shelve or submit the selected change. |
+| `shelves WS`, `next-shelves REVIEW` | Load the first or next page of visible shelf keys. |
+| `shelf`, `shelf-at N` | Get the current shelf review and list count, or the owner, attempt and recipient at zero-based index N. |
+| `review-shelf REVIEW N` | Read one immutable proposal from the current list. |
+| `share-shelf REVIEW RECIPIENT`, `unshare-shelf REVIEW RECIPIENT` | Grant or revoke access to the reviewed shelf you own, using the recipient workspace GUID. |
+| `apply-shelf REVIEW` | Recheck access and replay the reviewed shelf as one private, undoable edit. |
+| `merge WS ATTEMPT` | When `mergeable=1`, combine independent edits in one local undo group. Expect `outcome=merged`. A conflicting field or changed working copy prevents the merge. |
+| `keep-local WS ATTEMPT`, `take-incoming WS ATTEMPT` | Resolve the entire selected group. Take incoming discards the reviewed local version. |
+| `reserve WS X Z TTL`, `exclusive WS X Z TTL` | Request a lease for the selected page, for 1 to 3600 seconds. |
+| `renew WS X Z FENCE TTL`, `release WS X Z FENCE` | Use the exact returned fence. |
+| `preview WS ID` | Read the latest matching inbox item into the isolated file preview. A stale registry or invalid file returns `outcome=deferred`. |
+| `watch WS X Z POLICY`, `unwatch`, `dismiss WS ID` | Watch the cached snapshot with `notify`, `refresh` or `ignore`, stop watching, or dismiss an inbox row. |
+
+Use `placement` after selecting a node or reviewing a group. Pass the
+returned `review` as `REVIEW` while that view is current. Changing
+selection or refreshing the view invalidates the token. Position
+values are double-precision world metres for roots and parent-local
+metres for children. An unconfirmed position in the UI blocks competing
+commands until the user applies or resets it.
+
+Before a group commit, check each index from zero through `linked - 1`
+with `group-at` using the same review token. Compare `before` and `after`
+to catch deletions. A rename or transform can set `changed=1` with equal
+counts. A stale token returns `stale_review`. An index outside the reviewed
+list returns `missing_page`. The query leaves selection unchanged.
+
+For [shelf recovery](world_pages_cli.md#recover-a-private-shelf), wait for
+`outcome=listed`, then read `shelf` and `shelf-at N`. Check that their
+`review` tokens agree before calling `review-shelf`. After `outcome=reviewed`,
+query `shelf` again and use its **new** token. Verify owner and attempt
+before applying or sharing. Grant and revoke refresh the list and clear the
+selection. A missing grant, stale review, local edit or mismatched page
+base prevents import. Keys and counters are the only shelf data returned
+over TCP.
+
+The status, selection, service, placement, group-at, shelf and shelf-at queries are
+separate to fit bounded replies. Other operations require active work.
+Position edits, sync, undo, redo, both commits, shelve, share-shelf,
+unshare-shelf, apply-shelf, submit, resolution,
+leases, starting a watch and dismissing notices also require
+`--editor-tcp-project`. The explicit TCP verb and exact identifiers replace
+mouse confirmation. Wait for `busy=0` before sending another command.
+An initial `busy=1` acknowledges queued work only. Read the resulting
+`outcome` and refresh the selection and service queries before relying on
+any returned identifiers.
+
 ## Repeat the mouse test over TCP
 
 Build `EditorTcpTests` and run `ctest -R editor_tcp` for the CPU protocol
@@ -2084,6 +2272,23 @@ Inspector's light creation, property and undo handlers.
 - `lighting S performance 1` enables independent pass timing. Query
   `lighting S performance` for total GPU median and p95 in milliseconds.
   `lighting S performance 0` turns off this timing request.
+- `lighting S pass GPUSceneCascadeBuild` queries one pass from that same
+  rolling window without enabling instrumentation or reading tile data.
+  Use an exact, case-sensitive pass name from `gpu S FRAME INDEX`, with
+  the same percent encoding and up to 64 decoded bytes. `Frame` is reserved
+  for the total. `samples` counts frames, including a frame with several
+  dispatches only once. `pass_p50` and `pass_p95` are milliseconds after
+  summing the valid intervals with that name within each frame. Missing
+  names and disabled timing return `samples=0 pass=unavailable`. The
+  panel filter never affects TCP queries.
+- `lighting S paths` reports the camera routes on the most recent timed
+  frame. For `trees`, `cards` and `opaque`, the `_mesh` and `_indexed`
+  counters count layers assigned to task/mesh and indexed draws. Ground
+  scatter uses `scatter_mesh` and `scatter_vertex`. Both values are zero for
+  an inactive group. A canopy layer can have separate solid and card routes.
+  These counts precede GPU culling. The query requires no tile readback,
+  changes no settings and returns `frame=0 paths=unavailable` until a timed
+  frame retires or whenever timing is off.
 
 ## Console and component selection
 

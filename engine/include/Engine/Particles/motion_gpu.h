@@ -14,6 +14,10 @@ struct Counters {
 struct Budget {
     uint32_t limit = maxSlots;
     uint32_t continuous{}, reserved{};
+    // Only opt-in deformed targets reserve position storage. Includes
+    // all in-flight presentations and all sampled catch-up ticks.
+    size_t poseLimitBytes = 16u << 20;
+    size_t poseBytes{};
     uint32_t available() const {
         return limit - std::min(uint64_t(limit), uint64_t(continuous) + reserved);
     }
@@ -22,6 +26,9 @@ struct Sample {
     glm::mat4 model{1};
     uint64_t topology{};
     bool release{};
+    // Mesh-local positions in original vertex order. Consumed before
+    // the next callback. Return an empty span on loss of the skin stream.
+    std::span<const glm::vec4> positions{};
 };
 using PoseProvider = std::function<Sample(uint32_t ageTicks)>;
 // Irradiance already includes the Lambert factor. The defaults are
@@ -38,7 +45,7 @@ struct Stats {
     uint64_t measuredTick{}, measurementAge{}; // age in presentations
     bool hasMeasurement{};
     uint64_t frame{}, key{};
-    size_t bytes{};
+    size_t bytes{}, poseBytes{};
     bool expired{}, released{};
     std::string warning;
 };
@@ -57,7 +64,8 @@ class Burst {
                 uint32_t flights,
                 const Binding&,
                 Budget&,
-                bool strict = false);
+                bool strict = false,
+                uint32_t surfaceVertices = 0);
     void destroy(smvk::RenderGraph&, Budget&);
     bool trigger(const Event&);
     // Restart at a new generation with the same immutable resources.

@@ -4,7 +4,9 @@
 // interactive bake persists and the non-RT / far-cascade reader reloads.
 #include <Engine/GI/ddgi_page.h>
 #include <Engine/GI/ddgi_page_output.h>
+#include <Engine/GI/ddgi_page_plan.h>
 #include <Engine/GI/ddgi_prototype_plan.h>
+#include <Engine/GI/ddgi_residency.h>
 #include <Engine/Rendergraph/ddgi_bake_pages.h>
 #include <Engine/Rendergraph/ddgi_types.h>
 #include <cassert>
@@ -130,6 +132,82 @@ static void TestDdgiHierarchy() {
 }
 
 int main() {
+    {
+        using Index = tour::gi::DdgiResidency;
+        Index cells;
+        // The global catalog may exceed the shader table and the VRAM window.
+        for (int i = -600; i <= 600; ++i) {
+            BakePageHeader h{};
+            h.spacing = 4;
+            h.origin[0] = float(i * 28);
+            cells.Add(h, uint32_t(i + 600));
+        }
+        auto r = cells.Select({-13, 1, 1}, 2, 0);
+        assert(r.page == 599);
+        cells.Commit(r);
+        cells.Publish(0);
+        const auto next = cells.Select({13, 1, 1}, 2, 1);
+        assert(next.page == 600 && r.slot != next.slot);
+        cells.Commit(next);
+        cells.Publish(1);
+        assert(cells.Select({13, 999, 1}, 2, 0).page == Index::Empty);
+        auto reuse = cells.Select({-1110, 1, 1}, 2, 1);
+        assert(reuse.page == 560 && reuse.slot == r.slot);
+        cells.Commit(reuse);
+        cells.Publish(1);
+        assert(cells.Select({-1110, 1, 1}, 2, 0).page == Index::Empty);
+    }
+    {
+        using Index = tour::gi::DdgiResidency;
+        Index window;
+        for (uint32_t i = 0; i <= Index::Capacity; ++i) {
+            BakePageHeader h{};
+            h.spacing = 2;
+            h.origin[0] = 14.f * i;
+            window.Add(h, i);
+        }
+        // Fill the table while one flight is reading. A new neighborhood
+        // cannot overwrite that flight, even though no old pages are active.
+        for (uint32_t i = 0; i < Index::Capacity; ++i) {
+            auto req = window.Select({1, 0, 0}, 1024, 0);
+            assert(req.page == i);
+            window.Commit(req);
+        }
+        window.Publish(0);
+        const std::array<float, 3> eye{14.f * Index::Capacity + 1, 0, 0};
+        assert(window.Select(eye, .5f, 1).page == Index::Empty);
+        auto req = window.Select(eye, .5f, 0);
+        assert(req.page == Index::Capacity && req.slot < Index::Capacity);
+        window.Commit(req);
+        window.Publish(0);
+        assert(window.Select(eye, .5f, 1).page == Index::Empty);
+    }
+    {
+        std::istringstream plan("# forest\n-11 33 -317 1\n-11 33 -317 0\n-11 33 -317 1 # shared\n");
+        auto keys = tour::gi::ReadDdgiPagePlan(plan);
+        assert(keys.size() == 2 && keys.contains({-11, 33, -317, 0}) &&
+               keys.contains({-11, 33, -317, 1}));
+        std::string huge;
+        for (unsigned i = 0; i <= kDdgiMaxBakedPages; ++i)
+            huge += std::to_string(i) + " 0 0 1\n";
+        for (const auto* bad : {"",
+                                "# empty",
+                                "1 2 3",
+                                "1 2 3 -1",
+                                "1 2 3 2",
+                                "1 2 3 0 extra",
+                                "1 2 3 0\n4 a 5 1",
+                                huge.c_str()}) {
+            bool refused = false;
+            try {
+                std::istringstream input(bad);
+                (void)tour::gi::ReadDdgiPagePlan(input);
+            } catch (const std::runtime_error&) {
+                refused = true;
+            }
+            assert(refused);
+        }
+    }
     static_assert(tour::gi::DdgiPoolChunk(0, 1, false) == 8);
     static_assert(tour::gi::DdgiPoolChunk(0, 1, true) == 1);
     static_assert(tour::gi::DdgiPoolChunk(0, 65, false) == 64);

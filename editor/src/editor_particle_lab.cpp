@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_particle_lab.h"
+#include <Engine/Particles/motion_asset.h>
 #include <algorithm>
 #include <cmath>
 
@@ -376,7 +377,10 @@ const char* Lab::apply(const Command& c, Info& out, bool continuation) {
             proposed = tour::motion::Program::preset(tour::motion::Kernel::Wall);
             break;
         case Motion::Surface:
+        case Motion::Skinned:
             proposed = tour::motion::Program::preset(tour::motion::Kernel::Surface);
+            if (c.motion == Motion::Skinned)
+                proposed.target = tour::motion::skinnedPanel;
             break;
         case Motion::Fracture:
             proposed = tour::motion::Program::preset(tour::motion::Kernel::Fracture);
@@ -438,6 +442,8 @@ const char* Lab::apply(const Command& c, Info& out, bool continuation) {
         m.kind = plan.kernel == tour::motion::Kernel::Wall      ? Motion::Wall
                  : plan.kernel == tour::motion::Kernel::Surface ? Motion::Surface
                                                                 : Motion::Fracture;
+        if (m.kind == Motion::Surface && plan.target == tour::motion::skinnedPanel)
+            m.kind = Motion::Skinned;
         m.key = plan.key;
         m.count = p.count;
         m.seed = p.seed;

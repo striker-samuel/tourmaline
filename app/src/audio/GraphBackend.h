@@ -38,10 +38,13 @@ class GraphEmitter final : public IEmitter {
     GraphEmitter& operator=(const GraphEmitter&) = delete;
     ~GraphEmitter() override { engine_.DestroyInstance(instance_.handle()); }
 
-    bool post(const char* event) override {
+    bool post(const char* event, std::optional<float> fadeSeconds = std::nullopt) override {
+        if (fadeSeconds && (!std::isfinite(*fadeSeconds) || *fadeSeconds < 0))
+            return false;
         Dispatch d{};
         if (!instance_ || !program_.resolve(event, d))
             return false;
+        d.fadeSeconds = fadeSeconds.value_or(d.fadeSeconds);
         last_ = d;
         if (d.fadeSeconds > 0)
             instance_.crossFade(d.cue, d.fadeSeconds);

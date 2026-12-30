@@ -31,8 +31,10 @@
 // precedent. CI-excluded like world_fields_gpu_tests (hosted runners
 // lack a display/ICD); plain local ctest runs it on a real GPU.
 
+#include <Engine/Renderer/spirv_reflection.h>
 #include <Engine/Renderer/vertex_layouts.h>
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -43,6 +45,7 @@
 #include <memory>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <glm/ext/matrix_clip_space.hpp>
@@ -710,10 +713,98 @@ void RecordFieldBatch(smvk::CommandBuffer& cmd,
         PlacementScatterPrograms::PushAndDispatchScatter(cmd, *f.program, f.pushes[i]);
 }
 
+// Pair two cooks of the same terrain to isolate changes to the stand mix.
+// This is outside the GPU timing loop. Only the collision prototype may change.
+static std::unique_ptr<World> LoadCanopyWorld(const char* path) {
+    std::string err;
+    auto image = PakImage::MapFile(path, err);
+    if (!image) {
+        std::fprintf(stderr, "%s: %s\n", path, err.c_str());
+        return {};
+    }
+    auto reader = PakReader::Open({image->data(), image->size()}, err);
+    auto world = std::make_unique<World>();
+    const auto& src = world->terrainSource;
+    if (!reader || !world->LoadTerrainFromPak(*reader, err, image) || !src.hasTerrain ||
+        !src.ecotopeCollections || src.ecotopeCollections->canopy.size() != 8) {
+        std::fprintf(
+            stderr, "%s: expected the eight-species island canopy: %s\n", path, err.c_str());
+        return {};
+    }
+    return world;
+}
+
+static WorldMaskGrid CanopyMasks(const TerrainSource& src) {
+    const auto& meta = src.hfield.meta;
+    return {&src.masks,
+            smvk::terrain::BlocksPerAxis(meta),
+            smvk::terrain::kMaskTileRes,
+            src.maskPages,
+            meta.resolution,
+            src.ecotopeCollections};
+}
+
+struct CanopyComparison {
+    unsigned changedStands{}, changedTrunks{};
+
+    bool Compare(const TerrainSource& before,
+                 TileID tile,
+                 const WorldTileData& current,
+                 std::span<const TrunkShape> shapes,
+                 const std::vector<TreeCylinder>& trees) {
+        const auto& meta = before.hfield.meta;
+        WorldTileData control;
+        if (!BuildWorldTileDomain(before.hfield,
+                                  CanopyMasks(before),
+                                  CanopyConfig::TileSize(meta),
+                                  tile.x,
+                                  tile.z,
+                                  WorldTileHaloMeters(0, meta.hTileSize / float(meta.hRes)),
+                                  control,
+                                  CanopyConfig::Stride(meta)) ||
+            current.domain.extentMin != control.domain.extentMin ||
+            current.domain.extentMax != control.domain.extentMax ||
+            current.stands.size() != control.stands.size())
+            return false;
+        for (size_t i = 0; i < control.stands.size(); ++i) {
+            const auto delta = current.stands[i] ^ control.stands[i];
+            if (delta >> 24)
+                return false;
+            changedStands += delta != 0;
+        }
+        std::vector<TreeCylinder> old;
+        QueryCanopy(control,
+                    tile,
+                    shapes,
+                    control.domain.extentMin,
+                    control.domain.extentMax + glm::vec2(1.f),
+                    old);
+        if (old.size() != trees.size())
+            return false;
+        // QueryCanopy visits cells in lattice order, before the GPU join sorts by ID.
+        for (size_t i = 0; i < trees.size(); ++i) {
+            const auto& a = old[i];
+            const auto& b = trees[i];
+            if (a.id != b.id || a.root != b.root || a.scale != b.scale)
+                return false;
+            for (const auto* t : {&a, &b})
+                if (t->species >= shapes.size() ||
+                    t->radius != shapes[t->species].radius * t->scale ||
+                    t->height != shapes[t->species].height * t->scale)
+                    return false;
+            changedTrunks += a.species != b.species;
+        }
+        return true;
+    }
+};
+
 // Reuse the production terrain pager, stand resolver, tile activation and
 // scatter pass. The 8x8 window matches the island flight after its first
 // column streams in. HEAD and the field module consume the very same BDAs.
-bool BenchmarkCanopy(GpuHost& host, const char* headPath, const char* pakPath) {
+bool BenchmarkCanopy(GpuHost& host,
+                     const char* headPath,
+                     const char* pakPath,
+                     const char* controlPath) {
     constexpr unsigned tiles = 64, batches = tiles / fieldBatch;
     constexpr unsigned cells = CanopyConfig::Side * CanopyConfig::Side;
     constexpr unsigned samples = 200;
@@ -721,25 +812,14 @@ bool BenchmarkCanopy(GpuHost& host, const char* headPath, const char* pakPath) {
     static_assert((batches - 1) * 2 >= smvk::limits::MaxFramesInFlight);
     auto& rm = *host.rm;
     auto& rg = *host.rg;
-    std::string err;
-    auto image = PakImage::MapFile(pakPath, err);
-    if (!image)
+    auto world = LoadCanopyWorld(pakPath);
+    auto control = controlPath ? LoadCanopyWorld(controlPath) : nullptr;
+    if (!world || (controlPath && !control))
         return false;
-    auto reader = PakReader::Open({image->data(), image->size()}, err);
-    auto world = std::make_unique<World>();
+    CanopyComparison comparison;
     const auto& src = world->terrainSource;
-    if (!reader || !world->LoadTerrainFromPak(*reader, err, image) || !src.hasTerrain ||
-        !src.ecotopeCollections || src.ecotopeCollections->canopy.size() != 8) {
-        std::fprintf(stderr, "expected the eight-species island canopy: %s\n", err.c_str());
-        return false;
-    }
     const auto& meta = src.hfield.meta;
-    WorldMaskGrid masks{&src.masks,
-                        smvk::terrain::BlocksPerAxis(meta),
-                        smvk::terrain::kMaskTileRes,
-                        src.maskPages,
-                        meta.resolution,
-                        src.ecotopeCollections};
+    auto masks = CanopyMasks(src);
     PlacementSystem::LayerBinding layer;
     layer.domainKind = DomainKind::Heightfield;
     layer.programId = layer.program.graphSeed = CanopyConfig::Seed;
@@ -932,7 +1012,9 @@ bool BenchmarkCanopy(GpuHost& host, const char* headPath, const char* pakPath) {
                                   rt->harvestStride) ||
             source.eco.channels != 4)
             return false;
-        const TrunkShape shapes[8]{};
+        TrunkShape shapes[8]{};
+        for (unsigned j = 0; j < 8; ++j)
+            shapes[j] = {.20f + .05f * j, 3.f + j};
         std::vector<TreeCylinder> trees;
         QueryCanopy(source,
                     tile,
@@ -947,6 +1029,13 @@ bool BenchmarkCanopy(GpuHost& host, const char* headPath, const char* pakPath) {
                          tile.z,
                          trees.size(),
                          live.size());
+            return false;
+        }
+        if (control && !comparison.Compare(control->terrainSource, tile, source, shapes, trees)) {
+            std::fprintf(stderr,
+                         "canopy (%d,%d) control changed site, scale, tint or collision\n",
+                         tile.x,
+                         tile.z);
             return false;
         }
         // Low ID alone can collide. XZ disambiguates the actual cells.
@@ -990,6 +1079,11 @@ bool BenchmarkCanopy(GpuHost& host, const char* headPath, const char* pakPath) {
             speciesMask |= 1u << tree.prototypeId;
         }
     }
+    if (control)
+        std::fprintf(stderr,
+                     "canopy control changed stands=%u species/trunks=%u\n",
+                     comparison.changedStands,
+                     comparison.changedTrunks);
     std::fprintf(stderr, "canopy CPU trunks=%u max root error=%.9g m\n", survivors, maxRootError);
     std::printf("CANOPY_WORK %u %u %u %u %u %u %u %u\n",
                 tiles,
@@ -1238,6 +1332,7 @@ bool BenchmarkFields(GpuHost& host,
 
 } // namespace
 
+bool TestSceneTaskGroups(smvk::ResourceManager&, smvk::RenderGraph&, smvk::Swapchain&);
 int TestParticleMotionGpu(smvk::ResourceManager&,
                           smvk::RenderGraph&,
                           smvk::Swapchain&,
@@ -1253,7 +1348,7 @@ int main(int argc, char** argv) {
     const bool motionBench = argc == 2 && (!std::strcmp(argv[1], "--bench-motion") ||
                                            !std::strcmp(argv[1], "--bench-screen"));
     const bool strictReplay = argc == 2 && std::strcmp(argv[1], "--strict-replay") == 0;
-    const bool canopyBench = argc == 4 && !std::strcmp(argv[1], "--bench-canopy");
+    const bool canopyBench = (argc == 4 || argc == 5) && !std::strcmp(argv[1], "--bench-canopy");
     const bool island = argc == 5 && !std::strcmp(argv[3], "island");
     const bool bench = (island || (argc == 4 && (!std::strcmp(argv[3], "sparse") ||
                                                  !std::strcmp(argv[3], "dense") ||
@@ -1265,7 +1360,7 @@ int main(int argc, char** argv) {
             stderr,
             "Usage: PlacementGpuTests [--motion | --effect-pak PAK | --bench-motion | --screen | "
             "--bench-screen | --strict-replay | "
-            "--bench-canopy HEAD.spv PAK | "
+            "--bench-canopy HEAD.spv PAK [CONTROL.pak] | "
             "--bench-fields HEAD.spv "
             "sparse|dense|small|island PAK]\n");
         return 64;
@@ -1307,7 +1402,8 @@ int main(int argc, char** argv) {
     if (motion || motionBench || screen || packed)
         return TestParticleMotionGpu(rm, rg, swap, motionBench, screen, packed);
     if (canopyBench) {
-        Check(BenchmarkCanopy(host, argv[2], argv[3]), "gpu.canopy-benchmark");
+        Check(BenchmarkCanopy(host, argv[2], argv[3], argc == 5 ? argv[4] : nullptr),
+              "gpu.canopy-benchmark");
         return g_failures ? 1 : 0;
     }
     if (bench) {
@@ -1319,6 +1415,9 @@ int main(int argc, char** argv) {
               "gpu.field-benchmark");
         return g_failures ? 1 : 0;
     }
+
+    if (!strictReplay)
+        Check(TestSceneTaskGroups(rm, rg, swap), "gpu.scene-task-groups");
 
     // The pass under test: 4 slots, a 4096-instance capacity (well above
     // every parity tile's accepted count — overflow stays 0 here).
@@ -4098,6 +4197,59 @@ int main(int argc, char** argv) {
         tour::PlacementDrawPrograms drawProgs;
         Check(drawProgs.Ensure(rm), "gpu.draw-programs");
         Check(drawProgs.depthOnly.shaderCount == 1, "gpu.draw-shadow-depth-only");
+        tour::PlacementDrawPrograms surfacePrograms;
+        const bool prepared = surfacePrograms.Ensure(
+            rm, tour::kPlacementInstancedVsPath, tour::PlacementDrawPrograms::kSurfacePs);
+        Check(prepared, "gpu.draw-surface-programs");
+        if (prepared) {
+            Check(!drawProgs.EnsurePlanar(rm), "gpu.draw-skip-unlit-mirror");
+            Check(surfacePrograms.EnsurePlanar(rm) &&
+                      surfacePrograms.planar.shaders[0].module ==
+                          surfacePrograms.program.shaders[0].module &&
+                      surfacePrograms.planar.shaders[1].module !=
+                          surfacePrograms.program.shaders[1].module,
+                  "gpu.draw-mirror-shares-vertex-only");
+            for (const auto& [pass, path] :
+                 {std::pair{&surfacePrograms.program, surfacePrograms.kSurfacePs},
+                  std::pair{&surfacePrograms.planar, surfacePrograms.kPlanarPs},
+                  std::pair{&surfacePrograms.cutoutDepth, surfacePrograms.kCutoutPs},
+                  std::pair{&surfacePrograms.gbuffer, surfacePrograms.kGbufferPs}}) {
+                const auto reflection = smvk::ReflectSpirvBytes(readFile(path));
+                Check(reflection.valid &&
+                          std::ranges::any_of(reflection.specConstants,
+                                              [](const auto& c) {
+                                                  return c.specId == 35 &&
+                                                         c.type ==
+                                                             smvk::SpirvSpecConstant::Type::UInt &&
+                                                         c.hasDefault &&
+                                                         c.defaultValue ==
+                                                             std::vector<uint8_t>(4, 0);
+                                              }),
+                      "gpu.draw-solid-spirv-indexed-default");
+                Check(pass->shaderCount == 2, "gpu.draw-surface-fragment");
+                if (pass->shaderCount != 2)
+                    continue;
+                const auto& indexed = pass->shaders[1];
+                auto solid = surfacePrograms.SolidFragment(indexed);
+                const auto& spec = solid.specialization;
+                uint32_t enabled = 0;
+                if (spec && spec->data.size() == sizeof(enabled))
+                    std::memcpy(&enabled, spec->data.data(), sizeof(enabled));
+                Check(spec && spec->entries.size() == 1 && spec->entries[0].constantID == 35 &&
+                          enabled == 1 && solid.module == indexed.module && !indexed.specialization,
+                      "gpu.draw-solid-preserves-indexed-cards");
+                solid.specialization = std::make_shared<smvk::ShaderSpecialization>();
+                Check(surfacePrograms.SolidFragment(solid).specialization == solid.specialization,
+                      "gpu.draw-solid-keeps-specialization");
+            }
+            Check(!surfacePrograms.SolidFragment(drawProgs.program.shaders[1]).specialization &&
+                      !surfacePrograms.SolidFragment(surfacePrograms.program.shaders[0])
+                           .specialization,
+                  "gpu.draw-solid-skips-unrelated-shaders");
+        }
+        surfacePrograms.Destroy();
+        Check(surfacePrograms.planar.shaderCount == 0 && surfacePrograms.planarModule.empty(),
+              "gpu.draw-mirror-retired");
 
         // ---- a REAL camera: a perspective + look-at over the tile ----
         // (the tile lives at y ~ -33..-28 on [0,8]^2; the eye hovers 14m
@@ -4594,12 +4746,68 @@ int main(int argc, char** argv) {
             Check(rt->SeedIndirect(rm, rg, 0, seeds2, 3) && checkSeason(0.f, 6),
                   "gpu.placement-season-clear-cached-ranges");
 
+            // Static placements have no card bin. In particular three
+            // prototypes do not mean one species with three LOD levels.
+            std::array<tour::PlacementMeshSource, 3> sources{};
+            for (uint32_t i = 0; i < sources.size(); ++i)
+                sources[i] = {i, 4, {}, 33};
+            Check(tour::CanBatchOpaque(sources, 3, 3, 9, 9) &&
+                      !tour::CanBatchOpaque(sources, 3, 3, 9, 8) &&
+                      !tour::CanBatchOpaque(sources, 3, 3, 8, 9) &&
+                      !tour::CanBatchOpaque(sources, 2, 3, 9, 9) &&
+                      !tour::CanBatchOpaque(sources, 3, UINT32_MAX, UINT32_MAX, UINT32_MAX),
+                  "gpu.opaque-batch-limits");
+            sources[2] = {};
+            Check(!tour::CanBatchOpaque(sources, 3, 3, 9, 9), "gpu.opaque-batch-incomplete-layer");
+            rt->Destroy(rg);
+            rt->canopy = false;
+            rt->requestMesh = true;
+            Check(rt->Create(rm, rg) && !rt->SeedIndirect(rm, rg, 0, seeds2, 2) &&
+                      rt->SeedIndirect(rm, rg, 0, seeds2, 3) && rt->SolidBins() == 3 &&
+                      rt->VisibleStride() == rt->maxInstancesPerTile && !rt->CanopyLodFlag(),
+                  "gpu.opaque-batch-no-card-or-lod-duplication");
+            // Only exercise the command producer. No mesh graphics support
+            // is required to verify the camera, cascades and reflection.
+            for (uint32_t bin = 0; bin < 3; ++bin)
+                rt->meshTable.ranges[bin] = {100u * bin, 33u + bin};
+            const auto staticBatch = [&](bool mesh) {
+                rt->meshPrograms = mesh ? &drawProgs : nullptr;
+                host.RunFrame([&](smvk::RenderGraph& g) {
+                    rt->BeginFrame(rm, g, &pair, 1, deps);
+                    const auto views = rm.GetBufferDeviceAddress(drawSlab);
+                    rt->RecordCullChain(
+                        rm, g, 0, drawSlabL, views, 0, eye, tour::kPlacementCullFrustum);
+                    Check(rt->RecordAuxiliaryCulls(rm, g, 0, drawSlabL, views, 2, 4, eye, 0),
+                          "gpu.opaque-batch-aux");
+                });
+                rm.FlushUploads();
+                rm.WaitForUploads();
+                const auto& camera = rt->cameraBatches.at(0);
+                const auto& aux = rt->shadowBatches.at(0);
+                uint32_t mainCounts[2]{}, mirrorCounts[2]{}, emptyCounts[2]{};
+                return camera.tiles.size() == 2 && aux.tiles.size() == 2 &&
+                       (rt->CheckPackedDraws(rm, camera, 1, false) > 0) == mesh &&
+                       (rt->CheckPackedDraws(rm, aux, 1, true) > 0) == mesh &&
+                       rm.DownloadDataFromBuffer(camera.packed, mainCounts, sizeof(mainCounts)) &&
+                       rm.DownloadDataFromBuffer(
+                           aux.packed, mirrorCounts, sizeof(mirrorCounts), 4 * aux.viewStride) &&
+                       rm.DownloadDataFromBuffer(
+                           aux.packed, emptyCounts, sizeof(emptyCounts), aux.viewStride) &&
+                       mainCounts[0] && mainCounts[0] == mirrorCounts[0] && !mainCounts[1] &&
+                       !mirrorCounts[1] && !emptyCounts[0] && !emptyCounts[1];
+            };
+            Check(staticBatch(true), "gpu.opaque-batch-task-stream-camera-and-mirror");
+            Check(staticBatch(false), "gpu.opaque-batch-indexed-residency-fallback");
+            rt->canopy = true;
+
             // Recreate with an octahedral LOD and two residents in three
             // slots. Check both material streams and all five auxiliary
             // slices, then reject the entire previous camera list.
             rt->Destroy(rg);
             rt->octahedralMaterial = 1;
             rt->batchCanopy = true;
+            rt->requestMesh = true;
+            rt->requestCardMesh = true;
             tour::PlacementIndirectCmd lods[9]{};
             for (size_t i = 0; i < 9; ++i) {
                 lods[i] = seeds2[i % 3];
@@ -4621,8 +4829,12 @@ int main(int argc, char** argv) {
                 rm.WaitForUploads();
                 const auto& camera = rt->cameraBatches.at(0);
                 const auto& aux = rt->shadowBatches.at(0);
-                rt->CheckPackedDraws(rm, camera, 1, false);
-                rt->CheckPackedDraws(rm, aux, 1, true);
+                const auto mainTaskTriangles = rt->CheckPackedDraws(rm, camera, 1, false);
+                const auto auxTaskTriangles = rt->CheckPackedDraws(rm, aux, 1, true);
+                const bool hasSolidTasks = rt->meshPrograms && !distant;
+                Check((mainTaskTriangles > 0) == (hasSolidTasks && viewIndex == 0) &&
+                          (auxTaskTriangles > 0) == hasSolidTasks,
+                      "gpu.canopy-task-count-excludes-cards-and-indexed");
                 uint32_t draws[2]{}, reflected[2]{};
                 if (camera.tiles.size() != 2 || aux.tiles.size() != 2 ||
                     !rm.DownloadDataFromBuffer(camera.packed, draws, sizeof(draws)) ||
@@ -4634,8 +4846,246 @@ int main(int argc, char** argv) {
                                   : std::memcmp(draws, reflected, sizeof(draws)) == 0);
             };
             Check(checkBatch(0, eye, false), "gpu.canopy-batch-near");
+            // View zero is also the mirror. It has the same frustum and
+            // never sorts, so it supplies an independent membership oracle
+            // including the packed incoming LOD bit and coverage byte.
+            auto cameraOrder = [&](glm::vec3 origin, bool requireFade) {
+                const auto& camera = rt->cameraBatches.at(0);
+                const auto& aux = rt->shadowBatches.at(0);
+                const auto stride = rt->VisibleStride();
+                bool crossedBucket = false, fading = false;
+                uint32_t row = 0;
+                for (uint32_t slot = 0; slot < rt->active.size(); ++slot) {
+                    const auto& tile = rt->active[slot];
+                    if (!tile.published || !(tile.viewMask & 1u))
+                        continue;
+                    if (row >= camera.tiles.size() || row >= aux.tiles.size() ||
+                        aux.tiles[row].instances != camera.tiles[row].instances)
+                        return false;
+                    std::vector<tour::RenderInstance> source;
+                    if (rt->pass.DownloadTile(rm, slot, source, rt->maxInstancesPerTile) ==
+                        UINT32_MAX)
+                        return false;
+                    const auto readSlice = [&](const auto& batch,
+                                               uint32_t view,
+                                               auto& cmds,
+                                               auto& visible) {
+                        size_t slice = row * batch.slices + view;
+                        return rm.DownloadDataFromBuffer(batch.raw,
+                                                         cmds,
+                                                         sizeof(cmds),
+                                                         slice * rt->BatchBins * sizeof(cmds[0])) &&
+                               rm.DownloadDataFromBuffer(
+                                   batch.visible,
+                                   visible.data(),
+                                   stride * sizeof(uint32_t),
+                                   batch.tiles[row].visible -
+                                       rm.GetBufferDeviceAddress(batch.visible) +
+                                       batch.VisibleSlice(row, view) * stride * sizeof(uint32_t));
+                    };
+                    tour::PlacementIndirectCmd draws[9]{}, reflected[9]{};
+                    std::vector<uint32_t> mainIds(stride), mirrorIds(stride);
+                    if (!readSlice(camera, 0, draws, mainIds) ||
+                        !readSlice(aux, 4, reflected, mirrorIds))
+                        return false;
+                    uint32_t offset = 0;
+                    for (size_t bin = 0; bin < 9; ++bin) {
+                        const auto count = draws[bin].instanceCount;
+                        if (count != reflected[bin].instanceCount || count > stride - offset)
+                            return false;
+                        uint32_t prev = 0;
+                        for (uint32_t i = 0; i < count; ++i) {
+                            uint32_t packed = mainIds[offset + i], id = packed & 65535u;
+                            if (id >= source.size())
+                                return false;
+                            fading |= (packed >> 24u) != 0;
+                            auto delta = source[id].position - origin;
+                            auto q = glm::ivec3(delta * 8.f);
+                            float d2 = float(q.x * q.x + q.y * q.y + q.z * q.z);
+                            uint32_t key = std::bit_cast<uint32_t>(std::max(256.f, d2)) >> 22u;
+                            if (i && key < prev)
+                                return false;
+                            crossedBucket |= i && key > prev;
+                            prev = key;
+                        }
+                        auto a = mainIds.begin() + offset, b = mirrorIds.begin() + offset;
+                        std::sort(a, a + count);
+                        std::sort(b, b + count);
+                        if (!std::equal(a, a + count, b) ||
+                            std::adjacent_find(a, a + count) != a + count)
+                            return false;
+                        offset += count;
+                    }
+                    ++row;
+                }
+                return row == 2 && (requireFade ? fading : crossedBucket);
+            };
+            Check(cameraOrder(eye, false), "gpu.camera-canopy-ordered-source-slots");
+            const glm::vec3 transitionEye = eye + glm::vec3(48, 0, 0);
+            Check(checkBatch(0, transitionEye, false) && cameraOrder(transitionEye, true),
+                  "gpu.camera-canopy-ordered-crossfade-preserves-both-tiers");
+            // All hardware can exercise the compute producer, even without
+            // mesh shaders. The fixture never issues a graphics draw.
+            Check(tour::PlacementMeshSample(0, 0, 1) == UINT64_MAX &&
+                      tour::PlacementMeshSample(59, 0, 4) == UINT64_MAX &&
+                      tour::PlacementMeshSample(60, 0, 0) == UINT64_MAX &&
+                      tour::PlacementMeshSample(60, 4, 4) == UINT64_MAX,
+                  "gpu.canopy-query-skips-empty-and-mirror");
+            bool onePerView = true;
+            for (unsigned sample = 0; sample < 12; ++sample) {
+                const auto frame = 60u * (sample + 1);
+                onePerView &= tour::PlacementMeshSample(frame, 0, 1) == sample;
+                for (unsigned view = 0; view < 4; ++view)
+                    onePerView &= tour::PlacementMeshSample(frame, view, 4) ==
+                                  (sample % 4 == view ? sample / 4 : UINT64_MAX);
+            }
+            Check(onePerView, "gpu.canopy-query-rotates-cascades-then-layers");
+            tour::StaticGeometry meshGeometry;
+            meshGeometry.worldMeshMap = {0};
+            meshGeometry.meshes.push_back({1, 33});
+            meshGeometry.clusters.resize(34);
+            meshGeometry.indexedRanges.push_back({0, lods[0].indexCount, 0});
+            meshGeometry.meshMaxVertexIndex.push_back(uint32_t(lods[0].vertexOffset) + 3);
+            tour::PlacementMeshRange window{};
+            smvk::MeshShaderLimits limits{{2, 128, 1}, 256};
+            const auto admitted = [&](uint32_t count) {
+                return tour::ResolvePlacementMeshRange(
+                    meshGeometry, {0, 4, {}, 33}, lods[0], {}, limits, count, window);
+            };
+            Check(admitted(128) && window.first == 1 && window.count == 33 && !admitted(129),
+                  "gpu.canopy-mesh-dispatch-limits");
+            Check(!tour::ResolvePlacementMeshRange(
+                      meshGeometry, {0, 4, {}, 32}, lods[0], {}, limits, 128, window),
+                  "gpu.canopy-mesh-stale-registration");
+            limits.maxTaskWorkGroupTotalCount = 255;
+            Check(!admitted(128), "gpu.canopy-mesh-total-limit");
+            meshGeometry.worldMeshMap[0] = UINT32_MAX;
+            Check(!admitted(1), "gpu.canopy-mesh-no-registration");
+            meshGeometry.worldMeshMap[0] = 0;
+            meshGeometry.indexedRanges[0].indexCount += 3;
+            Check(!admitted(1), "gpu.canopy-mesh-incomplete-topology");
+
+            meshGeometry.meshes[0] = {1, 1};
+            meshGeometry.indexedRanges[0].indexCount = 6;
+            auto& card = meshGeometry.clusters[1];
+            card.vertexCount = 4;
+            card.triCount = 2;
+            auto cardSeed = lods[0];
+            cardSeed.indexCount = 6;
+            uint32_t cardId = UINT32_MAX;
+            auto fitted = [&](uint32_t capacity, uint32_t clusters = 1u) {
+                return tour::ResolvePlacementCardCluster(
+                    meshGeometry, {0, 4, {}, clusters}, cardSeed, limits, capacity, cardId);
+            };
+            Check(fitted(64) && cardId == 1 && !fitted(65) && !fitted(1, 2),
+                  "gpu.card-task-block-and-registration-limits");
+            card.vertexCount = 0;
+            Check(!fitted(1), "gpu.card-task-empty-vertices");
+            card.vertexCount = 65;
+            Check(!fitted(1), "gpu.card-task-oversize");
+            card.vertexCount = 4;
+            card.triCount = 1;
+            Check(!fitted(1), "gpu.card-task-incomplete-strip");
+
+            tour::PlacementDrawPrograms testPrograms;
+            const auto writeMask = testPrograms.OpaqueDepth();
+            const auto shadeVisible = testPrograms.PrepassedDepth();
+            Check(writeMask.depthTestEnable && writeMask.writeEnable &&
+                      writeMask.depthFunc == smvk::CompareOp::GreaterEqual &&
+                      shadeVisible.depthTestEnable && !shadeVisible.writeEnable &&
+                      shadeVisible.depthFunc == smvk::CompareOp::Equal,
+                  "gpu.canopy-coverage-depth-state");
+            testPrograms.gbuffer.shaderCount = 2;
+            Check(!testPrograms.SeparateCoverage(true, true), "gpu.canopy-needs-cutout");
+            testPrograms.cutoutDepth.shaderCount = 2;
+            Check(testPrograms.SeparateCoverage(true, true) &&
+                      !testPrograms.SeparateCoverage(false, true) &&
+                      !testPrograms.SeparateCoverage(true, false),
+                  "gpu.canopy-coverage-only-for-batched-receivers");
+            testPrograms.gbuffer.shaderCount = 0;
+            Check(!testPrograms.SeparateCoverage(true, true), "gpu.canopy-needs-receiver");
+            testPrograms.cutoutDepth.shaderCount = 0;
+            for (uint32_t bin = 0; bin < 6; ++bin)
+                rt->meshTable.ranges[bin] = {100u * bin,
+                                             65u + bin,
+                                             lods[bin].indexCount,
+                                             lods[bin].indexCount,
+                                             lods[bin].indexCount,
+                                             {32u + bin, 32u + bin, 32u + bin}};
+            // Bin 1 has a permanent triangle and a sheltered snow triangle.
+            // Check the packed command itself, including a nonzero cluster base.
+            auto& winter = rt->meshTable.ranges[1];
+            winter.permanent = 3;
+            winter.meshletEnds = {33, 34, 34};
+            rt->meshPrograms = &testPrograms;
+            Check(checkBatch(0, eye, false), "gpu.canopy-task-stream-near");
+            auto checkPrefix = [&]() {
+                const auto& camera = rt->cameraBatches.at(0);
+                uint32_t count = 0;
+                if (!rm.DownloadDataFromBuffer(camera.packed, &count, sizeof(count)) || !count ||
+                    count > tour::kPlacementCrownBins * rt->slotBudget)
+                    return false;
+                std::vector<tour::PlacementTaskCommand> commands(count);
+                if (!rm.DownloadDataFromBuffer(camera.packed,
+                                               commands.data(),
+                                               count * sizeof(commands[0]),
+                                               camera.TaskOffset(rt->slotBudget)))
+                    return false;
+                for (const auto& command : commands)
+                    if (command.firstCluster == winter.first)
+                        return command.count == 34 &&
+                               command.tierAndPermanent == ((33u << 2u) | 1u);
+                return false;
+            };
+            Check(checkPrefix(), "gpu.canopy-task-snow-preserves-permanent-prefix");
             Check(checkBatch(0, eye + glm::vec3(1000, 0, 0), true), "gpu.canopy-batch-far");
+            rt->meshTable.cardCount = 3;
+            for (uint32_t i = 0; i < 3; ++i)
+                rt->meshTable.cardClusters[i] = 123u + 17u * i;
+            Check(rt->MeshCards() && checkBatch(0, eye + glm::vec3(1000, 0, 0), true),
+                  "gpu.card-task-stream-camera-cascades-mirror");
             Check(checkBatch(1, eye, false), "gpu.canopy-batch-empty-rewrites-count");
+            rt->meshTable.cardCount = 0;
+            Check(!rt->MeshCards() && checkBatch(0, eye + glm::vec3(1000, 0, 0), true),
+                  "gpu.card-indexed-fallback-with-solid-tasks");
+
+            // Auxiliary culling reuses the swept receiver planes only for the
+            // specified cascade. Close slice 0, keep a populated mirror and
+            // then reuse the same flight without planes to detect stale rejects.
+            std::array<tour::gpu_scene::HierarchyReceiverHull, 4> receivers{};
+            receivers[0].planes[0] = {1.f, 0.f, 0.f, -1.e6f};
+            receivers[0].count = 1;
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                Check(rt->RecordAuxiliaryCulls(rm,
+                                               g,
+                                               0,
+                                               drawSlabL,
+                                               rm.GetBufferDeviceAddress(drawSlab),
+                                               2,
+                                               4,
+                                               eye,
+                                               0,
+                                               0,
+                                               {},
+                                               0,
+                                               0,
+                                               {},
+                                               receivers),
+                      "gpu.canopy-receiver-record");
+            });
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            const auto& clipped = rt->shadowBatches.at(0);
+            uint32_t rejected[2]{}, mirror[2]{};
+            Check(rm.DownloadDataFromBuffer(clipped.packed, rejected, sizeof(rejected)) &&
+                      rm.DownloadDataFromBuffer(
+                          clipped.packed, mirror, sizeof(mirror), 4 * clipped.viewStride) &&
+                      !rejected[0] && !rejected[1] && mirror[0] && !mirror[1],
+                  "gpu.canopy-receiver-keeps-reflection");
+            Check(checkBatch(0, eye, false), "gpu.canopy-receiver-reset");
+            rt->meshPrograms = nullptr;
+            Check(checkBatch(0, eye, false) && !rt->cameraBatches.at(0).meshAddress,
+                  "gpu.canopy-task-stream-fallback");
 
             // The previous auxiliary table has a populated mirror. This
             // time the CPU rejects only that slice. Its stale raw commands
@@ -4666,12 +5116,39 @@ int main(int argc, char** argv) {
                           partial.packed, second, sizeof(second), 4 * partial.viewStride) &&
                       first[0] && !second[0] && !second[1],
                   "gpu.canopy-cpu-skips-mirror");
+            Check(partial.tiles.size() == 2 &&
+                      partial.tiles[1].visible - partial.tiles[0].visible ==
+                          4 * rt->VisibleStride() * sizeof(uint32_t),
+                  "gpu.canopy-sparse-visibility-stride");
             Check(rt->pass.instanceBuffers.size() == 1 && rt->pass.countBuffers.size() == 1 &&
                       rt->pass.TileCountAddress(rm, 1) - rt->pass.TileCountAddress(rm, 0) ==
                           sizeof(tour::PlacementCountGpu) &&
                       rt->pass.TileInstancesAddress(rm, 1) - rt->pass.TileInstancesAddress(rm, 0) ==
                           sizeof(tour::RenderInstance) * rt->maxInstancesPerTile,
                   "gpu.canopy-shared-page-offsets");
+            // Leave a hole between an active sun view and the mirror.
+            // Their commands keep their view IDs, but the second surviving
+            // slice must follow the first immediately in the index buffer.
+            for (auto& tile : rt->active)
+                tile.viewMask = (1u << 1) | (1u << 5);
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                Check(rt->RecordAuxiliaryCulls(
+                          rm, g, 0, drawSlabL, rm.GetBufferDeviceAddress(drawSlab), 2, 4, eye, 0),
+                      "gpu.canopy-sparse-interior");
+            });
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            const auto& sparse = rt->shadowBatches.at(0);
+            rt->CheckPackedDraws(rm, sparse, 1, true);
+            Check(sparse.tiles.size() == 2 && sparse.VisibleSlice(0, 4) == 1 &&
+                      sparse.tiles[1].visible - sparse.tiles[0].visible ==
+                          2 * rt->VisibleStride() * sizeof(uint32_t) &&
+                      rm.DownloadDataFromBuffer(
+                          sparse.packed, first, sizeof(first), sparse.viewStride) &&
+                      rm.DownloadDataFromBuffer(
+                          sparse.packed, second, sizeof(second), 4 * sparse.viewStride) &&
+                      !first[0] && !first[1] && second[0],
+                  "gpu.canopy-mirror-after-skipped-cascades");
             rt->PlanCanopyViews(broad, shut, 0, 0, UINT32_MAX);
             host.RunFrame([&](smvk::RenderGraph& g) {
                 rt->RecordCullChain(rm,

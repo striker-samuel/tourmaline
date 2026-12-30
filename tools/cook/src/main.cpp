@@ -98,6 +98,7 @@
 #include <volk.h> // VkFormat enums (the --cubemap KTX2 encode)
 
 #include "ktx.h"
+#include <Engine/Asset/ktx_write.h>
 
 #include <Engine/App/static_merge.h>
 #include <Engine/App/world_page.h>
@@ -344,6 +345,7 @@ struct Args {
     // the closure is an explicit opt-in for stack-less cooks.
     bool cubemapAmbientClosure = false;
     std::optional<bool> diffuseOnly;
+    bool streamRenderedCubemaps = false;
     std::optional<bool> cubemapSolar;
     std::optional<bool> cubemapNight; // unset preserves the existing capture set on rebake
     uint32_t cubemapOctreeBudget = 128;
@@ -1175,7 +1177,7 @@ bool ParseArgs(int argc, char** argv, Args& out) {
                 return false;
             out.cubemapPngMips = (v == "on" || v == "1" || v == "true");
         } else if (a == "--cubemap-night" || a == "--cubemap-solar" ||
-                   a == "--cubemap-diffuse-only") {
+                   a == "--cubemap-diffuse-only" || a == "--cubemap-streamed") {
             std::string v;
             if (!need(v) || (v != "on" && v != "off")) {
                 tool::err() << a << " expects on or off\n";
@@ -1183,6 +1185,8 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             }
             if (a == "--cubemap-diffuse-only")
                 out.diffuseOnly = v == "on";
+            else if (a == "--cubemap-streamed")
+                out.streamRenderedCubemaps = v == "on";
             else if (a == "--cubemap-solar")
                 out.cubemapSolar = v == "on";
             else
@@ -1320,6 +1324,7 @@ void Usage() {
                 << "           --cubemap-octree-depth 4 --cubemap-octree-budget 128\n"
                 << "           --cubemap-diffuse-only on|off (SH9 only for automatic probes, "
                    "retain pinned reflections)\n"
+                << "           --cubemap-streamed on|off (spatially stream rendered captures)\n"
                 << "           --cubemap-solar on|off (adaptive sun elevations, implies night)\n"
                 << "           --cubemap-night on|off (bake a second GGX chain for time of day)\n"
                 << "           --cubemap-extra-pos x,y,z (repeatable, pinned)\n"
@@ -1964,16 +1969,7 @@ bool WriteCubemapKtx2ToMemory(const smvk::CubemapMipChains& chains,
             }
         }
     }
-    ktx_uint8_t* mem = nullptr;
-    ktx_size_t memLen = 0;
-    res = ktxTexture_WriteToMemory(ktxTexture(tex), &mem, &memLen);
-    if (res != KTX_SUCCESS || !mem || !memLen) {
-        err = std::string("ktxTexture_WriteToMemory: ") + ktxErrorString(res);
-        return false;
-    }
-    out.assign(mem, mem + memLen);
-    std::free(mem);
-    return true;
+    return tour::WriteKtx2Blob(*tex, out, &err);
 }
 
 // Emit each endpoint as soon as its workers finish. Retaining all the
@@ -2174,9 +2170,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         stride = sizeof(glm::vec4) + 6 * faceBytes * header[3];
         if ((header[3] != 1 && header[3] != tour::gi::SolarKeyCount) ||
             std::memcmp(header, "RCF2", 4) || header[1] != args.cubemapSize || !header[2] ||
-            header[2] > smvk::kForwardPlusMaxProbes ||
-            rendered.size() != sizeof(header) + stride * header[2] || !args.cubemapPos.empty() ||
-            !args.cubemapExtraPos.empty() || !cluster.m_hierarchy.tables.cubemaps.empty()) {
+            header[2] > rendered.size() / stride ||
+            rendered.size() != sizeof(header) + stride * header[2] || !args.cubemapPos.empty()) {
             tool::err() << "[CUBE] invalid or conflicting rendered probe set " << binding
                         << std::endl;
             return false;
@@ -2454,24 +2449,52 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
     // contains runtime-injected props (the chrome ball is an app-side
     // node), so a pin at the ball captures the ATRIUM AROUND it — exactly
     // what a mirror ball should reflect.
-    std::vector<char> pinned;
+    std::vector<char> pinned(positions.size(), !rendered.empty() && !args.streamRenderedCubemaps);
+    // A rendered row already owns six HDR faces per solar key. Bind a pin
+    // to that exact capture instead of appending a row without radiance.
+    // Reject missing or ambiguous matches before filtering any faces.
+    std::set<size_t> authored;
+    auto pin = [&](glm::vec3 p, float radius) {
+        const glm::vec2 reach(radius, radius * 0.5f);
+        if (!rendered.empty()) {
+            size_t match = positions.size();
+            for (size_t i = 0; i < positions.size(); ++i) {
+                if (glm::distance(p, positions[i]) > 0.01f)
+                    continue;
+                if (match != positions.size()) {
+                    tool::err() << "[CUBE] ambiguous rendered pin, check capture positions\n";
+                    return false;
+                }
+                match = i;
+            }
+            if (match == positions.size() || !authored.insert(match).second) {
+                tool::err() << "[CUBE] missing or duplicate rendered pin at " << p.x << "," << p.y
+                            << "," << p.z << ". Include it once in the GPU sweep.\n";
+                return false;
+            }
+            radii[match] = reach;
+            pinned[match] = 1;
+        } else {
+            if (radii.size() != positions.size())
+                radii.resize(positions.size(), glm::vec2(10.0f, 5.0f));
+            positions.push_back(p);
+            radii.push_back(reach);
+            pinned.push_back(1);
+        }
+        return true;
+    };
     for (const std::string& spec : args.cubemapExtraPos) {
         glm::vec3 p{};
         if (std::sscanf(spec.c_str(), "%f,%f,%f", &p.x, &p.y, &p.z) != 3) {
             tool::err() << "Bad --cubemap-extra-pos (want x,y,z): " << spec << "\n";
             return false;
         }
-        if (!positions.empty() && radii.size() != positions.size())
-            radii.resize(positions.size(), glm::vec2(10.0f, 5.0f));
-        positions.push_back(p);
-        radii.emplace_back(args.cubemapExtraRadius, args.cubemapExtraRadius * 0.5f);
-        pinned.push_back(1);
+        if (!pin(p, args.cubemapExtraRadius))
+            return false;
         tool::err() << "  [CUBE] pinned extra probe (" << p.x << "," << p.y << "," << p.z
                     << ") r=" << args.cubemapExtraRadius << "\n"
                     << std::flush;
     }
-    // Placement-derived rows come first and are never pinned.
-    pinned.insert(pinned.begin(), positions.size() - pinned.size(), !rendered.empty());
 
     // AUTHORED captures (tour createCubemap / editor cubemap nodes):
     // pinned probes harvested from the definition's cluster — position
@@ -2484,11 +2507,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         if (node >= cluster.m_hierarchy.globalTransform.size())
             continue;
         const glm::vec3 p(cluster.m_hierarchy.globalTransform[node][3]);
-        if (!positions.empty() && radii.size() != positions.size())
-            radii.resize(positions.size(), glm::vec2(10.0f, 5.0f));
-        positions.push_back(p);
-        radii.emplace_back(def.radius, def.radius * 0.5f);
-        pinned.push_back(1);
+        if (!pin(p, def.radius))
+            return false;
         tool::err() << "  [CUBE] authored pinned probe ('"
                     << ::tour::getNodeName(cluster.m_hierarchy, int(node)) << "' @" << p.x << ","
                     << p.y << "," << p.z << ") r=" << def.radius << "\n"
@@ -3237,6 +3257,7 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
 // stages (no --lightmap de-instance, no --collapse-static) for now.
 struct WriteBackStats {
     size_t artifacts = 0;
+    size_t geometryWrites = 0;
     size_t blobs = 0;
     size_t siblings = 0;
     size_t meshleted = 0;
@@ -3310,12 +3331,9 @@ bool WriteCookedArtifactsBack(const Args& args,
             byFile[smvk::AssetFilePart(uriV)].push_back(r);
         }
     }
-    // The MARKER is the whole point when nothing mutated the geometry: the
-    // pak's freshness contract needs <stem>.cooked + (artifact <= marker)
-    // — it proves THIS cook ran against the artifact set. The imported
-    // .geometry is canonical and stays untouched (the LOD/meshlet
-    // regeneration that used to reach this write-back is retired; only
-    // the lightmap flow still mutates blobs and passes writeGeometry).
+    // Pak checks the freshness of the .cooked marker for each artifact.
+    // Plain imports and generated terrain need only the marker. Lightmaps
+    // and scene-specific tour LODs can also rewrite imported geometry.
     auto writeMarker = [&](const std::string& file) {
         std::string stem = smvk::vfs::FileName(file);
         if (const size_t mdot = stem.rfind(".geometry"); mdot != std::string::npos)
@@ -3504,30 +3522,6 @@ bool WriteCookedArtifactsBack(const Args& args,
             err = "write-back save failed '" + file + "': " + serr;
             return false;
         }
-        // Manifest: existence + freshness is the pak contract (pak
-        // refuses artifacts newer than their manifest = re-DERIVED
-        // (import) or hand-touched after the cook).
-        std::string stem = smvk::vfs::FileName(file);
-        if (const size_t mdot = stem.rfind(".geometry"); mdot != std::string::npos)
-            stem = stem.substr(0, mdot);
-        else if (const size_t mld = stem.rfind(".mesh"); mld != std::string::npos)
-            stem = stem.substr(0, mld);
-        const std::filesystem::path manPath = hostPath.parent_path() / (stem + ".cooked");
-        // See writeMarker above: a generated asset's first marker may
-        // land in a directory that does not exist yet.
-        std::error_code dirEc2;
-        std::filesystem::create_directories(manPath.parent_path(), dirEc2);
-        std::ofstream man(manPath, std::ios::binary | std::ios::trunc);
-        if (!man) {
-            err = "cannot write manifest '" + manPath.generic_string() + "'";
-            return false;
-        }
-        man << "cook=1\nflags=" << CookFlagsFingerprint(args) << "\n";
-        man.close();
-        if (!man) {
-            err = "manifest write failed '" + manPath.generic_string() + "'";
-            return false;
-        }
         // Reload proof: the saved artifact parses with the same blob
         // count (catches truncation, not content — content is proven
         // by the pak verify downstream).
@@ -3537,7 +3531,9 @@ bool WriteCookedArtifactsBack(const Args& args,
             err = "write-back reload mismatch '" + file + "': " + aerr;
             return false;
         }
-        ++st.artifacts;
+        ++st.geometryWrites;
+        if (!writeMarker(file))
+            return false;
         tool::out() << "Cooked '" << file << "' (blobs=" << asset.geometry.size() << ")\n";
     }
     return true;
@@ -3635,6 +3631,7 @@ int Run(const CookArgs& c) {
     // bistro's --cubemap-ambient-closure on never reached the captures.)
     args.cubemapAmbientClosure = c.cubemapAmbientClosure;
     args.diffuseOnly = c.diffuseOnly;
+    args.streamRenderedCubemaps = c.streamRenderedCubemaps;
     args.cubemapSolar = c.cubemapSolar;
     args.cubemapNight = c.cubemapNight;
     args.cubemapOctreeBudget = c.cubemapOctreeBudget;
@@ -6555,22 +6552,6 @@ int Run(const CookArgs& c) {
                     << std::flush;
     }
 
-    // ---------------------------------------------------------------------------
-    // (RETIRED) Final LOD sibling pass. This block used to regenerate the
-    // LOD chains + their meshlets at cook time ("without lightmaps, it
-    // builds the normal LOD chain here rather than during import") and the
-    // write-back persisted them INTO the imported .geometry — a duplicate
-    // preprocessing stage that destructively rewrote canonical imported
-    // assets. The chain generation is IMPORT-owned now (DeriveConfig::
-    // lods + lodRatios/lodTargetError flow into the derivation; the
-    // .geometry ships chain-ready), the cook VALIDATES the requested
-    // representation instead (the imported-preprocessing gate above the
-    // bake stages), and the write-back below persists geometry only under
-    // the (deprecated) lightmap flow. The lightmap path keeps its OWN
-    // in-memory sibling generation for the frostbite UV transfer — a
-    // scene-specific derivation that never leaves that flow.
-    // ---------------------------------------------------------------------------
-
     // GI bake-file write-back + funnel registration (the giBlobs
     // verdict): the in-process GI volumes + re-read sglm collected above
     // have no other outlet (cook writes no pak) — without this they
@@ -6625,12 +6606,13 @@ int Run(const CookArgs& c) {
                         : (!args.tour.empty() ? " (tour definition)" : ""))
                 << " -> cooked artifacts\n"
                 << "  scenes=" << scenePages.size() << " artifacts=" << wb.artifacts
-                << (args.lightmap
-                        ? " blobs=" + std::to_string(wb.blobs) +
-                              " siblings=" + std::to_string(wb.siblings) +
-                              " meshleted=" + std::to_string(wb.meshleted) + "/" +
-                              std::to_string(wb.blobs) + " lmBound=" + std::to_string(wb.lmBound)
-                        : " (canonical .geometry untouched — markers only)")
+                << (wb.geometryWrites ? " geometryFiles=" + std::to_string(wb.geometryWrites) +
+                                            " blobs=" + std::to_string(wb.blobs) +
+                                            " siblings=" + std::to_string(wb.siblings) +
+                                            " meshleted=" + std::to_string(wb.meshleted) + "/" +
+                                            std::to_string(wb.blobs + wb.siblings) +
+                                            " lmBound=" + std::to_string(wb.lmBound)
+                                      : " (canonical .geometry untouched — markers only)")
                 << " in " << secs << "s\n";
     return 0;
 }
@@ -6776,6 +6758,7 @@ int main(int argc, char** argv) {
     c.cubemapPngMips = args.cubemapPngMips;
     c.cubemapAmbientClosure = args.cubemapAmbientClosure;
     c.diffuseOnly = args.diffuseOnly;
+    c.streamRenderedCubemaps = args.streamRenderedCubemaps;
     c.cubemapSolar = args.cubemapSolar;
     c.cubemapNight = args.cubemapNight;
     c.cubemapOctreeBudget = args.cubemapOctreeBudget;

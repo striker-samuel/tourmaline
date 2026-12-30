@@ -131,6 +131,7 @@ bool EditorApp::DrawCameraCompass(orientation::Target target,
             }
     auto* dl = ImGui::GetWindowDrawList();
     const auto white = IM_COL32_WHITE;
+    const auto labelInk = ImGui::GetColorU32(ImGuiCol_Text);
     const ImU32 axisInk[] = {
         IM_COL32(241, 86, 87, 255), IM_COL32(101, 211, 111, 255), IM_COL32(84, 161, 255, 255)};
     const char* labels[] = {"X", "-X", "Y", "-Y", "Z", "-Z"};
@@ -169,7 +170,7 @@ bool EditorApp::DrawCameraCompass(orientation::Target target,
                                 20);
             if (side)
                 dl->AddCircle(p, 11 * s, ink, 20, 1.5f * s);
-            text(p, labels[index], 13.f, side && !hot ? white : IM_COL32(12, 14, 18, 255));
+            text(p, labels[index], 13.f, side && !hot ? labelInk : IM_COL32(12, 14, 18, 255));
         }
     }
     // Draw only the three visible cube faces, including exact axial views.
@@ -189,9 +190,9 @@ bool EditorApp::DrawCameraCompass(orientation::Target target,
     }
     dl->AddRectFilled(point(-38, 55),
                       point(38, 78),
-                      projection ? ImGui::GetColorU32(ImGuiCol_ButtonHovered) : bg,
+                      ImGui::GetColorU32(projection ? ImGuiCol_ButtonHovered : ImGuiCol_WindowBg),
                       5 * s);
-    text(point(0, 66), lens->ortho ? "Ortho" : "Persp", 15, white);
+    text(point(0, 66), lens->ortho ? "Ortho" : "Persp", 15, labelInk);
     dl->PopClipRect();
     if (hover && (hit >= 0 || projection)) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);

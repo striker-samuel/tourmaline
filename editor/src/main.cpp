@@ -376,7 +376,8 @@ void PrintUsage(const char* prog) {
            " [--present fifo|mailbox|immediate|relaxed] [--max-fps N]"
            " [--editor-tcp PORT [--editor-tcp-actions [--editor-tcp-project]]]\n"
         << "  --editor-tcp PORT enables local status on IPv4 loopback (0 for a free port).\n"
-        << "  --editor-tcp-project also permits registered clip cue writes in background blocks.\n"
+        << "  --editor-tcp-project also permits explicit project writes, including bake exports "
+           "and registered clip cues.\n"
         << "  --editor-tcp-actions requires TOURMALINE_EDITOR_TCP_TOKEN (64 lowercase hex "
            "digits).\n"
         << "  --matcap[=clay|silver|terracotta] starts terrain relief inspection (Shift+F2).\n"
@@ -681,6 +682,7 @@ int main(int argc, const char* argv[]) {
         app.SetWindowPlacement([target](SDL_Window* w) { return PlaceOnDesktop(w, target); });
     }
 #endif
+    app.SetHitchLogMs(run.hitchLogMs);
     // The REQUIRED project (checked above): the launcher's pick. Opens at
     // Initialize (replacing the old prefs auto-reopen + the modal).
     app.SetBootProject(projectDir, run);

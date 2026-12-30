@@ -4,6 +4,17 @@ This is the discoverable CLI entry point for coding agents. Read it before
 inspecting cooked content or interpreting rendering regression results.
 Commands are run from the **repository root**. Paths below are examples.
 
+For offline asset hulls, tree normals and placement stamps, see the [isosurface baker](isosurface_baker.md).
+
+For headless `.tour` edits over stdin or authenticated TLS, see the
+[editor CLI](editor_cli.md).
+
+For offline Level editing, local commits and sparse page history, see
+[WorldPages](world_pages_cli.md).
+
+For solar cubemaps, authored pin positions and sparse DDGI district jobs,
+see [World probe baking](world_probes.md).
+
 ## Principles
 
 - Prefer headless queries. Do not launch the editor, GUI pak browser, or
@@ -211,6 +222,33 @@ captured HZB values to images, reports per-mip statistics, and can
 verify MIN reduction. It is a diagnostic visualizer rather than an
 A/B screenshot comparator; its NumPy/Pillow dependencies are separate
 from `tourinfo`.
+
+**Freeze culling** in App with **Tab → Freeze culling** or **Ctrl+F**.
+For a moving benchmark set `TOURMALINE_FREEZE_CULL=1`. The selection
+frustum and LOD eye stay at the start while the raster camera moves.
+With Hi-Z enabled, the capture frame retains terrain-only depth for
+placements and the scene seed for meshlets. Moving the camera reuses
+those pyramids with their original projections and sample grid. Geometry
+hidden at capture can stay missing when you fly around a ridge. Streaming,
+animation, lighting and shadow views continue to update. The snapshot stores
+visibility inputs. A render extent change or
+world teardown releases the snapshot. Capturing can hitch on the first
+use of the debug shader and allocation of a terrain pyramid (~24 MiB at
+2880x1620). Live frames never build this extra snapshot.
+Use this to inspect selection boundaries and return to live culling
+before measuring normal frame cost. **Ctrl+T** splits scene, terrain
+and placement depth costs from motion vectors.
+
+For fog comparisons in App, choose **Tab → Quality → Atmosphere →
+Fog mode**. Off, Analytic and On (volumetric) select the active mode.
+Volumetric requires the pass at startup. The World tab contains the
+parameters of the selected tier. Debug views suppress fog.
+
+**Reimport island geometry** after updating the mesh processor with
+`python tools/island_import.py --bin <build-dir> <path-to-Island.gltf>`.
+This regenerates derived files beside the source using the same six
+LOD targets as the island population tool. Run Cook and Pak for the
+world afterwards. The command leaves the authored population alone.
 
 ## GUI input emulator: scriptable smoke tests
 
@@ -491,3 +529,12 @@ The lower-level `tools/snapshot_sequence.py` decoder and
 `tools/perf_harness.py snapshot` remain supported for existing scripts.
 For the `tsNp` PNG wire format and engine scene-state scope, see
 [snapshot_sequences.md](snapshot_sequences.md).
+
+### Checking indirect light
+
+In App, use **Debug → Debug view** or set `TOURMALINE_DEBUGVIEW` for a capture.
+Use single-sample depth, the same manual exposure, and the same camera for comparisons.
+
+- `ddgi_clay` shows probe irradiance times coverage and strength on a neutral diffuse receiver. Select DDGI as the ambient source. `ddgi_cascades` shows fine (green), coarse (blue) and baked (red) coverage. Magenta in the field readouts means no valid probe. A missing bake can produce a completely magenta baked readout.
+- `ssgi_clay` runs the screen-space trace even with DDGI selected, if the diffuse pass is available. It shows incident bounce weighted by hit confidence and intensity. The source radiance is the lit scene, including its current ambient lighting. This is a preview, not a second contribution added in Lit. Use the signed contribution view to inspect ambient replacement.
+- Both clay readouts isolate indirect light on opaque depth, including terrain and masked tree placements. Sky and missing contributions are black. **Clay exposure (EV)** is shared and defaults to +6 EV for readability. Set it to zero for the camera's held exposure. It has no effect on Lit.

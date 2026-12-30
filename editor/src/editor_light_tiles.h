@@ -9,6 +9,7 @@
 #include <map>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -39,7 +40,7 @@ struct View {
     uint32_t count() const {
         return columns() * ((height + 7) / 8);
     }
-    const char* mismatch(const View& other) const {
+    const char* contextMismatch(const View& other) const {
         if (scene != other.scene)
             return "Scene changed";
         if (node != other.node || generation != other.generation || component != other.component ||
@@ -49,6 +50,11 @@ struct View {
             return "Render size changed";
         if (settings != other.settings)
             return "Pipeline settings changed";
+        return nullptr;
+    }
+    const char* mismatch(const View& other) const {
+        if (const auto* why = contextMismatch(other))
+            return why;
         if (projection != other.projection)
             return "Camera or projection changed";
         return nullptr;
@@ -58,6 +64,12 @@ struct Token {
     View view;
     uint64_t frame{}, revision{};
     uint32_t sorted{missing};
+    // A tile comparison needs the same camera. GPU time is useful precisely
+    // while flying, provided the workload and selected light stay the same.
+    bool sameTimingContext(const Token& other) const {
+        return frame && other.frame && revision == other.revision && scoped() == other.scoped() &&
+               !view.contextMismatch(other.view);
+    }
     bool scoped() const {
         return view.node != missing && view.component != missing && sorted != missing;
     }
@@ -213,6 +225,13 @@ struct Timing {
     size_t count{};
     uint64_t latest{};
 };
+// Include the shared passes that actually draw placement. Their times also
+// include the rest of the scene, so never label their sum "placement cost".
+inline bool proceduralInterval(std::string_view name) {
+    return name.starts_with("Placement") || name.starts_with("Canopy") ||
+           name.starts_with("Terrain") || name.starts_with("ShadowCascade") ||
+           name.starts_with("GPUSceneCascadeBuild") || name == "Main";
+}
 struct History {
     static constexpr size_t capacity = 120;
     struct Row {
@@ -241,8 +260,15 @@ struct History {
         newest = frame;
         auto& row = rows[name];
         const auto i = frame % capacity;
-        row.frames[i] = frame;
-        row.samples[i] = ms;
+        // The graph can record several instances of one pass (e.g. one
+        // cascade build per split). Count the frame once and sum its valid
+        // intervals before computing percentiles, as in the benchmark.
+        if (row.frames[i] == frame)
+            row.samples[i] += ms;
+        else {
+            row.frames[i] = frame;
+            row.samples[i] = ms;
+        }
     }
 };
 } // namespace editor::lighting

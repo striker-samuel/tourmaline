@@ -647,7 +647,7 @@ void EditorApp::ProcessReferenceRequest() {
         return;
     auto request = std::move(*m_pendingReference);
     m_pendingReference.reset();
-    if (request.scene != m_tcpScene || !m_world || m_cookRunning)
+    if (request.scene != m_tcpScene || !m_world || m_cookRunning || !AllowHullReplacement())
         return;
     // Serialize the same working definition as Save without a disk round trip.
     // Keep source-relative resolution, unsaved edits and the real save target.
@@ -661,7 +661,7 @@ void EditorApp::ProcessReferenceRequest() {
     }
     const auto cams = m_editorCams;
     const auto target = m_tourPath;
-    const bool dirty = layering || m_tourDirty;
+    const bool dirty = layering || TourDirty();
     const auto selected = WorldToCluster(m_selected);
     const auto owner = ReferenceForNode(m_selected);
     std::vector<uint32_t> expanded;
@@ -684,7 +684,7 @@ void EditorApp::ProcessReferenceRequest() {
 
     const bool ok = LoadGltfIntoWorld({}, target, &doc, sameList);
     m_tourPath = target;
-    m_tourDirty = dirty;
+    SetTourDirty(dirty);
     if (!cams.empty())
         m_editorCams = cams;
     if (!ok || !m_world) {

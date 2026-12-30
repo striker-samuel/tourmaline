@@ -176,6 +176,10 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     std::map<std::array<uint32_t, 8>, uint32_t> geometryIndex;
     std::vector<RayTracingInstance> uniqueGeometry, accepted;
     std::vector<uint32_t> blasForInstance;
+    // The TLAS custom ID names the input slot, while the implicit instance
+    // index addresses the dense material buffer. Store only a shifted suffix
+    // if filtering opens holes. No allocation for already-valid scenes.
+    std::vector<uint32_t> shiftedIds;
     // The renderer normally supplies only valid instances. Avoid repeatedly
     // relocating the material and transform payload on large worlds.
     if (input.size() <= 0x00ffffffu) {
@@ -197,6 +201,11 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
             std::bit_cast<uint32_t>(inst.opacityCutoff) };
         auto [it, added] = geometryIndex.try_emplace(key, uint32_t(uniqueGeometry.size()));
         if (added) uniqueGeometry.push_back(inst);
+        const size_t ordinal = size_t(&inst - input.data());
+        if (ordinal > 0x00ffffffu)
+            return false;
+        if (ordinal != accepted.size())
+            shiftedIds.push_back(uint32_t(ordinal));
         accepted.push_back(inst);
         blasForInstance.push_back(it->second);
     }
@@ -400,7 +409,9 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     nativeInstances.reserve(accepted.size());
     for (size_t i = 0; i < accepted.size(); ++i) {
         const auto blas = rtBlas_[nextLayout.blasForInstance[i]].handle;
-        nativeInstances.push_back(RayWorldInstance(device_, blas, uint32_t(i),
+        const auto firstShift = accepted.size() - shiftedIds.size();
+        const auto ordinal = i < firstShift ? uint32_t(i) : shiftedIds[i - firstShift];
+        nativeInstances.push_back(RayWorldInstance(device_, blas, ordinal,
                                                    accepted[i].transform));
     }
 
@@ -560,7 +571,12 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     rtTlasSize_ = tlasSize.accelerationStructureSize;
     rtScratchSize_ = std::max(tlasSize.buildScratchSize, tlasSize.updateScratchSize);
     rtScratchAlignment_ = alignment;
-    rtBaseInstances_ = std::move(accepted);
+    // Per-flight motion generates dense custom IDs. A compacted layout must
+    // instead be republished, even if a later edit removes just the gaps.
+    if (shiftedIds.empty())
+        rtBaseInstances_ = std::move(accepted);
+    else
+        rtBaseInstances_.clear();
     rtTlasMaintenance_.Commit(decision);
     rtTlasLayout_ = std::move(nextLayout);
     rtWorldReady_ = true;

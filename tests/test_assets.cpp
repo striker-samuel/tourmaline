@@ -30,6 +30,7 @@
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/asset_plan.h>
 #include <Engine/Asset/asset_registry.h>
+#include <Engine/Asset/candidate_notes.h>
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/compression.h>
 #include <Engine/Asset/mesh_optimizer.h>
@@ -249,6 +250,28 @@ void TestTextureSourceLifetime() {
     stored = cluster->GetTextureSource("textures/pinned.ktx2");
     Check(stored && stored->data() == pinned && stored->size() == 4096 && (*stored)[0] == 0xAB,
           "texture.source.rehash-preserves-streaming-pointer");
+}
+
+void TestCandidateNotes() {
+    using namespace tour::notes;
+    const List source{{{1, 2, 3}, 1, "Review only"}};
+    for (bool candidate : {false, true}) {
+        tour::PakWriter writer;
+        Check(writer.AddBlob(tour::PakAssetKind::Shape, "a.shape", {1}), "notes.common-asset");
+        Check(addCandidateNotes(writer, candidate ? serialize(source) : ""), "notes.write");
+        const auto image = writer.Finalize();
+        std::string error;
+        auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), error);
+        Check(reader.has_value(), "notes.open");
+        if (!reader)
+            continue;
+        Check(bool(reader->Find(tour::PakAssetKind::CandidateNotes, candidatePath)) == candidate,
+              "notes.candidate-only");
+        List loaded = source;
+        Check(readCandidateNotes(*reader, loaded), "notes.read");
+        Check(candidate ? loaded.size() == 1 && loaded[0].text == "Review only" : loaded.empty(),
+              "notes.release-clears-candidate");
+    }
 }
 
 void TestShapePakBlobs() {
@@ -2214,6 +2237,8 @@ void TestLodChain() {
     cfg.lodRatios = {0.6f, 0.3f, 0.12f};
     cfg.lodTargetError = 0.05f;
     auto grid = MakeGrid(16);
+    for (auto& v : grid.vertices)
+        v.normal = {0, 0, -1}; // Incompatible with the grid's +Z winding.
     const size_t baseTris = grid.indices.size() / 3;
     std::vector<smvk::CookedLod> chain;
     Check(smvk::BuildLodChainForUpload(grid, cfg, chain), "lod.grid.valid");
@@ -2233,16 +2258,14 @@ void TestLodChain() {
     Check(strictlyCoarser, "lod.grid.coarser");
     Check(chain.size() <= cfg.lodRatios.size(), "lod.grid.bounded");
 
-    // Sibling normals/tangents must be re-derived from the decimated
-    // topology: LOD0's baked frame (here flat (0,0,1) for a bumpy grid)
-    // interpolates wrongly over the new triangles and shades black.
+    // Backward normals must be re-derived from the decimated topology.
     // Independently re-accumulate area-weighted normals per sibling and
     // compare against what was cooked.
     bool framesRecooked = true;
     for (const auto& l : chain) {
         const auto& up = l.upload;
         std::vector<glm::vec3> acc(up.vertices.size(), glm::vec3(0.0f));
-        for (size_t t = 0; t + 2 < up.indices.size() + 1; t += 3) {
+        for (size_t t = 0; t + 2 < up.indices.size(); t += 3) {
             const uint32_t i0 = up.indices[t], i1 = up.indices[t + 1], i2 = up.indices[t + 2];
             const glm::vec3 fn = glm::cross(up.vertices[i1].pos - up.vertices[i0].pos,
                                             up.vertices[i2].pos - up.vertices[i0].pos);
@@ -2260,7 +2283,7 @@ void TestLodChain() {
             const glm::vec3 expect = (glm::dot(acc[i], acc[i]) > 1e-24f)
                                          ? glm::normalize(acc[i])
                                          : glm::vec3(0.0f, 1.0f, 0.0f);
-            if (glm::dot(n, expect) < 0.999f) { // stale LOD0 (0,0,1) fails here
+            if (glm::dot(n, expect) < 0.999f) {
                 framesRecooked = false;
                 break;
             }
@@ -2276,6 +2299,37 @@ void TestLodChain() {
             break;
     }
     Check(framesRecooked, "lod.grid.frames.recooked");
+
+    // The projected simplifier error only budgets geometry. Dropping
+    // compatible shading normals at the same switch can relight an entire
+    // rock. Exercise preservation and repair in the same sibling.
+    {
+        auto source = MakeGrid(16);
+        const glm::vec3 tilted = glm::normalize(glm::vec3(0.5f, 0.0f, 1.0f));
+        const glm::vec3 face(0.0f, 0.0f, 1.0f);
+        for (auto& v : source.vertices) {
+            v.pos.z = 0.0f;
+            v.normal = v.pos.x < 8.0f ? tilted : glm::vec3(0.0f);
+        }
+        for (bool coverage : {false, true}) {
+            std::vector<smvk::CookedLod> siblings;
+            Check(smvk::BuildLodChainForUpload(source, cfg, siblings, coverage) &&
+                      !siblings.empty(),
+                  "lod.normals.siblings");
+            bool left = false, right = false, framesOk = true;
+            for (const auto& sibling : siblings) {
+                for (const auto& v : sibling.upload.vertices) {
+                    left |= v.pos.x < 8.0f;
+                    right |= v.pos.x >= 8.0f;
+                    const auto expected = (!coverage && v.pos.x < 8.0f) ? tilted : face;
+                    framesOk &= glm::length(v.normal - expected) < 1e-5f &&
+                                fabsf(glm::dot(glm::vec3(v.tangent), v.normal)) < 1e-5f;
+                }
+            }
+            Check(left && right && framesOk,
+                  coverage ? "lod.normals.cutout.rebuild" : "lod.normals.opaque.preserve");
+        }
+    }
 
     // Tiny mesh: 2-tri quad must be fully filtered (min triangles = 8).
     auto quad = MakeQuad();
@@ -2531,6 +2585,17 @@ void TestLodSelection() {
         world.ResolveAndFixup_pages();
         Check(world.meshLocations.size() == 1, "lod.world.meshes");
         Check(world.LodChainLength(0) == 2, "lod.world.chainlen");
+        Check(world.CookedLodStats().meshes == 1 && world.CookedLodStats().siblings == 1,
+              "lod.world.counts");
+        const auto location = world.meshLocations.front();
+        world.meshLocations.clear();
+        Check(world.CookedLodStats().meshes == 0 && world.CookedLodStats().siblings == 0,
+              "lod.world.counts-cleared");
+        world.meshLocations.push_back(location);
+        world.RebuildLodChains();
+        world.RebuildLodChains();
+        Check(world.CookedLodStats().meshes == 1 && world.CookedLodStats().siblings == 1,
+              "lod.world.counts-rebuilt");
         Check(world.ResolveLodMesh(0, 0).has_value(), "lod.world.lod0");
         Check(world.ResolveLodMesh(0, 1).has_value(), "lod.world.lod1");
         Check(!world.ResolveLodMesh(0, 2).has_value(), "lod.world.lod2.miss");
@@ -4809,6 +4874,7 @@ int main() {
     run("TestPakStreamingWrite", TestPakStreamingWrite);
     run("TestWorldManifestBlob", TestWorldManifestBlob);
     run("TestPakStreamingCapacity", TestPakStreamingCapacity);
+    run("TestCandidateNotes", TestCandidateNotes);
     run("TestShapePakBlobs", TestShapePakBlobs);
     run("TestPakCrcCombine", TestPakCrcCombine);
     run("TestPakCrcParallel", TestPakCrcParallel);

@@ -56,6 +56,22 @@ EditorApp::IconType EditorApp::IconTypeFor(const std::string& name, bool dir) co
     if (ext == ".ktx2" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".hdr" ||
         ext == ".dds" || ext == ".tga" || ext == ".bmp" || ext == ".texture")
         return IconType::Texture;
+    if (ext == ".material")
+        return IconType::Material;
+    if (ext == ".spriteset")
+        return IconType::SpriteSet;
+    if (ext == ".tourfx")
+        return IconType::Particles;
+    if (ext == ".statemachine")
+        return IconType::StateMachine;
+    if (ext == ".terrain")
+        return IconType::Terrain;
+    if (ext == ".prefab")
+        return IconType::Prefab;
+    if (ext == ".tourrecipe")
+        return IconType::Settings;
+    if (ext == ".anim" || ext == ".touranim")
+        return IconType::Animation;
     if (ext == ".pak")
         return IconType::Pak;
     if (ext == ".brushpreset")
@@ -125,7 +141,28 @@ bool EditorApp::EnsureSvgIcons() {
         {IconType::BrushStroke, "brush_stroke.svg"},
         {IconType::BrushPoints, "brush_points.svg"},
         {IconType::BrushTrees, "brush_trees.svg"},
+        {IconType::Material, "material.svg"},
+        {IconType::SpriteSet, "spriteset.svg"},
+        {IconType::Particles, "particles.svg"},
+        {IconType::StateMachine, "state_machine.svg"},
+        {IconType::Terrain, "terrain.svg"},
+        {IconType::Prefab, "prefab.svg"},
+        {IconType::Spot, "spot.svg"},
+        {IconType::ToolSave, "tool_save.svg"},
+        {IconType::ToolUndo, "tool_undo.svg"},
+        {IconType::ToolRedo, "tool_redo.svg"},
+        {IconType::BrushInactive, "brush_inactive.svg"},
+        {IconType::TransposeInactive, "tool_transpose_inactive.svg"},
     };
+    static_assert(std::size(kIcons) == size_t(IconType::Count));
+    static_assert(
+        [] {
+            for (size_t i = 0; i < std::size(kIcons); ++i)
+                if (size_t(kIcons[i].t) != i)
+                    return false;
+            return true;
+        }(),
+        "SVG slots must be registered once each, in IconType order");
     // The user-texture sampler: linear + clamp-to-edge.
     const uint32_t samplerIdx = m_context->GetOrCreateSampler(
         smvk::SamplerCreateInfo{.magFilter = smvk::Filter::Linear,
@@ -149,12 +186,20 @@ bool EditorApp::EnsureSvgIcons() {
             continue;
         svg.resize(svg.size() + 1, '\0');
         NSVGimage* img = nsvgParse(svg.data(), "px", 96.0f);
-        if (!img || !(img->width > 0.0f) || !(img->height > 0.0f))
+        if (!img)
             continue;
+        if (!(img->width > 0.0f) || !(img->height > 0.0f)) {
+            nsvgDelete(img);
+            continue;
+        }
         constexpr int kSize = 64;
         std::vector<unsigned char> px(size_t(kSize) * size_t(kSize) * 4, 0);
         {
             NSVGrasterizer* rast = nsvgCreateRasterizer();
+            if (!rast) {
+                nsvgDelete(img);
+                continue;
+            }
             nsvgRasterize(rast,
                           img,
                           0.0f,

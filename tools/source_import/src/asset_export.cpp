@@ -35,6 +35,7 @@
 #include <set>
 
 #include <Engine/Asset/impostor_depth_bake.h>
+#include <Engine/Asset/ktx_write.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/meshlet.h>
 #include <Engine/Asset/tour.h>
@@ -2689,6 +2690,15 @@ std::string ImportFingerprintFor(const DeriveConfig& config) {
     // canon (an engine canon change re-derives every meshlet set).
     s << ";rev=" << kImportPipelineRevision << ";meshletCanon=" << smvk::kMeshletMaxVertices << "v"
       << smvk::kMeshletMaxTriangles << "t";
+    // Meshlets now preserve the four seasonal index ranges. Older mixed
+    // clusters are valid but force every draw to process the entire tree.
+    // Version 3 also bakes sub-threshold canopy prototypes for task
+    // instancing. Imports that skip meshlets still produce identical artifacts.
+    if (config.meshlets)
+        s << ";canopyPartition=3";
+    // Re-derive opaque LODs that previously smoothed away source normals.
+    if (config.lods)
+        s << ";lodNormals=2";
     const std::string text = s.str();
     return GuidHexFromBytes(text.data(), text.size());
 }
@@ -2923,20 +2933,9 @@ smvk::TextureHandle EnsureClusterErrorTexture(tour::WorldPage& cluster,
                 ktxTexture2_Destroy(t);
         }
     } guard{pink};
-    ktx_uint8_t* mem = nullptr;
-    ktx_size_t memLen = 0;
-    if (ktxTexture_WriteToMemory(ktxTexture(pink), &mem, &memLen) != KTX_SUCCESS || !mem ||
-        memLen == 0)
+    std::vector<uint8_t> payload;
+    if (!tour::WriteKtx2Blob(*pink, payload))
         return {};
-    std::vector<uint8_t> payload(mem, mem + memLen);
-    // KTX-Software documents free() for this buffer; the prebuilt KTX
-    // DLL is Release-built, so a Debug CRT free would cross heaps (the
-    // tex_transcode precedent: leak in Debug, free in Release).
-#ifdef _DEBUG
-    (void)mem;
-#else
-    std::free(mem);
-#endif
     smvk::TextureHandle h;
     if (cluster.IsOfflineMode()) {
         // Offline: pool id + stash only (the serializer embeds the pink
@@ -3076,6 +3075,8 @@ smvk::TextureHandle ImportTextureAssetToCluster(tour::WorldPage& cluster,
     // cook passthrough-embeds these bytes (RGBA8/BCn payloads never need
     // a cook-time transcode; a Basis-family KTX2 source still rides the
     // cook's per-semantic transcode + pink-error fallback).
+    if (force && standing.valid())
+        cluster.UnregisterStreamedTexture(standing);
     cluster.SetTextureSource(uri, std::move(payload));
     // THE FORCE LANE's replace tail: the fresh entry stands (uri +
     // sampler + stash upserted onto it above). Destroy the standing

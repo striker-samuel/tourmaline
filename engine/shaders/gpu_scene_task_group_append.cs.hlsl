@@ -1,17 +1,8 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
-// Candidate E — wave-aggregated atomic append for the task/mesh group
-// producer. Replaces the five-dispatch count -> block-scan -> group-scan ->
-// add -> scatter chain (gpu_scene_task_group_count + the three work-prefix
-// scans + gpu_scene_task_group_scatter) with ONE counter clear + ONE append.
-//
-// Each work row reserves its task-group range with a single wave-aggregated
-// InterlockedAdd on taskOffsets[workCapacity], so that word ends up equal to
-// the total the task_dispatch kernel reads for DrawMeshTasksIndirect. Per-row
-// group records are written in place; cross-row order is non-deterministic
-// (stable within a row), which is harmless for the depth-tested mesh-shader
-// draws. The per-row group count and every group record must match the retired
-// count + scatter EXACTLY (the parity gate).
+// Optional wave-aggregated append. Each wave reserves a span in the same
+// unsorted table. Dispatch copies its final count to all four classes.
+// Per-work-row order is stable, but order across waves is unspecified.
 #include "gpu_simd.hlsli"
 #include "gpu_scene_task_mesh.hlsli"
 struct GsSceneOffsets { uint values[GS_MAX_WORK + 1u]; };
@@ -24,7 +15,7 @@ struct Push {
     GPU_PTR_READ(GsAliases) aliases;
     GPU_PTR_READ(GsGeometry) geometry;
     GPU_PTR_WRITE(GsTaskGroups) groups;
-    GPU_PTR(GsTaskOffsets) taskOffsets; // RW: taskOffsets[workCapacity] = running total
+    GPU_PTR(GsTaskOffsets) taskOffsets;
     uint sceneCandidateCount;
     uint workCapacity;
     uint taskGroupCapacity;
@@ -71,7 +62,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     const gpu::SpanSum<uint> wave = gpu::WaveScan(n);
     uint waveBase = 0u;
     if (WaveIsFirstLane() && wave.total != 0u)
-        InterlockedAdd(pc.taskOffsets.Get().values[pc.workCapacity], wave.total, waveBase);
+        InterlockedAdd(pc.taskOffsets.Get().ranges[0].y, wave.total, waveBase);
     waveBase = WaveReadLaneFirst(waveBase);
     if (n == 0u)
         return;

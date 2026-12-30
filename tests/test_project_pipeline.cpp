@@ -720,6 +720,21 @@ void TestFingerprint() {
           "fingerprint.derive-ok");
     Check(!smvk::assets::MeshArtifactStale(src.gltf, a), "fingerprint.same-settings-current");
     Check(smvk::assets::MeshArtifactStale(src.gltf, b), "fingerprint.changed-settings-stale");
+
+    // Default meshlet settings before the canopy builder separated permanent
+    // triangles from snow and litter. The source digest and asset IDs match.
+    const auto current = man;
+    man.importFingerprint = "aa17df2e3426416aea96875b576d1a10";
+    Check(smvk::assets::SaveAssetManifest(src.gltf, man, err) &&
+              smvk::assets::MeshArtifactStale(src.gltf, a),
+          "fingerprint.unpartitioned-meshlets-stale");
+    Check(smvk::assets::ImportMeshSource(src.gltf, "", nullptr, a, man, nullptr, &err) &&
+              man.guid == current.guid && man.sourceDigest == current.sourceDigest &&
+              !man.entries.empty() && man.entries.size() == current.entries.size() &&
+              man.entries.front().guid == current.entries.front().guid &&
+              man.importFingerprint == current.importFingerprint &&
+              !smvk::assets::MeshArtifactStale(src.gltf, a),
+          "fingerprint.partition-upgrade-once");
 }
 
 // The SUBASSET IDENTITY contract (the identity ledger): logical
@@ -912,14 +927,21 @@ void TestRecipeParsing() {
         smvk::project::RecipeDiagnostic error;
         const std::string spec =
             "recipe 1\nproject Demo\nentry B.tour\n[pak game]\noutput game.pak\n"
-            "world Forest A.tour\nddgi-pages gi/forest\nworld Castle B.tour\n";
+            "world Forest A.tour\nddgi-pages gi/forest\nray-hulls bakes/forest.rayhulls\nworld "
+            "Castle B.tour\n";
         Check(smvk::project::ParseProjectRecipeText(spec, multi, error) && multi.paks.size() == 1 &&
                   multi.paks[0].worlds.size() == 2 &&
                   multi.paks[0].worlds[0].ddgiPages == "gi/forest" &&
+                  multi.paks[0].worlds[0].rayHulls == "bakes/forest.rayhulls" &&
+                  multi.paks[0].worlds[1].rayHulls.empty() &&
                   multi.paks[0].worlds[1].ddgiPages.empty() && multi.entry == "B.tour",
               "recipe.independent-worlds");
-        for (const auto* invalid :
-             {"world Forest C.tour", "world C A.tour", "ddgi-pages ../escape", "scene C.tour"})
+        for (const auto* invalid : {"world Forest C.tour",
+                                    "world C A.tour",
+                                    "ddgi-pages ../escape",
+                                    "ray-hulls ../escape",
+                                    "ray-hulls a\nray-hulls b",
+                                    "scene C.tour"})
             Check(!smvk::project::ParseProjectRecipeText(spec + invalid, multi, error),
                   "recipe.invalid-world");
     }
@@ -3667,9 +3689,12 @@ void TestProjectCatalog() {
     {
         auto worlds = plan;
         auto& world = worlds.paks.front();
-        world.worlds.push_back({"Marsh", world.scene, "bakes"});
+        world.worlds.push_back({"Marsh", world.scene, "bakes", "bakes/marsh.rayhulls"});
         const auto dir = fs::path(project.root) / "bakes";
         fs::create_directories(dir);
+        const auto hull = dir / "marsh.rayhulls";
+        std::ofstream(hull) << "before";
+        const auto hullTime = fs::last_write_time(hull);
         const auto page = dir / "c1_1_0_-1.ddgipage";
         std::ofstream(dir / "ddgimanifest") << page.filename().string() << "\n";
         std::ofstream(page) << "before";
@@ -3687,6 +3712,12 @@ void TestProjectCatalog() {
                   previous.cookInputs != changed.cookInputs &&
                   previous.entryScene == changed.entryScene,
               "catalog.ddgi-backdated-page");
+        std::ofstream(hull) << "edited";
+        fs::last_write_time(hull, hullTime);
+        Check(smvk::project::GenerateProjectCatalog(project, worlds, db, previous, files, err) &&
+                  std::find(files.begin(), files.end(), hull.generic_string()) != files.end() &&
+                  previous.cookInputs != changed.cookInputs,
+              "catalog.ray-hulls-backdated-file");
         std::ofstream(dir / "ddgimanifest") << "../bad.ddgipage\n";
         Check(!smvk::project::ListDdgiInputs(dir.generic_string(), files, err),
               "catalog.ddgi-rejects-nested-path");

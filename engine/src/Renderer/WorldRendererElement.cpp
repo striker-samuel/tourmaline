@@ -152,6 +152,11 @@ bool WorldRendererElement::onAttach() {
 }
 
 void WorldRendererElement::onDetach() {
+    if (m_benchFinalEye) {
+        const auto eye = *m_benchFinalEye;
+        std::fprintf(stderr, "[bench] final eye %.3f,%.3f,%.3f\n", eye.x, eye.y, eye.z);
+        m_benchFinalEye.reset();
+    }
     SetGpuTraceVisible(false);
     m_renderer.onDetach();
     m_renderer.ReleaseUiPreviewBindings();
@@ -297,10 +302,8 @@ void WorldRendererElement::Update(float dt) {
         !m_uiMode) {
         auto& cam = m_renderer.CameraPositioner();
         cam.cameraPosition_ += glm::dvec3(cam.getForward()) * double(m_benchMoveSpeed * dt);
-        if (m_host.BenchFinalFrame()) {
-            const auto eye = cam.getPosition();
-            std::fprintf(stderr, "[bench] final eye %.3f,%.3f,%.3f\n", eye.x, eye.y, eye.z);
-        }
+        if (m_host.BenchFinalFrame())
+            m_benchFinalEye = cam.getPosition();
     }
     // Bench turn (--bench_turn): constant-rate yaw around the WORLD
     // up vector (world-space pre-multiply keeps any spawn pitch
@@ -377,6 +380,9 @@ void WorldRendererElement::HandleShortcuts() {
                                              "reflections",
                                              "volumetrics",
                                              "depth",
+                                             "terrain_depth",
+                                             "placement_depth",
+                                             "motion",
                                              "culling",
                                              "gi_ao",
                                              "post",
@@ -522,9 +528,8 @@ void WorldRendererElement::HandleShortcuts() {
     if (m_input.isKeyPressed(keybind::TERRAIN_TOGGLE)) {
         m_renderer.m_terrainEnabled = !m_renderer.m_terrainEnabled;
     }
-    // Ctrl+F freezes culling (holds frustum/eye/HZB, camera stays
-    // live); bare F stays the particle toggle (Ctrl+M/Ctrl+T chord
-    // precedent — works in FPS and UI modes).
+    // Ctrl+F holds the selection frustum, LOD eye and matching depth pyramids.
+    // Bare F stays the particle toggle in both FPS and UI modes.
     if (m_input.isKeyPressed(keybind::CULLING_FREEZE_TOGGLE)) {
         m_renderer.m_freezeCullingView = !m_renderer.m_freezeCullingView;
     }

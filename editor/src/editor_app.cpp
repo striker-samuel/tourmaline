@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 
 #if defined(_WIN32)
 #include <shlobj.h> // SHGetKnownFolderPath/FOLDERID_Documents (prefs path)
@@ -59,21 +60,71 @@
 
 namespace editor {
 
-// Editor-only graphite surfaces. Keep the scene and game UI on their own color paths.
-void ApplyEditorStyle(smvk::Format surface) {
+namespace {
+struct EditorTheme {
+    const char* name;
+    bool light;
+    int text, muted, window, child, border;
+    int title, activeTitle, menu;
+    int field, fieldHover, fieldActive;
+    int button, buttonHover, buttonActive;
+    int header, headerHover, headerActive;
+    int tab, dimmedSelection, selectedTab, tabHover;
+    int accent, dimmedAccent, grab, preview, empty, dim;
+};
+
+// The first entry is the fallback for new and unknown preferences.
+constexpr EditorTheme kThemes[] = {
+    {"Graphite", false,    0xF5F6F7, 0x9CA6AE, 0x25282B, 0x1C1F22, 0x41464B, 0x191B1D,
+     0x31363B,   0x1A1D20, 0x15181B, 0x353C42, 0x424B52, 0x3A4046, 0x505A63, 0x515C66,
+     0x3F5163,   0x47515B, 0x566879, 0x191C1F, 0x34393E, 0x41474D, 0x494F55, 0xFFFFFF,
+     0x727D86,   0xADB6BE, 0xCCD4DA, 0x141619, 0x06080B},
+    {"Light",  true,     0x182637, 0x526173, 0xF2F4F7, 0xE6EAF0, 0xB3BFCD, 0xDDE4EC,
+     0xD2E2F2, 0xE8ECF2, 0xFFFFFF, 0xE3EFFC, 0xD1E4F9, 0xDDE5EF, 0xC8DDF4, 0xBDD6F1,
+     0xC3DBF5, 0xD6E7F9, 0xBCD5F0, 0xDDE4EC, 0xECF0F6, 0xFFFFFF, 0xCEDFF3, 0x094779,
+     0x526D89, 0x436786, 0x357BC0, 0xD3DAE4, 0x162332},
+    {"Midnight", false,    0xEEF4FF, 0xA1B2CD, 0x182239, 0x111A2D, 0x394C68, 0x10182A,
+     0x263859,   0x121B30, 0x0D1425, 0x243A58, 0x30496B, 0x283C5D, 0x354F74, 0x405B80,
+     0x254B73,   0x2D4466, 0x375A80, 0x10192C, 0x243654, 0x2D4467, 0x374F71, 0xA3DBFF,
+     0x628CB7,   0x83BBEA, 0x7FC7FF, 0x0B1120, 0x050B17},
+    {"Evergreen", false,    0xEAF6EF, 0xA2BCB0, 0x192D2A, 0x132321, 0x38534A, 0x10211E,
+     0x28463D,    0x132622, 0x0C1C19, 0x26433C, 0x32554B, 0x2B463F, 0x375A4E, 0x3B6254,
+     0x235645,    0x305044, 0x376450, 0x10221E, 0x233F37, 0x2D4D43, 0x35594D, 0xA3F4CC,
+     0x619F85,    0x83CCAA, 0x7ADCAF, 0x091916, 0x06120F},
+};
+static_assert(std::size(kThemes) == themeNames.size());
+} // namespace
+
+void EditorApp::SetEditorTheme(size_t index) {
+    if (index >= std::size(kThemes) || index == m_theme)
+        return;
+    m_theme = index;
+    m_palettePending = true;
+}
+
+void EditorApp::DrawThemeMenu() {
+    if (!ImGui::BeginMenu("Theme"))
+        return;
+    for (size_t i = 0; i < std::size(kThemes); ++i) {
+        const char* label = i == 0 ? "Graphite (default)" : kThemes[i].name;
+        if (ImGui::MenuItem(label, nullptr, m_theme == i))
+            SetEditorTheme(i);
+    }
+    ImGui::EndMenu();
+}
+
+bool EditorApp::IsLightTheme() const {
+    return kThemes[m_theme].light;
+}
+
+void EditorApp::ApplyEditorColors() {
+    const auto& theme = kThemes[m_theme];
     auto& style = ImGui::GetStyle();
-    ImGui::StyleColorsDark(&style);
-    style.WindowRounding = style.ChildRounding = 0;
-    style.FrameRounding = style.TabRounding = 2;
-    style.PopupRounding = 4;
-    style.WindowPadding = {9, 8};
-    style.FramePadding = {6, 4};
-    style.ItemSpacing = {6, 5};
-    style.ItemInnerSpacing = {5, 4};
-    style.IndentSpacing = 16;
-    style.ScrollbarSize = 12;
-    style.DockingSeparatorSize = 4;
-    style.TabBarOverlineSize = 2;
+    if (theme.light)
+        ImGui::StyleColorsLight(&style);
+    else
+        ImGui::StyleColorsDark(&style);
+    const auto surface = m_swapchain->GetSurfaceFormat();
     auto* c = style.Colors;
     // Packed vertex colors go straight to the attachment. An sRGB swapchain
     // encodes them on write, so decode the authored swatches once here.
@@ -85,36 +136,41 @@ void ApplyEditorStyle(smvk::Format surface) {
         };
         return ImVec4(channel(hex >> 16), channel(hex >> 8), channel(hex), alpha);
     };
-    ui::changeColors = {rgb(0xFFAD54), rgb(0xC4ABFF), rgb(0xFF897F)};
-    c[ImGuiCol_Text] = rgb(0xF5F6F7);
-    c[ImGuiCol_TextDisabled] = rgb(0x9CA6AE);
-    c[ImGuiCol_WindowBg] = rgb(0x25282B);
-    c[ImGuiCol_ChildBg] = rgb(0x1C1F22);
-    c[ImGuiCol_PopupBg] = rgb(0x25282B);
-    c[ImGuiCol_Border] = c[ImGuiCol_Separator] = rgb(0x41464B);
-    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgCollapsed] = rgb(0x191B1D);
-    c[ImGuiCol_TitleBgActive] = rgb(0x31363B);
-    c[ImGuiCol_MenuBarBg] = rgb(0x1A1D20);
-    c[ImGuiCol_FrameBg] = rgb(0x15181B);
-    c[ImGuiCol_FrameBgHovered] = rgb(0x353C42);
-    c[ImGuiCol_FrameBgActive] = rgb(0x424B52);
-    c[ImGuiCol_Button] = rgb(0x3A4046);
-    c[ImGuiCol_ButtonHovered] = rgb(0x505A63);
-    c[ImGuiCol_ButtonActive] = rgb(0x515C66);
-    c[ImGuiCol_Header] = rgb(0x3F5163);
-    c[ImGuiCol_HeaderHovered] = rgb(0x47515B);
-    c[ImGuiCol_HeaderActive] = rgb(0x566879);
-    c[ImGuiCol_Tab] = c[ImGuiCol_TabDimmed] = rgb(0x191C1F);
-    c[ImGuiCol_TabDimmedSelected] = rgb(0x34393E);
-    c[ImGuiCol_TabSelected] = rgb(0x41474D);
-    c[ImGuiCol_TabHovered] = rgb(0x494F55);
+    if (theme.light)
+        ui::changeColors = {rgb(0x814000), rgb(0x583595), rgb(0xA52322)};
+    else
+        ui::changeColors = {rgb(0xFFAD54), rgb(0xC4ABFF), rgb(0xFF897F)};
+    ui::feedbackColors = theme.light ? ui::FeedbackColors{rgb(0x655000), rgb(0x16603D)}
+                                     : ui::FeedbackColors{rgb(0xFFDE74), rgb(0x90E7B5)};
+    c[ImGuiCol_Text] = rgb(theme.text);
+    c[ImGuiCol_TextDisabled] = rgb(theme.muted);
+    c[ImGuiCol_WindowBg] = rgb(theme.window);
+    c[ImGuiCol_ChildBg] = rgb(theme.child);
+    c[ImGuiCol_PopupBg] = rgb(theme.window);
+    c[ImGuiCol_Border] = c[ImGuiCol_Separator] = rgb(theme.border);
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgCollapsed] = rgb(theme.title);
+    c[ImGuiCol_TitleBgActive] = rgb(theme.activeTitle);
+    c[ImGuiCol_MenuBarBg] = rgb(theme.menu);
+    c[ImGuiCol_FrameBg] = rgb(theme.field);
+    c[ImGuiCol_FrameBgHovered] = rgb(theme.fieldHover);
+    c[ImGuiCol_FrameBgActive] = rgb(theme.fieldActive);
+    c[ImGuiCol_Button] = rgb(theme.button);
+    c[ImGuiCol_ButtonHovered] = rgb(theme.buttonHover);
+    c[ImGuiCol_ButtonActive] = rgb(theme.buttonActive);
+    c[ImGuiCol_Header] = rgb(theme.header);
+    c[ImGuiCol_HeaderHovered] = rgb(theme.headerHover);
+    c[ImGuiCol_HeaderActive] = rgb(theme.headerActive);
+    c[ImGuiCol_Tab] = c[ImGuiCol_TabDimmed] = rgb(theme.tab);
+    c[ImGuiCol_TabDimmedSelected] = rgb(theme.dimmedSelection);
+    c[ImGuiCol_TabSelected] = rgb(theme.selectedTab);
+    c[ImGuiCol_TabHovered] = rgb(theme.tabHover);
     c[ImGuiCol_TabSelectedOverline] = c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrabActive] =
-        c[ImGuiCol_SeparatorActive] = c[ImGuiCol_ResizeGripActive] = rgb(0xFFFFFF);
-    c[ImGuiCol_TabDimmedSelectedOverline] = rgb(0x727D86);
-    c[ImGuiCol_SliderGrab] = c[ImGuiCol_SeparatorHovered] = rgb(0xADB6BE);
-    c[ImGuiCol_DockingPreview] = rgb(0xCCD4DA, .48f);
-    c[ImGuiCol_DockingEmptyBg] = rgb(0x141619);
-    c[ImGuiCol_ModalWindowDimBg] = rgb(0x06080B, .53f);
+        c[ImGuiCol_SeparatorActive] = c[ImGuiCol_ResizeGripActive] = rgb(theme.accent);
+    c[ImGuiCol_TabDimmedSelectedOverline] = rgb(theme.dimmedAccent);
+    c[ImGuiCol_SliderGrab] = c[ImGuiCol_SeparatorHovered] = rgb(theme.grab);
+    c[ImGuiCol_DockingPreview] = rgb(theme.preview, .48f);
+    c[ImGuiCol_DockingEmptyBg] = rgb(theme.empty);
+    c[ImGuiCol_ModalWindowDimBg] = rgb(theme.dim, .53f);
 }
 
 bool EditorApp::HasPakExtension(const std::string& path) {
@@ -402,10 +458,19 @@ bool EditorApp::Initialize() {
         };
         // The editor owns its opaque workspace palette. The shared
         // overlay preserves these colors when DPI scaling resets dimensions.
-        ApplyEditorStyle(m_swapchain->GetSurfaceFormat());
+        ApplyEditorColors();
         ImGuiStyle& style = ImGui::GetStyle();
-        style.Colors[ImGuiCol_MenuBarBg].w = 1.0f;
-        style.Colors[ImGuiCol_TitleBgCollapsed].w = 1.0f;
+        style.WindowRounding = style.ChildRounding = 0;
+        style.FrameRounding = style.TabRounding = 2;
+        style.PopupRounding = 4;
+        style.WindowPadding = {9, 8};
+        style.FramePadding = {6, 4};
+        style.ItemSpacing = {6, 5};
+        style.ItemInnerSpacing = {5, 4};
+        style.IndentSpacing = 16;
+        style.ScrollbarSize = 12;
+        style.DockingSeparatorSize = 4;
+        style.TabBarOverlineSize = 2;
         // SVG icon set (asset browser grid): the Vulkan backend must
         // be up for the ImGui user-texture registration.
         EnsureSvgIcons();
@@ -496,8 +561,8 @@ void EditorApp::Shutdown() {
     // scratch preservation below — a deliberate discard leaves nothing
     // behind.
     const bool preserveScratch = !m_startupTempTour.empty() && TourTarget() == m_startupTempTour &&
-                                 m_tourDirty && !m_discardOnExit;
-    if (!m_discardOnExit && m_world && m_tourDirty && !TourTarget().empty())
+                                 TourDirty() && !m_discardOnExit;
+    if (!m_discardOnExit && m_world && TourDirty() && !TourTarget().empty())
         SaveTour();
     // An untouched startup scratch is disposable. If it contains unsaved
     // edits and was not saved into the project, retain the flushed file
@@ -527,6 +592,8 @@ void EditorApp::Shutdown() {
     WaitForDeviceIdle();
     // ImGui owns the descriptor; release it while the backend still lives.
     DropParticleStage();
+    DropPrefabTexture(m_matBallPreviewTex);
+    m_thumbnails.reset();
     DropLegacyStageTexture();
     if (!m_legacyStageLogical.empty()) {
         m_rendergraph->FreeImageView(m_legacyStageLogical);
@@ -600,6 +667,7 @@ void EditorApp::Shutdown() {
 }
 
 void EditorApp::LoadPrefs() {
+    m_theme = 0;
     // Tool/project prefs only: dock geometry lives in editor.imgui.ini
     // (the old custom splitter widths and bottom-dock height are retired).
     m_selMode = SelMode::Mesh;
@@ -630,7 +698,12 @@ void EditorApp::LoadPrefs() {
             // TOOLBAR MODES PERSIST: the select level, the gizmo mode and
             // the editor mode restore across sessions (the toolbar's
             // sections are the state's UI — same keys the letters show).
-            if (section == "tools" && key == "sel")
+            if (section == "appearance" && key == "theme") {
+                m_theme = 0;
+                for (size_t i = 0; i < std::size(kThemes); ++i)
+                    if (val == themeNames[i] || val == kThemes[i].name)
+                        m_theme = i;
+            } else if (section == "tools" && key == "sel")
                 m_selMode = SelMode(std::clamp(std::stoi(val), 0, 2));
             else if (section == "tools" && key == "gizmo")
                 m_gizmoMode = GizmoMode(std::clamp(std::stoi(val), 0, 2));
@@ -676,6 +749,7 @@ void EditorApp::SavePrefs() {
     if (!out)
         return;
     out << "# Tourmaline Editor prefs (dock layout: editor.imgui.ini)\n";
+    out << "[appearance]\ntheme=" << themeNames[m_theme] << "\n";
     out << "[tools]\nsel=" << int(m_selMode) << "\ngizmo=" << int(m_gizmoMode)
         << "\nmode=" << int(m_mode) << "\ngridCell=" << m_gridSize
         << "\ngridExtent=" << m_gridExtent << "\ngridVisible=" << int(m_showGrid) << "\n";
@@ -751,6 +825,8 @@ bool EditorApp::OpenCacheDb() {
 }
 
 void EditorApp::CloseScene() {
+    if (!AllowHullReplacement())
+        return;
     EndBrush(tour::brush::StrokeEnd::Commit);
     RestoreIsolation();
     CancelReferenceRender();
@@ -766,7 +842,7 @@ void EditorApp::CloseScene() {
     RestorePrefabPreview();
     // Commit the live scene BEFORE clearing its world. Previously this
     // save ran after m_world.reset(), making SaveTourTo a no-op.
-    if (m_tourDirty && !TourTarget().empty())
+    if (TourDirty() && !TourTarget().empty())
         SaveTour();
     m_bakeGiCookGuid.clear();
     m_bakeCubemapGuid.clear();
@@ -815,6 +891,7 @@ void EditorApp::CloseScene() {
     m_imageFocus = UINT32_MAX;
     m_sourceSlots.clear();
     m_placement.finishPaint(true);
+    m_placement.forgetRayInputs();
     m_placement.paintStamps.clear();
     m_placement.graphs.clear();
     m_placement.active = 0;
@@ -856,7 +933,7 @@ void EditorApp::CloseScene() {
     m_defaultMatWorld = UINT32_MAX;
     ClearSelection();
     ClearHistory();
-    m_tourDirty = false;
+    SetTourDirty(false);
     Log("Scene closed.");
 }
 
@@ -864,6 +941,8 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
                                   const std::string& tourOverride,
                                   tour::Doc* definition,
                                   bool keepReferenceLayout) {
+    if (!AllowHullReplacement())
+        return false;
     StopGamePlay(); // all load funnels invalidate active gameplay
     // Empty path = sourceless tour (DEPRECATED source mechanism): no
     // source to import — an empty world whose geometry comes entirely
@@ -950,7 +1029,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
     RestorePrefabPreview();
     RestoreIsolation(); // node ids and saved flags belong to the old scene
     m_recoverRequested = m_recoverArmed = false;
-    m_tourDirty = false;
+    SetTourDirty(false);
     ++m_tcpScene;
     m_world = tour::MakeProcess<tour::World>();
     // Destruction queues the old images and geometry ranges for later
@@ -1164,6 +1243,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
     // reference source.
     m_gltfPath = path.empty() ? rootSource : path;
     m_gltfHostPath = loadPath;
+    m_hullIssue = nullptr;
     m_tourPath = TourPath(); // fresh scene: default target (save-as changes it)
     m_hasSglm = false;
     m_sglm = tour::SgLightmapAtlas{};

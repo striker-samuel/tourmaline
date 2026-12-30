@@ -12,6 +12,7 @@
 #include <Engine/Graph/world_effects.h>
 #include <Engine/ImGui/imgui_overlay.h>
 #include <Engine/ImGui/world_map_canvas.h>
+#include <Engine/Utils/staged_output.h>
 #include <Engine/WorldPartition/EcotopeCollections.h>
 #include <SDL3/SDL_events.h>
 #include <atomic>
@@ -1504,6 +1505,90 @@ void tileLoading(const fs::path& dir) {
           "both tile loaders surface a failed worker's file name");
 }
 
+void liveCanopyEdge(const fs::path& dir, tour::WorldPage* page) {
+    fs::create_directory(dir);
+    fixture(dir);
+    std::ofstream(dir / "ecotopes.placement")
+        << "ecotopes1\nrule grove 3\ncanopy oak\ncanopy reduced\n"
+           "canopyMix 3 90 1 7\ncanopyEdgeMix 3 64 192 7 1\n";
+    Document d;
+    d.load(dir);
+    d.ecotopes.rows = {{"One", 0, 0}, {"Two", 255, 0}, {"Three", 0, 255}, {"Stand", 0, 0}};
+    d.ecotopes.foundation = {0, 1, 2};
+    Brush b;
+    b.radius = 64;
+    b.hardness = b.flow = 1;
+    b.channels.first = 3;
+    b.channels.density = 1;
+    b.channels.densityTarget = 64.f / 255;
+    d.stroke({0, 0}, b);
+    d.finish();
+    d.save();
+    tour::TerrainSource source;
+    std::string warning;
+    auto placement = LoadTerrainPreview(dir, source, {page}, warning, "art");
+    check(placement && warning.empty(), "edge mix source binds both species");
+    std::vector<MaskRevision> revisions;
+    std::vector<uint32_t> changed;
+    auto publish = [&] {
+        return d.publish(source.masks, d.resolution, revisions, changed, placement.get());
+    };
+    check(publish() == 0 && placement->changedStands.empty(), "cold edge preview starts settled");
+    const auto& c = *source.ecotopeCollections;
+    auto corners = [&] {
+        std::array<uint32_t, 4> words{};
+        for (size_t i = 0; i < words.size(); ++i) {
+            const size_t corner = (i & 1 ? 0 : 31) + (i & 2 ? 0 : 31 * 32);
+            words[i] = c.tiles.at(i).stands.at(corner);
+        }
+        return words;
+    };
+    const auto initial = corners();
+    const auto painted = d.painted({0, 0});
+    const auto edges = source.masks;
+    constexpr uint32_t tint = 90u << 24;
+    check(std::all_of(initial.begin(), initial.end(), [](auto w) { return w == (tint | 7u | 8u); }),
+          "four tile corners start with edge tickets");
+    tour::CanopyInspection left, right, outside;
+    check(tour::InspectCanopyPoint(source, {-.01f, 0}, left) &&
+              tour::InspectCanopyPoint(source, {0, 0}, right) && left.tile.x == -1 &&
+              right.tile.x == 0 && left.cell == 191 && right.cell == 0 &&
+              left.candidate.id != right.candidate.id &&
+              !tour::InspectCanopyPoint(source, {256, 0}, outside) &&
+              !tour::InspectCanopyPoint(source, {NAN, 1}, outside),
+          "canopy cell follows half-open ownership");
+    b.channels.ecotope = 0;
+    b.channels.densityTarget = 1;
+    d.stroke({0, 0}, b);
+    d.finish();
+    check(d.painted({0, 0}) == painted && publish() == 4 && !placement->membershipChanged &&
+              placement->changedStands == std::vector<uint32_t>{0, 1, 2, 3},
+          "green-only seam updates four stands without asset churn");
+    const auto interior = corners();
+    tour::CanopyInspection next;
+    check(std::all_of(
+              interior.begin(), interior.end(), [](auto w) { return w == (tint | 1u | 56u); }) &&
+              tour::InspectCanopyPoint(source, {0, 0}, next) &&
+              next.candidate.id == right.candidate.id && next.candidate.xz == right.candidate.xz &&
+              next.candidate.density > right.candidate.density &&
+              next.candidate.draw == right.candidate.draw,
+          "dense seam changes tickets and keeps jitter and random draw");
+    d.undo();
+    check(publish() == 4 && corners() == initial && source.masks == edges,
+          "undo recovers edge stands");
+    d.redo();
+    check(publish() == 4 && corners() == interior, "redo recovers interior stands");
+    d.save();
+    tour::TerrainSource cold;
+    check(LoadTerrainPreview(dir, cold, {page}, warning, "art") && cold.masks == source.masks,
+          "saved green-only stroke reproduces live density");
+    for (size_t i = 0; i < 4; ++i)
+        check(cold.ecotopeCollections->tiles[i].stands == c.tiles[i].stands,
+              "cold stand parity across the seam");
+    check(!publish() && placement->changedStands.empty() && !placement->membershipChanged,
+          "idle after save does not rebuild stands");
+}
+
 void indexedPaint(const fs::path& dir) {
     fs::create_directory(dir);
     fixture(dir);
@@ -1564,6 +1649,7 @@ void indexedPaint(const fs::path& dir) {
         page->RegisterMeshUri(uri, h);
         SetMesh(scene, addNode(scene, root, 1), h.index());
     }
+    liveCanopyEdge(dir / "seam", page.get());
     std::ofstream(dir / "ecotopes.placement") << "ecotopes1\nrule grove 3\n"
                                                  "canopy oak reduced art/oct\ncanopyMix 3 100 1\n";
     tour::TerrainSource preview;
@@ -1824,7 +1910,8 @@ void interruptedSave(const fs::path& dir) {
         } catch (const std::exception& e) {
             error = e.what();
         }
-        check(error == expected, "save must refuse at the intended stage");
+        if (error != expected)
+            throw std::runtime_error("Expected '" + expected + "', received '" + error + "'");
         for (const auto& [path, original] : source)
             check(bytes(path) == original, "save error must preserve every original file");
         check(d.dirtyCount() == 4 && d.profileChanged() && d.canUndo(),
@@ -1888,6 +1975,47 @@ void interruptedSave(const fs::path& dir) {
     check(bytes(dir / "terrain.meta").ends_with("# concurrent change\n") && d.profileChanged(),
           "save conflict preserves both external bytes and editor work");
 #endif
+    // Exercise the exact gap between the last byte check and the OS rename.
+    // A writer that opens here used to report success and lose its edit.
+    {
+        using Output = tour::io::StagedOutput;
+        struct ResetHook {
+            Output::Fault previous = Output::testFault;
+            ~ResetHook() {
+                Output::testFault = previous;
+            }
+        } reset;
+        static bool attempted, wrote;
+        attempted = wrote = false;
+        Output::testFault = [](Output::Step step, const fs::path& target) {
+            if (step == Output::Step::Install && target.filename() == "terrain.meta") {
+                attempted = true;
+                std::ofstream external(target, std::ios::app | std::ios::binary);
+                external << "# late writer\n";
+                external.close();
+                wrote = bool(external);
+            }
+            return std::error_code{};
+        };
+        Document racing;
+        racing.load(dir);
+        // The Windows-only reader test above persists Quarter. Other
+        // platforms still have Half. Force a real edit on either path.
+        using Resolution = tour::worldchannels::Resolution;
+        racing.resolution.world =
+            racing.resolution.world == Resolution::Half ? Resolution::Quarter : Resolution::Half;
+        check(racing.profileChanged(), "late writer fixture has an edit to install");
+        bool refused = false;
+        try {
+            racing.save();
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        check(attempted && wrote && refused && racing.profileChanged() &&
+                  bytes(dir / "terrain.meta").ends_with("# late writer\n"),
+              "restore a concurrent write at the installation step and keep our edit dirty");
+    }
+
     for (const auto& entry : fs::directory_iterator(dir))
         check(entry.path().string().find(".painting") == std::string::npos, "no staging litter");
 }

@@ -82,12 +82,14 @@
 #include "ktx.h"
 
 #include "pak_tool.h"
+#include "ray_hull_paths.h"
 #include "terrain_cook.h"
 #include <Engine/App/SettingsRegistry.h>
 #include <Engine/App/static_merge.h>
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/audiograph.h>
 #include <Engine/Asset/bake_asset.h> // bake-asset identity (bake GUIDs)
+#include <Engine/Asset/candidate_notes.h>
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/level.h>
 #include <Engine/Asset/mesh_optimizer.h>
@@ -178,6 +180,7 @@ struct Args {
     // registers gi/<name>.sggi names into the clusters (bake the matching
     // volumes with GiBaker --out). ::tour::config::Runtime resolves by name.
     std::vector<std::string> giProbes;
+    std::string rayHulls;
     std::string ddgiPages; // explicit GPU bake directory containing ddgimanifest
     // ---- the multi-pak content-set surface (the recipe build) ----
     // VFS paths to embed directly as Texture-kind blobs (an ASSET-ONLY
@@ -388,8 +391,7 @@ bool StageDdgiPages(const std::string& dir,
             cell.remove_prefix(3);
         if (cell.size() > 3 * 11 + 2 + suffix.size() || !cell.ends_with(suffix) ||
             cell.find_first_not_of("-0123456789_") != cell.size() - suffix.size() ||
-            !seen.insert(name).second || seen.size() > smvk::ddgi::kDdgiMaxBakedPages ||
-            fs::is_symlink(fs::path(dir) / name, ec) || ec) {
+            !seen.insert(name).second || fs::is_symlink(fs::path(dir) / name, ec) || ec) {
             tool::err() << "Invalid or duplicate DDGI page name '" << name << "'\n";
             return false;
         }
@@ -505,6 +507,13 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             if (!need(world.name) || !need(world.tour))
                 return false;
             out.worlds.push_back(std::move(world));
+        } else if (a == "--world-ray-hulls") {
+            if (out.worlds.empty() || !out.worlds.back().rayHulls.empty() ||
+                !need(out.worlds.back().rayHulls)) {
+                tool::err()
+                    << "Use --world-ray-hulls <file> once after its --world <name> <tour>\n";
+                return false;
+            }
         } else if (a == "--world-ddgi") {
             if (out.worlds.empty() || !out.worlds.back().ddgiPages.empty() ||
                 !need(out.worlds.back().ddgiPages)) {
@@ -611,6 +620,9 @@ bool ParseArgs(int argc, char** argv, Args& out) {
                 return false;
             }
             out.explicitSet.insert("sunColor");
+        } else if (a == "--ray-hulls") {
+            if (!out.rayHulls.empty() || !need(out.rayHulls))
+                return false;
         } else if (a == "--ddgi-pages") {
             if (!need(out.ddgiPages))
                 return false;
@@ -725,36 +737,37 @@ bool ParseArgs(int argc, char** argv, Args& out) {
 }
 
 void Usage() {
-    tool::out() << "pak.exe <vfs_path> <artifact...> [--options]\n"
-                << "          pak.exe F:/content models/sponza/Sponza.geometry\n"
-                << "              --out-pak F:/content/paks/sponza.pak [...]\n"
-                << "          (ASSEMBLY ONLY: cooked artifacts + loose bake\n"
-                << "          files in, .pak out. import.exe derives the\n"
-                << "          artifacts, cook.exe runs the bakes (GI/cubemaps/\n"
-                << "          LODs/meshlets) + writes them back with <stem>.cooked.\n"
-                << "          Pak refuses uncooked/stale artifacts. No bakes run\n"
-                << "          here, so there are no bake flags.)\n"
-                << "          [--tour <scene.tour>] [--out-pak <host path>]\n"
-                << "          [--verify on|off] [--dump-pak <pak path>]\n"
-                << "          [--dump-manifest on|off] [--dump-node <id> ...]\n"
-                << "          [--meshopt on|off] [--overdraw 1.05]\n"
-                << "          [--ignore-vfs on|off] (skip the loose gi/ bake-file\n"
-                << "           discovery - the scene's own content only; the\n"
-                << "           tour's exportSettings node defaults it)\n"
-                << "          [--auto-ktx on|off]\n"
-                << "          [--sun-azimuth 30 --sun-elevation 55\n"
-                << "           --sun-intensity 10000 --sky-intensity 6000\n"
-                << "           --sun-color 1,0.95,0.9]\n"
-                << "          [--gi-probe <name> ...] [--compress on|off]\n"
-                << "          [--ddgi-pages <GPU bake directory>]\n"
-                << "          [--world <name> <tour> [--world-ddgi <dir>]]...\n"
-                << "          [--lz4-accel 1]\n"
-                << "          [--terrain <terrain_src dir>]\n"
-                << "          [--shaders <compiled .spv dir>] (SHADER PACK:"
-                << "           the recursive *.spv tree embeds verbatim as"
-                << "           Shader blobs under content/shaders/ — the"
-                << "           engine-shaders.pak mode; every blob's SPIR-V"
-                << "           magic is validated)\n";
+    tool::out()
+        << "pak.exe <vfs_path> <artifact...> [--options]\n"
+        << "          pak.exe F:/content models/sponza/Sponza.geometry\n"
+        << "              --out-pak F:/content/paks/sponza.pak [...]\n"
+        << "          (ASSEMBLY ONLY: cooked artifacts + loose bake\n"
+        << "          files in, .pak out. import.exe derives the\n"
+        << "          artifacts, cook.exe runs the bakes (GI/cubemaps/\n"
+        << "          LODs/meshlets) + writes them back with <stem>.cooked.\n"
+        << "          Pak refuses uncooked/stale artifacts. No bakes run\n"
+        << "          here, so there are no bake flags.)\n"
+        << "          [--tour <scene.tour>] [--out-pak <host path>]\n"
+        << "          [--verify on|off] [--dump-pak <pak path>]\n"
+        << "          [--dump-manifest on|off] [--dump-node <id> ...]\n"
+        << "          [--meshopt on|off] [--overdraw 1.05]\n"
+        << "          [--ignore-vfs on|off] (skip the loose gi/ bake-file\n"
+        << "           discovery - the scene's own content only; the\n"
+        << "           tour's exportSettings node defaults it)\n"
+        << "          [--auto-ktx on|off]\n"
+        << "          [--sun-azimuth 30 --sun-elevation 55\n"
+        << "           --sun-intensity 10000 --sky-intensity 6000\n"
+        << "           --sun-color 1,0.95,0.9]\n"
+        << "          [--gi-probe <name> ...] [--compress on|off]\n"
+        << "          [--ddgi-pages <GPU bake directory>] [--ray-hulls <file>]\n"
+        << "          [--world <name> <tour> [--world-ddgi <dir>] [--world-ray-hulls <file>]]...\n"
+        << "          [--lz4-accel 1]\n"
+        << "          [--terrain <terrain_src dir>]\n"
+        << "          [--shaders <compiled .spv dir>] (SHADER PACK:"
+        << "           the recursive *.spv tree embeds verbatim as"
+        << "           Shader blobs under content/shaders/ — the"
+        << "           engine-shaders.pak mode; every blob's SPIR-V"
+        << "           magic is validated)\n";
 }
 
 // (namespace paktool stays open through Run below; the helpers above
@@ -880,7 +893,8 @@ int Run(const PakArgs& c) {
     const bool independent = !args.worlds.empty();
     if (independent) {
         if (!c.tour.empty() || !c.inVfsList.empty() || !c.ddgiPages.empty() ||
-            !c.levelName.empty() || !c.mapFile.empty() || !c.terrainDir.empty()) {
+            !c.rayHulls.empty() || !c.levelName.empty() || !c.mapFile.empty() ||
+            !c.terrainDir.empty()) {
             tool::err() << "Independent worlds require separate --world inputs with optional "
                            "--world-ddgi directories, without shared geometry, map or terrain\n";
             return 1;
@@ -916,6 +930,11 @@ int Run(const PakArgs& c) {
     args.skyIntensity = c.skyIntensity;
     args.sunColor = c.sunColor;
     args.giProbes = c.giProbes;
+    args.rayHulls = c.rayHulls;
+    if (!args.rayHulls.empty() && args.tour.empty() && args.inVfsList.empty()) {
+        tool::err() << "--ray-hulls requires scene geometry or --tour\n";
+        return 1;
+    }
     args.ddgiPages = c.ddgiPages;
     if (!args.ddgiPages.empty() && args.tour.empty() && args.inVfsList.empty()) {
         tool::err() << "--ddgi-pages requires scene geometry or --tour\n";
@@ -1768,6 +1787,52 @@ int Run(const PakArgs& c) {
     }
 
     std::vector<std::pair<std::string, std::vector<uint8_t>>> giBlobs;
+    const std::set<std::string> excludedPaths(args.excludeVfsPaths.begin(),
+                                              args.excludeVfsPaths.end());
+    // One position can have ten solar endpoints. Count complete local
+    // reflection sites separately from distinct KTX payloads. Dependency
+    // paks may own the manifest or any of the endpoints.
+    std::set<std::string> reflectionSites, reflectionKeys;
+    const auto stageHulls = [&](const std::string& path, const std::string& stem) {
+        if (path.empty())
+            return true;
+        std::ifstream input(path, std::ios::binary | std::ios::ate);
+        const auto size = input.tellg();
+        auto root = std::filesystem::path(args.contentDir).lexically_normal();
+        if (!root.has_filename())
+            root = root.parent_path();
+        const auto dir = root.filename().generic_string();
+        const auto prefix = dir.empty() || dir == "." || dir == ".." ? std::string{} : dir + "/";
+        const auto hasMesh = [&](const std::string& uri) {
+            return std::any_of(scenePages.begin(), scenePages.end(), [&](const auto& page) {
+                return page && page->FindMeshByUri({uri.data(), uri.size()}).has_value();
+            });
+        };
+        tool::HullMaterials materials;
+        std::vector<uint8_t> bytes;
+        if (size > 0 && size <= std::streamoff(tour::ray_hulls::Asset::MaxBytes)) {
+            bytes.resize(size_t(size));
+            input.seekg(0);
+        }
+        if (bytes.empty() || !input.read(reinterpret_cast<char*>(bytes.data()), size) ||
+            !tool::BindHullMaterials(bytes, prefix, hasMesh, materials)) {
+            tool::err() << "Invalid or missing placement hull bake '" << path << "'\n";
+            return false;
+        }
+        tool::out() << "[RayHulls] " << stem << " material ranges exact=" << materials.exact
+                    << " rebound=" << materials.relative << " unresolved=" << materials.missing
+                    << "\n";
+        if (materials.missing)
+            tool::err() << "Warning: unresolved placement hull materials in '" << path
+                        << "' will use the neutral fallback\n";
+        giBlobs.emplace_back("gi/" + stem + ".rayhulls", std::move(bytes));
+        return true;
+    };
+    for (const auto& world : args.worlds)
+        if (!stageHulls(world.rayHulls, tour::SceneBakeStem(world.name)))
+            return 1;
+    if (!stageHulls(args.rayHulls, std::filesystem::path(args.outPak).stem().generic_string()))
+        return 1;
     std::map<std::string, std::vector<uint8_t>> worldBakePaths;
     for (const auto& world : args.worlds)
         if (!world.ddgiPages.empty() &&
@@ -2014,13 +2079,22 @@ int Run(const PakArgs& c) {
                                     for (const auto& row : rows) {
                                         if (row.diffuseOnly)
                                             continue;
-                                        for (uint8_t key = 0; key < row.KeyCount(); ++key)
-                                            if (!embedGi(row.KeyPath(key), "cubemap capture")) {
+                                        bool local = !excludedPaths.contains(manifestVfs);
+                                        for (uint8_t key = 0; key < row.KeyCount(); ++key) {
+                                            const auto path = row.KeyPath(key);
+                                            if (excludedPaths.contains(path))
+                                                local = false;
+                                            else
+                                                reflectionKeys.insert(path);
+                                            if (!embedGi(path, "cubemap capture")) {
                                                 gateRefuse(
                                                     "the capture '" + row.vfsPath + "'",
                                                     "a required cubemap endpoint is missing");
                                                 return 1;
                                             }
+                                        }
+                                        if (local)
+                                            reflectionSites.insert(row.vfsPath);
                                     }
                                     for (auto& sc : ownedPages)
                                         sc->RegisterGiBinding(tour::GiBinding::Kind::Cubemap,
@@ -2170,25 +2244,6 @@ int Run(const PakArgs& c) {
         tool::out() << "Env sun resolved from the sun light: az=" << e.sunAzimuth
                     << " el=" << e.sunElevation << " I=" << e.sunIntensity << " (lux)\n";
     }
-
-    // GI blobs embedded into the pak (discovery only — pak bakes
-    // nothing; cook + GiBaker own every bake): the discovered GiBaker
-    // bake files (probe octree, regular/convex manifests + rows) and the
-    // lightmap .sglm. Every entry is (vfsPath, bytes) — Texture blobs
-    // at gi/... paths embedded after Serialize below (::tour::PakBackend serves
-    // by path).
-
-    // ---------------------------------------------------------------------------
-    // Preconvolved specular cubemaps: the COOK baked + wrote them loose
-    // (gi/cubemaps/<base>[_N].ktx2 + the .cubemanifest, via
-    // CubemapVfsPath/CubemapManifestVfsPath — the ID-keyed capture-set
-    // paths under the canonical gi/ bake-asset home); the loose
-    // discovery below embeds them as Texture blobs after SerializeClusters
-    // (::tour::PakBackend serves by path). Pak never captures — bake flags are
-    // rejected above (run cook.exe).
-    // ---------------------------------------------------------------------------
-    std::vector<std::pair<std::string, std::vector<uint8_t>>> cubemapKtx;
-    // ---------------------------------------------------------------------------
 
     // Probe names (--giProbes), registered on every cooked cluster (the
     // serializer unions them into one pak-level Gi registry). Names are
@@ -2383,6 +2438,11 @@ int Run(const PakArgs& c) {
             return 1;
         }
     }
+    if ((!c.candidateNotes.empty() && (independent || args.tour.empty())) ||
+        !tour::notes::addCandidateNotes(writer, c.candidateNotes)) {
+        tool::err() << "Invalid candidate world notes or unsupported scene layout\n";
+        return 1;
+    }
     // Legacy tours use the original singleton. Named worlds own separate sidecars.
     for (size_t wi = 0; wi < definitions.size(); ++wi) {
         const auto& tour = definitions[wi];
@@ -2446,35 +2506,8 @@ int Run(const PakArgs& c) {
         tool::out() << "Cross-pak texture excludes: " << args.excludeVfsPaths.size()
                     << " path(s) not embedded"
                     << " (dependency-owned; resolved through the mounted paks)" << std::endl;
-    // Preconvolved cubemaps ride as Texture blobs under their VFS paths
-    // (::tour::PakBackend serves them; CubemapLibrary::Load resolves them). Added
-    // after the cluster serialize so the cook stages above never see
-    // synthetic textures in the asset pool. The .cubemanifest (if any) is
-    // text inside a Texture payload — served by path, decoded by the
-    // cubemap manifest parser, never as an image.
-    const std::set<std::string> excludedPaths(args.excludeVfsPaths.begin(),
-                                              args.excludeVfsPaths.end());
-    for (auto& [vfsPath, ktx] : cubemapKtx) {
-        if (excludedPaths.contains(vfsPath))
-            continue;
-        std::vector<uint8_t> payload =
-            tour::BuildTexturePayload(vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(ktx));
-        if (!writer.AddBlob(tour::PakAssetKind::Texture, vfsPath, std::move(payload))) {
-            tool::err() << "Cubemap AddBlob failed: " << vfsPath << std::endl;
-            return 1;
-        }
-        const bool isManifest =
-            vfsPath.size() >= 13 && vfsPath.compare(vfsPath.size() - 13, 13, ".cubemanifest") == 0;
-        tool::out() << (isManifest ? "Embedded cubemap manifest " : "Embedded cubemap ") << vfsPath
-                    << " (" << ktx.size() << " B" << (isManifest ? " text" : " ktx2") << ")\n";
-    }
-    // GI payloads embedded into the pak (the discovered GiBaker
-    // bake files + the lightmap .sglm — pak bakes nothing): Texture
-    // blobs at their gi/... paths — ::tour::PakBackend serves by path, so the
-    // runtime's binding-first loaders read everything straight out of
-    // this pak (no loose bake files needed; loose files still override
-    // through the overlay by the same paths). Same path-embed pattern
-    // as the .cubemanifest text above.
+    // Reflection manifests and their KTX endpoints were staged by
+    // the same binding and freshness checks as the other GI payloads.
     for (auto& [vfsPath, bytes] : giBlobs) {
         if (excludedPaths.contains(vfsPath))
             continue;
@@ -2806,8 +2839,7 @@ int Run(const PakArgs& c) {
     }
     // ---- LEVEL blob (the exploration spike; see Engine/Asset/level.h) ----
     // ONE composite levels/<name>.level blob packing the playable unit:
-    // the scene payload + the baked data this pak carries (the cubemap
-    // set manifest + KTX2 rows from cubemapKtx + the GI payloads from
+    // the scene payload + the baked data (including cubemaps) from
     // giBlobs). Sub-blobs are addressed by their canonical keys (the
     // vfs paths the standalone blobs ride), so loaders consume the
     // unpacked bytes unchanged — the LEVEL owns the data; the
@@ -2818,8 +2850,6 @@ int Run(const PakArgs& c) {
     // was consumed by the main SerializeClusters; serializing again
     // double-registers URIs — the access violation the first cut hit).
     std::vector<smvk::LevelSubInput> levelSubs;
-    for (auto& [vfsPath, ktx] : cubemapKtx)
-        levelSubs.push_back({tour::PakAssetKind::Texture, vfsPath, std::span<const uint8_t>(ktx)});
     for (auto& [vfsPath, bytes] : giBlobs)
         levelSubs.push_back(
             {tour::PakAssetKind::Texture, vfsPath, std::span<const uint8_t>(bytes)});
@@ -2881,8 +2911,8 @@ int Run(const PakArgs& c) {
             return 1;
         }
         tool::out() << "Level '" << args.levelName << "' packed: " << subs.size()
-                    << " sub-blob(s) (" << (sceneEntry ? 1 : 0) << " scene, " << cubemapKtx.size()
-                    << " cubemap row(s), " << giBlobs.size() << " GI) -> " << levelPath << "\n";
+                    << " sub-blob(s) (" << (sceneEntry ? 1 : 0) << " scene, " << giBlobs.size()
+                    << " GI including reflection captures) -> " << levelPath << "\n";
     }
 
     const auto t1 = std::chrono::steady_clock::now();
@@ -2898,7 +2928,8 @@ int Run(const PakArgs& c) {
                 << stats.textureBytes << " B)"
                 << " digested=" << stats.digestedTextures << " nodes=" << stats.nodes
                 << " lights=" << stats.lights << " cameras=" << stats.cameras
-                << " gi=" << stats.giBindings << " cubemaps=" << cubemapKtx.size() << " terrain=" <<
+                << " gi=" << stats.giBindings << " cubemaps=" << reflectionSites.size()
+                << " cubemapKeys=" << reflectionKeys.size() << " terrain=" <<
         [&] {
             size_t n = 0;
             for (const auto& e : writer.Entries()) {
@@ -3065,6 +3096,7 @@ int main(int argc, char** argv) {
     c.skyIntensity = args.skyIntensity;
     c.sunColor = args.sunColor;
     c.giProbes = args.giProbes;
+    c.rayHulls = args.rayHulls;
     c.ddgiPages = args.ddgiPages;
     c.contentSet = args.contentSet;
     c.excludeVfsPaths = args.excludeVfsPaths;

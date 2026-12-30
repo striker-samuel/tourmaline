@@ -11,12 +11,12 @@ and SDSM off**. The suffix identifies the source package.
 
 ## Runtime settings
 
-- `TOURMALINE_CANOPY_FULL=1` requests all painted generation tiles on the
-  terrain. The normal camera window remains the default. The opt-in mode
-  requires the batched LOD path and at most 512 potentially populated
-  tiles. It reports an error on an incompatible scene. The 8-bit crown
-  grid used by volumetric fog cannot address this many tiles. Full mode
-  skips those stamps and prints a warning when requested.
+- The batched canopy defaults to all painted generation tiles, up to 512
+  slots (128 on devices with up to 8 GiB of local memory). Set
+  `TOURMALINE_CANOPY_FULL=1` to override the memory tier. Above the
+  resident limit, the nearest painted tiles have priority. Fog samples a
+  local window of crown heights with 16-bit slot IDs. Set `TOURMALINE_CANOPY_FULL=0` to reproduce the earlier
+  camera window. See [current residency rules](gpu_placement.md#canopy-residency-and-visibility).
 - `TOURMALINE_CANOPY_BATCH=1` is the default for canopies with three LODs
   and sufficient counted indirect draw capacity. Zero selects the original
   camera and shadow chains at the regular radius. Other placement layers

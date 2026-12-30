@@ -66,7 +66,17 @@ void CheckPolicy() {
         Require(ValidateEngineShader(module, false, error) ==
                     (slot.binding != kBinding_RayTracingScene),
                 "optional ray slot");
-        module.stage = ShaderStage::Task;
+        Require(BindingStages(slot.binding, false) == BindlessStages, "non-mesh layout");
+        const bool surface = slot.binding == kBinding_Textures || slot.binding == kBinding_Samplers;
+        for (auto stage : {ShaderStage::Task, ShaderStage::Mesh}) {
+            module.stage = stage;
+            Require(((BindingStages(slot.binding, true) & stage) != ShaderStage::None) == surface,
+                    "mesh layout visibility");
+            Require(ValidateEngineShader(module, true, error) == surface, "mesh shader admission");
+            if (!surface)
+                Require(error.find("stage") != std::string::npos, "expected stage diagnostic");
+        }
+        module.stage = ShaderStage::Geometry;
         reject(valid, "stage");
         module.stage = ShaderStage::Compute;
     }

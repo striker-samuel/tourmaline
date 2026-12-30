@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// THE PROJECT-SCOPOPED NATIVE FILESYSTEM WATCHER (see file_watcher.h).
+// THE PROJECT-SCOPED NATIVE FILESYSTEM WATCHER (see file_watcher.h).
 // One background thread; ReadDirectoryChangesW-over-IOCP on Windows,
 // inotify on Linux. The OS event stream lands in a PENDING map keyed
 // by path (the LAST event wins, timestamped); Poll() settles entries
@@ -169,7 +169,6 @@ FileWatcher::Policy FileWatcher::Policy::ProjectDefault() {
 // ---- the implementation --------------------------------------------------
 
 struct FileWatcher::Impl {
-    Policy policy;
 
     std::atomic<bool> running{false};
     std::atomic<bool> overflowed{false};
@@ -178,8 +177,8 @@ struct FileWatcher::Impl {
     // Rebuild synchronization: Add*() posts a rebuild and WAITS for the
     // thread to arm the new watch before returning (the Windows CI flake's
     // root cause was a write landing in the post-rebuild window, before the
-    // thread armed the new watch - no event at all). The thread bumps the
-    // generation after each rebuild; Add* waits for the bump.
+    // thread armed the new watch - no event at all). Wait for the worker
+    // to acknowledge this registration, even during the initial arm.
     std::mutex rebuildMtx;
     std::condition_variable rebuildCv;
     uint64_t rebuildGeneration = 0;
@@ -187,8 +186,20 @@ struct FileWatcher::Impl {
     // Registered roots (normalized). `dir` roots watch RECURSIVELY;
     // `file` roots watch the file's parent dir and report only that
     // file.
-    std::vector<std::string> dirRoots;
-    std::set<std::string> fileRoots;
+    // The worker can be walking the previous tree when a registration
+    // grows the vector or a shader service restarts on a different root.
+    // Copy under the lock, then do all filesystem work without the lock.
+    struct Registration {
+        Policy policy;
+        std::vector<std::string> dirRoots;
+        std::set<std::string> fileRoots;
+        uint64_t generation = 0;
+    } roots;
+    mutable std::mutex rootsMtx;
+    Registration CopyRoots() const {
+        std::lock_guard lock(rootsMtx);
+        return roots;
+    }
 
     // The pending event stream: path -> last event + timestamp.
     struct Pending {
@@ -202,9 +213,12 @@ struct FileWatcher::Impl {
 
     // Is `path` inside any registered root (or a registered file)?
     bool Watched(const std::string& path) const {
-        if (fileRoots.count(path))
+        std::lock_guard lock(rootsMtx);
+        if (roots.policy.Ignored(path))
+            return false;
+        if (roots.fileRoots.count(path))
             return true;
-        for (const std::string& root : dirRoots) {
+        for (const std::string& root : roots.dirRoots) {
             const std::string prefix = root + "/";
             if (path.size() > prefix.size() && path.compare(0, prefix.size(), prefix) == 0)
                 return true;
@@ -221,8 +235,6 @@ struct FileWatcher::Impl {
         const std::string path = Norm(rawPath);
         if (path.empty() || !Watched(path))
             return;
-        if (policy.Ignored(path))
-            return;
         std::lock_guard<std::mutex> lock(mtx);
         Pending& p = pending[path];
         p.event = ev;
@@ -231,8 +243,9 @@ struct FileWatcher::Impl {
 
     // Snapshot every dir root (recursive, policy-pruned) + file root.
     std::map<std::string, FileInfo> Snapshot() const {
+        const auto snapshot = CopyRoots();
         std::map<std::string, FileInfo> snap;
-        for (const std::string& root : dirRoots) {
+        for (const std::string& root : snapshot.dirRoots) {
             std::error_code ec;
             if (!fs::is_directory(fs::path(root), ec))
                 continue;
@@ -244,14 +257,14 @@ struct FileWatcher::Impl {
                 if (!e.is_regular_file(fe))
                     continue;
                 const std::string path = e.path().lexically_normal().generic_string();
-                if (policy.Ignored(path))
+                if (snapshot.policy.Ignored(path))
                     continue;
                 FileInfo fi;
                 if (StatPath(path, fi.mtimeSec, fi.size))
                     snap.emplace(path, fi);
             }
         }
-        for (const std::string& f : fileRoots) {
+        for (const std::string& f : snapshot.fileRoots) {
             FileInfo fi;
             if (StatPath(f, fi.mtimeSec, fi.size))
                 snap.emplace(f, fi);
@@ -269,6 +282,7 @@ struct FileWatcher::Impl {
     static constexpr ULONG_PTR kRebuildKey = 2;
     static constexpr ULONG_PTR kQuitKey = 3;
     HANDLE iocp = nullptr;
+    size_t pendingReads = 0; // worker only, includes queued completions
     struct Watch {
         HANDLE handle = nullptr;
         OVERLAPPED ovl{};
@@ -297,7 +311,11 @@ struct FileWatcher::Impl {
             w.handle = nullptr;
             return false;
         }
-        return Reissue(w, err);
+        if (Reissue(w, err))
+            return true;
+        CloseHandle(w.handle);
+        w.handle = nullptr;
+        return false;
     }
 
     bool Reissue(Watch& w, std::string& err) {
@@ -322,34 +340,21 @@ struct FileWatcher::Impl {
             err = "ReadDirectoryChangesW failed (" + std::to_string(e) + ")";
             return false;
         }
+        ++pendingReads;
         return true;
     }
 
     void ThreadLoop() {
         std::vector<std::unique_ptr<Watch>> local;
         auto rebuild = [&](std::string& err) {
-            for (std::unique_ptr<Watch>& w : local) {
-                if (w && w->handle) {
-                    CancelIo(w->handle);
-                    CloseHandle(w->handle);
-                }
-            }
-            local.clear();
-            // Drain the stale completions of the handles just closed
-            // (they arrive as ERROR_OPERATION_ABORTED): they must not
-            // be mistaken for live events against the new set.
-            for (;;) {
-                DWORD bytes = 0;
-                ULONG_PTR key = 0;
-                OVERLAPPED* ovl = nullptr;
-                if (!GetQueuedCompletionStatus(iocp, &bytes, &key, &ovl, 0))
-                    break;
-            }
-            // The watch dirs: every dir root + every file root's
-            // parent (deduped).
-            std::set<std::string> dirs(dirRoots.begin(), dirRoots.end());
-            for (const std::string& f : fileRoots)
+            // Roots only grow until Stop(). Keep live overlapped reads in
+            // place, including completions pending during another Add*.
+            const auto snapshot = CopyRoots();
+            std::set<std::string> dirs(snapshot.dirRoots.begin(), snapshot.dirRoots.end());
+            for (const std::string& f : snapshot.fileRoots)
                 dirs.insert(fs::path(f).parent_path().lexically_normal().generic_string());
+            for (const auto& w : local)
+                dirs.erase(w->dir);
             for (const std::string& d : dirs) {
                 std::unique_ptr<Watch> w = std::make_unique<Watch>();
                 if (ArmWatch(*w, d, err)) {
@@ -359,22 +364,22 @@ struct FileWatcher::Impl {
                     err.clear(); // one bad root never kills the rest
                 }
             }
-        };
-        std::string err;
-        auto bumpRebuild = [&]() {
             {
                 std::lock_guard<std::mutex> lock(rebuildMtx);
-                ++rebuildGeneration;
+                rebuildGeneration = snapshot.generation;
             }
             rebuildCv.notify_all();
         };
+        std::string err;
         rebuild(err);
-        bumpRebuild();
         while (running.load()) {
             DWORD bytes = 0;
             ULONG_PTR key = 0;
             OVERLAPPED* ovl = nullptr;
-            if (!GetQueuedCompletionStatus(iocp, &bytes, &key, &ovl, 100 /* ms */)) {
+            const BOOL ok = GetQueuedCompletionStatus(iocp, &bytes, &key, &ovl, 100 /* ms */);
+            if (ovl)
+                --pendingReads;
+            if (!ok) {
                 const DWORD e = GetLastError();
                 if (e == WAIT_TIMEOUT)
                     continue; // the idle tick
@@ -391,7 +396,6 @@ struct FileWatcher::Impl {
                 break;
             if (key == kRebuildKey) {
                 rebuild(err);
-                bumpRebuild();
                 continue;
             }
             if (key == kDirKey && ovl) {
@@ -455,12 +459,20 @@ struct FileWatcher::Impl {
                     std::fprintf(stderr, "[FileWatcher] %s\n", err.c_str());
             }
         }
-        for (std::unique_ptr<Watch>& w : local) {
-            if (w && w->handle) {
-                CancelIo(w->handle);
-                CloseHandle(w->handle);
-            }
+        // IOCP marks the OVERLAPPED complete when its packet is dequeued.
+        // Keep the buffers alive until every cancellation has been drained.
+        for (const auto& w : local)
+            CancelIo(w->handle);
+        while (pendingReads) {
+            DWORD bytes = 0;
+            ULONG_PTR key = 0;
+            OVERLAPPED* ovl = nullptr;
+            GetQueuedCompletionStatus(iocp, &bytes, &key, &ovl, INFINITE);
+            if (ovl)
+                --pendingReads;
         }
+        for (const auto& w : local)
+            CloseHandle(w->handle);
     }
 #else
     // inotify: one watch descriptor per dir root (recursive at arm
@@ -493,7 +505,7 @@ struct FileWatcher::Impl {
     }
 
     // Recursive arm (the subtree walk, policy-pruned).
-    void ArmRecursive(const std::string& dir, std::string& err) {
+    void ArmRecursive(const std::string& dir, const Policy& policy, std::string& err) {
         if (!ArmWatch(dir, err)) {
             std::fprintf(stderr, "[FileWatcher] %s\n", err.c_str());
             err.clear();
@@ -508,7 +520,7 @@ struct FileWatcher::Impl {
                 continue;
             if (policy.Ignored(e.path().lexically_normal().generic_string()))
                 continue;
-            ArmRecursive(e.path().lexically_normal().generic_string(), err);
+            ArmRecursive(e.path().lexically_normal().generic_string(), policy, err);
         }
     }
 
@@ -521,10 +533,11 @@ struct FileWatcher::Impl {
             // mid-run (no remove API; Stop tears everything down), so
             // the walk just re-arms what stands — add_watch returns
             // the existing wd for anything already armed.
-            for (const std::string& d : dirRoots)
-                ArmRecursive(d, err);
+            const auto snapshot = CopyRoots();
+            for (const std::string& d : snapshot.dirRoots)
+                ArmRecursive(d, snapshot.policy, err);
             std::set<std::string> parents;
-            for (const std::string& f : fileRoots)
+            for (const std::string& f : snapshot.fileRoots)
                 parents.insert(fs::path(f).parent_path().lexically_normal().generic_string());
             for (const std::string& p : parents)
                 ArmWatch(p, err);
@@ -612,7 +625,10 @@ bool FileWatcher::Start(const Policy& policy, std::string& err) {
     if (!m_impl)
         m_impl = new Impl{};
     const bool wasRunning = m_impl->running.load();
-    m_impl->policy = policy;
+    {
+        std::lock_guard lock(m_impl->rootsMtx);
+        m_impl->roots.policy = policy;
+    }
     if (!wasRunning) {
         // A fresh start RE-BASELINES: pending events from a previous
         // arm die here (they may belong to roots that are no longer
@@ -715,9 +731,18 @@ bool FileWatcher::AddDirectory(const std::string& dir, std::string& err) {
     }
     if (!m_impl)
         m_impl = new Impl{};
-    if (std::find(m_impl->dirRoots.begin(), m_impl->dirRoots.end(), norm) != m_impl->dirRoots.end())
-        return true; // idempotent
-    m_impl->dirRoots.push_back(norm);
+    std::unique_lock registration(m_impl->rootsMtx);
+    auto& dirs = m_impl->roots.dirRoots;
+    if (std::find(dirs.begin(), dirs.end(), norm) != dirs.end())
+        return true;
+    dirs.push_back(norm);
+    ++m_impl->roots.generation;
+#ifdef _WIN32
+    const auto target = m_impl->roots.generation;
+#else
+    const auto policy = m_impl->roots.policy;
+#endif
+    registration.unlock();
     if (m_impl->running.load()) {
 #ifdef _WIN32
         PostQueuedCompletionStatus(m_impl->iocp, 0, Impl::kRebuildKey, nullptr);
@@ -727,9 +752,8 @@ bool FileWatcher::AddDirectory(const std::string& dir, std::string& err) {
         // thread can never hang a caller.
         {
             std::unique_lock<std::mutex> lock(m_impl->rebuildMtx);
-            const uint64_t before = m_impl->rebuildGeneration;
             m_impl->rebuildCv.wait_for(lock, std::chrono::milliseconds(500), [&] {
-                return m_impl->rebuildGeneration != before;
+                return m_impl->rebuildGeneration >= target;
             });
         }
 #else
@@ -740,7 +764,7 @@ bool FileWatcher::AddDirectory(const std::string& dir, std::string& err) {
         // the thread's idempotent re-arm walk discovers subdirs.
         {
             std::string aerr;
-            m_impl->ArmRecursive(norm, aerr);
+            m_impl->ArmRecursive(norm, policy, aerr);
         }
         const char c = 'r';
         (void)!write(m_impl->wakePipe[1], &c, 1);
@@ -759,17 +783,21 @@ bool FileWatcher::AddFile(const std::string& file, std::string& err) {
     }
     if (!m_impl)
         m_impl = new Impl{};
-    if (m_impl->fileRoots.count(norm))
-        return true; // idempotent
-    m_impl->fileRoots.insert(norm);
+    std::unique_lock registration(m_impl->rootsMtx);
+    if (!m_impl->roots.fileRoots.insert(norm).second)
+        return true;
+    ++m_impl->roots.generation;
+#ifdef _WIN32
+    const auto target = m_impl->roots.generation;
+#endif
+    registration.unlock();
     if (m_impl->running.load()) {
 #ifdef _WIN32
         PostQueuedCompletionStatus(m_impl->iocp, 0, Impl::kRebuildKey, nullptr);
         {
             std::unique_lock<std::mutex> lock(m_impl->rebuildMtx);
-            const uint64_t before = m_impl->rebuildGeneration;
             m_impl->rebuildCv.wait_for(lock, std::chrono::milliseconds(500), [&] {
-                return m_impl->rebuildGeneration != before;
+                return m_impl->rebuildGeneration >= target;
             });
         }
 #else

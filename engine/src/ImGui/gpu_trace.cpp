@@ -42,9 +42,8 @@ void GpuTrace::Draw(bool interactive) {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     const float bottom = FrameHistogramEnabled() ? 76.f : 0.f;
     const float available = display.y - bottom - compactHeight - 20.f;
-    const float details = interactive && showPasses_ && available >= px(72)
-                              ? (std::min)(available, px(220))
-                              : 0.f;
+    const float details =
+        interactive && showPasses_ && available >= px(72) ? (std::min)(available, px(220)) : 0.f;
     const ImVec2 size(width, compactHeight + details);
     ImGui::SetNextWindowPos({10.f, display.y - bottom - 10.f}, ImGuiCond_Always, {0, 1});
     ImGui::SetNextWindowSize(size);
@@ -100,9 +99,19 @@ void GpuTrace::Draw(bool interactive) {
         for (int j = 1; j < LaneCount; ++j)
             if (Valid(now[j]) && now[j] > 0 && (!largest || now[j] > now[largest]))
                 largest = j;
-        constexpr const char* labels[LaneCount] = {
-            "GPU frame", "Main", "Shadows", "Reflections", "Volumetrics",
-            "Depth", "Cull / Hi-Z", "GI / AO", "Post FX", "Other"};
+        constexpr const char* labels[LaneCount] = {"GPU frame",
+                                                   "Main",
+                                                   "Shadows",
+                                                   "Reflections",
+                                                   "Volumetrics",
+                                                   "Scene Z",
+                                                   "Terrain Z",
+                                                   "Placement Z",
+                                                   "Motion",
+                                                   "Cull / Hi-Z",
+                                                   "GI / AO",
+                                                   "Post FX",
+                                                   "Other"};
         const float ceiling = budget * 1.5f;
         const auto x = [&](int i) { return gx + (i + .5f) * pitch; };
         const auto y = [&](float ms) {

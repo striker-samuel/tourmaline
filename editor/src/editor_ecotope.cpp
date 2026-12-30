@@ -116,7 +116,7 @@ struct SourceChange {
 // Bound the wait across the whole save. Recheck the affected source after
 // each wait so a concurrent edit still aborts the transaction.
 template <class Unchanged>
-void publishChanges(std::vector<SourceChange>& changes, [[maybe_unused]] Unchanged unchanged) {
+void publishChanges(std::vector<SourceChange>& changes, Unchanged unchanged) {
 #ifdef _WIN32
     int retries = 0;
 #endif
@@ -133,13 +133,19 @@ void publishChanges(std::vector<SourceChange>& changes, [[maybe_unused]] Unchang
                ec.category() == std::system_category() &&
                (ec.value() == 5 || ec.value() == 32)) { // ACCESS_DENIED / SHARING_VIOLATION
             std::this_thread::sleep_for(std::chrono::milliseconds(4 << retries++));
-            if (!unchanged(i))
+            if (!unchanged(i, change.path))
                 break;
             published = change.staged->Publish(true, ec);
         }
 #endif
-        if (published)
-            continue;
+        // The last preflight check can race a writer finishing inside the
+        // rename. On hard-link volumes the backup still names that exact
+        // file, including its late writes. Roll this install back too.
+        if (published) {
+            if (!change.ownsBackup || unchanged(i, change.backup))
+                continue;
+            ++i;
+        }
 
         const fs::path* recovery = nullptr;
         while (i > 0) {
@@ -859,13 +865,13 @@ void Document::save() {
         throw std::runtime_error("Modified outside the editor: terrain.meta");
     if (!matchesFile(table, savedEcotopeBytes))
         throw std::runtime_error("Modified outside the editor: ecotopes.bin");
-    publishChanges(changes, [&](size_t i) noexcept {
+    publishChanges(changes, [&](size_t i, const fs::path& path) noexcept {
         try {
             if (i == 0)
-                return matchesFile(source, text);
+                return matchesFile(path, text);
             if (i == changes.size() - 1)
-                return matchesFile(table, savedEcotopeBytes);
-            return fingerprint(readFile(changes[i].path)) == tiles[dirty[i - 1]].fingerprint;
+                return matchesFile(path, savedEcotopeBytes);
+            return fingerprint(readFile(path)) == tiles[dirty[i - 1]].fingerprint;
         } catch (...) {
             // An inaccessible source must still roll back prior renames.
             return false;

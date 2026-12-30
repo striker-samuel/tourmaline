@@ -12,6 +12,7 @@
 
 #include <meshoptimizer.h>
 
+#include <Engine/Placement/canopy_indices.h>
 #include <Engine/Renderer/mesh.h>
 
 namespace smvk {
@@ -98,11 +99,13 @@ void RepairBoundRadius(meshopt_Bounds& b,
 
 } // anonymous namespace
 
-bool BuildMeshletsForUpload(const ::tour::MeshData& upload,
-                            const MeshletConfig& config,
-                            CookedMeshlets* out,
-                            MeshletStats* outStats,
-                            std::string* err) {
+static bool BuildMeshletSpan(const ::tour::MeshData& upload,
+                             std::span<const uint32_t> indices,
+                             const MeshletConfig& config,
+                             CookedMeshlets* out,
+                             MeshletStats* outStats,
+                             std::string* err,
+                             bool repairCones) {
     auto fail = [&](const std::string& msg) {
         if (out) {
             out->meshlets.clear();
@@ -125,7 +128,7 @@ bool BuildMeshletsForUpload(const ::tour::MeshData& upload,
     if (!config.enabled)
         return fail("meshlets disabled");
     const size_t vcount = upload.vertices.size();
-    const size_t icount = upload.indices.size();
+    const size_t icount = indices.size();
     if (vcount == 0 || icount < 3 || (icount % 3) != 0)
         return fail("degenerate mesh");
 
@@ -179,7 +182,7 @@ bool BuildMeshletsForUpload(const ::tour::MeshData& upload,
     const size_t count = localityMode ? meshopt_buildMeshletsFlex(raw.data(),
                                                                   rawVerts.data(),
                                                                   rawTris.data(),
-                                                                  upload.indices.data(),
+                                                                  indices.data(),
                                                                   icount,
                                                                   positions,
                                                                   vcount,
@@ -192,7 +195,7 @@ bool BuildMeshletsForUpload(const ::tour::MeshData& upload,
                                       : meshopt_buildMeshlets(raw.data(),
                                                               rawVerts.data(),
                                                               rawTris.data(),
-                                                              upload.indices.data(),
+                                                              indices.data(),
                                                               icount,
                                                               positions,
                                                               vcount,
@@ -317,7 +320,7 @@ bool BuildMeshletsForUpload(const ::tour::MeshData& upload,
             float splitThreshold = 0.0f;
             bool positionSplit = false;
             bool canSplit = false;
-            if (degenerateCone && triCount >= 2 && depth < kSplitDepth) {
+            if (repairCones && degenerateCone && triCount >= 2 && depth < kSplitDepth) {
                 for (unsigned int t = 0; t < triCount; ++t) {
                     glm::vec3 pv[3];
                     for (unsigned int k = 0; k < 3; ++k) {
@@ -667,6 +670,73 @@ bool BuildMeshletsForUpload(const ::tour::MeshData& upload,
     *out = std::move(cooked);
     if (outStats)
         *outStats = stats;
+    return true;
+}
+
+bool BuildMeshletsForUpload(const ::tour::MeshData& upload,
+                            const MeshletConfig& config,
+                            CookedMeshlets* out,
+                            MeshletStats* outStats,
+                            std::string* err) {
+    // Surface index prefixes select bare, sheltered, winter and litter.
+    // Keep each tier spatially local. The two-sided placement task shader
+    // tests wind-expanded spheres, so regrouping by facing would enlarge
+    // those spheres without enabling cone rejection. Keep conservative
+    // cones for these meshlets and retain radius repair for every path.
+    const std::span<const uint32_t> indices(upload.indices);
+    const auto tiers =
+        config.enabled && out ? tour::canopy::ReadRanges(upload) : tour::CanopyIndexRanges{};
+    if (!tiers.permanent)
+        return BuildMeshletSpan(upload, indices, config, out, outStats, err, /*repairCones=*/true);
+
+    CookedMeshlets result;
+    MeshletStats stats;
+    double radiusSum = 0, cutoffSum = 0;
+    uint32_t begin = 0;
+    for (uint32_t end :
+         {tiers.permanent, tiers.sheltered, tiers.winter, uint32_t(indices.size())}) {
+        if (begin == end)
+            continue;
+        CookedMeshlets part;
+        MeshletStats info;
+        if (!BuildMeshletSpan(upload,
+                              indices.subspan(begin, end - begin),
+                              config,
+                              &part,
+                              &info,
+                              err,
+                              /*repairCones=*/false)) {
+            *out = {};
+            if (outStats)
+                *outStats = {};
+            return false;
+        }
+        begin = end;
+        for (auto cluster : part.meshlets) {
+            cluster.vertexOffset += uint32_t(result.vertices.size());
+            cluster.triangleOffset += uint32_t(result.triangles.size());
+            result.meshlets.push_back(cluster);
+        }
+        result.vertices.insert(result.vertices.end(), part.vertices.begin(), part.vertices.end());
+        result.triangles.insert(
+            result.triangles.end(), part.triangles.begin(), part.triangles.end());
+        result.maxLocalVertex = std::max(result.maxLocalVertex, part.maxLocalVertex);
+        stats.meshletCount += info.meshletCount;
+        stats.totalTriangles += info.totalTriangles;
+        stats.maxVertsUsed = std::max(stats.maxVertsUsed, info.maxVertsUsed);
+        stats.maxTrisUsed = std::max(stats.maxTrisUsed, info.maxTrisUsed);
+        stats.maxRadius = std::max(stats.maxRadius, info.maxRadius);
+        stats.degenerateCones += info.degenerateCones;
+        stats.splitMeshlets += info.splitMeshlets;
+        radiusSum += double(info.meanRadius) * info.meshletCount;
+        cutoffSum += double(info.meanCutoff) * info.meshletCount;
+    }
+    if (outStats && stats.meshletCount) {
+        stats.meanRadius = float(radiusSum / stats.meshletCount);
+        stats.meanCutoff = float(cutoffSum / stats.meshletCount);
+        *outStats = stats;
+    }
+    *out = std::move(result);
     return true;
 }
 

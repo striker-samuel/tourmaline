@@ -32,6 +32,15 @@
 #define TERRAIN_BATCH_SUN
 #include "terrain_shadow.hlsli"
 
+uint TerrainSurfaceMode()
+{
+#ifdef TERRAIN_SCATTER_ONLY
+    return 1u;
+#else
+    return pcT.surfaceMode;
+#endif
+}
+
 static const float PI = 3.14159265359f;
 
 // Estimate the reflected skyline across three bands of the same height
@@ -89,38 +98,27 @@ float3 TerrainFilmSky(float3 ray, float3 L, FrameUniforms frame)
     return sky;
 }
 
-// On a 5120 m bed one R16 unit is 7.8 cm. At grazing angles a 15 cm
-// shadow step can rise by less than half that. Filter in float on both
-// ends of the local ray so quantized filtering never looks like a ledge.
 float TerrainLocalBed(float2 uv)
 {
-    float2 p = uv / pcT.invAtlasRes - .5f;
-    // Gather at the centre of the four taps. Rounding uv in the texture
-    // unit must not select the next cell while f still approaches one.
-    float2 center = (floor(p) + 1.f) * pcT.invAtlasRes;
-    float4 h = textures[NonUniformResourceIndex(pcT.atlasSlot)].GatherRed(samplers[2], center);
-    float2 f = frac(p);
-    float2 row = lerp(h.wx, h.zy, f.x);
-    return pcT.baseY + lerp(row.x, row.y, f.y) * pcT.range;
+    return pcT.baseY + SunBedHeight01(pcT.atlasSlot, uv, pcT.invAtlasRes) * pcT.range;
 }
 
 // The ridge atlas has no rolling microrelief or live track pages. Trace
 // these against the same bed on both sides of the comparison so changing
 // mesh LOD cannot turn a height mismatch into a shadow on the whole patch.
-float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceToEye)
+float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceToEye, float bed)
 {
     float horizontal = length(L.xz);
     float limit = pcT.frameUniforms.Get().terrainLocalShadowDistance;
     float viewLimit = pcT.frameUniforms.Get().terrainShadowViewDistance;
     if (viewLimit > 0.f)
         limit = min(limit, viewLimit);
-    if (!pcT.tracks || pcT.surfaceMode == 1u || distanceToEye >= limit ||
+    if (!pcT.tracks || TerrainSurfaceMode() == 1u || distanceToEye >= limit ||
         horizontal < 1e-4f || L.y <= 0.f)
         return 1.f;
     float amount = vk::RawBufferLoad<float>(pcT.tracks + 8u);
     float2 dir = L.xz / horizontal;
     float slope = L.y / horizontal;
-    float bed = TerrainLocalBed(uv);
     float receiver = bed + TerrainBumps(xz, amount).x *
         smoothstep(.15f, 1.3f, bed - pcT.waterLevel) - rut;
     float visibility = 1.f;
@@ -252,7 +250,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Editor inspection reads the same interpolated channels as shading.
     // Keep coverage clipping and terrain relief, bypass soil/rock blending.
     const uint channel = (pcT.reliefSettings.x >> 8u) & 255u;
-    if (channel != 0u && pcT.surfaceMode != 1u)
+    if (channel != 0u && TerrainSurfaceMode() != 1u)
     {
         // Preserve the actual mesh and holes. Use the authored palette
         // before any triplanar textures, parallax, wetness or lighting.
@@ -297,7 +295,11 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         // frame exposure to HDR input, including this overlay.
         return float4(tint * shade / max(pcT.frameUniforms.Get().exposure, 1e-6), 1.0);
     }
+#ifdef TERRAIN_SCATTER_ONLY
+    TerrainSurface ground = TerrainScatterSurface(IN);
+#else
     TerrainSurface ground = TerrainGroundSurface(IN, uv);
+#endif
     float3 N = ground.normal;
     float3 albedo = ground.albedo;
     FrameUniforms frame = pcT.frameUniforms.Get();
@@ -309,7 +311,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Resolve subpixel groves into their mean diffuse colour at vista
     // distances. The same density and projected crown area drive placement
     // and light transmission. Leave bare scree and open snow alone.
-    if (pcT.surfaceMode > 1u && IN.color.g > 0.f && frame.terrainGroveDistance > 0.f &&
+    if (TerrainSurfaceMode() > 1u && IN.color.g > 0.f && frame.terrainGroveDistance > 0.f &&
         viewDepth > frame.terrainGroveDistance * (650.f / 2150.f))
     {
         float cover = 1.f - exp(-crownArea.x * IN.color.g);
@@ -321,9 +323,22 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
 
     // Direct sun (Lambert 1/PI, the scene convention).
     float3 L = normalize(env.sunDirection.xyz + 1e-9);
-    const uint view = frame.surfaceDebugView;
+    const uint view = frame.surfaceDebugView & 255u;
     if (view != 0u)
     {
+        if (view == VIEW_MESHLETS && TerrainSurfaceMode() == 1u)
+        {
+            uint group = uint(round(IN.crownArea.y));
+            uint mode = frame.surfaceDebugView >> 8u;
+            // Procedural triangle groups have no baked cone. Leave them
+            // neutral in cone mode, just like the vertex fallback.
+            float3 color = .45f;
+            if (group && mode == 1u)
+                color = MeshletDebugColor(group);
+            if (group && mode == 4u)
+                color = PsoBinColor(IN.color.a < 1.5f ? 3u : 1u);
+            return float4(SanitizeHdr(color / max(frame.exposure, 1.e-6f)), 1.f);
+        }
         float3 debugColor;
         float3 geometric = normalize(IN.normal);
         if (DebugSurfaceColor(view, albedo, geometric, N, frame.exposure, debugColor))
@@ -331,7 +346,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         if (view == VIEW_CLAY)
         {
             float3 sun = env.sunColor.rgb * max(env.sunColor.w, 0.f) * saturate(dot(geometric, L));
-            return float4(float3(.72f,.71f,.70f) * (sun + EvaluateIrradiance(geometric, env)), 1.f);
+            return float4(float3(.72f,.71f,.70f) * (sun / 3.14159265f + EvaluateIrradiance(geometric, env)), 1.f);
         }
         // TerrainGroundSurface is dielectric. Use the actual G-buffer roughness.
         float gain = 1.f / max(frame.exposure, 1.e-6f);
@@ -343,6 +358,13 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
             return float4(0.f, 0.f, 0.f, 1.f);
         if (view == VIEW_PBR_F0)
             return float4(SanitizeHdr(float3(.04f, .04f, .04f) * gain), 1.f);
+    }
+    [branch] if (frame.cubemapDebug != 0u)
+    {
+        float3 probe = ProbeFieldDebug(frame, IN.pos.xy, IN.worldPos, N,
+            pcT.fpTileSize, pcT.fpTileCountX, pcT.fpLightCount, pcT.fpMaxPerTile,
+            pcT.fpTileCounts, pcT.fpTileIndices, pcT.fpLights);
+        return float4(SanitizeHdr(probe), 1.f);
     }
     float NdotL = saturate(dot(N, L));
     // Approximate short-range subsurface transport with a normalized
@@ -358,7 +380,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Forward transmission through cutout leaves and seed heads.
     // The existing sun, cloud and shadow terms attenuate this lobe too.
     // Solid scatter carries an alpha tag >= 2 and stays opaque.
-    if (pcT.surfaceMode == 1u && IN.color.a < 1.5f)
+    if (TerrainSurfaceMode() == 1u && IN.color.a < 1.5f)
     {
         float3 ray = (IN.worldPos-frame.cameraPos.xyz)/max(.001f,viewDepth);
         float forward = saturate(dot(ray,L));
@@ -396,7 +418,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         // Mirrored views pass hfShadow=0 and must never sample this screen.
         uint visibilitySlot = pcT.reliefSettings.w != 0xffffffffu
             ? pcT.reliefSettings.w : frame.contactShadowIndex;
-        if (visibilitySlot != 0xffffffffu && pcT.surfaceMode != 1u)
+        if (visibilitySlot != 0xffffffffu && TerrainSurfaceMode() != 1u)
         {
             float2 screen = IN.pos.xy * frame.invViewportSize;
             float visibility = textures[NonUniformResourceIndex(visibilitySlot)]
@@ -407,18 +429,18 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         // double-darkening where both agree.
         if (pcT.hfShadow >= 2 && lit > 0.0f && shadow > 0.0f)
         {
-            float groundY = pcT.baseY + TerrainHeight01(pcT.atlasSlot, uv) * pcT.range;
+            float groundY = TerrainLocalBed(uv);
             shadow = min(shadow, TerrainRaymarchShadow(uv, groundY, L, viewDepth, proxy));
             [branch] if (shadow > 0.f && pcT.hfSteps > 0)
                 shadow = min(shadow, TerrainLocalSun(uv, IN.worldPos.xz,
-                                                     ground.trackDepth, L, viewDepth));
+                                                     ground.trackDepth, L, viewDepth, groundY));
         }
     }
     // Unresolved forest beyond the last directional cascade. The same
     // mask controls the GPU placement probability. Estimate projected
     // crown overlap along the light direction with a porous canopy model.
     // Use min at the handoff so real tree shadows never double-darken.
-    [branch] if (pcT.surfaceMode > 1u && pcT.hfShadow >= 2 && IN.color.g > 0.f && L.y > 0.f)
+    [branch] if (TerrainSurfaceMode() > 1u && pcT.hfShadow >= 2 && IN.color.g > 0.f && L.y > 0.f)
     {
         float projected = length(crownArea * float2(1.f, length(L.xz) / max(.3f, L.y)));
         float transmittance = exp(-min(2.f, saturate(IN.color.g) * projected));
@@ -431,7 +453,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Grass stores paint density, not projected crown area. Recover the
     // same units as the terrain with the view mean, avoiding a texture
     // fetch for every grass fragment.
-    float cover = pcT.surfaceMode == 1u
+    float cover = TerrainSurfaceMode() == 1u
         ? saturate(2.5f * (IN.color.a - (IN.color.a < 1.5f ? 1.f : 2.f)) * frame.canopyArea)
         : saturate(IN.color.g * crownArea.x);
     float bounce = CanopyShadowWeight(cover, crownShadow, viewDepth);
@@ -450,7 +472,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Estimate sky access beyond the range of contact shadows. Opposite
     // taps cancel the slope of a plane, leaving open ridges and sheltered
     // gullies. Use the same height source at every mesh LOD.
-    [branch] if (pcT.surfaceMode != 1u && frame.terrainRidgeDistance > 0.f &&
+    [branch] if (TerrainSurfaceMode() != 1u && frame.terrainRidgeDistance > 0.f &&
         viewDepth > frame.terrainRidgeDistance * (180.f / 600.f))
     {
         float radius = max(135.f, 4.f * pcT.invAtlasRes / pcT.invWorldSize);
@@ -477,7 +499,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // The solar disc, shadowed sunlight and snow glints remain direct.
     float3 ambient = albedo * skyE * ground.ambientVisibility;
     // Add after solar extinction and snow redistribution, before wet film and fog.
-    float transmission = (pcT.surfaceMode == 1u && IN.color.a < 1.5f) ? .35f : 0.f;
+    float transmission = (TerrainSurfaceMode() == 1u && IN.color.a < 1.5f) ? .35f : 0.f;
     diffuse += LocalDiffuseIrradiance(frame, pcT.fpLights, pcT.fpLightCount,
         (uint2)IN.pos.xy, IN.worldPos, N, transmission);
     float3 color = albedo * diffuse / PI + ambient;

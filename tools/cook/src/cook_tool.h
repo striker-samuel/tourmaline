@@ -95,6 +95,7 @@ struct CookArgs {
     // double-counts with the GI volumes in the pak).
     bool cubemapAmbientClosure = false;
     std::optional<bool> diffuseOnly;
+    bool streamRenderedCubemaps = false;
     std::optional<bool> cubemapSolar;
     std::optional<bool> cubemapNight; // unset preserves the existing capture set on rebake
     uint32_t cubemapOctreeBudget = 128;

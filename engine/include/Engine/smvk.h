@@ -1304,6 +1304,16 @@ struct BlendSettings {
 
 typedef uint64_t BufferDeviceAddress;
 
+// Logical capacities of mapped upload rings across all producers. This
+// is a staging breakdown, separate from the per-heap device budget and
+// the resource ledger. It excludes one-off oversized staging buffers.
+struct UploadRingMemory {
+    uint64_t frameBytes = 0;
+    uint64_t compactBytes = 0;
+    uint64_t largeBytes = 0;
+    uint64_t retiringBytes = 0;
+};
+
 // GPU memory heap snapshot (RHI-opaque, no Vk leakage).
 // Sourced from VMA (vmaGetHeapBudgets, VK_EXT_memory_budget) +
 // VkPhysicalDeviceMemoryProperties heap sizes.
@@ -1804,10 +1814,9 @@ struct TextureInfo {
 // One CPU->GPU staged copy for the bulk table-driven upload (see
 // ResourceManager::BulkCopyBuffer): the caller supplies ONE content
 // blob plus a table of {srcOffset, dstOffset, size} entries; the RHI
-// stages them in 512 MB blobs — one memcpy pass, one command buffer,
-// one submit and one barrier set per blob — instead of one ring alloc
-// + barrier per copy. Bytes are staged during the call, so `content`
-// only has to stay valid until it returns.
+// stages them in chunks and merges adjacent destination ranges.
+// Destinations must not overlap. Source offsets may be in any order.
+// The content only has to stay valid until the call returns.
 struct BufferBulkCopy {
     size_t srcOffset = 0;
     size_t dstOffset = 0;

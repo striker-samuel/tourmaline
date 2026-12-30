@@ -68,6 +68,9 @@ config::RuntimeConfig ParseRuntimeConfig() {
     c.stagingRingPerThread =
         EnvSize("TOURMALINE_MEM_STAGING_RING_MB", kMiB, c.stagingRingPerThread);
     c.bulkRingCapacity = EnvSize("TOURMALINE_MEM_BULK_RING_MB", kMiB, c.bulkRingCapacity);
+    c.bulkRingInitial = EnvSize("TOURMALINE_MEM_BULK_INITIAL_MB", kMiB, c.bulkRingInitial);
+    if (c.bulkRingInitial > c.bulkRingCapacity)
+        c.bulkRingInitial = c.bulkRingCapacity;
     c.uploadFlushThreshold = EnvSize("TOURMALINE_MEM_FLUSH_MB", kMiB, c.uploadFlushThreshold);
     c.readbackStagingMin = EnvSize("TOURMALINE_MEM_READBACK_MIN_KB", kKiB, c.readbackStagingMin);
     c.readbackStagingMax = EnvSize("TOURMALINE_MEM_READBACK_MAX_MB", kMiB, c.readbackStagingMax);

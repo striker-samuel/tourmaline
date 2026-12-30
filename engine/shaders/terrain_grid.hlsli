@@ -78,7 +78,7 @@ float3 TerrainDisplacement(TerrainPatch leaf, float3 world, float4 paint)
     float shore = world.y - pcT.waterLevel;
     float dry = smoothstep(.15f, 1.3f, shore);
     fade *= pcT.bankSlots != 0xffffffffu ? smoothstep(-.34f,-.08f,shore) : dry;
-    uint edges = leaf.grid >> 16u;
+    uint edges = (leaf.grid >> 16u) | (leaf.grid >> 20u);
     float2 g = (world.xz - leaf.region.xy) * (16.0f / leaf.region.z);
     if (edges & 1u) fade *= saturate(g.x);
     if (edges & 2u) fade *= saturate(16.0f - g.x);
@@ -251,8 +251,18 @@ float3 TerrainBedOffset(uint64_t tracks, float bumps, float3 world)
 }
 
 TerrainPoint DisplacedCorner(TerrainPatch leaf, TerrainPoint a, TerrainPoint b, TerrainPoint c,
-                             float2 uv, out float2 extraSlope)
+                             float2 uv, uint2 cell, bool upper, out float2 extraSlope)
 {
+    // At a refined-to-ordinary join the neighbour has only the parent
+    // endpoints. Snap the extra boundary vertices before evaluating any
+    // nonlinear height (bumps, tracks, relief). Interpolating height alone
+    // leaves raster T-junctions. Grass uses these same triangle corners.
+    uint boundary = (leaf.grid >> 20u) & 15u;
+    uint side = upper ? 15u : 0u;
+    if (uv.x == 0.f && cell.x == side && (boundary & (upper ? 2u : 1u)))
+        uv.y = step(.5f, uv.y);
+    if (uv.y == 0.f && cell.y == side && (boundary & (upper ? 8u : 4u)))
+        uv.x = step(.5f, uv.x);
     TerrainPoint p;
     precise float3 world = a.world * (1.0f - uv.x - uv.y) + b.world * uv.x + c.world * uv.y;
     p.paint = a.paint * (1.0f - uv.x - uv.y) + b.paint * uv.x + c.paint * uv.y;
@@ -270,7 +280,7 @@ TerrainPoint SubcellPoint(TerrainPatch leaf, uint2 cell, uint2 sub, out float2 e
     TerrainPoint a = PatchPoint(leaf, cell + (upper ? 1u : 0u));
     TerrainPoint b = PatchPoint(leaf, cell + uint2(!upper, upper));
     TerrainPoint c = PatchPoint(leaf, cell + uint2(upper, !upper));
-    return DisplacedCorner(leaf, a, b, c, uv, extraSlope);
+    return DisplacedCorner(leaf, a, b, c, uv, cell, upper, extraSlope);
 }
 
 #ifndef TERRAIN_GRASS

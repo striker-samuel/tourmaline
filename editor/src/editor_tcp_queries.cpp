@@ -71,7 +71,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     tcp::Result result;
     result.scene = m_tcpScene;
     if (a.verb == Verb::Memory) {
-        result.data = ReadGpuMemory();
+        result.data = ReadGpuMemory(a.uploadsOnly);
         return result;
     }
     if (a.verb == Verb::Graph || a.verb == Verb::Wire || a.verb == Verb::Knob ||
@@ -101,10 +101,16 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             };
             const auto kind = it->second.kind;
             out.node = it->first;
-            if (a.moveGraph && m_placement.moveNode(out.node, {p[0], p[1]}, true)) {
-                out.changed = true;
-                AutosaveTour();
+            if (a.moveGraph && a.term[0]) {
+                const auto edit = m_placement.editRayBundle(out.node, a.term.data());
+                if (edit == placement::KnobEdit::Invalid)
+                    return {"invalid_bundle"};
+                out.changed = edit == placement::KnobEdit::Changed;
+            } else if (a.moveGraph) {
+                out.changed = m_placement.moveNode(out.node, {p[0], p[1]}, true);
             }
+            if (out.changed)
+                AutosaveTour();
             out.x = it->second.pos[0];
             out.y = it->second.pos[1];
             out.type = placement::NodeKindName(kind);
@@ -395,6 +401,28 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     if (a.verb == Verb::RayScene) {
         if (!m_context)
             return {"not_ready"};
+        using RayOp = tcp::Action::RayOp;
+        if (a.rayOp != RayOp::Device) {
+            if (a.rayOp != RayOp::Status && a.rayOp != RayOp::Stats && a.rayOp != RayOp::Ground) {
+                if (a.mode != tcp::WorkMode::Active)
+                    return {"active_required"};
+                if (m_dragVp >= 0 || m_pending.active || m_gizmoDragging || m_transposeDrag)
+                    return {"busy"};
+                if (a.rayOp == RayOp::Save && !m_tcpConfig.projectWrites)
+                    return {"project_read_only"};
+                if (a.rayOp == RayOp::Set && !m_context->SupportsRayQueries())
+                    return {"ray_queries_unavailable"};
+                if (a.rayOp == RayOp::Set || a.rayOp == RayOp::Close)
+                    SetRayInspection(a.rayOp == RayOp::Set ? &a.ray : nullptr);
+                else if (const auto* error = HullAction(a.rayOp))
+                    return {error};
+            }
+            auto info = RayInspectionStatus();
+            info.statsOnly = a.rayOp == RayOp::Stats;
+            info.groundOnly = a.rayOp == RayOp::Ground || a.rayOp == RayOp::RebuildGround;
+            result.data = info;
+            return result;
+        }
         // Device-wide state. A ready scene may be retained by an editing
         // view that does not currently trace any rays.
         result.data = tcp::RaySceneInfo{m_frameCounter,
@@ -770,8 +798,9 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                      m_showSculptChanges};
         return result;
     }
-    if (a.verb == Verb::Terrain || a.verb == Verb::Ecotope || a.verb == Verb::Scatter ||
-        a.verb == Verb::Nearby || a.verb == Verb::Footprint) {
+    if (a.verb == Verb::Terrain || a.verb == Verb::Canopy || a.verb == Verb::CanopyStand ||
+        a.verb == Verb::Ecotope || a.verb == Verb::Scatter || a.verb == Verb::Nearby ||
+        a.verb == Verb::Footprint) {
         const auto& source = m_world->terrainSource;
         if (!m_landscape.loaded() || !source.hasTerrain)
             return {"no_terrain"};
@@ -797,6 +826,34 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         if (x < m.originX || x > m.originX + m.worldSize || z < m.originZ ||
             z > m.originZ + m.worldSize)
             return {"outside_map"};
+        if (a.verb == Verb::Canopy || a.verb == Verb::CanopyStand) {
+            if (x >= m.originX + m.worldSize || z >= m.originZ + m.worldSize)
+                return {"outside_map"};
+            PublishLandscapeMasks();
+            tour::CanopyInspection hit;
+            if (!tour::InspectCanopyPoint(source, {x, z}, hit))
+                return {"no_canopy"};
+            const auto& c = hit.candidate;
+            auto& out = result.data.emplace<tcp::CanopyInfo>();
+            out.tileX = hit.tile.x;
+            out.tileZ = hit.tile.z;
+            out.cell = hit.cell;
+            out.standOnly = a.verb == Verb::CanopyStand;
+            out.speciesCount = hit.speciesCount;
+            std::copy_n(c.id.w, out.stable.size(), out.stable.begin());
+            out.x = c.xz.x;
+            out.z = c.xz.y;
+            out.channel = c.channel;
+            out.density = c.density;
+            out.threshold = c.threshold;
+            out.draw = c.draw;
+            out.accepted = c.accepted;
+            out.standIndex = c.standIndex;
+            out.stand = c.stand;
+            out.species = c.species;
+            out.scale = c.scale;
+            return result;
+        }
         if (a.verb == Verb::Footprint) {
             if (m_tool == Tool::Channels) {
                 if (!doc || !BrushOnLandscape())

@@ -324,6 +324,8 @@ cmake --build out/build/linux-Release --target GameProject_paks
 cmake --build out/build/linux-Release --target GameProject
 ```
 
+Standalone development builds can [reload GameCode during play](docs/game_hot_reload.md) with `-DTOURMALINE_HOT_RELOAD=ON`. The default sample links gameplay statically.
+
 Then launch `GameProject.exe` (Windows) or `./GameProject` (Linux) **from its build directory**. Cooking is intentionally explicit (`GameProject_paks`), not a side effect of compiling `GameProject`. The viewer can also launch other cooked content with `App --pak <file.pak>` or `App --project <file.tapp>`.
 
 **Run a repeatable renderer benchmark (optional):** build the standalone `Benchmark` target from the same configured build directory. It needs a cooked pak or `.tapp` and a GPU-capable environment; it does not run an interactive sample/game loop. From the repository root:

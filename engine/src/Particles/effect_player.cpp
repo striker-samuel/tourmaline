@@ -177,9 +177,10 @@ void EffectPlayer::record(smvk::ResourceManager& ctx,
             if (b.stats().expired) {
                 b.collect(ctx, flight);
                 r.sinks[sink] = b.stats();
-                if (b.stats().hasMeasurement && b.stats().measured.expired) {
+                if (!b.stats().counts.granted ||
+                    (b.stats().hasMeasurement && b.stats().measured.expired)) {
                     b.destroy(rg, budget);
-                    r.sinks[sink].bytes = 0;
+                    r.sinks[sink].bytes = r.sinks[sink].poseBytes = 0;
                 }
             }
         }
@@ -202,7 +203,14 @@ void EffectPlayer::record(smvk::ResourceManager& ctx,
                     continue;
                 }
                 auto& b = p->bursts[sink];
-                if (!b.create(ctx, rg, flights, *binding, budget, launch.strict)) {
+                if (!b.create(ctx,
+                              rg,
+                              flights,
+                              *binding,
+                              budget,
+                              launch.strict,
+                              binding->plan.kernel == Kernel::Surface ? launch.surfaceVertices
+                                                                      : 0)) {
                     auto& info = r.sinks[sink];
                     info = b.stats();
                     info.key = binding->plan.key;

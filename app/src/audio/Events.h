@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace app::audio {
@@ -14,7 +15,8 @@ namespace app::audio {
 // Destroy emitters before the host shuts down (GameBehaviour::onStop).
 struct IEmitter {
     virtual ~IEmitter() = default;
-    virtual bool post(const char* event) = 0;
+    // Omit the duration to use the authored transition.
+    virtual bool post(const char* event, std::optional<float> fadeSeconds = std::nullopt) = 0;
     virtual bool setSwitch(const char* group, const char* value) = 0;
     virtual bool setParameter(const char* name, float value) = 0;
     virtual bool stop() = 0;

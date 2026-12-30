@@ -161,6 +161,8 @@ bool EditorApp::OpenProject(const std::string& dir) {
         Log("Not a project (no " + std::string(kProjMarker) + "): " + root);
         return false;
     }
+    if (root != m_projectRoot && !AllowHullReplacement())
+        return false;
     if (root != m_projectRoot &&
         (m_stateGraph.Dirty() || m_prefab.dirty || m_effect.dirty || !m_cueEdits.empty())) {
         Log("Save or discard pending asset edits before changing projects.");
@@ -209,6 +211,8 @@ bool EditorApp::OpenProject(const std::string& dir) {
     m_showPrefabWindow = false;
     ++m_tcpScene;
     ++m_projectGeneration;
+    m_showLevelPages = false;
+    m_levelPanel.reset();
     m_assetUpdateGuid.clear();
     m_animationSourceChanged = false;
     m_assetChanges = {};
@@ -365,7 +369,7 @@ std::string EditorApp::CreateSceneAsset(const std::string& dir) {
     m_assetsSel = path.generic_string();
     m_assetsSelSet = {m_assetsSel};
     Log("New scene: created '" + path.generic_string() + "'.");
-    if ((m_world && m_tourDirty) || m_prefab.dirty) {
+    if ((m_world && TourDirty()) || m_prefab.dirty) {
         Log("New scene: current scene/prefab has unsaved work; created and "
             "selected the new scene without switching. Save the current "
             "scene before opening it.");

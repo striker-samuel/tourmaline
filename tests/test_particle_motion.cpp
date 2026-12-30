@@ -3,6 +3,7 @@
 #include <Engine/Particles/effect_document.h>
 #include <Engine/Particles/effect_plan.h>
 #include <Engine/Particles/effect_player.h>
+#include <Engine/Renderer/mesh.h>
 #include <array>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
@@ -39,6 +40,14 @@ static void TestCookedEffect() {
     EffectPlan fx;
     check(decodeEffect(bytes, fx, err) && fx.sinks.size() == 5 && err.empty(), "mixed decode");
     auto rev = fx.revision;
+    auto flex = doc;
+    flex.graph.programs.at(4).target = skinnedPanel;
+    EffectPlan skin;
+    check(cookEffect("mixed", serialize(flex), again, err) && decodeEffect(again, skin, err) &&
+              skin.sinks[2].binding->source.triangles.size() == 4 &&
+              skin.sinks[2].binding->plan.key == fx.sinks[2].binding->plan.key &&
+              skin.sinks[2].binding->plan.target == skinnedPanel && skin.revision != rev,
+          "cooked skin uses the surface kernel");
     check(fx.sinks[1].binding->targets.size() == 256 &&
               fx.sinks[2].binding->source.triangles.size() == 2 &&
               fx.sinks[3].binding->shards.size() == 256,
@@ -273,6 +282,40 @@ int main() try {
               "barycentric");
     }
     check(std::abs(first - 16384) < 400, "area weights");
+    // Independent analytic two-joint reference, including zero and
+    // unnormalized weights. Palette samples are independent of rendering.
+    const glm::vec3 bind[] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    const tour::PackedSkinInfluences weights[] = {{7, 0}, {0x100, 0x0301}, {1, 1}};
+    const glm::mat4 palette[] = {glm::mat4(1), glm::translate(glm::mat4(1), {0, 0, 2})};
+    glm::vec4 pose[3];
+    check(!skinSurface(bind, weights, std::span(palette).first(1), pose) &&
+              !skinSurface(bind, weights, palette, std::span(pose).first(2)) &&
+              skinSurface(bind, weights, palette, pose) && pose[0] == glm::vec4(0, 0, 0, 1) &&
+              pose[1] == glm::vec4(1, 0, 1.5f, 1) && pose[2] == glm::vec4(0, 1, 2, 1),
+          "packed skin contract");
+    const uint32_t face[] = {0, 1, 2};
+    const auto cloth = surface(bind, face, 11);
+    const Attachment bary{11, 0, {.25f, .5f, .25f}};
+    Tracker skinTracker;
+    auto advanceSkin = [&](std::span<const glm::vec4> positions) {
+        skinTracker.tick(&cloth, bary, glm::mat4(1), .2f, 4.f, false, positions);
+    };
+    advanceSkin(pose);
+    auto point = glm::vec3(.5f, .25f, 1.25f) + .2f * glm::normalize(glm::vec3(-1.5f, -2.f, 1.f));
+    check(skinTracker.valid && glm::distance(skinTracker.state.position, point) < 1e-5f,
+          "deformed normal");
+    auto prior = skinTracker;
+    advanceSkin({});
+    check(skinTracker.released && skinTracker.state.position == prior.state.position,
+          "missing stream");
+    skinTracker = prior;
+    advanceSkin(std::span(pose).first(2));
+    check(skinTracker.released, "short stream");
+    skinTracker = prior;
+    pose[2] = pose[1];
+    advanceSkin(pose);
+    check(skinTracker.released && skinTracker.state.position == prior.state.position,
+          "collapsed face");
     auto a = attach(mesh, 5, 0);
     auto& t = mesh.triangles[a.triangle];
     Tracker tracker;

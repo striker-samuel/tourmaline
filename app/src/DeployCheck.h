@@ -3,9 +3,9 @@
 
 #pragma once
 // THE DEPLOYMENT VALIDATION GATE (pre-graphics, the checklist's
-// runtime contract): a project launch PROVES its deployment before
+// runtime contract): each launch proves its deployment before
 // any Vulkan/window work —
-//   1. every manifest-listed pak EXISTS (an incomplete deployment is
+//   1. every selected pak exists (an incomplete deployment is
 //      a loud, actionable failure, never a half-booted window);
 //   2. a CONTENT-ADDRESSED pak name (<stem>-<fnv1a64 16hex>.pak)
 //      matches the file's ACTUAL bytes (the deployment contract: a
@@ -14,9 +14,8 @@
 //   3. an ENGINE SHADER SOURCE exists (the engine-shaders.pak package
 //      or the loose dev tree — the mandatory dependency of every
 //      graphics host).
-// Integrity beyond the name check (magic/footer/CRC) is the preload's
-// PakReader::Open; this gate runs FIRST, cheap-to-loud, so a broken
-// deployment never reaches app initialization.
+// OpenFile and VerifyAll check the directory and all stored pages
+// before preload. The regular reader keeps its lazy fetch policy.
 
 #include <string>
 

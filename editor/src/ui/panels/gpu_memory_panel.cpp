@@ -7,13 +7,25 @@
 #include <Engine/Renderer/texture_streamer.h>
 
 namespace editor {
-tcp::MemoryInfo EditorApp::ReadGpuMemory() {
+tcp::MemoryInfo EditorApp::ReadGpuMemory(bool uploadsOnly) {
     const auto& config = tour::config::Runtime();
     tcp::MemoryInfo info{};
+    info.uploadsOnly = uploadsOnly;
     info.editorProfile = m_editorGpuProfile;
     info.geometry = config.GeometryBytes();
     info.textures = config.textureHeap;
     info.workingSet = config.TextureWorkingSet();
+    info.bulkInitial = config.bulkRingInitial;
+    info.bulkLimit = config.bulkRingCapacity;
+    if (m_context) {
+        const auto upload = m_context->GetUploadRingMemory();
+        info.frameRings = upload.frameBytes;
+        info.compactRings = upload.compactBytes;
+        info.largeRings = upload.largeBytes;
+        info.retiringRings = upload.retiringBytes;
+    }
+    if (uploadsOnly)
+        return info;
     if (m_context) {
         for (const auto& heap : m_context->GetGpuMemoryInfo()) {
             if (!heap.deviceLocal || heap.heapSizeBytes <= info.capacity)
@@ -45,7 +57,7 @@ void EditorApp::DrawGpuMemoryPanel() {
         return;
 
     constexpr auto title = "GPU Memory";
-    ImGui::SetNextWindowSize(ImVec2(408, 424), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(420, 596), ImGuiCond_FirstUseEver);
     m_panelWindows.prepare(title, true);
     if (m_requestedPanel == title)
         ImGui::SetNextWindowFocus();
@@ -91,23 +103,38 @@ void EditorApp::DrawGpuMemoryPanel() {
         } else
             ImGui::TextDisabled("Streaming inactive");
 
+        auto row = [](const char* name, uint64_t bytes) {
+            ImGui::TableNextColumn();
+            ImGui::TextWrapped("%s", name);
+            ImGui::TableNextColumn();
+            ImGui::Text("%.0f MiB", bytes / mib);
+        };
+        ImGui::SeparatorText("Upload staging");
+        if (ImGui::BeginTable(
+                "Staging", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
+            row("Frame", m.frameRings);
+            row("Compact", m.compactRings);
+            row("Large", m.largeRings);
+            row("Awaiting release", m.retiringRings);
+            ImGui::EndTable();
+        }
+        ImGui::TextDisabled("Mapped capacity across all producers");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Includes mapped ring buffers only. Staging may use system memory.\n"
+                              "Each producer has its own bulk upload limit.");
+
         ImGui::SeparatorText("Startup limits");
         ImGui::Text("Profile    %s", m.editorProfile ? "Editor" : "Runtime");
         if (ImGui::BeginTable(
                 "Limits", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
-            auto row = [](const char* name, uint64_t bytes) {
-                ImGui::TableNextColumn();
-                ImGui::TextWrapped("%s", name);
-                ImGui::TableNextColumn();
-                ImGui::Text("%.0f MiB", bytes / mib);
-            };
             row("Static geometry", m.geometry);
             row("Texture pool", m.textures);
             row("Texture target", m.workingSet);
+            row("Bulk per producer", m.bulkLimit);
             ImGui::EndTable();
         }
-        ImGui::TextWrapped("The texture target is inside the pool. The remaining space covers mip "
-                           "replacements and alignment.");
+        ImGui::TextWrapped(
+            "The texture pool reserves space above the target for mip replacements and alignment.");
         if (m.editorProfile && m.capacity && m.capacity <= 8192 * uint64_t(mib))
             ImGui::TextWrapped(
                 "For smaller budgets set TOURMALINE_EDITOR_GPU_PROFILE=runtime before launch.");

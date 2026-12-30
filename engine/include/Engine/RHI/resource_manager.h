@@ -81,6 +81,9 @@ bool SupportsMeshShaders();
 uint32_t IndirectFirstInstanceLimit();
 // Zero unless a GPU-written draw count and nonzero firstInstance are legal.
 uint32_t CountedIndirectLimit();
+// Counted mesh draws using the shader-visible draw index. Zero unless all
+// three optional features (multi-draw, count and draw parameters) are enabled.
+uint32_t CountedMeshIndirectLimit();
 
 // VK_EXT_mesh_shader device limits, queried from
 // VkPhysicalDeviceMeshShaderPropertiesEXT at device creation (all zeros when
@@ -239,12 +242,11 @@ class ResourceManager {
                             size_t dest_offset = 0);
     // Bulk table-driven staged copy (the load-time batched counterpart of
     // UploadDataToBuffer): ONE content blob + a table of {srcOffset,
-    // dstOffset, size} entries (BufferBulkCopy, smvk.h). The backend stages
-    // 512 MB blobs — one memcpy pass, one command buffer, one submit and one
-    // barrier set per blob — instead of one ring allocation + barrier per
-    // entry. Bytes are staged during the call, so `content` only has to stay
-    // valid until it returns. The table itself is caller-trusted (bounds
-    // cannot be checked against an opaque blob). Returns false only for an
+    // dstOffset, size} entries (BufferBulkCopy, smvk.h). Supply valid source
+    // ranges and non-overlapping destinations. The backend stages the bytes
+    // during the call and submits each chunk independently. Adjacent
+    // destinations share a copy region, so prefer destination order.
+    // The content can be released on return. Returns false only for an
     // invalid dst/content.
     bool BulkCopyBuffer(BufferHandle dst,
                         const void* content,
@@ -434,25 +436,22 @@ class ResourceManager {
     uint64_t RayTracingMaterialAddress() const;
     void ClearRayTracingWorld();
     void FlushUploads();
-    // Shard-local flush: submits ONLY the calling thread's upload-streamer
-    // shard (the same-thread `flushLocal` escape hatch, see UploadStreamer).
-    // This is the completion-ticket primitive for a cross-thread producer
-    // (a background page/asset loader that leased its own pool shard): it
-    // records uploads into its shard and flushes them HERE, on its own
-    // thread, so the render thread's FlushUploads() never has to drain a
-    // shard that another thread is actively recording into. No quiescence
-    // requirement beyond the caller's own shard.
+    // Submit only this producer's rings. Abandoned destinations have no
+    // last draw to retire against, so retain them through both the transfer
+    // and graphics ownership acquire. A default fence is already retired.
     void FlushUploadsLocal();
+    struct UploadFence {
+        uint64_t transfer = 0;
+        uint64_t graphics = 0;
+    };
+    [[nodiscard]] UploadFence FlushUploadsTracked();
+    [[nodiscard]] bool UploadsRetired(UploadFence point) const;
     // Flush + block until every upload batch (transfer + graphics acquire)
     // has retired. Required before destroying resources that may still be
     // referenced by unflushed streamer batches (e.g. a failed pak import
     // that drops its partial cluster).
     void WaitForUploads();
-    // Shard-local wait (see FlushUploadsLocal): drains the calling thread's
-    // shard then blocks until it retires. The failure-path counterpart for a
-    // background producer that must destroy the partial cluster it just
-    // uploaded — never the global WaitForUploads(), which requires every
-    // shard quiescent (other streaming bins are still recording).
+    // Blocking teardown after the calling producer stops recording.
     void WaitForUploadsLocal();
     // Sampler cache – deduplicates by description, returns stable
     // index into the global sampler descriptor array
@@ -501,6 +500,8 @@ class ResourceManager {
     // heap sizes). Cheap (VMA throttles OS queries internally); safe to
     // call once per frame for the debug UI / console stats.
     std::vector<GpuMemoryHeap> GetGpuMemoryInfo() const;
+    // Independent atomic samples. Never waits for producers or GPU completion.
+    UploadRingMemory GetUploadRingMemory() const;
 
     // Low-rate advisory pressure/spill warning (no eviction claim or automatic action).
     GpuMemoryWarningResult PollGpuMemoryWarning(double elapsedSeconds);

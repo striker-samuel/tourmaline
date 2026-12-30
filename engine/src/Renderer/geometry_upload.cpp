@@ -13,6 +13,62 @@
 #include <Engine/Renderer/geometry_upload.h>
 #include <Engine/Renderer/vertex_pack.h>
 
+#include <stdexcept>
+
+namespace tour {
+
+void GeometryCopyQueue::Append(smvk::BufferHandle dst,
+                               const void* src,
+                               std::vector<smvk::BufferBulkCopy>&& copies,
+                               smvk::PipelineStage stages,
+                               smvk::AccessFlags access) {
+    if (!copies.empty())
+        tables_.push_back({dst, src, std::move(copies), stages, access});
+}
+
+bool GeometryCopyQueue::Submit(smvk::ResourceManager& ctx, size_t& budget) {
+    while (table_ < tables_.size()) {
+        auto& table = tables_[table_];
+        auto& ranges = table.ranges;
+        const size_t first = range_;
+        size_t remaining = budget & ~size_t(3);
+        if (!remaining)
+            return false;
+        while (range_ < ranges.size() && ranges[range_].size <= remaining) {
+            remaining -= ranges[range_].size;
+            ++range_;
+        }
+        // Keep the entire contiguous prefix in a single recording call,
+        // including a partial final range. Restore its unsent suffix in place.
+        const bool split = remaining && range_ < ranges.size();
+        const size_t count = range_ - first + size_t(split);
+        smvk::BufferBulkCopy suffix{};
+        if (split) {
+            suffix = ranges[range_];
+            suffix.srcOffset += remaining;
+            suffix.dstOffset += remaining;
+            suffix.size -= remaining;
+            ranges[range_].size = remaining;
+            remaining = 0;
+        }
+        if (!ctx.BulkCopyBuffer(table.dst,
+                                table.source,
+                                std::span(ranges).subspan(first, count),
+                                table.stages,
+                                table.access))
+            throw std::runtime_error("district geometry staging failed");
+        budget = (budget & size_t(3)) + remaining;
+        if (split)
+            ranges[range_] = suffix;
+        if (range_ == ranges.size()) {
+            ++table_;
+            range_ = 0;
+        }
+    }
+    return true;
+}
+} // namespace tour
+
 namespace smvk {
 
 // ---- the retirement helpers (moved from cluster.cpp) -----------------------
@@ -61,7 +117,8 @@ void DeferFreeStaticMeshRanges(ResourceManager* ctx,
 std::vector<StaticGeometryUpload> UploadStaticGeometry(
     ResourceManager& ctx,
     const void* content,
-    std::span<const StaticGeometrySource> sources) {
+    std::span<const StaticGeometrySource> sources,
+    ::tour::GeometryCopyQueue* deferred) {
     std::vector<StaticGeometryUpload> uploaded;
     if (!content || sources.empty())
         return uploaded;
@@ -160,10 +217,9 @@ std::vector<StaticGeometryUpload> UploadStaticGeometry(
     }
 
     // =========================================================================
-    // 3. THREE table-driven bulk uploads straight from `content` — the
-    //    sources are packed-SoA subranges of one blob (the loaded pak
-    //    image), so this is pure offset math: no AoS parse, no
-    //    conversion, no intermediate vectors.
+    // 3. Build one copy table per populated heap. Positions and shading
+    //    are always paired. Lightmap and index streams are optional.
+    //    Source offsets address the cooked image directly.
     // =========================================================================
     std::vector<BufferBulkCopy> posCopies;
     std::vector<BufferBulkCopy> shadeCopies;
@@ -178,9 +234,10 @@ std::vector<StaticGeometryUpload> UploadStaticGeometry(
         if (src.vertexCount == 0)
             continue; // degenerate empty mesh: nothing to copy
         const MeshRange& r = ranges[i];
-        posCopies.push_back(BufferBulkCopy{size_t(src.posSrc),
-                                           size_t(r.vertexBase) * sizeof(::tour::PackedVertexPosition),
-                                           size_t(src.vertexCount) * sizeof(::tour::PackedVertexPosition)});
+        posCopies.push_back(
+            BufferBulkCopy{size_t(src.posSrc),
+                           size_t(r.vertexBase) * sizeof(::tour::PackedVertexPosition),
+                           size_t(src.vertexCount) * sizeof(::tour::PackedVertexPosition)});
         shadeCopies.push_back(
             BufferBulkCopy{size_t(src.shadeSrc),
                            size_t(r.vertexBase) * sizeof(::tour::PackedVertexShading),
@@ -197,29 +254,39 @@ std::vector<StaticGeometryUpload> UploadStaticGeometry(
                                                size_t(src.indexCount) * sizeof(uint32_t)});
         }
     }
-    ctx.BulkCopyBuffer(staticVertexFmtHeap.m_staticVertexPosBuffer,
-                       content,
-                       posCopies,
-                       PipelineStageBit_Vertex,
-                       AccessFlags::VertexAttributeRead);
-    ctx.BulkCopyBuffer(staticVertexFmtHeap.m_staticVertexShadingBuffer,
-                       content,
-                       shadeCopies,
-                       PipelineStageBit_Vertex,
-                       AccessFlags::VertexAttributeRead);
+    auto submit = [&](BufferHandle dst,
+                      const void* src,
+                      std::vector<BufferBulkCopy>& ranges,
+                      PipelineStage stages,
+                      AccessFlags access) {
+        if (deferred)
+            deferred->Append(dst, src, std::move(ranges), stages, access);
+        else
+            ctx.BulkCopyBuffer(dst, src, ranges, stages, access);
+    };
+    submit(staticVertexFmtHeap.m_staticVertexPosBuffer,
+           content,
+           posCopies,
+           PipelineStageBit_Vertex,
+           AccessFlags::VertexAttributeRead);
+    submit(staticVertexFmtHeap.m_staticVertexShadingBuffer,
+           content,
+           shadeCopies,
+           PipelineStageBit_Vertex,
+           AccessFlags::VertexAttributeRead);
     if (!lmCopies.empty()) {
-        ctx.BulkCopyBuffer(staticVertexFmtHeap.m_staticVertexLightmapBuffer,
-                           content,
-                           lmCopies,
-                           PipelineStageBit_All,
-                           AccessFlags::ShaderRead);
+        submit(staticVertexFmtHeap.m_staticVertexLightmapBuffer,
+               content,
+               lmCopies,
+               PipelineStageBit_All,
+               AccessFlags::ShaderRead);
     }
     if (!idxCopies.empty()) {
-        ctx.BulkCopyBuffer(staticVertexFmtHeap.m_staticIndexBuffer,
-                           content,
-                           idxCopies,
-                           PipelineStageBit_Vertex,
-                           AccessFlags::IndexRead);
+        submit(staticVertexFmtHeap.m_staticIndexBuffer,
+               content,
+               idxCopies,
+               PipelineStageBit_Vertex,
+               AccessFlags::IndexRead);
     }
     return uploaded;
 }

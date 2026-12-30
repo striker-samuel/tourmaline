@@ -112,18 +112,8 @@ bool SphereVisible(float4 s, GpuSceneInstance inst, View view) {
     return true;
 }
 bool ConeCulled(Cluster c, GpuSceneInstance inst, View view) {
-    if (!all(isfinite(c.c)) || !all(isfinite(c.d)) ||
-        c.c.w >= 1.0f || c.c.w < -1.0f) return false;
-    float3 x=inst.basisX.xyz, y=inst.basisY.xyz, z=inst.basisZ.xyz;
-    float3 a=cross(y,z), b=cross(z,x), d=cross(x,y);
-    float det=dot(x,a);
-    if (!isfinite(det) || abs(det)<1e-12f) return false;
-    float3 axis=(a*c.d.x+b*c.d.y+d*c.d.z)/det;
-    float3 apex=DoubleFloatRelative(inst.worldPosition,view.origin)+
-                x*c.c.x+y*c.c.y+z*c.c.z;
-    float al=dot(axis,axis), pl=dot(apex,apex);
-    if (!isfinite(al)||!isfinite(pl)||al<1e-12f||pl<1e-12f) return false;
-    return dot(axis*rsqrt(al),apex*rsqrt(pl))>=c.c.w;
+    return GfxObjectConeCulled(c.c, c.d.xyz, inst.basisX.xyz, inst.basisY.xyz, inst.basisZ.xyz,
+                               DoubleFloatRelative(inst.worldPosition, view.origin));
 }
 // Meshlet-level reversed-Z MIN Hi-Z occlusion: project the cluster sphere and
 // reject it when its nearest depth sits behind every covered Hi-Z texel.

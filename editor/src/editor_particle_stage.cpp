@@ -319,9 +319,13 @@ void EditorApp::RecordParticleStage(uint32_t flight) {
         }
         bool depthWritten = false;
         for (auto& [id, burst] : gpu.bursts) {
-            if (!burst.prepare(ctx, rg, flight, state.tick, frame.viewProj, [](uint32_t t) {
+            tour::motion::PoseProvider source;
+            if (auto it = lab.graph.programs.find(id);
+                it != lab.graph.programs.end() && it->second.target == "surface.panel")
+                source = [](uint32_t t) {
                     return tour::motion::Sample{tour::motion::panelPose(t), 1, false};
-                }))
+                };
+            if (!burst.prepare(ctx, rg, flight, state.tick, frame.viewProj, source))
                 continue;
             auto& pass = rg.AddPass("LabMesh");
             auto load = rendered ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear;

@@ -18,8 +18,19 @@ file(GLOB_RECURSE EDITOR_SOURCES CONFIGURE_DEPENDS
 # code as the real editor, without compiling the editor twice.
 list(REMOVE_ITEM EDITOR_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 add_library(EditorCore OBJECT ${EDITOR_SOURCES})
+target_link_libraries(EditorCore PUBLIC tourmaline_thumbnails)
 add_executable(Editor src/main.cpp)
 target_link_libraries(Editor PRIVATE EditorCore)
+# Only this panel accesses an opt-in authoring workspace. No game host or
+# normal project save depends on a running service or its wire bindings.
+if(TARGET world_repository)
+    target_link_libraries(EditorCore PUBLIC world_repository)
+    set_property(SOURCE src/editor_level_pages.cpp APPEND PROPERTY COMPILE_DEFINITIONS TOURMALINE_LEVEL_PAGES=1)
+    if(TARGET world_repository_ipc)
+        target_link_libraries(EditorCore PUBLIC world_repository_ipc)
+        set_property(SOURCE src/editor_level_pages.cpp APPEND PROPERTY COMPILE_DEFINITIONS TOURMALINE_WORLD_SERVICE=1)
+    endif()
+endif()
 
 # Keep shipped presets separate from edits in the user's asset directory.
 add_custom_command(TARGET Editor POST_BUILD
@@ -35,28 +46,7 @@ target_include_directories(tourmaline_editor_entry INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(EditorCore PUBLIC tourmaline_editor_entry)
 
-# Only the application entry TU looks up the chosen symbol. The editor
-# core and CPU fixtures can always link without a game implementation.
-function(_tourmaline_editor_link HOST_TARGET GAME_TARGET DEFINITION)
-    if(NOT TARGET "${HOST_TARGET}" OR NOT TARGET "${GAME_TARGET}")
-        message(FATAL_ERROR "Editor and game target ${GAME_TARGET} must exist before linking")
-    endif()
-    get_property(_entry TARGET "${HOST_TARGET}" PROPERTY TOURMALINE_GAME_ENTRY)
-    if(_entry)
-        message(FATAL_ERROR "Editor already has a game entry (${_entry}). Select exactly one.")
-    endif()
-    set_property(TARGET "${HOST_TARGET}" PROPERTY TOURMALINE_GAME_ENTRY "${GAME_TARGET}")
-    target_link_libraries("${HOST_TARGET}" PRIVATE ${GAME_TARGET})
-    target_compile_definitions("${HOST_TARGET}" PRIVATE ${DEFINITION}=1)
-endfunction()
-
-function(tourmaline_editor_link_game GAME_TARGET)
-    _tourmaline_editor_link(Editor "${GAME_TARGET}" TOURMALINE_EDITOR_GAME_LINKED)
-endfunction()
-
-function(tourmaline_editor_link_play_v1 GAME_TARGET)
-    _tourmaline_editor_link(Editor "${GAME_TARGET}" TOURMALINE_EDITOR_PLAY_V1_LINKED)
-endfunction()
+include(GameEntry.cmake)
 
 target_compile_definitions(EditorCore PUBLIC ENGINE_VULKAN)
 
@@ -244,3 +234,9 @@ add_custom_command(TARGET Editor POST_BUILD
             "$<TARGET_FILE_DIR:Editor>/content/shaders"
     COMMENT "Syncing compiled shaders next to Editor.exe"
 )
+
+# Optional native syntax check for tools/editor_cli.py.
+add_executable(EditorValidate validate_tour.cpp)
+target_link_libraries(EditorValidate PRIVATE engine source_import)
+set_target_properties(EditorValidate PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+tourmaline_stage_sdl3(EditorValidate)

@@ -15,8 +15,9 @@ parameter block and a target resource. No shader code comes from the asset.
   the original triangle ID. Attachment is independent of render LOD and
   visibility. A release holds the last valid position for the release tick
   then coasts with the speed-limited velocity. A missing provider or changed
-  topology releases the burst. Skinning is deferred until a visibility-independent
-  source of deformed positions is available.
+  topology releases the burst. The **Skinned panel** target uses two joints
+  on a six-vertex simulation mesh. The editor and cooked player evaluate
+  it at each attachment tick, even when no draw survives culling.
 
 The host reserves from a world slot budget that includes continuous mesh occupancy.
 Use stable instance and sink order when admitting simultaneous requests.
@@ -80,6 +81,53 @@ no errors. Maximum wall position deviation from the CPU reference was
 panel test paused and culled the source, sampled every third presentation
 tick, then released on schedule or on source removal. Maximum deviation
 including coasting was 0.0204 mm.
+
+## Deformed attachments
+
+In Particles, select an emitter and choose **Behavior → Skinned panel**.
+Solo the emitter, pause and step through the bend. The release time (seconds),
+normal offset (metres) and maximum launch speed (metres per second) are the
+same controls used for a rigid surface. `particle S motion ID skinned` selects
+the same serialized target over authenticated editor TCP.
+
+For a custom mesh, build the area distribution from the fixed bind pose
+and retain its source vertex indices. Set `Launch::surfaceVertices` to
+the source vertex count and supply `Launch::pose`. The provider receives
+burst age in ticks. It returns the topology revision, mesh transform and
+a span of mesh-local float4 positions in the original order. Use
+`skinSurface` with the palette for that tick and the engine's packed joint
+indices and weights, or provide other deformed positions directly. Sample
+the animation independently of rendering. Reuse scratch space on the next
+callback. The player copies each pose before requesting the next one.
+Keep one simulation topology per launch. Models with different topology
+require separate launches.
+
+Only deformed targets reserve position storage, bounded by 65,536 vertices
+per source and 16 MiB per world by default. Storage is 16 bytes times
+vertices times eight catch-up steps times flights. Each step reads its own
+range through the parameter block. The shader looks up the three indexed
+vertices and uses the deformed face normal. The CPU never walks particle
+slots. A missing, nonfinite or short stream prevents a new burst and
+releases already attached particles at their last valid positions.
+After release the provider is no longer sampled.
+
+28 December 2026 on the same GPU, Release, shared cache. The test used the
+512×320 lab with 4,096 pieces, three sets of 120 warm-up and 600 measured
+frames each. Median per-run p50/p95 in **microseconds** follows. The hidden
+case culls all pieces while the same simulation keeps ticking.
+
+| Panel | Logical bytes | CPU declaration | Whole GPU frame |
+| --- | ---: | ---: | ---: |
+| Rigid | 706,504 | 3.40 / 3.90 | 28.93 / 29.31 |
+| Skinned | 708,168 | 3.90 / 4.60 | 28.90 / 29.34 |
+| Skinned, hidden | 708,168 | 3.80 / 4.10 | 19.17 / 19.58 |
+
+These timings cover a six-vertex source with two flights. Larger simulation
+meshes cost more to skin and upload. The separate validation test exercised
+eight-tick catch-up, a paused and mirrored source, culling, short poses,
+budget refusal, restart and timed release. Maximum skinned position error
+through coasting was 0.0153 mm. The editor mouse and TCP test checked
+repeatable paused pixels, movement, undo and redo with zero dropped pieces.
 
 ## Screen break
 

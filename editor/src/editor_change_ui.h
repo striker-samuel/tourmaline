@@ -11,6 +11,10 @@ struct ChangeColors {
     ImVec4 pending{1, .68f, .33f, 1}, inherited{.75f, .66f, 1, 1}, conflict{1, .53f, .50f, 1};
 };
 inline ChangeColors changeColors;
+struct FeedbackColors {
+    ImVec4 warning{1, .84f, .4f, 1}, success{.57f, .9f, .71f, 1};
+};
+inline FeedbackColors feedbackColors;
 
 // Stable IDs keep tabs, keyboard focus and popups when a draft becomes dirty.
 // The same asterisk remains visible without relying on colour alone.

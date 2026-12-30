@@ -730,6 +730,7 @@ smvk::TextureHandle SourceSceneImporter::loadTextureForImage(int imageIndex, int
             const std::vector<uint8_t>* stored = cluster.GetTextureSource(identity);
             if (!stored || stored->empty())
                 return {};
+            textureStreamer_->TrackPage(cluster);
             auto holder = textureStreamer_->StreamTexture(stored->data(), stored->size(), identity);
             if (!holder.valid())
                 return {};
@@ -1486,6 +1487,7 @@ void SourceSceneImporter::preloadTextures() {
     // on workers, registration back on this thread. The pool joins before
     // return, so no frames can interleave (same contract as full-res).
     if (textureStreamer_ != nullptr && cluster.ctx_ != nullptr) {
+        textureStreamer_->TrackPage(cluster);
         const auto t0 = std::chrono::steady_clock::now();
         for (Pending& p : pendings) {
             if (!p.identity.empty())
@@ -2212,14 +2214,16 @@ SourceSceneImporter::DerivedMesh SourceSceneImporter::deriveMesh(int gltfMeshInd
     if (out.canopy)
         tour::canopy::Partition(out.data);
 
-    // The triangle-count floor shared by the meshlet bake and the LOD chain:
-    // tiny meshes are a single draw anyway (see EligibleForGpuDrivenMesh).
+    // The LOD chain and ordinary meshlets use the same triangle floor.
+    // A fitted canopy card, however, can repeat thousands of times in
+    // one counted placement batch. Even a two-triangle prototype needs
+    // its complete cluster for the card mesh shader.
     const size_t triCount = out.data.indices.size() / 3;
     const bool gpuDriven = smvk::EligibleForGpuDrivenMesh(triCount);
 
     // Meshlet cook path (opt-in): builds from the optimized upload so the
     // meshlet windows match the vertex-cache-friendly triangle order.
-    if (meshletConfig.enabled && gpuDriven && !out.data.vertices.empty() &&
+    if (meshletConfig.enabled && (gpuDriven || out.canopy) && !out.data.vertices.empty() &&
         !out.data.indices.empty()) {
         std::string merr;
         smvk::MeshletStats meshletStats;
@@ -2445,8 +2449,6 @@ void SourceSceneImporter::uploadPreparedMeshes() {
             ++meshOverflowCount_;
             continue;
         }
-        if (meshDerived_[size_t(s.mesh)][size_t(s.prim)].canopy && !s.lod.shadowOnly)
-            cluster.RegisterCanopyRanges(h, uploads[i]);
         if (s.sibling < 0) {
             meshCache[size_t(s.mesh)][size_t(s.prim)] = h;
             if (!s.uri.empty()) {
@@ -2469,6 +2471,8 @@ void SourceSceneImporter::uploadPreparedMeshes() {
                     mm->meshlets = s.meshlets;
             }
         }
+        if (meshDerived_[size_t(s.mesh)][size_t(s.prim)].canopy && !s.lod.shadowOnly)
+            cluster.RegisterCanopyRanges(h, uploads[i]);
     }
 
     // Release the derived payloads (the cluster's retained uploads own the
@@ -3332,6 +3336,7 @@ size_t BuildFromMeshAsset(
             const std::vector<uint8_t>* stored = cluster.GetTextureSource(identity);
             if (!stored || stored->empty())
                 return {};
+            streamer->TrackPage(cluster);
             auto holder = streamer->StreamTexture(stored->data(), stored->size(), identity);
             if (!holder.valid())
                 return {};

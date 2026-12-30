@@ -2,6 +2,42 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#ifdef __cplusplus
+#include <algorithm>
+#include <glm/vec4.hpp>
+namespace tour::terrain_sun {
+using float4 = glm::vec4;
+using std::max;
+using std::min;
+#endif
+
+// GatherRed orders the two rows wz and xy, left to right.
+inline float SunBedBilinear(float4 h, float fx, float fy)
+{
+    float upper = h.w + fx * (h.z - h.w);
+    float lower = h.x + fx * (h.y - h.x);
+    return upper + fy * (lower - upper);
+}
+
+// Ray distance is horizontal, but penumbra is measured in elevation.
+// d tan(angle) / d angle = 1 + slope^2. A constant vertical spread
+// collapses on steep snow faces. Bound the cone above the horizon.
+inline float SunSlopeSpread(float slope)
+{
+    return min(.016f * (1.f + slope * slope), slope * .45f);
+}
+
+// Resolve the local horizon over a fraction of a height texel along
+// the sun ray. Limit the width to keep level ground lit at low sun.
+inline float SunContactWidth(float pitch, float start, float slope)
+{
+    return max(.05f, min(pitch * .065f, start * .45f) * slope);
+}
+
+#ifdef __cplusplus
+} // namespace tour::terrain_sun
+#else
+
 // Common world-space sun ray for terrain, water and lit particles. An
 // airborne receiver uses its actual altitude rather than the bed height.
 struct HeightfieldSunData
@@ -16,6 +52,28 @@ struct HeightfieldSunData
     float reach;
     float viewLimit;
 };
+
+// One R16 increment on a 5120 m bed is 7.8 cm. At grazing incidence
+// the difference of two filtered heights can be smaller still. Evaluate
+// both ends of a short ray at float precision. Centre the gather so the
+// sampler cannot round a coordinate into the neighbouring cell.
+float SunBedHeight01(uint slot, float2 uv, float invRes)
+{
+    float2 p = uv / invRes - .5f;
+    float2 center = (floor(p) + 1.f) * invRes;
+    float4 h = textures[NonUniformResourceIndex(slot)].GatherRed(samplers[2], center);
+    float2 f = frac(p);
+    return SunBedBilinear(h, f.x, f.y);
+}
+
+float SunBlockerHeight01(uint slot, float2 uv, float invRes, bool nearTap)
+{
+    // At longer distances the sun cone is wider than the filter error.
+    // Keep hardware filtering there, including the independent 8-tap groups.
+    [branch] if (nearTap)
+        return SunBedHeight01(slot, uv, invRes);
+    return textures[NonUniformResourceIndex(slot)].SampleLevel(samplers[2], uv, 0).r;
+}
 
 // Conservative upper bound over a segment, including the neighbours used
 // by bilinear filtering. Select the smallest packed level for which the
@@ -70,8 +128,10 @@ float TraceHeightfieldSun(HeightfieldSunData field, float2 uv, float groundY,
     // within that cell before opening the stride out towards the horizon.
     float start = max(.5f, pitch * lerp(.25f, .75f, smoothstep(80.f, 450.f, viewDepth)));
     float bias = max(.06f, start * .035f);
-    float spread = min(0.016f, slope * 0.45f);
-    float end = min(reach, (field.baseY + field.range - groundY) / max(slope - spread, 1e-5f));
+    float spread = SunSlopeSpread(slope);
+    float contact = SunContactWidth(pitch, start, slope);
+    // Include both widths in the upper bound, even at the highest peak.
+    float end = min(reach, (field.baseY + field.range - groundY + contact) / max(slope - spread, 1e-5f));
     if (end <= start)
         return 1.0f;
     int count = clamp(field.hfSteps, 4, 64);
@@ -97,7 +157,7 @@ float TraceHeightfieldSun(HeightfieldSunData field, float2 uv, float groundY,
         {
             float farT = TerrainRayDistance(last - 1, invCount, start, stride, extra);
             float top = TerrainSegmentMax(field, a, uv + dir * farT);
-            if (top < groundY + (slope - spread) * t + bias - 0.05f)
+            if (top < groundY + slope * t + bias - max(contact, spread * t))
                 continue;
         }
 #ifdef TERRAIN_BATCH_SUN
@@ -113,9 +173,9 @@ float TraceHeightfieldSun(HeightfieldSunData field, float2 uv, float groundY,
             {
                 float tap = TerrainRayDistance(first + j, invCount, start, stride, extra);
                 float2 at = uv + dir * tap;
-                float height = textures[NonUniformResourceIndex(slot)].SampleLevel(samplers[2], at, 0).r;
+                float height = SunBlockerHeight01(slot, at, field.invAtlasRes, first == 0 && j < 3);
                 float delta = groundY + slope * tap + bias - (field.baseY + height * field.range);
-                float radius = max(0.05f, spread * tap);
+                float radius = max(contact, spread * tap);
                 float light = smoothstep(-radius, radius, delta);
                 light = lerp(light, 1.0f, smoothstep(0.84f * reach, reach, tap));
                 visibility = min(visibility, all(saturate(at) == at) ? light : 1.f);
@@ -132,17 +192,16 @@ float TraceHeightfieldSun(HeightfieldSunData field, float2 uv, float groundY,
             float2 sampleUv = uv + dir * t;
             if (any(sampleUv < 0.0f) || any(sampleUv > 1.0f))
                 return visibility;
-            float h = textures[NonUniformResourceIndex(slot)]
-                .SampleLevel(samplers[2], sampleUv, 0).r;
+            float h = SunBlockerHeight01(slot, sampleUv, field.invAtlasRes, i < 3);
             float y = field.baseY + h * field.range;
             float clearance = groundY + slope * t + bias - y;
-            float width = max(0.05f, spread * t);
+            float width = max(contact, spread * t);
             float lit = smoothstep(-width, width, clearance);
             [branch] if (proxy > 0.f && proxy < 1.f && lit < 1.f)
             {
                 // Crossfade visibility rather than changing the height
                 // of a cliff as the camera travels through the last split.
-                float bed = textures[NonUniformResourceIndex(bedSlot)].SampleLevel(samplers[2], sampleUv, 0).r;
+                float bed = SunBlockerHeight01(bedSlot, sampleUv, field.invAtlasRes, i < 3);
                 float above = groundY + slope*t + bias - (field.baseY + bed*field.range);
                 lit = lerp(smoothstep(-width, width, above), lit, proxy);
             }
@@ -168,3 +227,4 @@ float HeightfieldSunVisibility(HeightfieldSunData field, float2 uv, float ground
         return visibility;
     return lerp(visibility, 1.f, smoothstep(.85f * field.viewLimit, field.viewLimit, viewDepth));
 }
+#endif

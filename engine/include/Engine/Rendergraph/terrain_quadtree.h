@@ -75,12 +75,36 @@ struct Refinements {
     static constexpr uint32_t Tag = 1u << 30;
     std::array<uint32_t, 4> parents{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
     uint32_t count = 0;
+    struct Cell {
+        int x, z;
+    };
+    std::array<Cell, 4> cells{};
 
-    bool Add(uint32_t parent) {
+    bool Add(uint32_t parent, int x, int z) {
         if (count == parents.size())
             return false;
+        cells[count] = {x, z};
         parents[count++] = parent;
         return true;
+    }
+    // A refined leaf has 16 segments in place of each ordinary edge.
+    // Only keep them where the adjacent leaf is also drawn refined.
+    // Global leaf coordinates make the join independent of page residency.
+    unsigned Boundary(unsigned i) const {
+        unsigned mask = 15u;
+        for (unsigned j = 0; j < count; ++j) {
+            const int dx = cells[j].x - cells[i].x;
+            const int dz = cells[j].z - cells[i].z;
+            if (dz == 0 && dx == -1)
+                mask &= ~1u;
+            if (dz == 0 && dx == 1)
+                mask &= ~2u;
+            if (dx == 0 && dz == -1)
+                mask &= ~4u;
+            if (dx == 0 && dz == 1)
+                mask &= ~8u;
+        }
+        return mask;
     }
     uint32_t Instances(uint32_t patches) const {
         return patches + count * (Children - 1);

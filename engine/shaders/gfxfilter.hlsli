@@ -343,51 +343,49 @@ bool GfxSphereInPlanes(float4 planes[6], float3 center, float radius)
     return true;
 }
 
-// Max basis-column length: turns an object-space sphere radius into a
-// conservative world radius under non-uniform scale (CPU MaxBasisScale).
-float GfxMaxBasisScale(float4x4 m)
+// The largest absolute row sum of A^T A bounds its largest eigenvalue.
+// Exact for rotation + axis scale, conservative under shear. Unlike the
+// Frobenius norm this does not inflate rigid meshlet radii by sqrt(3).
+float GfxSphereScale(float3 x, float3 y, float3 z)
 {
-    return max(
-        length(float3(m._11, m._21, m._31)),
-        max(length(float3(m._12, m._22, m._32)),
-            length(float3(m._13, m._23, m._33))));
+    float xy = abs(dot(x, y)), xz = abs(dot(x, z)), yz = abs(dot(y, z));
+    float3 rows = float3(dot(x, x) + xy + xz, dot(y, y) + xy + yz, dot(z, z) + xz + yz);
+    return sqrt(max(rows.x, max(rows.y, rows.z)));
 }
 
-// World-space normal-cone rejection (verbatim port of C++ CullCluster's
-// cone stage; meshoptimizer convention: dot(normalize(apex - eye), axis)
-// >= cutoff culls). The world axis uses the cofactor transform — the
-// same math the mesh shader uses for world normals: mul(cof/det, v)
-// == (M^-1)^T * v, so mirrored / non-uniform-scale instances cull the
-// same side the rasterizer keeps. Degenerate cones / apex-at-eye keep.
+float GfxMaxBasisScale(float4x4 m)
+{
+    return GfxSphereScale(m._m00_m10_m20, m._m01_m11_m21, m._m02_m12_m22);
+}
+
+// The cone aperture is fitted in object space. Nonuniform scales and
+// shear change that aperture, so transform the eye into object space and
+// keep the cooked apex, axis and cutoff together. originRelative is the
+// instance translation minus eye, with double-float subtraction upstream.
+bool GfxObjectConeCulled(float4 apexCutoff, float3 axis, float3 x, float3 y, float3 z,
+                         float3 originRelative)
+{
+    if (!all(isfinite(apexCutoff)) || apexCutoff.w < 0.0f || apexCutoff.w >= 1.0f)
+        return false;
+    const float3 a = cross(y, z), b = cross(z, x), c = cross(x, y);
+    const float det = dot(x, a);
+    // Mirroring reverses triangle winding. A cone fitted to the original
+    // faces cannot reject it safely. Singular transforms also stay visible.
+    if (!isfinite(det) || det <= 1e-12f)
+        return false;
+    const float3 localOffset = float3(dot(a, originRelative), dot(b, originRelative),
+                                      dot(c, originRelative)) / det;
+    const float3 toApex = apexCutoff.xyz + localOffset;
+    const float al = dot(axis, axis), dl = dot(toApex, toApex);
+    if (!isfinite(al) || !isfinite(dl) || al < 1e-12f || dl < 1e-12f)
+        return false;
+    return dot(axis * rsqrt(al), toApex * rsqrt(dl)) > apexCutoff.w + 1e-5f;
+}
+
 bool GfxConeCulled(GfxClusterData c, float4x4 model, float3 eye)
 {
-    float3x3 M3 = (float3x3) model;
-    float det = M3[0][0] * (M3[1][1] * M3[2][2] - M3[1][2] * M3[2][1])
-              - M3[0][1] * (M3[1][0] * M3[2][2] - M3[1][2] * M3[2][0])
-              + M3[0][2] * (M3[1][0] * M3[2][1] - M3[1][1] * M3[2][0]);
-    if (abs(det) < 1e-12)
-        return false; // degenerate transform: keep (raster resolves)
-    float3x3 cof;
-    cof[0][0] = (M3[1][1] * M3[2][2] - M3[1][2] * M3[2][1]);
-    cof[0][1] = -(M3[1][0] * M3[2][2] - M3[1][2] * M3[2][0]);
-    cof[0][2] = (M3[1][0] * M3[2][1] - M3[1][1] * M3[2][0]);
-    cof[1][0] = -(M3[0][1] * M3[2][2] - M3[0][2] * M3[2][1]);
-    cof[1][1] = (M3[0][0] * M3[2][2] - M3[0][2] * M3[2][0]);
-    cof[1][2] = -(M3[0][0] * M3[2][1] - M3[0][1] * M3[2][0]);
-    cof[2][0] = (M3[0][1] * M3[1][2] - M3[0][2] * M3[1][1]);
-    cof[2][1] = -(M3[0][0] * M3[1][2] - M3[0][2] * M3[1][0]);
-    cof[2][2] = (M3[0][0] * M3[1][1] - M3[0][1] * M3[1][0]);
-    float3 axisW = mul(cof / det, c.d.xyz);
-    float len2 = dot(axisW, axisW);
-    if (len2 < 1e-12)
-        return false; // degenerate cone (fallback clusters): keep
-    axisW /= sqrt(len2);
-    float3 worldApex = mul(model, float4(c.c.xyz, 1.0)).xyz;
-    float3 dvec = worldApex - eye;
-    float dl2 = dot(dvec, dvec);
-    if (dl2 < 1e-12)
-        return false; // eye at the apex: keep (avoids NaN)
-    return dot(dvec / sqrt(dl2), axisW) >= c.c.w;
+    return GfxObjectConeCulled(c.c, c.d.xyz, model._m00_m10_m20, model._m01_m11_m21,
+                               model._m02_m12_m22, model._m03_m13_m23 - eye);
 }
 
 // Per-mesh union bound over its clusters (xyz center, w radius, OBJECT
@@ -481,12 +479,7 @@ BoundProjection ProjectBound(float4 bound, float4x4 model, GfxHzbCtx ctx)
 
     // World-space bounding sphere.
     float3 wc = mul(model, float4(bound.xyz, 1.0f)).xyz;
-    // Explicit columns (._RC is row/column by position, independent of the
-    // matrix majorness): basis vectors for the world-sphere scale.
-    float bs = max(
-        length(float3(model._11, model._21, model._31)),
-        max(length(float3(model._12, model._22, model._32)),
-            length(float3(model._13, model._23, model._33))));
+    float bs = GfxMaxBasisScale(model);
     float wr = bound.w * bs;
 
     if (!(wr >= 0.0f))

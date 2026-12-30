@@ -31,6 +31,22 @@ class EditorClientTests(unittest.TestCase):
                 client.authenticate.assert_called_once_with("a" * 64)
             self.assertNotIn("a" * 64, output.getvalue())
 
+    def test_notes(self):
+        client = Mock()
+        status = "v2 ok scene=7 rev=8 total=1 dirty=0 conflict=0"
+        first = "v2 ok scene=7 rev=8 index=0 kind=hint xyz=1,2,-3 next=6 text=Caf%C3%A9%0A"
+        last = "v2 ok scene=7 rev=8 index=0 kind=hint xyz=1,2,-3 next=0 text=west"
+        client.request.side_effect = [status, first, last, status]
+        self.assertEqual(editor_tcp.inspect_notes(client, 7)["notes"],
+                         [dict(index=0, kind="hint", point=[1, 2, -3], text="Café\nwest")])
+        self.assertEqual(client.request.call_args_list[2].args, ("v2 notes 7 get 8 0 6",))
+        client.request.side_effect = [status, first, last, status.replace("rev=8", "rev=9")]
+        with self.assertRaisesRegex(ValueError, "changed"):
+            editor_tcp.inspect_notes(client, 7)
+        client.request.side_effect = [status, first.replace("next=6", "next=4")]
+        with self.assertRaisesRegex(ValueError, "chunk"):
+            editor_tcp.inspect_notes(client, 7)
+
     def test_prefab(self):
         for command in ("prefab 7 0", "prefab 7 0 row 2", "prefab 7 1 layer 2",
                         "prefab 7 1 apply 2 all", "prefab 7 1 revert 1",
@@ -141,11 +157,14 @@ class EditorClientTests(unittest.TestCase):
             ("rotate 3 55 0 -90 0", "v2 rotate 3 55 0.0 -90.0 0.0"),
             ("particle 3", "v2 particle 3"),
             ("particle 3 stage camera -15 30 7", "v2 particle 3 stage camera -15 30 7"),
+            ("particle 3 motion 2 skinned", "v2 particle 3 motion 2 skinned"),
             ("particle 3 motion 2 wall", "v2 particle 3 motion 2 wall"),
             ("particle 3 motion 2 delay .2", "v2 particle 3 motion 2 delay .2"),
             ("particle 3 stage pixels", "v2 particle 3 stage pixels"),
             ("effect 3", "v2 effect 3"),
             ("effect 3 reload", "v2 effect 3 reload"),
+            ("theme 3", "v2 theme 3"),
+            ("theme 3 evergreen", "v2 theme 3 evergreen"),
             ("workspace 3 particles", "v2 workspace 3 particles"),
             ("particle 3 node 2", "v2 particle 3 node 2"),
             ("particle 3 param 4 height -50 12.5", "v2 particle 3 param 4 height -50 12.5"),
@@ -198,8 +217,43 @@ class EditorClientTests(unittest.TestCase):
             ("textures 3 19", "v2 textures 3 19"),
             ("render 3", "v2 render 3"),
             ("memory 3", "v2 memory 3"),
+            ("memory 3 uploads", "v2 memory 3 uploads"),
+            ("thumbnail 3", "v2 thumbnail 3"),
+            ("thumbnail 3 show " + "b"*32 + " cube", "v2 thumbnail 3 show " + "b"*32 + " cube"),
+            ("thumbnail 3 save " + "c"*32 + " sphere", "v2 thumbnail 3 save " + "c"*32 + " sphere"),
+            ("thumbnail 3 close", "v2 thumbnail 3 close"),
+            ("levelpages 3 open", "v2 levelpages 3 open"),
+            ("levelpages 3 placement", "v2 levelpages 3 placement"),
+            ("levelpages 3 shelves " + "c"*32, "v2 levelpages 3 shelves " + "c"*32),
+            ("levelpages 3 group-at 7 11", "v2 levelpages 3 group-at 7 11"),
+            ("levelpages 3 shelf-at 0", "v2 levelpages 3 shelf-at 0"),
+            ("levelpages 3 review-shelf 78 1", "v2 levelpages 3 review-shelf 78 1"),
+            ("levelpages 3 share-shelf 79 " + "a"*32, "v2 levelpages 3 share-shelf 79 " + "a"*32),
+            ("levelpages 3 apply-shelf 80", "v2 levelpages 3 apply-shelf 80"),
+            ("levelpages 3 merge " + "a"*32 + " " + "b"*32,
+             "v2 levelpages 3 merge " + "a"*32 + " " + "b"*32),
+            ("levelpages 3 position " + "a"*32 + " 42 -3.25 0 1",
+             "v2 levelpages 3 position " + "a"*32 + " 42 -3.25 0 1"),
+            ("levelpages 3 review-group " + "a"*32 + " -1 0",
+             "v2 levelpages 3 review-group " + "a"*32 + " -1 0"),
+            ("levelpages 3 commit-group " + "a"*32 + " 44",
+             "v2 levelpages 3 commit-group " + "a"*32 + " 44"),
+            ("levelpages 3 preview " + "a"*32 + " 42", "v2 levelpages 3 preview " + "a"*32 + " 42"),
+            ("levelpages 3 watch " + "a"*32 + " -1 0 notify", "v2 levelpages 3 watch " + "a"*32 + " -1 0 notify"),
             ("gpu 3", "v2 gpu 3"),
             ("rayscene 3", "v2 rayscene 3"),
+            ("rayscene 3 inspect", "v2 rayscene 3 inspect"),
+            ("rayscene 3 inspect layers auto 20", "v2 rayscene 3 inspect layers auto 20"),
+            ("rayscene 3 inspect base 4 25 12", "v2 rayscene 3 inspect base 4 25 12"),
+            ("rayscene 3 stats", "v2 rayscene 3 stats"),
+            ("rayscene 3 ground", "v2 rayscene 3 ground"),
+            ("rayscene 3 rebuild-ground", "v2 rayscene 3 rebuild-ground"),
+            ("rayscene 3 rebuild-crowns", "v2 rayscene 3 rebuild-crowns"),
+            ("rayscene 3 graph", "v2 rayscene 3 graph"),
+            ("rayscene 3 rebuild", "v2 rayscene 3 rebuild"),
+            ("rayscene 3 save", "v2 rayscene 3 save"),
+            ("rayscene 3 load", "v2 rayscene 3 load"),
+            ("rayscene 3 close", "v2 rayscene 3 close"),
             ("pacing 3", "v2 pacing 3"),
             ("pacing 3 mailbox 90", "v2 pacing 3 mailbox 90"),
             ("pacing 3 fifo 0", "v2 pacing 3 fifo 0"),
@@ -213,6 +267,7 @@ class EditorClientTests(unittest.TestCase):
             ("scatter 3 -415 -8801", "v2 scatter 3 -415.0 -8801.0"),
             ("graph 3", "v2 graph 3 0"),
             ("graph 3 --move 1 2 -8 12.5", "v2 graph 3 move 1 2 -8.0 12.5"),
+            ("graph 3 --bundle 1 2 forest_2", "v2 graph 3 bundle 1 2 forest_2"),
             ("graph 3 --cursor 7", "v2 graph 3 7"),
             ("prototype 3 1 4", "v2 prototype 3 1 4"),
             ("prototype 3 1 4 add", "v2 prototype 3 1 4 add"),
@@ -237,6 +292,8 @@ class EditorClientTests(unittest.TestCase):
             ("pin 3 id " + "2b"*16, "v2 pin 3 id " + "2b"*16),
             ("pin 3 value 0", "v2 pin 3 value 0"),
             ("nearby 3 -415 -8801 4.5", "v2 nearby 3 -415.0 -8801.0 4.5"),
+            ("canopy 3 --stand -415 -8801", "v2 canopy 3 stand -415.0 -8801.0"),
+            ("canopy 3 -415 -8801", "v2 canopy 3 -415.0 -8801.0"),
             ("terrain 3 -415 -8801", "v2 terrain 3 -415.0 -8801.0"),
             ("ecotope 3 4", "v2 ecotope 3 4"),
             ("ray 3 .5 .5", "v2 ray 3 0.5 0.5"),

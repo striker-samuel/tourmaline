@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
-// Map tile page adapter for the existing SMP8 archive. Tile identity is
+// Map tile page adapter for the existing SMPA archive. Tile identity is
 // logical; one pak can store any number of tiles. Pages are individually
 // checksummed/seekable by the PakReader, not loaded as one WorldPage.
 #include <Engine/Asset/pak.h>
 #include <Engine/WorldPartition/SceneTileProvider.h>
 #include <Engine/WorldPartition/map_tile_codec.h>
 
+#include <array>
 #include <charconv>
 #include <map>
 #include <string_view>
@@ -41,9 +42,7 @@ inline bool DiscoverMapTiles(const tour::PakReader& reader,
     uint32_t expectedTiles = 0, expectedPersistent = 0;
     if (!ReadMapManifest(reader, world, expectedTiles, expectedPersistent))
         return false;
-    std::map<tour::worldpartition::WorldTileKey,
-             uint64_t,
-             tour::worldpartition::WorldTileKeyLess>
+    std::map<tour::worldpartition::WorldTileKey, uint64_t, tour::worldpartition::WorldTileKeyLess>
         found;
     const std::string prefix = "worlds/" + std::to_string(world) + "/tiles/";
     constexpr std::string_view suffix = ".mtile";
@@ -69,7 +68,8 @@ inline bool DiscoverMapTiles(const tour::PakReader& reader,
         const tour::worldpartition::WorldTileKey key{world, {x, z}};
         // The request payload identity is an archive-local slot ticket.
         // Stable spatial identity is the WorldTileKey, never this slot.
-        if (!found.emplace(key, uint64_t(entry->slot) + 1).second)
+        if (reader.FindBySlot(entry->slot) != entry || path != TilePath(key) ||
+            !found.emplace(key, uint64_t(entry->slot) + 1).second)
             return false;
     }
     if (found.size() != expectedTiles)
@@ -180,6 +180,96 @@ inline bool AddMapTiles(tour::PakWriter& writer, const CompiledMapTiles& tiles) 
             !writer.AddBlob(tour::PakAssetKind::MapTile, TilePath(tile), std::move(bytes)))
             return false;
     }
+    return true;
+}
+
+// Request slots come from DiscoverMapTiles for this exact reader. The
+// runtime owns no page database. One contiguous staging buffer can be reused
+// for successive batches. Ranges are in placements, in request order.
+struct MapTileBatchRequest {
+    std::span<const worldpartition::SceneTileDescriptor> tiles;
+    size_t maxPlacements = kMaxPlacementsPerTile;
+};
+struct MapTileUploadRange {
+    size_t first{}, count{};
+    bool valid{};
+    std::span<const CookedMapPlacement> records(std::span<const CookedMapPlacement> storage) const {
+        if (!valid || first > storage.size() || count > storage.size() - first)
+            return {};
+        return storage.subspan(first, count);
+    }
+};
+
+// Returns the number of completed requests. An invalid page produces an
+// invalid range without invalidating its neighbours. A short batch means
+// the next page needs more room. Resume with tiles.subspan(completed).
+inline size_t ReadMapTileBatch(const PakReader& reader,
+                               MapTileBatchRequest request,
+                               std::vector<CookedMapPlacement>& storage,
+                               std::span<MapTileUploadRange> ranges) {
+    storage.clear();
+    const auto count = std::min(request.tiles.size(), ranges.size());
+    const auto lookup = [&](size_t i) -> const PakTocEntry* {
+        const auto& d = request.tiles[i];
+        if (!d.tile.world || !d.contentId || d.contentId - 1 > UINT32_MAX)
+            return nullptr;
+        const auto* entry = reader.FindBySlot(uint32_t(d.contentId - 1));
+        if (!entry || entry->kind != PakAssetKind::MapTile ||
+            std::string_view(entry->path).ends_with("/persistent.mtile"))
+            return nullptr;
+        return entry;
+    };
+    // Compile separate file and resident loops. The hot resident path
+    // needs just a slot lookup and the verified borrowed span.
+    const auto read = [&](auto payload) {
+        for (size_t i = 0; i < count; ++i) {
+            auto& range = ranges[i];
+            range = {storage.size(), 0, false};
+            try {
+                auto page = payload(i);
+                if (page.empty())
+                    continue;
+                const auto result = tile_detail::AppendTile(
+                    page, request.tiles[i].tile, storage, request.maxPlacements);
+                if (result == tile_detail::AppendResult::Full)
+                    return i;
+                range.valid = result == tile_detail::AppendResult::Ready;
+                range.count = storage.size() - range.first;
+            } catch (const std::exception&) {
+                storage.resize(range.first);
+            }
+        }
+        return count;
+    };
+    if (reader.HasImage())
+        return read([&](size_t i) {
+            auto* entry = lookup(i);
+            return entry ? reader.Payload(*entry) : std::span<const uint8_t>{};
+        });
+    // Preserve priority order. Adjacent entries may share one file read.
+    PakReader::UncachedBatch file(reader);
+    constexpr size_t width = 8;
+    std::array<const PakTocEntry*, width> entries;
+    return read([&](size_t i) {
+        size_t row = i % width;
+        if (!row)
+            for (size_t j = 0; j < std::min(width, count - i); j++)
+                entries[j] = lookup(i + j);
+        auto* entry = entries[row];
+        auto following =
+            std::span(entries).subspan(row + 1, std::min(width - row - 1, count - i - 1));
+        return entry ? file.Payload(*entry, following) : std::span<const uint8_t>{};
+    });
+}
+
+inline bool ReadManifestTile(const PakReader& reader,
+                             const worldpartition::SceneTileDescriptor& d,
+                             std::vector<CookedMapPlacement>& out) {
+    MapTileUploadRange range;
+    std::vector<CookedMapPlacement> records;
+    if (ReadMapTileBatch(reader, {{&d, 1}}, records, {&range, 1}) != 1 || !range.valid)
+        return false;
+    out = std::move(records);
     return true;
 }
 

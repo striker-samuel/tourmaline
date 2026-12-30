@@ -42,6 +42,18 @@ finally:
 
 @unittest.skipIf(island is None, "Install NumPy, OpenCV and SciPy for the optional island tools")
 class IslandPopulationTests(unittest.TestCase):
+    @patch("island_import.subprocess.run")
+    def test_island_geometry_reimport_matches_distant_lod_recipe(self, run):
+        tools = Path("build")
+        source = Path("content/models/Island/Island.gltf")
+        island.import_geometry(tools, source)
+        cmd, = run.call_args.args
+        self.assertEqual(cmd[:2], [tools.resolve() / "Import", source.resolve()])
+        self.assertEqual(cmd[cmd.index("--lod-ratios") + 1], "0.75,0.5,0.3,0.15,0.065,0.025")
+        self.assertEqual(cmd[cmd.index("--lod-error") + 1], "0.045")
+        self.assertIn("--force", cmd)
+        self.assertTrue(run.call_args.kwargs["check"])
+
     @classmethod
     def setUpClass(cls):
         # Roads and tree generation load sibling tools lazily. A focused

@@ -28,8 +28,14 @@ void EditorApp::DrawWorldChannels() {
     m_ecotopes.channelControls(m_landscape.samplePoint, map);
     ImGui::SeparatorText("Source");
     auto& copy = m_terrainCopy;
-    if (scene)
+    if (scene) {
+        m_ecotopes.canopy.draw(m_world->terrainSource,
+                               source->previewRevision(),
+                               map ? m_ecotopes.lastMapPoint() : m_landscape.samplePoint,
+                               "At cursor",
+                               [this] { PublishLandscapeMasks(); });
         DrawTerrainExchange();
+    }
     if (m_ecotopes.resolutions(scene, copy.worker.valid() || m_terrainExchange.worker.valid()) &&
         scene)
         StartTerrainCopy();
@@ -133,12 +139,12 @@ void EditorApp::DrawTerrainCopyStatus() {
             ImGui::TextWrapped("%s", copy.error.c_str());
         else if (!copy.scene.empty()) {
             ImGui::TextWrapped("Saved %s", copy.scene.filename().string().c_str());
-            ImGui::BeginDisabled(m_tourDirty || m_ecotopes.dirty() ||
+            ImGui::BeginDisabled(TourDirty() || m_ecotopes.dirty() ||
                                  m_terrainExchange.worker.valid());
             if (ImGui::Button("Open scene copy"))
                 OpenAnySceneFile(copy.scene.generic_string());
             ImGui::EndDisabled();
-            if (m_tourDirty || m_ecotopes.dirty())
+            if (TourDirty() || m_ecotopes.dirty())
                 ImGui::TextWrapped("Save current edits before switching scenes.");
         }
     }

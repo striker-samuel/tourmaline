@@ -14,6 +14,7 @@
 
 #include "editor_commands.h"
 #include "editor_placement.h"
+#include "editor_ray_placement.h"
 #include "editor_surface_brush.h"
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -59,6 +60,149 @@ void TestScaffoldCompiles() {
     s.n = glm::vec3(0, 1, 0);
     std::vector<float> v = ::tour::EvaluateProgram(cr.program, s);
     Check(std::abs(v[cr.program.acceptIndex] - 0.5f) < 1e-5f, "pe.scaffold.density-half");
+}
+
+void TestRayOutputs() {
+    EditorDoc editorDoc;
+    Check(editorDoc.openRayGraph() && !editorDoc.openRayGraph() && editorDoc.graphs.size() == 1,
+          "pe.rt.author-once");
+    const auto [id, output] = editorDoc.firstRayOutput();
+    Check(id && output && editorDoc.selected == int(output), "pe.rt.select-output");
+    Check(editorDoc.editRayBundle(output, "stone_2") == KnobEdit::Changed &&
+              editorDoc.editRayBundle(output, "../invalid") == KnobEdit::Invalid &&
+              editorDoc.editRayBundle(output, "COM1") == KnobEdit::Invalid &&
+              editorDoc.editRayBundle(output, "stone_2") == KnobEdit::Unchanged,
+          "pe.rt.project-bundle");
+    Check(editorDoc.editKnob(output, "density", .625f) == KnobEdit::Changed &&
+              editorDoc.editKnob(output, "tileLimit", 5) == KnobEdit::Changed &&
+              editorDoc.editKnob(output, "representation", 2) == KnobEdit::Changed &&
+              editorDoc.undo() && !CompileRayPlan(editorDoc.graphs).measured && editorDoc.redo(),
+          "pe.rt.typed-history");
+    GraphDoc graph;
+    Check(ParseGraph(SerializeGraph(*editorDoc.current()), graph) &&
+              graph.nodes == editorDoc.current()->nodes &&
+              graph.links == editorDoc.current()->links,
+          "pe.rt.serialized-typed-output");
+    auto compiled = CompileGraph(graph, id);
+    Check(compiled.ok && !compiled.hasLayer && !compiled.gpuOk && compiled.rayOutputs.size() == 1 &&
+              compiled.rayOutputs.front().crown && compiled.rayOutputs.front().tileLimit == 5 &&
+              compiled.rayOutputs.front().bundle == "stone_2" &&
+              compiled.rayOutputs.front().density == .625f &&
+              CompileRayPlan(editorDoc.graphs).measured,
+          "pe.rt.canopy-bake-only");
+    Check(!CompileRayPlan({{1, graph}, {2, graph}}).error.empty(), "pe.rt.no-double-canopy");
+    editorDoc.rememberRayInputs();
+    Check(editorDoc.moveNode(output, {42, 42}, true) && !editorDoc.rayInputsChanged(),
+          "pe.rt.canvas-keeps-bake");
+    Check(editorDoc.editKnob(output, "density", 0.f) == KnobEdit::Changed &&
+              editorDoc.rayInputsChanged() && editorDoc.undo() && !editorDoc.rayInputsChanged() &&
+              editorDoc.redo() && editorDoc.rayInputsChanged() && editorDoc.undo(),
+          "pe.rt.zero-undo-redo");
+    Check(editorDoc.editKnob(output, "representation", 0) == KnobEdit::Changed &&
+              editorDoc.rayInputsChanged() && editorDoc.undo() && !editorDoc.rayInputsChanged(),
+          "pe.rt.disabled-pending");
+    editorDoc.current()->removeNode(output);
+    Check(editorDoc.rayInputsChanged(), "pe.rt.removed-pending");
+    editorDoc.graphs[id] = graph;
+    editorDoc.forgetRayInputs();
+    Check(!editorDoc.rayInputsKnown() && editorDoc.rayInputsChanged(), "pe.rt.external-unverified");
+    auto second = graph;
+    WriteKnob(*graph.find(output), "prototype", 0);
+    WriteKnob(*second.find(output), "prototype", 1);
+    Check(CompileRayPlan({{1, graph}, {2, second}}).error.empty(), "pe.rt.per-species");
+    PNode parsed;
+    Check(!ParseNode("n placement.rtWorld density=nan", parsed) &&
+              !ParseNode("n placement.rtWorld tileLimit=1.5", parsed) &&
+              !ParseNode("n placement.rtWorld representation=3", parsed),
+          "pe.rt.reject-invalid");
+    graph.links.clear();
+    Check(!CompileGraph(graph, id).ok, "pe.rt.require-source");
+    WriteKnob(*graph.find(output), "representation", 0);
+    Check(CompileGraph(graph, id).ok && CompileRayPlan({{id, graph}}).graphs.empty(),
+          "pe.rt.off-excludes-samples");
+    BuildDefaultGraph(graph);
+    const auto original = CompileGraph(graph, id);
+    const auto sink = graph.addNode(NodeKind::RayWorld, 0, 0);
+    for (const auto& [node, data] : graph.nodes) {
+        if (data.kind == NodeKind::Layer)
+            Check(graph.addLink(node, "instances", sink, "source") != 0, "pe.rt.layer-link");
+    }
+    WriteKnob(*graph.find(sink), "density", .05f);
+    editorDoc.graphs[id] = graph;
+    editorDoc.appendPaint(PaintStamp{1, 2, 1, .9f});
+    editorDoc.finishPaint(false);
+    editorDoc.rememberRayInputs();
+    editorDoc.appendPaint(PaintStamp{2, 2, 1, .9f});
+    Check(editorDoc.rayInputsChanged() && editorDoc.finishPaint(true) &&
+              !editorDoc.rayInputsChanged(),
+          "pe.rt.cancel-restores-paint");
+    compiled = CompileGraph(graph, id);
+    Check(compiled.ok && compiled.gpuOk && compiled.hasLayer && compiled.rayOutputs.size() == 1 &&
+              compiled.config.densityScale == original.config.densityScale &&
+              compiled.program.acceptIndex == original.program.acceptIndex &&
+              compiled.program.graphSeed == original.program.graphSeed &&
+              compiled.program.instrs.size() == original.program.instrs.size(),
+          "pe.rt.raster-unaffected");
+    WriteKnob(*graph.find(sink), "prototype", 99);
+    Check(!CompileGraph(graph, id).ok, "pe.rt.invalid-prototype");
+    graph.links.erase(graph.inputLink(sink, "source")->id);
+    const auto field = graph.addNode(NodeKind::Density, 0, 0);
+    const auto cloud = graph.addNode(NodeKind::Clouds, 0, 0);
+    Check(!graph.addLink(field, "out", sink, "source") &&
+              graph.addLink(cloud, "instances", sink, "source") && CompileGraph(graph, id).ok,
+          "pe.rt.typed-source");
+}
+
+void TestRayBake() {
+    namespace hulls = tour::ray_hulls;
+    const hulls::Plan plan{1, 0, 0, 0, 1};
+    RayOutput rule{2, NodeKind::Layer, RayShape::Bounds, true, -1, .7f, 4, .5f};
+    RayPrototype bounds{{-.5f, 0, -.5f}, {.5f, 8, .5f}, nullptr, 0};
+    auto bakeOrder = [&](bool reverse) {
+        RaySelection filter{rule, plan};
+        for (int j = 0; j < 256; ++j) {
+            const auto i = reverse ? 255 - j : j;
+            RenderInstance inst;
+            inst.position = {float(i) * .25f - 32.f, 2, 8};
+            inst.stableLow = uint32_t(i);
+            if (!filter.consider(inst, bounds))
+                Check(false, "pe.rt.selection");
+        }
+        Check(filter.eligible == 256 && filter.kept == 8, "pe.rt.cap-per-root-tile");
+        hulls::Bake bake;
+        editor::crowns::Projector projector;
+        std::vector<uint8_t> bytes;
+        const std::string palette[] = {"tree"};
+        Check(filter.emit(bake, projector) && bake.stats.stamps == 8 &&
+                  bake.entries.front().s.bottom == 6 && bake.entries.front().s.top == 10 &&
+                  bake.Build(plan.lod, plan.openings) && !bake.stats.lower && bake.stats.upper &&
+                  hulls::Encode(bake, plan, palette, bytes),
+              "pe.rt.trim-once-and-encode");
+        return bytes;
+    };
+    auto bytes = bakeOrder(true);
+    hulls::Asset result;
+    Check(bytes == bakeOrder(false) && hulls::Decode(bytes, result) && result.stats.stamps == 8,
+          "pe.rt.stable-order-and-decode");
+    rule.shape = RayShape::Isosurface;
+    rule.crown = false;
+    rule.density = 1;
+    editor::crowns::Shape shape{{{0, 0, 1, 3, 1}}, 1};
+    RenderInstance inst;
+    inst.position = {5, 0, 5};
+    inst.scale = {2, 3, 1};
+    RaySelection missing{rule, plan};
+    hulls::Bake bake;
+    editor::crowns::Projector projector;
+    Check(missing.consider(inst, bounds) && !missing.emit(bake, projector) && bake.entries.empty(),
+          "pe.rt.no-bounds-fallback");
+    RaySelection samples{rule, plan};
+    bounds.samples = &shape;
+    Check(samples.consider(inst, bounds) && samples.emit(bake, projector) &&
+              bake.stats.stamps == 1 && bake.entries.front().s.bottom == 3 &&
+              bake.entries.front().s.top == 9 && bake.Build(plan.lod, plan.openings) &&
+              bake.stats.lower && !bake.stats.upper,
+          "pe.rt.scaled-samples-lower-layer");
 }
 
 void TestTypedGrid() {
@@ -1190,6 +1334,12 @@ void TestSceneScatter() {
     layer.config.candidatesPerTile = 128;
     Check(update() && preview.limited && preview.cells.size() == SceneScatterPreview::MaxCells,
           "pe.scene.bounded-cache");
+    SceneScatterPreview offline;
+    std::vector<RenderInstance> full;
+    Check(offline.update(terrain, stamps, {}, graph, layer, false, accepted, rejected, &full) &&
+              !offline.limited && offline.cells.size() > SceneScatterPreview::MaxCells &&
+              !full.empty(),
+          "pe.scene.rt-all-painted-cells");
     PaintStamp eraser{-58.1f, -65.2f, 19, .25f, true};
     stamps.push_back(eraser);
     Check(update(), "pe.scene.map-erase-before-eviction");
@@ -1262,6 +1412,8 @@ void TestSceneScatter() {
 }
 
 int main() {
+    TestRayOutputs();
+    TestRayBake();
     TestSceneScatter();
     TestScatterGestures();
     TestScatterHistory();

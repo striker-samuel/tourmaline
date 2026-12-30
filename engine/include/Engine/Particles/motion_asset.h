@@ -3,7 +3,21 @@
 #pragma once
 #include <Engine/Particles/motion_program.h>
 
+namespace tour {
+struct PackedSkinInfluences;
+}
 namespace tour::motion {
+// Fixed simulation mesh, independent of render LOD. Feed a palette sampled
+// at the simulation tick (BuildSkinPalette) and reuse the output storage.
+// Position order must match the bind mesh used to build the area table.
+bool skinSurface(std::span<const glm::vec3> bind,
+                 std::span<const PackedSkinInfluences> influences,
+                 std::span<const glm::mat4> palette,
+                 std::span<glm::vec4> positions);
+inline constexpr std::string_view skinnedPanel = "surface.skinned";
+inline constexpr uint32_t panelVertices = 6;
+bool skinPanel(uint32_t tick, std::span<glm::vec4> positions);
+
 struct alignas(16) PieceVertex {
     glm::vec4 position{}, normal{};
 };

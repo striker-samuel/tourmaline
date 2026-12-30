@@ -67,6 +67,8 @@ static_assert(sizeof(ShoreSpray) == 80 && offsetof(ShoreSpray, frameUniforms) ==
               offsetof(ShoreSpray, wind) == 72);
 } // namespace terrain_lod
 
+enum class TerrainPass { Main, Depth, Gbuffer, Reflection };
+
 // Produced once per view. Depth, occlusion and shading consume identical
 // block IDs, index ranges, skirts and far-grid instance IDs.
 struct TerrainGeometry {
@@ -88,6 +90,17 @@ struct TerrainGeometry {
         uint32_t surfaceTexture = UINT32_MAX;
         uint32_t siteSeed = 0;
         uint32_t batches = 0;
+
+        [[nodiscard]] uint32_t Sites() const {
+            return batches * candidates;
+        }
+        [[nodiscard]] uint32_t TaskGroups() const {
+            return (Sites() + 31u) / 32u;
+        }
+        [[nodiscard]] bool Fits(const smvk::MeshShaderLimits& limits) const {
+            return TaskGroups() <= limits.maxTaskWorkGroupCount[0] &&
+                   TaskGroups() <= limits.maxTaskWorkGroupTotalCount;
+        }
     };
     std::array<MeshDraw, ProceduralSurfaces::MaxMeshes> meshDraws{};
     std::array<uint64_t, ProceduralSurfaces::MaxFoam> foamDraws{};
@@ -109,13 +122,25 @@ struct TerrainGeometry {
     uint64_t address = 0;
     uint32_t count = 0;
     terrain_lod::Refinements refinements;
+    // The camera prepass uses the same terrain displacement, scatter sites,
+    // wind and cutouts as Main. Water and shoreline ribbons own separate depth rules.
+    // Reuse only a loaded prepass. Solid diagnostics deliberately omit alpha.
+    [[nodiscard]] smvk::DepthSettings GroundDepth(TerrainPass pass,
+                                                  bool solid,
+                                                  smvk::DepthSettings depth) const {
+        if (pass == TerrainPass::Main && mainLoadsTerrainDepth && !solid) {
+            depth.depthFunc = smvk::CompareOp::Equal;
+            depth.writeEnable = false;
+        }
+        return depth;
+    }
+
     [[nodiscard]] bool HasGround() const {
         return !lodBlocks[0].empty() || !lodBlocks[1].empty() || !lodBlocks[2].empty() ||
                !lodBlocks[3].empty();
     }
 };
 
-enum class TerrainPass { Main, Depth, Gbuffer, Reflection };
 enum class TerrainChannelView : uint32_t {
     Material,
     Ecotope,
@@ -161,7 +186,7 @@ struct TerrainDesc {
     // LOD 0..2 can use resident pages. LOD 3 always draws the root.
     std::array<float, 3> pixelBudget{4.f, 4.f, 4.f};
     float refinementRadius = 42.f;
-    float scatterRadius = 176.f;
+    float scatterRadius = 320.f;
     float reliefDistanceScale = 1.f;
     float parallaxDistanceScale = 1.f;
     float localShadowDistance = 112.f;
@@ -183,6 +208,7 @@ struct TerrainBlockInfo {
     // Zero padding marks a synthetic block without subcell information.
     std::array<float, 16> waterMin{};
     float waterPad = 0.f;
+    bool solid = false; // complete mask coverage, required for local occlusion
 };
 
 inline constexpr uint32_t kDefaultBlocksPerAxis = 16;
@@ -264,7 +290,7 @@ struct TerrainField {
     ShaderProgram farProgram{}; // far VS + the SAME terrain frag
     Holder<ShaderModuleHandle> depthPsModule;
     ShaderProgram depthProgram{}, farDepthProgram{};
-    Holder<ShaderModuleHandle> gbufferPsModule;
+    Holder<ShaderModuleHandle> gbufferPsModule, scatterGbufferPs, scatterLitPs;
     ShaderProgram gbufferProgram{}, farGbufferProgram{};
     // Solid-color debug variant (TOURMALINE_TERRAIN_SOLID=1): uniform gray,
     // same VS/displacement, no shading — reveals culling holes as clean gaps.
@@ -281,7 +307,18 @@ struct TerrainField {
     tour::CanopyProjection canopyProjection{};
     bool grass = true;
     uint32_t grassAlphaSize = 0;
-    Holder<ShaderModuleHandle> grassVs;
+    bool scatterMesh = false;
+    Holder<ShaderModuleHandle> grassVs, grassTask, grassMesh;
+    void SetScatterMesh(ResourceManager& ctx, bool enabled);
+    [[nodiscard]] bool ScatterMeshReady() const {
+        return scatterMesh && !grassTask.empty() && !grassMesh.empty();
+    }
+    [[nodiscard]] bool UsesScatterMesh(const tour::TerrainGeometry& geometry) const;
+    [[nodiscard]] PipelineStage GroundStages() const {
+        return ScatterMeshReady()
+                   ? PipelineStageBit_Vertex | PipelineStageBit_Task | PipelineStageBit_Mesh
+                   : PipelineStage{PipelineStageBit_Vertex};
+    }
     bool spatialWater = false; // interpolate existing root mask samples across water
     tour::TerrainChannelView channelView = tour::TerrainChannelView::Material;
     tour::TerrainMatCap matCap;

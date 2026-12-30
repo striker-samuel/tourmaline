@@ -393,6 +393,83 @@ int main() {
         CHECK(!next.HasNativeSuffix());
         CHECK(next.Register(first, InvalidIndex) == 0u && native.size() == 1u);
     }
+    // A native registration revision can skip the CPU rebuild only while
+    // both the DB and its physical index range publication stay the same.
+    {
+        RenderDatabase db{};
+        const auto sub = db.submeshes.Insert(Submesh{0u, InvalidIndex, InvalidIndex, 0u});
+        const auto lod = db.lods.Insert(Lod{sub.slot, 1u, 0.0f, LodFlagResident});
+        const auto mesh = db.meshes.Insert(Mesh{lod.slot, 1u, 1u, MeshFlagCompleteBounds});
+        std::array<tour::IndexedRange, 2> ranges{{{0u, 6u}, {6u, 6u}}};
+        IndexedGeometryTables t{};
+        t.meshCount = t.nativeRangeCount = 2;
+        t.nativeRanges = ranges.data();
+        t.nativeIndexWordCount = 12;
+        t.nativeResident = true;
+        PersistentGeometryRegistry registry{};
+        const PersistentGeometryKey key{mesh.slot, mesh.generation, 0u};
+        CHECK(registry.Synchronize(db, t, 1));
+        const auto stable = registry.Find(key);
+        CHECK(stable != InvalidIndex);
+        const auto* rows = registry.Descriptors().data();
+        CHECK(registry.Synchronize(db, t, 1));
+        CHECK(registry.Descriptors().data() == rows); // no clone/swap
+        t.nativeResident = false;
+        CHECK(!registry.Synchronize(db, t, 1));
+        t.nativeResident = true;
+        CHECK(registry.Synchronize(db, t, 1));
+        t.nativeRangeCount = 1;
+        CHECK(!registry.Synchronize(db, t, 1));
+        t.nativeRangeCount = 2;
+        CHECK(registry.Synchronize(db, t, 1));
+        // Two separate worlds with equal table revisions but different aliases.
+        RenderDatabase other{};
+        CHECK(bool(other.submeshes.Insert(Submesh{1u, InvalidIndex, InvalidIndex, 0u})));
+        CHECK(bool(other.lods.Insert(*db.lods.Get(lod))));
+        CHECK(bool(other.meshes.Insert(*db.meshes.Get(mesh))));
+        CHECK(registry.Synchronize(other, t, 1));
+        CHECK(registry.FromTransient(1) == stable);
+        CHECK(registry.Synchronize(db, t, 1));
+        CHECK(registry.FromTransient(0) == stable);
+        ranges[0].indexCount = 3;
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Descriptors()[stable].indexCount == 3);
+        t.indexBase = 36;
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Descriptors()[stable].firstIndex == 36);
+        CHECK(db.submeshes.Update(sub, Submesh{1u, InvalidIndex, InvalidIndex, 0u}));
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.FromTransient(1) == stable);
+        t.nativeIndexWordCount = 6;
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Descriptors()[stable].indexCount == 0);
+        t.nativeIndexWordCount = 12;
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Descriptors()[stable].indexCount == 6);
+        CHECK(db.lods.Update(lod, Lod{sub.slot, 1u, 0.0f, 0u}));
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Descriptors()[stable].indexCount == 0);
+        CHECK(db.lods.Update(lod, Lod{sub.slot, 1u, 0.0f, LodFlagResident}));
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Descriptors()[stable].indexCount == 6);
+        CHECK(db.meshes.Update(mesh, Mesh{UINT32_MAX, 1u, 1u, 0u}));
+        CHECK(!registry.Synchronize(db, t, 2));
+        CHECK(!registry.Synchronize(db, t, 2));
+        CHECK(db.meshes.Erase(mesh));
+        CHECK(registry.Synchronize(db, t, 2));
+        for (uint32_t f = 0; f < smvk::limits::MaxFramesInFlight; ++f) {
+            CHECK(registry.Find(key) == stable);
+            CHECK(registry.Synchronize(db, t, 2));
+        }
+        CHECK(registry.Find(key) == InvalidIndex);
+        const auto next = db.meshes.Insert(Mesh{lod.slot, 1u, 1u, MeshFlagCompleteBounds});
+        CHECK(registry.Synchronize(db, t, 2));
+        CHECK(registry.Find({next.slot, next.generation, 0u}) == stable);
+        ranges[1].indexCount = 3;
+        CHECK(registry.Synchronize(db, t));
+        CHECK(registry.Descriptors()[stable].indexCount == 3);
+    }
+
     // Indexed geometry is keyed by persistent mesh slot + generation + LOD,
     // not by a transient filter mesh number. Re-registration must not
     // renumber the descriptor, and retirement must tombstone its draw range.
@@ -638,6 +715,50 @@ int main() {
                                 for (double t : {0.0, 1.0, 10000.0})
                                     CHECK(h.MayCast(glm::dvec3(u, v, d) - t * dir, 0.0));
                 }
+
+        // Looking down the sunlight direction, every point can project
+        // into the *unbounded* camera cone. The tile's real clip depth
+        // still limits how far a receiver can be along that ray.
+        auto sunTile = camera;
+        sunTile.planes[5] = {0, 0, -2, 64};
+        const auto finalHull = [&]() {
+            return MakeHierarchyReceiverHull(camera, {0, 0, 1}, depth, 10, true, 0, 9, &sunTile);
+        };
+        CHECK(make({0, 0, 1}, true).MayCast({40, 0, 8}, 1));
+        CHECK(!finalHull().MayCast({40, 0, 8}, 1));
+        CHECK(finalHull().MayCast({31, 0, 8}, 0));
+        CHECK(finalHull().MayCast({33, 0, 8}, 1));
+        CHECK(finalHull().MayCast({0, 0, 32}, 0));
+        std::swap(sunTile.planes[4], sunTile.planes[5]);
+        CHECK(!finalHull().MayCast({40, 0, 8}, 1));
+        CHECK(finalHull().MayCast({31, 0, 8}, 0));
+        sunTile.originWorld.x += 1;
+        CHECK(finalHull().MayCast({40, 0, 8}, 1));
+        sunTile.originWorld = camera.originWorld;
+        sunTile.planes[4].w = NAN;
+        CHECK(finalHull().MayCast({40, 0, 8}, 1));
+        sunTile.planes[4] = {0, 0, 0, 1e30};
+        CHECK(finalHull().MayCast({40, 0, 8}, 1));
+        // Sweep every corner of an in-frame receiver back to the sun,
+        // including a grazing intersection with a normal-biased tile.
+        for (const glm::dvec3 d : {glm::dvec3(1, 0, 1.001),
+                                   glm::dvec3(0, -1, 1),
+                                   glm::dvec3(-1, -1, 1),
+                                   glm::dvec3(1, 0, -1),
+                                   glm::dvec3(1, 1, 0)}) {
+            const auto ray = glm::normalize(d);
+            for (double z : {9., 10., 32.})
+                for (double x : {-z, 0., z})
+                    for (double y : {-z, 0., z}) {
+                        const glm::dvec3 receiver{x, y, z};
+                        sunTile.planes[4] = glm::dvec4(-ray, glm::dot(ray, receiver) - 0.5);
+                        const auto h =
+                            MakeHierarchyReceiverHull(camera, ray, depth, 10, true, 1, 9, &sunTile);
+                        CHECK(h.count && h.count <= h.planes.size());
+                        for (double t : {0., 1., 10000.})
+                            CHECK(h.MayCast(receiver - (t + 0.6) * ray, 0));
+                    }
+        }
 
         // Test a camera-only, a shadow-only and a rejected placement.
         std::array<Row<HierarchyInstance>, 3> cells{};
@@ -923,6 +1044,76 @@ int main() {
         const auto topology = sync.Synchronize(world, snapshot, 2);
         CHECK(topology.topologyReconciled);
     }
+    // An animated material is not a geometry edit. Exercise independent
+    // view cursors, repeated writes, stale handles and a sleeping view.
+    {
+        tour::World world{};
+        auto page = std::make_unique<tour::WorldPage>(nullptr);
+        page->SetOfflineMode(true);
+        const auto mesh = page->staticMeshes.create(tour::StaticMesh{});
+        const auto mat = page->materials.create(tour::Material{});
+        for (int i = 0; i < 3; ++i) {
+            const int node = addNode(page->m_hierarchy, -1, 0);
+            CHECK(SetMesh(page->m_hierarchy, uint32_t(node), mesh.index()));
+            CHECK(SetMaterial(page->m_hierarchy, uint32_t(node), mat.index()));
+        }
+        world.RegisterPage(std::move(page));
+        world.ResolveAndFixup_pages();
+        CHECK(world.drawItems.size() == 3);
+        const auto slot = world.drawItems[0].material;
+        auto instance = world.CreateMaterialInstance(slot);
+        CHECK(instance);
+        world.drawItems[0].materialInstance = instance.value;
+        RenderDatabase db{}, other{};
+        WorldSynchronizer a{}, b{};
+        CHECK(a.Synchronize(world, db).created == 3);
+        CHECK(b.Synchronize(world, other).created == 3);
+        const auto id = a.Find(a.SourceForNode(world.drawItems[0].node));
+        const auto peer = b.Find(b.SourceForNode(world.drawItems[0].node));
+        const auto leaf = a.LeafForInstance(id);
+        const auto leaves = db.leaves.Revision();
+        const auto topology = world.gpuSceneTopologyRevision;
+        const auto discard = [](size_t, const void*, size_t) { return true; };
+        CHECK(db.instances.Publish(0, true, discard));
+        CHECK(world.SetMaterialInstanceUserData(instance, 73));
+        CHECK(world.SetMaterialInstanceUserData(instance, 74));
+        const auto update = a.Synchronize(world, db);
+        CHECK(!update.topologyReconciled && !update.geometryRefreshed && update.updated == 0);
+        CHECK(update.userDataUpdated == 1 && db.instances.Get(id)->userData == 74);
+        CHECK(db.instances.PendingRows(0) == 1);
+        CHECK(other.instances.Get(peer)->userData == 0);
+        CHECK(b.Synchronize(world, other).userDataUpdated == 1);
+        CHECK(other.instances.Get(peer)->userData == 74);
+        CHECK(world.SetMaterialUserData(slot, 16));
+        CHECK(a.Synchronize(world, db).userDataUpdated == 2);
+        CHECK(db.instances.Get(id)->userData == 74);
+        const auto revision = world.userDataRevision;
+        CHECK(world.SetMaterialUserData(slot, 16));
+        CHECK(world.userDataRevision == revision);
+        CHECK(world.ClearMaterialInstanceUserDataOverride(instance));
+        CHECK(a.Synchronize(world, db).userDataUpdated == 1);
+        CHECK(db.instances.Get(id)->userData == 16);
+        CHECK(world.SetMaterialInstanceUserData(instance, 83));
+        CHECK(a.Synchronize(world, db).userDataUpdated == 1);
+        CHECK(world.DestroyMaterialInstance(instance));
+        auto replacement = world.CreateMaterialInstance(slot);
+        CHECK(replacement && replacement.value != instance.value);
+        CHECK(world.SetMaterialInstanceUserData(replacement, 200));
+        CHECK(a.Synchronize(world, db).userDataUpdated == 1);
+        CHECK(db.instances.Get(id)->userData == 16);
+        for (unsigned i = 0; i <= tour::World::kUserDataHistory; ++i)
+            CHECK(world.SetMaterialUserData(slot, 404 + i));
+        CHECK(b.Synchronize(world, other).userDataUpdated == 3);
+        CHECK(other.instances.Get(peer)->userData == 404 + tour::World::kUserDataHistory);
+        CHECK(a.Synchronize(world, db).userDataUpdated == 3);
+        CHECK(a.LeafForInstance(id) == leaf && db.leaves.Revision() == leaves);
+        CHECK(world.gpuSceneTopologyRevision == topology);
+        CHECK(world.SetMaterialShaderFamily(slot, tour::MaterialShaderFamily::ProjectLit));
+        CHECK(world.SetMaterialShaderFamily(slot, tour::MaterialShaderFamily::ProjectLit));
+        CHECK(world.gpuSceneTopologyRevision == topology + 1);
+        CHECK(a.Synchronize(world, db).topologyReconciled);
+        CHECK((db.instances.Get(id)->refs.w & InstanceFlagProjectLit) != 0u);
+    }
     // Gameplay-owned nodes are not in pageMergedNodes, but must be
     // reconciled into GPU Scene using stable World-owned identities.
     // The fixture uses the resolved World mesh row directly; gameplay's
@@ -1082,6 +1273,29 @@ int main() {
         CHECK(NeedsIndexedRaster(true, true));
         CHECK(NeedsIndexedRaster(false, true));
         CHECK(NeedsIndexedRaster(false, false));
+        CHECK(NeedsFullIndexedMotion(true, true, false));
+        CHECK(!NeedsFullIndexedMotion(false, true, false));
+        CHECK(!NeedsFullIndexedMotion(true, false, false));
+        CHECK(!NeedsFullIndexedMotion(true, true, true));
+        CHECK(!MotionOwnsGpuSources(false, true, true, true, 1));
+        // No visible candidates is a successful Main pass, even with no
+        // task or indexed motion dispatch. Never infer that from size alone.
+        CHECK(MotionOwnsGpuSources(false, false, true, false, 0));
+        CHECK(!MotionOwnsGpuSources(false, false, false, false, 0));
+        CHECK(!MotionOwnsGpuSources(false, false, true, true, 0));
+        CHECK(!MotionOwnsGpuSources(false, false, true, false, 1));
+        CHECK(MotionOwnsGpuSources(true, false, true, true, 0));
+        CHECK(MotionOwnsGpuSources(false, true, true, false, 1));
+        CHECK(WantsTaskMesh(false, std::nullopt, false));
+        CHECK(!WantsTaskMesh(false, std::nullopt, true));
+        CHECK(!WantsTaskMesh(false, false, false));
+        CHECK(WantsTaskMesh(false, true, true));
+        CHECK(!WantsTaskMesh(true, true, false));
+        CHECK(!WantsTaskMesh(true, std::nullopt, false));
+        CHECK(!NeedsIndexedProjectLit(0, false));
+        CHECK(NeedsIndexedProjectLit(1, false));
+        CHECK(!NeedsIndexedProjectLit(1, true));
+        CHECK(!NeedsIndexedProjectLit(0, true));
         CHECK(CanCompactIndexedMeshlets(0, false));
         CHECK(!CanCompactIndexedMeshlets(1, false));
         CHECK(!CanCompactIndexedMeshlets(0, true));

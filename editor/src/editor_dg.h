@@ -49,7 +49,7 @@ enum class AttrType : uint8_t { Double = 0, Int, String };
 
 // Semantic connection classes (placement pin types). Channel::None =
 // a plain authored value (never connected).
-enum class Channel : uint8_t { None = 0, Domain, Field, Protos, Xform, Spacing };
+enum class Channel : uint8_t { None = 0, Domain, Field, Protos, Xform, Spacing, Instances };
 
 enum AttrFlagBits : uint32_t {
     kAttrReadable = 1u << 0,    // plug can drive a connection (source)

@@ -24,6 +24,19 @@ constexpr float kNodeW = 190.0f;
 constexpr float kHeaderH = 26.0f;
 constexpr float kRowH = 20.0f;
 
+const char* DisplayName(NodeKind kind) {
+    switch (kind) {
+    case NodeKind::RayWorld:
+        return "RT world";
+    case NodeKind::Canopy:
+        return "World canopy";
+    case NodeKind::Clouds:
+        return "Instance clouds";
+    default:
+        return NodeKindName(kind);
+    }
+}
+
 ImU32 PinColor(PinType t) {
     switch (t) {
     case PinType::Domain:
@@ -36,6 +49,8 @@ ImU32 PinColor(PinType t) {
         return IM_COL32(110, 200, 240, 255);
     case PinType::Spacing:
         return IM_COL32(200, 140, 240, 255);
+    case PinType::Instances:
+        return IM_COL32(120, 209, 195, 255);
     default:
         return IM_COL32(255, 255, 255, 255);
     }
@@ -48,7 +63,9 @@ ImU32 KindHeaderColor(NodeKind k) {
         return IM_COL32(46, 110, 58, 255); // Field
     if (cat[0] == 'F')
         return IM_COL32(150, 110, 40, 255); // Flow
-    return IM_COL32(150, 52, 52, 255);      // Output
+    if (cat[0] == 'R')
+        return IM_COL32(41, 98, 96, 255); // Offline RT
+    return IM_COL32(150, 52, 52, 255);    // Output
 }
 
 float NodeHeight(const PNode& n) {
@@ -128,8 +145,17 @@ bool DrawKnob(const dg::KnobDef& knob, KnobValue& value) {
 // ---- selected-node params -------------------------------------------------------
 void EditorApp::DrawPlacementParams(GraphDoc&, PNode& target) {
     const attr::ScopedID graphNodeId{int(target.id)};
-    ImGui::Text("%s  (#%u)", NodeKindName(target.kind), target.id);
+    ImGui::Text("%s  (#%u)", DisplayName(target.kind), target.id);
     ImGui::Separator();
+    if (target.kind == NodeKind::Canopy || target.kind == NodeKind::Clouds) {
+        ImGui::TextWrapped(
+            target.kind == NodeKind::Canopy
+                ? "Uses scene terrain and ecotope canopy rules, including off-screen tiles."
+                : "Reads the scene's imported placement clouds. Prototype rows are local to each "
+                  "cloud.");
+        ImGui::TextWrapped("Connect instances to an RT world output.");
+        return;
+    }
 
     // Observe the widget that just ran. The first accepted delta owns
     // the undo boundary, even if it arrives after the activation frame.
@@ -178,10 +204,47 @@ void EditorApp::DrawPlacementParams(GraphDoc&, PNode& target) {
                 attr::Readonly(knob.label, "Invalid value");
                 continue;
             }
+            if (target.kind == NodeKind::RayWorld) {
+                const auto shape = ReadKnobAs<int>(target, "representation");
+                const std::string_view name(knob.name);
+                if (name == "representation" || name == "band") {
+                    if (name == "band" && shape == int(RayShape::Off))
+                        continue;
+                    const char* labels = name == "representation" ? "Off\0Bounds\0Isosurface\0"
+                                                                  : "Lower\0Upper canopy\0";
+                    if (attr::Enum(knob.label, &std::get<int>(*value), labels, knob.hint) &&
+                        m_placement.editKnob(target.id, knob.name, *value) == KnobEdit::Changed)
+                        AutosaveTour();
+                    continue;
+                }
+                if (shape == int(RayShape::Off) ||
+                    (name == "trim" && shape != int(RayShape::Bounds)))
+                    continue;
+            }
             control("changed", DrawKnob(knob, *value), [&](bool first) {
                 return m_placement.editKnob(target.id, knob.name, *value, first) ==
                        KnobEdit::Changed;
             });
+        }
+        if (target.kind == NodeKind::RayWorld) {
+            if (ReadKnobAs<int>(target, "representation") == int(RayShape::Isosurface)) {
+                char bundle[65];
+                std::snprintf(bundle, sizeof(bundle), "%s", GetAttrS(target, "bundle").c_str());
+                attr::LabelCell("Samples",
+                                "Project bundle stem. Use letters, digits and underscores.");
+                ImGui::SetNextItemWidth(-1.f);
+                const bool apply = ImGui::InputText(
+                    "##bundle", bundle, sizeof(bundle), ImGuiInputTextFlags_EnterReturnsTrue);
+                if (!ValidRayBundle(bundle))
+                    ImGui::TextWrapped("Use letters, digits and underscores.");
+                else {
+                    if ((apply || ImGui::IsItemDeactivatedAfterEdit()) &&
+                        m_placement.editRayBundle(target.id, bundle) == KnobEdit::Changed)
+                        AutosaveTour();
+                    ImGui::TextWrapped("bakes/%s.crowns", bundle);
+                }
+            }
+            ImGui::TextWrapped("Rebuild hulls in Ray scene to publish these settings.");
         }
         if (target.kind != NodeKind::Layer && target.kind != NodeKind::Terrain)
             return;
@@ -400,7 +463,9 @@ void EditorApp::DrawPlacementGraph() {
 
         // History and graph switching can replace the entire node table.
         doc = m_placement.current();
-        if (doc) {
+        if (doc && std::any_of(doc->nodes.begin(), doc->nodes.end(), [](const auto& entry) {
+                return entry.second.kind == NodeKind::Layer;
+            })) {
             bool paint = m_tool == Tool::Scatter;
             if (ImGui::Checkbox("Paint", &paint))
                 ActivateTool(paint ? Tool::Scatter : Tool::Select);
@@ -450,7 +515,7 @@ void EditorApp::DrawPlacementGraph() {
         RefreshPlacementPreview();
     PreviewCache& pv = m_placement.preview;
     if (pv.ok) {
-        if (m_tool == Tool::Scatter && !pv.compiled.usesPaintMask)
+        if (pv.compiled.hasLayer && m_tool == Tool::Scatter && !pv.compiled.usesPaintMask)
             ImGui::TextWrapped("Connect the ecotope mask to paint density.");
         else
             ImGui::TextDisabled("%s", pv.stats.c_str());
@@ -596,7 +661,7 @@ void EditorApp::DrawPlacementGraph() {
                         sel ? 2.0f : 1.0f);
             dl->AddText(ImVec2(ns.x + 8.0f, ns.y + 5.0f),
                         IM_COL32(255, 255, 255, 255),
-                        NodeKindName(n.kind));
+                        DisplayName(n.kind));
             char idbuf[16];
             std::snprintf(idbuf, sizeof(idbuf), "#%u", nid);
             dl->AddText(ImVec2(ns.x + kNodeW - 8.0f - ImGui::CalcTextSize(idbuf).x, ns.y + 5.0f),
@@ -709,7 +774,7 @@ void EditorApp::DrawPlacementGraph() {
                 char addLabel[64];
                 // ## suffix: the visible name stays clean while the ID can
                 // never collide even if two kinds ever share a name.
-                std::snprintf(addLabel, sizeof(addLabel), "%s##addnode%d", NodeKindName(kind), k);
+                std::snprintf(addLabel, sizeof(addLabel), "%s##addnode%d", DisplayName(kind), k);
                 if (ImGui::MenuItem(addLabel)) {
                     m_placement.pushUndo();
                     const uint32_t nid =
@@ -718,6 +783,7 @@ void EditorApp::DrawPlacementGraph() {
                                      mouse.y - origin.y - m_placement.pan[1] - 20.0f);
                     m_placement.selected = (int)nid;
                     MarkPlacementDirty();
+                    AutosaveTour();
                 }
             }
             ImGui::EndPopup();
@@ -741,6 +807,7 @@ void EditorApp::DrawPlacementGraph() {
                 doc->removeNode((uint32_t)m_placement.selected);
                 m_placement.selected = -1;
                 MarkPlacementDirty();
+                AutosaveTour();
             }
         }
         ImGui::SetCursorScreenPos(ImVec2(origin.x + 8.0f, origin.y + 8.0f));
@@ -767,6 +834,15 @@ void EditorApp::DrawPlacementGraph() {
     {
         if (!pv.ok) {
             ImGui::TextDisabled("Fix the graph error to preview and trace instances.");
+        } else if (!pv.compiled.hasLayer) {
+            ImGui::TextWrapped(
+                "Offline only. View > Ray scene combines outputs from every placement graph.");
+            for (const auto& out : pv.compiled.rayOutputs)
+                ImGui::Text("#%u  %s  %s  %.1f%%",
+                            out.node,
+                            DisplayName(out.source),
+                            out.shape == RayShape::Isosurface ? "Isosurface" : "Bounds",
+                            100.f * out.density);
         } else {
             ImGui::Text(
                 "%zu accepted   %zu rejected shown", pv.accepted.size(), pv.rejected.size());

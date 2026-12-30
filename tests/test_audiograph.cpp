@@ -427,9 +427,11 @@ void TestInstances() {
             IEmitter& emitter = owner;
             Check(emitter.post("Weather"), "ag.events.start");
             const float calm = pump(4);
-            Check(!emitter.post("Missing") && emitter.post("Weather"), "ag.events.advance");
+            Check(!emitter.post("Missing") && !emitter.post("Weather", -1.0f),
+                  "ag.events.reject-without-advancing");
+            Check(emitter.post("Weather", 0.15f), "ag.events.advance");
             Check(owner.lastDispatch() && owner.lastDispatch()->cue == 1 &&
-                  Near(owner.lastDispatch()->fadeSeconds, 0.1f), "ag.events.diagnostic");
+                  Near(owner.lastDispatch()->fadeSeconds, 0.15f), "ag.events.diagnostic");
             Check(pump(12) > calm + 0.05f, "ag.events.audible-transition");
             Check(emitter.stop() && pump(4) < 0.001f, "ag.events.stop");
         }

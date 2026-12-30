@@ -14,7 +14,13 @@
 //   out/build/x64-Release/GameProject.exe                          (runs the entry scene)
 
 #include "AudioRuntime.h"
+#ifdef TOUR_GAME_PUBLICATION
+#include "HotReloadGame.h"
+#else
+#include "GameBindings.h"
+#endif
 #include "Runtime.h"
+#include "game/GameContract.h"
 
 // Include the source-tree path explicitly so Visual Studio F12 can
 // navigate to the committed header without relying on include-path lookup.
@@ -31,10 +37,10 @@ static_assert(!project::compiled_shaders::project_lit_frag_hlsl.path.empty());
 #include "audio/GraphBackend.h"
 #include <memory>
 
-#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 // ---- THE PROJECT LIT FAMILY DEMO (docs/shader_library_design.md
 // Phase B) — AS THE GAME -----------------------------------------
@@ -72,20 +78,65 @@ static app::audio::GraphBackend ForestBackend(app::Context& ctx) {
 
 class ProjectGame final : public app::GameBehaviour {
   public:
+    bool Preflight(std::string& error) {
+        static_assert(game::contract.project_id == project::ProjectId);
+        return m_code.Preflight(game::contract, error);
+    }
+
     void onStart(app::Context& ctx) override {
+        m_context = &ctx;
+        m_state = {};
         AdoptMaterial(ctx);
         auto backend = ForestBackend(ctx);
         StartAudio(backend);
+        m_code.Start(&m_state, &m_services);
     }
-    void onUpdate(app::Context& ctx, float dt) override {
-        Pulse(ctx, dt);
-        PulseAudio(dt);
+    void onUpdate(app::Context&, float dt) override {
+        m_code.Update(dt);
+        // Keep the game module in charge of the clock and storm timing.
+        if (m_forest && !m_state.storm_requested)
+            m_forest->setParameter("CloudCover", m_state.audio_seconds / 10.0f);
     }
     void onStop(app::Context&) override {
-        m_forest.reset(); // release while the host engine still exists
+        m_code.Stop();
+        m_forest.reset();
+        m_world = nullptr;
+        m_context = nullptr;
     }
 
   private:
+    static void TOUR_GAME_CALL SetMaterial(void* host, uint32_t packed) {
+        auto& self = *static_cast<ProjectGame*>(host);
+        tour::World* world = self.m_context->world();
+        if (self.m_world != world || (world && self.m_topology != world->materialTopologyRevision))
+            self.AdoptMaterial(*self.m_context);
+        if (world && self.m_material != tour::World::kInvalidIndex &&
+            std::as_const(*world).GetMaterial(self.m_material))
+            world->SetMaterialUserData(self.m_material, packed);
+    }
+
+    static int32_t TOUR_GAME_CALL RequestStorm(void* host, float seconds) {
+        auto& self = *static_cast<ProjectGame*>(host);
+        if (!self.m_forest || !self.m_forest->setSwitch("Weather", "Storm") ||
+            !self.m_forest->post("WeatherChanged", seconds))
+            return 0;
+        std::printf("[GameProject] audio graph: crossfading to the storm cue (%.1f s)\n", seconds);
+        return 1;
+    }
+
+    game::State m_state{};
+    const game::Services m_services{this, SetMaterial, RequestStorm};
+    app::Context* m_context = nullptr;
+    tour::World* m_world = nullptr;
+    uint64_t m_topology = 0;
+    uint32_t m_material = tour::World::kInvalidIndex;
+    std::unique_ptr<app::audio::IEmitter> m_forest;
+#ifdef TOUR_GAME_PUBLICATION
+    app::HotReloadGame m_code{TOUR_GAME_PUBLICATION, TOUR_GAME_FILENAME};
+#else
+    app::StaticGame m_code;
+#endif
+
     // Picks the scene's first opaque material and opts it into the
     // family. A missing family (engine-only deployment, no
     // project_lit.*.spv) is NOT an error: the renderer's consult
@@ -93,6 +144,9 @@ class ProjectGame final : public app::GameBehaviour {
     // no effect to drive.
     void AdoptMaterial(app::Context& ctx) {
         tour::World* world = ctx.world();
+        m_world = world;
+        m_material = tour::World::kInvalidIndex;
+        m_topology = world ? world->materialTopologyRevision : 0;
         if (!world)
             return;
         world->forEachRenderItem(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
@@ -100,7 +154,8 @@ class ProjectGame final : public app::GameBehaviour {
                                  [&](const tour::World::RenderItem& item) {
                                      if (m_material != tour::World::kInvalidIndex)
                                          return;
-                                     if (item.material == tour::World::kInvalidIndex)
+                                     if (item.material == tour::World::kInvalidIndex ||
+                                         !std::as_const(*world).GetMaterial(item.material))
                                          return;
                                      m_material = item.material;
                                  });
@@ -111,37 +166,12 @@ class ProjectGame final : public app::GameBehaviour {
                     " (damage+wetness pulse through the hooks)\n",
                     m_material);
     }
-    // The userdata bit layout the hooks read (lit_hooks_project.hlsli):
-    // bits 0..7 damage, 8..15 wetness. Two slow out-of-phase pulses so
-    // both effects are visible; a plain CPU write per frame.
-    void Pulse(app::Context& ctx, float dt) {
-        tour::World* world = ctx.world();
-        if (!world || m_material == tour::World::kInvalidIndex)
-            return;
-        m_time += dt;
-        const auto quant = [](float v) -> uint32_t {
-            if (!(v > 0.0f))
-                return 0u;
-            if (v >= 1.0f)
-                return 255u;
-            return uint32_t(v * 255.0f);
-        };
-        const float damage = 0.5f + 0.5f * std::sin(m_time * 1.7f);
-        const float wet = 0.5f + 0.5f * std::sin(m_time * 0.6f + 2.1f);
-        world->SetMaterialUserData(m_material, quant(damage) | (quant(wet) << 8));
-    }
 
-    uint32_t m_material = tour::World::kInvalidIndex;
-    float m_time = 0.0f;
-
-    // ---- the audio-graph demo state ---------------------------------
-    std::unique_ptr<app::audio::IEmitter> m_forest;
-    bool m_storm = false;
-    float m_audioTime = 0.0f;
-
+    // Creates the graph instance + starts the authored default cue
+    // ("calm" — the bells fade in over four seconds). A missing graph
+    // (an engine-only deployment) is NOT an error: the create reports
+    // loudly and the demo simply has nothing to drive.
     void StartAudio(app::audio::IBackend& backend) {
-        m_storm = false;
-        m_audioTime = 0;
         std::string err;
         m_forest = backend.createEmitter("forest", 1, err);
         if (!m_forest) {
@@ -153,27 +183,8 @@ class ProjectGame final : public app::GameBehaviour {
             m_forest.reset();
             return;
         }
-        std::printf("[GameProject] audio graph: forest instance live\n");
-    }
-
-    void PulseAudio(float dt) {
-        if (!m_forest || m_storm)
-            return;
-        m_audioTime += dt;
-        // Darken the bells as clouds gather. At ten seconds the storm
-        // cue takes over the filter, so stop writing the live control.
-        if (m_audioTime < 10.0f) {
-            if (!m_forest->setParameter("CloudCover", m_audioTime / 10.0f)) {
-                std::printf("[GameProject] missing cloud control\n");
-                m_forest.reset();
-            }
-            return;
-        }
-        m_storm = true;
-        if (!m_forest->setSwitch("Weather", "Storm") || !m_forest->post("WeatherChanged"))
-            std::printf("[GameProject] failed to switch weather\n");
-        else
-            std::printf("[GameProject] audio graph: crossfading to the storm cue (2 s)\n");
+        std::printf("[GameProject] audio graph: forest instance live"
+                    " (calm cue, chimes ramps 0 -> 0.6 over 4 s)\n");
     }
 };
 
@@ -261,6 +272,15 @@ int main(int argc, const char* argv[]) {
                     int(tex->path.size()),
                     tex->path.data());
     ProjectGame game;
+    std::string gameError;
+    if (!game.Preflight(gameError)) {
+#ifdef TOUR_GAME_PUBLICATION
+        std::fprintf(stderr,
+                     "[GameProject] build GameCode or GameCode_publish before launching.\n");
+#endif
+        std::fprintf(stderr, "[GameProject] gameplay unavailable: %s\n", gameError.c_str());
+        return 1;
+    }
     return app::RunGame(&game,
                         argc,
                         argv,

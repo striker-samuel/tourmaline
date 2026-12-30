@@ -99,9 +99,17 @@ struct CommandBuffer final {
     // the mesh-shader gfx filter path gates on it and keeps the
     // compute+indexed CPU fallback otherwise.
     void DrawMeshTasks(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ);
-    // VK_EXT_mesh_shader: dispatch task/mesh workgroups from GPU-generated
-    // VkDrawMeshTasksIndirectCommandEXT (3 uint32 words, 12-byte stride).
-    // Caller must declare compute-write -> draw-indirect-read dependencies.
+    // VK_EXT_mesh_shader uses three uint32 group counts per command.
+    // Declare compute-write -> draw-indirect-read and any task shader
+    // reads of additional words in the same indirect stream.
+    // Counted draws require a nonzero CountedMeshIndirectLimit(). The
+    // count and commands can share a buffer at distinct aligned offsets.
+    void DrawMeshTasksIndirectCount(BufferHandle commands,
+                                    uint64_t offset,
+                                    BufferHandle count,
+                                    uint64_t countOffset,
+                                    uint32_t maxDrawCount,
+                                    uint32_t stride);
     void DrawMeshTasksIndirect(BufferHandle buffer,
                                uint64_t offset,
                                uint32_t drawCount,

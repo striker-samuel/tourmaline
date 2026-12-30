@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
-// GPU-free regressions for packed conservative maximum-height hierarchy.
+// GPU-free regressions for the heightfield sun ray and its maximum-height hierarchy.
+#include "../engine/shaders/heightfield_sun.hlsli"
 #include <Engine/Rendergraph/terrain_occlusion.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <vector>
@@ -16,6 +18,37 @@ int main() {
         return yes;
     };
     bool ok = true;
+    // A diagonal slope in the Highlands R16 atlas. The receiver and its
+    // first tap move through a cell together. The rise must stay constant
+    // even when one tap crosses a hardware filtering quantization boundary.
+    using namespace tour::terrain_sun;
+    const glm::vec4 taps = glm::vec4(52500, 52680, 52180, 52000) / 65535.f;
+    constexpr float pitch = 40000.f / 4096.f;
+    constexpr float first = .25f * pitch;
+    constexpr float rise = (.15f * 180.f + .20f * 500.f) * 5120.f / 65535.f;
+    bool stable = true;
+    for (int i = 0; i <= 256; ++i) {
+        const float u = .85f * i / 256.f;
+        const float v = .8f * (256 - i) / 256.f;
+        const float receiver = SunBedBilinear(taps, u, v);
+        const float blocker = SunBedBilinear(taps, u + .15f, v + .20f);
+        stable &= std::abs((blocker - receiver) * 5120.f - rise) < .002f;
+    }
+    ok &= check(stable, "sub-texel sun ray keeps millimetre precision on a steep face");
+    ok &= check(SunSlopeSpread(1.5f) > 2.f * SunSlopeSpread(.5f) &&
+                    SunContactWidth(pitch, first, 1.5f) > .5f,
+                "sun penumbra survives projection onto a steep face");
+    for (float slope : {.0001f, .01f, .25f, 1.5f, 12.f, 100.f}) {
+        const float spread = SunSlopeSpread(slope);
+        const float contact = SunContactWidth(pitch, first, slope);
+        float floor = 0.f;
+        for (float t : {first, pitch, 3.f * pitch, 150.f, 1024.f, 4096.f}) {
+            const float edge = t * slope + first * .035f - std::max(contact, spread * t);
+            ok &= check(edge >= floor, "sun lower edge clears flat ground and never descends");
+            floor = edge;
+        }
+    }
+
     ok &= check(atlas.size() == size_t(2048) * 1024 * 2, "packed atlas dimensions");
     ok &=
         check(OcclusionLevelX(2) == 0 && OcclusionLevelX(3) == 1024 && OcclusionLevelX(4) == 1536 &&

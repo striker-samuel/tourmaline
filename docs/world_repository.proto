@@ -1,0 +1,215 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+// Full service contract. The local IPC profile reuses these message types.
+// See tools/world_repository/src/local.proto and docs/world_pages_cli.md.
+syntax = "proto3";
+package tourmaline.repository.v1;
+
+service WorldRepository {
+  rpc Head(Level) returns (Snapshot);
+  rpc Ledger(Scan) returns (stream Entry);
+  rpc Fetch(Object) returns (stream Chunk);
+  rpc Stage(stream Chunk) returns (Object);
+  rpc History(HistoryQuery) returns (stream Commit);
+  rpc Prepare(Change) returns (Result);
+  rpc Submit(Change) returns (Result);
+  rpc Lookup(Attempt) returns (Result);
+  rpc Shelve(Change) returns (Shelf);
+  rpc ReadShelf(Shelf) returns (Change);
+  rpc Reserve(Reservation) returns (Leases);
+  rpc Renew(Leases) returns (Leases);
+  rpc Release(Leases) returns (Leases);
+  rpc ListLeases(Scan) returns (stream Lease);
+  rpc Watch(Interest) returns (stream Event);
+}
+
+message Level {
+  bytes project_guid = 1;
+  bytes level_guid = 2;
+}
+message Snapshot {
+  Level level = 1;
+  uint64 revision = 2;
+}
+message Page {
+  sint64 x = 1;
+  sint64 z = 2;
+}
+message Scope {
+  oneof target {
+    Page page = 1;
+    string global_record = 2;
+  }
+}
+message Region {
+  Page minimum = 1;
+  Page maximum = 2; // inclusive
+}
+message Scan {
+  Snapshot at = 1;
+  repeated Region regions = 2;
+  repeated Scope exact = 3;
+  bool include_globals = 4;
+  bool allow_summaries = 5;
+}
+message Object {
+  Level level = 1;
+  bytes digest = 2;
+  uint64 size = 3;
+}
+message Chunk {
+  Object object = 1;
+  uint64 offset = 2;
+  bytes data = 3;
+}
+message Version {
+  Scope scope = 1;
+  uint64 generation = 2;
+  uint64 changed_at = 3;
+  oneof state {
+    Object content = 4;
+    Tombstone deleted = 5;
+    NeverCreated absent = 6;
+  }
+}
+message Tombstone {}
+message NeverCreated {}
+message Summary {
+  Region bounds = 1;
+  bytes content_digest = 2;
+  uint32 format = 3;
+}
+message Entry {
+  oneof item {
+    Version version = 1;
+    Summary covered = 2;
+    Region unindexed = 3;
+  }
+}
+
+message Attempt {
+  Level level = 1;
+  bytes workspace = 2;
+  bytes request_id = 3;
+}
+message Edit {
+  Snapshot base = 1;
+  Version before = 2;
+  oneof desired {
+    Object replacement = 3;
+    Tombstone remove = 4;
+  }
+  optional uint64 fence = 5;
+}
+message Change {
+  Attempt attempt = 1;
+  bytes changelist_id = 2;
+  string description = 3;
+  repeated Edit edits = 4;
+  repeated Version read_guards = 5;
+}
+message Conflict {
+  Scope scope = 1;
+  Version current = 2;
+  string reason = 3;
+  repeated bytes entity_ids = 4;
+  repeated string fields = 5;
+  Lease blocker = 6;
+}
+message Result {
+  enum Status {
+    UNSPECIFIED = 0;
+    READY = 1;
+    PUBLISHED = 2;
+    UNCHANGED = 3;
+    BLOCKED = 4;
+    UNKNOWN_ATTEMPT = 5;
+  }
+  Status status = 1;
+  Snapshot at = 2;
+  repeated Conflict issues = 3;
+  repeated Version versions = 4;
+}
+message Commit {
+  Snapshot at = 1;
+  string author = 2;
+  string description = 3;
+  bytes changelist_id = 4;
+  repeated Version changed = 5;
+}
+message HistoryQuery {
+  Snapshot through = 1;
+  uint64 after_revision = 2;
+  Scope filter = 3;
+}
+message Shelf {
+  Level level = 1;
+  bytes shelf_id = 2;
+}
+
+enum Mode {
+  MODE_UNSPECIFIED = 0;
+  ADVISORY = 1;
+  EXCLUSIVE = 2;
+}
+message Reservation {
+  Attempt attempt = 1;
+  repeated Scope scopes = 2;
+  Mode mode = 3;
+  uint32 ttl_seconds = 4;
+  string reason = 5;
+}
+message Lease {
+  Level level = 1;
+  Scope scope = 2;
+  bytes workspace = 3;
+  string owner = 4;
+  Mode mode = 5;
+  uint64 fence = 6;
+  int64 expires_unix_ms = 7;
+  string reason = 8;
+}
+message Leases {
+  repeated Lease items = 1;
+}
+
+// Exact immutable page versions. Cancel stream to drop interest.
+message Interest {
+  repeated VersionHint hints = 1;
+  repeated bytes extra_asset_guids = 2;
+  bytes resume_cursor = 3;
+  Level level = 4;
+}
+message VersionHint {
+  Snapshot snapshot = 1;
+  Scope scope = 2;
+}
+message AssetState {
+  bytes guid = 1;
+  bytes version = 2; // opaque registry version
+  enum Availability {
+    UNKNOWN = 0;
+    AVAILABLE = 1;
+    MISSING = 2;
+    RETIRED = 3;
+  }
+  Availability availability = 3;
+}
+message AssetUpdate {
+  AssetState current = 1;
+  repeated VersionHint affected = 2;
+  bytes previous_version = 3;
+}
+message BaselineEnd {}
+message Reset {
+  string reason = 1;
+}
+message Event {
+  bytes cursor = 1;
+  oneof payload {
+    AssetState baseline = 2;
+    BaselineEnd ready = 3;
+    AssetUpdate asset = 4;
+    Reset reset = 5;
+  }
+}

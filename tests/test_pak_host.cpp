@@ -37,19 +37,23 @@
 #include "AssetManager.h"
 #include "AssetStore.h"
 #include "AudioRuntime.h"
+#include "BenchGpuFrames.h"
 #include "BistroValley.h"
 #include "DeployCheck.h"
 #include "DescentNodes.h"
 #include "Host.h"
 #include "MountainDescent.h"
+#include "PakLaunch.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
 #include "ProjectRuntime.h"
+#include "ProjectSceneResolver.h"
 #include "ProjectScenes.h"
 #include "Runtime.h"
 #include <Engine/Asset/tour.h>
 #include <Engine/Scene/atmosphere_profile.h>
 #include <Engine/Scene/node_schema.h>
+#include <Engine/Scene/scene.h>
 
 #include <Engine/Asset/asset_plan.h>
 
@@ -80,6 +84,31 @@ void Check(bool cond, const char* name) {
         ++g_failures;
         std::cout << "FAIL " << name << "\n";
     }
+}
+
+void TestBenchGpuFrames() {
+    app::BenchGpuFrames gaps(9);
+    Check(!gaps.Record(0, 100.) && !gaps.Record(1, 200.) && !gaps.Finish().count,
+          "bench.gpu.omit-warmup-and-tail");
+    Check(gaps.Record(1, 2.) == 2 && !gaps.Record(0, -1.) && gaps.Record(1, 7.) == 3,
+          "bench.gpu.retire-by-flight");
+    Check(!gaps.Record(0, std::numeric_limits<double>::quiet_NaN()) && gaps.Record(0, 3.) == 6,
+          "bench.gpu.missing-advances-slot");
+    gaps.InvalidateFlights();
+    Check(!gaps.Record(0, 9.) && !gaps.Record(1, 1.) && gaps.Measured() == 9,
+          "bench.gpu.resize-forgets-submissions");
+    const auto sample = gaps.Finish();
+    Check(sample.count == 3 && sample.mean == 4. && sample.p50 == 3. && sample.p95 == 7. &&
+              sample.p99 == 7. && sample.maximum == 7.,
+          "bench.gpu.valid-only");
+    app::BenchGpuFrames sorted(101);
+    sorted.Record(0, 9.);
+    for (int i = 100; i > 0; --i)
+        sorted.Record(0, double(i));
+    const auto full = sorted.Finish();
+    Check(full.count == 100 && full.mean == 50.5 && full.p50 == 50. && full.p95 == 95. &&
+              full.p99 == 99. && full.maximum == 100.,
+          "bench.gpu.nearest-rank");
 }
 
 // ---- CLI parsing (app::ParsePakAppArgs -> app::ViewerOptions) ----
@@ -929,6 +958,10 @@ void TestDeployCheck() {
         std::string err;
         Check(app::ValidatePakFile(addressed.generic_string(), err),
               "deploycheck.addressed-pak-passes");
+        app::PakAppConfig cfg;
+        cfg.cli.noVfs = true;
+        Check(bool(app::OpenPakLaunch(cfg, {addressed.generic_string()}, err)),
+              "launch.single.valid-addressed-without-ids");
     }
     // The SAME bytes under a WRONG digest name: the deployment
     // contract fails (a stale/wrong pak under the expected name).
@@ -946,6 +979,20 @@ void TestDeployCheck() {
             std::cout << "  (wrong-digest: ok=" << ok << " err='" << err << "')\n";
         Check(!ok && err.find("content-address mismatch") != std::string::npos,
               "deploycheck.wrong-digest-fails");
+        app::PakAppConfig cfg;
+        cfg.cli.noVfs = true;
+        const auto rejected = [&] {
+            auto session = app::OpenPakLaunch(cfg, {badName.generic_string()}, err);
+            return !session && err.find("content-address mismatch") != std::string::npos;
+        };
+        Check(rejected(), "launch.single.reject-wrong-address");
+        cfg.cli.sceneName = "only";
+        Check(rejected(), "launch.named.reject-wrong-address");
+        cfg.cli.sceneName.clear();
+        Check(
+            !app::OpenPakLaunch(cfg, {addressed.generic_string(), badName.generic_string()}, err) &&
+                err.find("content-address mismatch") != std::string::npos,
+            "launch.multi.reject-wrong-address-on-second-provider");
     }
     // A PLAIN (legacy, non-addressed) name: passes on existence +
     // a valid image.
@@ -960,6 +1007,29 @@ void TestDeployCheck() {
         if (!ok)
             std::cout << "  (plain: err='" << err << "')\n";
         Check(ok, "deploycheck.plain-name-passes");
+        app::PakAppConfig cfg;
+        Check(bool(app::OpenPakLaunch(cfg, {plain.generic_string()}, err)),
+              "launch.single.plain-no-identity");
+        // Preserve the TOC and corrupt only a stored page. Discovery is
+        // intentionally lazy, but launch must reject this before preload.
+        const auto reader = tour::PakReader::Open(image, err);
+        if (reader && !reader->Entries().empty()) {
+            auto broken = image;
+            broken.at(size_t(reader->Entries().front().offset)) ^= 0x80;
+            const auto page = (tmp / "bad-page.pak").generic_string();
+            {
+                std::ofstream out(page, std::ios::binary);
+                out.write(reinterpret_cast<const char*>(broken.data()),
+                          std::streamsize(broken.size()));
+            }
+            Check(bool(app::ProjectRuntime::OpenDiscovered({page}, err, false)),
+                  "launch.single.toc-still-valid");
+            Check(!app::OpenPakLaunch(cfg, {page}, err) &&
+                      err.find("pak page corruption") != std::string::npos,
+                  "launch.single.reject-bad-page-before-preload");
+        } else {
+            Check(false, "launch.single.bad-page-fixture");
+        }
     }
     // Missing file: the actionable missing-deployment error.
     {
@@ -1415,6 +1485,78 @@ void TestProjectScenes() {
             {0x2002, smvk::kCatalogKindTexture, lutPath, ""},
             {0x4000, smvk::kCatalogKindSound, "content/audio/bells.wav", ""},
         };
+        // Exercise the same pre-graphics path used by RunPakApp.
+        {
+            app::PakAppConfig cfg;
+            cfg.cli.noVfs = true;
+            const auto one = (tmp / "one.pak").generic_string();
+            const auto two = (tmp / "two.pak").generic_string();
+            std::string why;
+            int calls = 0;
+            cfg.compiledCatalogGate = [&](app::ProjectRuntime& session, std::string& reason) {
+                ++calls;
+                return session.AttachCompiledCatalog(assets, 5, catalogFp, reason);
+            };
+            Check(!app::OpenPakLaunch(cfg, {one}, why) && calls == 1 &&
+                      why.find("compiled catalog rejected") != std::string::npos,
+                  "launch.single-refuses-partial-catalog");
+            cfg.cli.sceneName = "Church";
+            Check(!app::OpenPakLaunch(cfg, {one}, why) && calls == 2,
+                  "launch.named-scene-still-gated");
+            auto direct = app::OpenPakLaunch(cfg, {one, two}, why);
+            Check(direct && direct->CompiledCatalogAttached() && calls == 3,
+                  "launch.multi-validates-once");
+            cfg.cli.project = tapp.generic_string();
+            auto project = app::OpenPakLaunch(cfg, {}, why);
+            Check(project && project->CompiledCatalogAttached() && calls == 4,
+                  "launch.manifest-validates-once");
+            cfg.cli.project.clear();
+            cfg.compiledCatalogGate = {};
+            Check(bool(app::OpenPakLaunch(cfg, {one}, why)), "launch.viewer-no-gate");
+            const auto other = (tmp / "other" / "one.pak").generic_string();
+            Check(!app::OpenPakLaunch(cfg, {one, other}, why) &&
+                      why.find("duplicate pak provider") != std::string::npos &&
+                      why.find(other) != std::string::npos,
+                  "launch.reject-provider-collision");
+
+            for (const auto& session : {direct, project}) {
+                if (!session)
+                    continue;
+                auto pre =
+                    app::PreloadProvider(*session, "one.pak", app::PakPreloadMode::DirectoryOnly)
+                        .get();
+                Check(pre.backend && pre.scenePak == "one.pak" &&
+                          fs::path(pre.openPath) == fs::path(one) &&
+                          !session->AdoptPakBackend(one, pre.backend) &&
+                          session->AdoptPakBackend(pre.scenePak, pre.backend) &&
+                          session->OpenPak("one.pak", why) == pre.backend,
+                      "launch.provider-name-and-shared-image");
+            }
+            if (direct) {
+                using Payload = tour::worldpartition::DirectScenePayload;
+                int prepared = 0;
+                const auto backend = direct->Registry().BackendFor("one.pak");
+                auto resolve = app::MakeProjectSceneResolver(
+                    *direct,
+                    [&](const tour::ContentRecord& row,
+                        const tour::PakReader& reader,
+                        Payload& out,
+                        std::string&) {
+                        ++prepared;
+                        if (!backend || &reader != &backend->Reader() || row.sceneName != "Church")
+                            return false;
+                        out.scene = std::make_shared<tour::TransformHierarchy>();
+                        return true;
+                    });
+                direct.reset();
+                Payload result;
+                Check(!resolve(0x2000, result, why) && !resolve(0xFFFF, result, why) &&
+                          !resolve(0x1001, result, why) && prepared == 0,
+                      "map.reject-non-scene-unknown-or-unavailable");
+                Check(resolve(0x1000, result, why) && result.scene && prepared == 1,
+                      "map.resolve-from-snapshot-after-session-release");
+            }
+        }
         std::string aErr;
         Check(rt.AttachCompiledCatalog(assets, 5, catalogFp, aErr) && aErr.empty() &&
                   rt.CompiledCatalogAttached(),
@@ -2595,6 +2737,7 @@ int main() {
     // CTest captures stdout through a pipe: flush each check so a Linux
     // crash identifies the last completed assertion in the job log.
     std::cout << std::unitbuf;
+    TestBenchGpuFrames();
     // The pscenes/scene tests load hand-built paks WITHOUT the cooked
     // static-cull BVH section; the strict fail-on-open gate (added for the
     // deployment/launch path) would abort them. Opt this test process into

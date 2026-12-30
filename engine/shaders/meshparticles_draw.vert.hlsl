@@ -58,7 +58,8 @@ struct VSOut
 {
     float4 pos : SV_Position;
 
-    [[vk::location(0)]] float3 color : COLOR0;
+    // The shared debug fragment stage consumes all four COLOR0 components.
+    [[vk::location(0)]] float4 color : COLOR0;
     [[vk::location(1)]] float2 uv : TEXCOORD0;
     [[vk::location(2)]] float3 worldPos : TEXCOORD1;
     [[vk::location(3)]] float3 normal : TEXCOORD2;
@@ -95,7 +96,7 @@ VSOut mainVS(VSIn IN)
         pcMP.renderViews.Get().views[pcMP.renderViewIndex].m_viewProjectionMatrix;
     OUT.pos = mul(viewProj, world);
 
-    OUT.color = p.colorEmit.rgb;
+    OUT.color = float4(p.colorEmit.rgb, 1.f);
     OUT.uv = IN.uv;
     OUT.lightmapUv = float2(0.0f, 0.0f);
     OUT.lmChunk = 0xFFFFFFFFu;

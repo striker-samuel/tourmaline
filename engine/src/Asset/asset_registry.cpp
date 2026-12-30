@@ -213,6 +213,10 @@ void WorldPage::UnregisterUri(StringViewT uri) {
     if (world)
         ++world->materialTextureRegistryRevision;
     textureSamplers_.Erase(n);
+    if (!textureStreams_.expired()) {
+        if (const auto* old = textureSources_.Find(n); old && !old->empty())
+            UnregisterStreamedTextures(old->data());
+    }
     textureSources_.Erase(n);
     meshLods_.Erase(n);
     meshMeshlets_.Erase(n);
@@ -355,6 +359,12 @@ void WorldPage::SetTextureSource(StringViewT uri, std::vector<uint8_t> bytes) {
     const StringViewT n = NormalizeAssetUri(uri, uriArena_);
     if (n.empty())
         return;
+    // A replacement may already have rebound the URI to its new image.
+    // Match the backing bytes, including any aliases of the old source.
+    if (!textureStreams_.expired()) {
+        if (const auto* old = textureSources_.Find(n); old && !old->empty())
+            UnregisterStreamedTextures(old->data());
+    }
     textureSources_.Insert(uriArena_.AllocateString(n), std::move(bytes));
 }
 
@@ -366,6 +376,18 @@ const std::vector<uint8_t>* WorldPage::GetTextureSource(StringViewT uri) const {
 }
 
 void WorldPage::ReleaseTextureSources() {
+    if (!textureStreams_.expired() && textureSources_.Size()) {
+        // A cooked page can also own loose replacements. Leave the unrelated
+        // image-backed registrations alone when dropping authoring sources.
+        if (pakImagePin_) {
+            textureSources_.ForEach([&](auto, const auto& bytes) {
+                if (!bytes.empty())
+                    UnregisterStreamedTextures(bytes.data());
+            });
+        } else {
+            UnregisterStreamedTextures();
+        }
+    }
     textureSources_.Clear();
 }
 

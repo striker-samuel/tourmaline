@@ -35,6 +35,7 @@
 #pragma warning(pop)
 #endif
 
+#include <Engine/Asset/ktx_write.h>
 #include <ktx.h>
 
 // KtxEncodeFormat/TextureSourceInfo (the public decls this TU defines).
@@ -450,33 +451,9 @@ bool tour::EncodeRgbaToKtx2(std::vector<uint8_t> rgba,
         const char* fer = srgb ? "srgb" : "linear";
         ktxHashList_AddKVPair(&tex->kvDataHead, "VTXfer", (unsigned int)std::strlen(fer), fer);
     }
-    ktx_uint8_t* dstBytes = nullptr;
-    ktx_size_t dstSize = 0;
-    if (ktxTexture_WriteToMemory(ktxTexture(tex), &dstBytes, &dstSize) != KTX_SUCCESS ||
-        !dstBytes || dstSize == 0) {
-        err = "ktx WriteToMemory failed: " + logName;
+    if (!tour::WriteKtx2Blob(*tex, outKtx2, &err)) {
+        err = "KTX2 write failed for " + logName + " (" + err + ")";
         return false;
     }
-    outKtx2.assign(dstBytes, dstBytes + dstSize);
-
-    // KTX-Software documents that the buffer returned by
-    // ktxTexture_WriteToMemory() must be released with free().
-    //
-    // On Windows, however, the prebuilt KTX DLL is Release-built and allocates
-    // this buffer using the Release CRT. A Debug executable normally uses the
-    // Debug CRT (/MDd), so freeing the DLL-owned allocation here can cross CRT
-    // heaps and crash.
-    //
-    // Release builds use the matching CRT and may free normally. In Debug we
-    // intentionally leak this temporary buffer rather than free it through an
-    // incompatible CRT. This is acceptable for the current test/editor workflow
-    // where this path is short-lived; if Debug transcodes become long-running or
-    // frequent, replace this workaround with matching KTX Debug binaries or a
-    // DLL-side deallocator.
-#ifdef _DEBUG
-    (void)dstBytes; // Intentionally leaked: avoid Release-DLL / Debug-CRT free.
-#else
-    free(dstBytes);
-#endif
     return true;
 }

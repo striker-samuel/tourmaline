@@ -94,6 +94,7 @@ inline constexpr size_t kTargetHeapBlock = 64 * kMiB;
 // live here so CPU and GPU budgets resize in one place.
 inline constexpr size_t kStreamerTotalBudget = 256 * kMiB;
 inline constexpr size_t kStagingRingPerThread = 32 * kMiB;
+inline constexpr size_t kCompactBulkRing = 16 * kMiB;
 inline constexpr size_t kBulkRingCapacity = 512 * kMiB;
 // Batch submit threshold: a shard submits its transfer batch once staged
 // bytes since flush exceed this.
@@ -115,11 +116,8 @@ inline constexpr uint32_t kShardCapacity = 512;
 inline constexpr uint32_t kShardedMaxSize = kNumPoolShards * kShardCapacity; // 8192
 
 // -- Async page streaming (App/scene_page_streamer.h) -----------------------
-// Fixed-size resource bins for camera-driven page streaming: dedicated
-// deserialize worker threads, each owning a unique pool shard (shard 0 is
-// the main thread's). A page is hash-routed to a bin by its scene index
-// (stable affinity) so every upload a page records lands in one known shard
-// and flushes locally. Clamped to < kNumPoolShards at construction.
+// CPU-only district decoders. Bins have no RHI shards. A spatial region
+// has a preferred bin and spills into a less busy one when needed.
 inline constexpr uint32_t kStreamBinCount = 4;
 // Per-bin pending-request bound (the "fixed size" contract): a bin holds at
 // most one in-flight deserialize plus this many queued requests before the
@@ -167,6 +165,7 @@ inline constexpr size_t kDefaultAlign = 16;
 //   TOURMALINE_MEM_STREAMER_MB          streamerTotalBudget (GPU staging)
 //   TOURMALINE_MEM_STAGING_RING_MB      stagingRingPerThread (GPU staging)
 //   TOURMALINE_MEM_BULK_RING_MB         bulkRingCapacity (GPU staging)
+//   TOURMALINE_MEM_BULK_INITIAL_MB      bulkRingInitial (minimum large backing)
 //   TOURMALINE_MEM_FLUSH_MB             uploadFlushThreshold
 //   TOURMALINE_MEM_READBACK_MIN_KB      readbackStagingMin (GPU readback)
 //   TOURMALINE_MEM_READBACK_MAX_MB      readbackStagingMax (GPU readback)
@@ -189,6 +188,7 @@ struct RuntimeConfig {
     size_t streamerTotalBudget = kStreamerTotalBudget;
     size_t stagingRingPerThread = kStagingRingPerThread;
     size_t bulkRingCapacity = kBulkRingCapacity;
+    size_t bulkRingInitial = kCompactBulkRing;
     size_t uploadFlushThreshold = kUploadFlushThreshold;
     size_t readbackStagingMin = kReadbackStagingMin;
     size_t readbackStagingMax = kReadbackStagingMax;

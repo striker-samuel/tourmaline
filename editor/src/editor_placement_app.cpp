@@ -296,23 +296,31 @@ void EditorApp::StampScatterHit(const glm::vec3& hit,
 
 void EditorApp::RefreshPlacementPreview() {
     brush_trace::Span trace(&brush_trace::Sample::preview);
+    EvaluatePlacement(m_placement.active, m_placement.preview, nullptr);
+}
+
+void EditorApp::EvaluatePlacement(uint64_t graph,
+                                  placement::PreviewCache& pv,
+                                  std::vector<tour::RenderInstance>* offline) {
     using namespace tour;
-    PreviewCache& pv = m_placement.preview;
+    if (offline)
+        offline->clear();
     pv.useScatterCells = false;
     pv.error.clear();
     pv.stats.clear();
     pv.accepted.clear();
     pv.rejected.clear();
-    pv.beginRefresh(m_placement.active);
+    pv.beginRefresh(graph);
     pv.meshTris = 0;
-    GraphDoc* g = m_placement.current();
+    const auto itGraph = m_placement.graphs.find(graph);
+    const auto* g = itGraph == m_placement.graphs.end() ? nullptr : &itGraph->second;
     if (!g) {
         pv.ok = false;
         pv.dirty = false;
         return;
     }
     const auto t0 = std::chrono::steady_clock::now();
-    CompileResult cr = CompileGraph(*g, m_placement.active);
+    CompileResult cr = CompileGraph(*g, graph);
     pv.compiled = cr;
     if (!cr.ok) {
         pv.ok = false;
@@ -320,6 +328,16 @@ void EditorApp::RefreshPlacementPreview() {
         pv.dirty = false;
         return;
     }
+    if (!cr.hasLayer) {
+        pv.ok = true;
+        pv.dirty = false;
+        pv.stats = "Active RT outputs: " + std::to_string(cr.rayOutputs.size());
+        pv.candidateTotal = 0;
+        pv.clearTrace();
+        return;
+    }
+    const bool showRejected = !offline && m_placement.showRejected;
+    const auto cap = offline ? tour::kPlacementMaxTileInstances : m_placement.previewCap;
     ::tour::PlacementSystem::LayerBinding lb;
     lb.programId = 1;
     lb.program = cr.program;
@@ -348,25 +366,33 @@ void EditorApp::RefreshPlacementPreview() {
         if (cr.terrainBind == kSceneTerrain) {
             const auto& focus = ActiveCam().target;
             glm::vec2 lo(focus.x, focus.z), hi = lo;
-            const auto& stamps = m_placement.paintStamps[m_placement.active];
+            const auto iter = m_placement.paintStamps.find(graph);
+            static const std::vector<PaintStamp> empty;
+            const auto& stamps = iter == m_placement.paintStamps.end() ? empty : iter->second;
             if (m_landscape.loaded() && usesPaintMask && !stamps.empty()) {
-                const auto n = std::min(cr.config.candidatesPerTile, m_placement.previewCap);
+                const auto n = std::min(cr.config.candidatesPerTile, cap);
                 lb.config.candidatesPerTile = n;
-                const auto center = m_placement.scatterCenter(lo);
+                const auto center = offline ? lo : m_placement.scatterCenter(lo);
                 auto& preview = pv.scatter;
                 pv.ok = preview.update(m_world->terrainSource.hfield,
                                        stamps,
                                        center,
                                        *g,
                                        lb,
-                                       m_placement.showRejected,
+                                       showRejected,
                                        pv.accepted,
-                                       pv.rejected);
+                                       pv.rejected,
+                                       offline);
                 pv.dirty = false;
                 if (!pv.ok) {
-                    pv.error = "Scatter preview needs valid terrain tiles.";
+                    pv.error =
+                        offline
+                            ? "Check terrain data or split the bake into smaller scatter graphs."
+                            : "Scatter preview needs valid terrain tiles.";
                     return;
                 }
+                if (offline)
+                    return;
                 pv.domainKind = cr.domainKind;
                 pv.useScatterCells = true;
                 pv.restoreTrace();
@@ -388,6 +414,12 @@ void EditorApp::RefreshPlacementPreview() {
                     pv.stats += "  [nearest 16 painted tiles]";
                 if (n < cr.config.candidatesPerTile)
                     pv.stats += "  [per-tile preview cap]";
+                return;
+            }
+            if (offline) {
+                // The unpainted preview is a camera-local patch, never a world definition.
+                pv.ok = false;
+                pv.error = "Scene terrain RT layers require a painted ecotope mask.";
                 return;
             }
             if (!m_landscape.loaded() ||
@@ -468,17 +500,25 @@ void EditorApp::RefreshPlacementPreview() {
             origin = lo;
             extent = hi - lo;
         }
-        const auto it = m_placement.paintStamps.find(m_placement.active);
+        const auto it = m_placement.paintStamps.find(graph);
         static const std::vector<PaintStamp> empty;
         pv.paint.update(it != m_placement.paintStamps.end() ? it->second : empty, origin, extent);
         lb.ecotope = &pv.paint.mask;
     }
     const uint32_t want = cr.config.candidatesPerTile;
-    const uint32_t n = std::min(want, m_placement.previewCap);
+    const uint32_t n = std::min(want, cap);
     lb.config.candidatesPerTile = n;
     pv.system.registerLayer(lb);
     pv.system.generateTile(1, ::tour::TileID{0, 0, 0}, ::tour::DependencyVersions{});
     const ::tour::PlacementTile* tile = pv.system.findTile(1, ::tour::TileID{0, 0, 0});
+    if (offline) {
+        pv.ok = tile != nullptr;
+        if (tile)
+            offline->assign(tile->instances.begin(), tile->instances.end());
+        else
+            pv.error = "Layer evaluation failed";
+        return;
+    }
     if (tile) {
         for (const ::tour::RenderInstance& in : tile->instances) {
             ::tour::StableID id = ::tour::MakeStableID(
@@ -488,7 +528,7 @@ void EditorApp::RefreshPlacementPreview() {
     }
     // Rejected overlay sample (accept stage only, no constraint; capped).
     uint32_t shown = 0;
-    for (uint32_t i = 0; m_placement.showRejected && i < n && shown < 1500; ++i) {
+    for (uint32_t i = 0; showRejected && i < n && shown < 1500; ++i) {
         ::tour::StableID id = ::tour::MakeStableID(
             cr.program.graphSeed, cr.program.nodeId, ::tour::TileID{0, 0, 0}, 0, i);
         ::tour::DomainSample s = (cr.domainKind == ::tour::DomainKind::Grid)
@@ -565,6 +605,7 @@ void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
 }
 
 void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
+    m_placement.forgetRayInputs();
     m_placement.finishPaint(true);
     m_placement.preview.scatter.anchor.reset();
     m_placement.preview.clearTrace();

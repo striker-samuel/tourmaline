@@ -432,6 +432,11 @@ bool CollectCookInputs(const Project& project,
         add("world");
         add(world.name);
         add(world.scene);
+        if (!world.rayHulls.empty()) {
+            add("ray-hulls");
+            if (!file(root / world.rayHulls))
+                return false;
+        }
         add(world.ddgiPages);
         if (world.ddgiPages.empty())
             continue;

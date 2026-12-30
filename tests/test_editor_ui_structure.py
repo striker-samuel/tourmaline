@@ -6,6 +6,7 @@ Compilation and interactive Vulkan testing must be performed separately.
 """
 from pathlib import Path
 import re
+from xml.etree import ElementTree as ET
 
 root = Path(__file__).resolve().parents[1]
 src = root / "editor" / "src"
@@ -69,6 +70,18 @@ panel_header = (src / "ui" / "panel_registry.h").read_text(encoding="utf-8")
 assert '"Hierarchy"' not in panel_header and "InputTextWithHint" in registry
 assert "%zu nodes" not in outliner and " [locator]" not in outliner
 assert "globals:World" in outliner
+# Every registered image must ship on case-sensitive installations as well.
+icons = (src / "svg_icons.cpp").read_text(encoding="utf-8")
+registered_icons = re.findall(r'\{IconType::\w+, "([\w-]+\.svg)"\}', icons)
+icon_files = {p.name: p for p in (src.parent / "icons").glob("*.svg")}
+assert registered_icons and len(registered_icons) == len(set(registered_icons))
+assert set(registered_icons) <= icon_files.keys(), set(registered_icons) - icon_files.keys()
+for name in registered_icons:
+    svg = ET.parse(icon_files[name]).getroot()
+    assert svg.tag == "{http://www.w3.org/2000/svg}svg" and len(svg), name
+assert "I::BrushInactive" in main and "I::TransposeInactive" in main
+assert "IconType::Spot" in outliner and "IconType::Prefab" in outliner
+assert "DrawThemeMenu()" in main and "m_palettePending" in main
 assert "ImGuiListClipper" in outliner and "IncludeItemByIndex" in outliner
 # Mesh selection must never decode a whole source image or immediately
 # free a descriptor referenced by in-flight preview draw data.
@@ -153,13 +166,17 @@ app_cpp = (src / "editor_app.cpp").read_text(encoding="utf-8")
 assert re.search(r'AllowEscQuit\(\) const override\s*\{\s*return false;\s*\}', app_h)
 assert re.search(r'TOUR_KEY_ESCAPE,\s*0,\s*kScopeGlobal,\s*&EditorApp::ModalEscape', modal)
 assert 'bool EditorApp::AllowWindowClose()' in modal
-assert '!m_tourDirty && !m_ecotopes.dirty() && !m_stateGraph.Dirty() && !m_effect.dirty && m_cueEdits.empty() && !m_prefab.dirty' in ' '.join(modal.split())
+assert '!TourDirty() && !m_ecotopes.dirty() && !m_stateGraph.Dirty() && !m_effect.dirty && m_cueEdits.empty() && !m_prefab.dirty' in ' '.join(modal.split())
 assert '(!m_effect.dirty || !EffectAction(particles::FileOp::Save))' in main
 assert re.search(r'if \(AllowWindowClose\(\)\)\s*RequestClose\(\);', modal)
 assert 'SaveAllCueChanges()' in main
+assert 'm_pendingHullFile.empty()' in modal
+assert 'm_pendingHullFile.empty() || !HullAction(tcp::Action::RayOp::Save)' in main
+assert main.count('HullAction(tcp::Action::RayOp::Save)') >= 2
+assert app_cpp.count('if (!AllowHullReplacement())') >= 2
 assert '(!m_prefab.dirty || SavePrefab())' in main
 assert '(!m_stateGraph.Dirty() || m_stateGraph.Save())' in main
-assert '(!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())' in main
+assert '(!m_ecotopes.dirty() || m_ecotopes.save()) && (!TourDirty() || SaveTour())' in main
 assert 'if (m_ecotopes.cancel())' in modal
 for choice in ('Save and exit', 'Discard', 'Cancel'):
     assert choice in main

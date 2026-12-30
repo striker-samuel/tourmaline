@@ -13,15 +13,44 @@ else()
 endif()
 
 find_package(Threads REQUIRED)
+add_executable(GameContractTests test_game_contract.cpp ../samples/04_project_game/game/Game.cpp)
+target_link_libraries(GameContractTests PRIVATE sample_game_contract)
+add_test(NAME game_contract_tests COMMAND GameContractTests)
+if(TOURMALINE_HOT_RELOAD)
+    add_executable(GameModuleTests test_game_module.cpp)
+    target_link_libraries(GameModuleTests PRIVATE tourmaline_game_reload ${CMAKE_DL_LIBS})
+    set_target_properties(GameModuleTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    set(_fixtures)
+    foreach(_i RANGE 0 10)
+        add_library(GameFixture${_i} MODULE game_module_fixture.c)
+        target_include_directories(GameFixture${_i} PRIVATE ../app/src)
+        target_compile_definitions(GameFixture${_i} PRIVATE GAME_FIXTURE=${_i})
+        add_dependencies(GameModuleTests GameFixture${_i})
+        list(APPEND _fixtures "$<TARGET_FILE:GameFixture${_i}>")
+    endforeach()
+    add_test(NAME game_module_tests COMMAND GameModuleTests ${_fixtures})
+    add_test(NAME game_publication_tests COMMAND "${CMAKE_COMMAND}"
+        "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DFIXTURE=$<TARGET_FILE:GameFixture0>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/game_publication.cmake")
+endif()
+
 add_executable(EditorTcpTests test_editor_tcp.cpp
     ../editor/src/editor_tcp.cpp ../editor/src/editor_tcp_protocol.cpp)
 target_compile_features(EditorTcpTests PRIVATE cxx_std_20)
-target_include_directories(EditorTcpTests PRIVATE ../editor/src)
+target_include_directories(EditorTcpTests PRIVATE ../editor/src ../engine/include)
 target_link_libraries(EditorTcpTests PRIVATE Threads::Threads)
 if(WIN32)
     target_link_libraries(EditorTcpTests PRIVATE ws2_32)
 endif()
 add_test(NAME editor_tcp_tests COMMAND EditorTcpTests)
+
+add_executable(WorldNotesTests test_world_notes.cpp ../editor/src/editor_tcp_protocol.cpp)
+target_compile_features(WorldNotesTests PRIVATE cxx_std_20)
+target_include_directories(WorldNotesTests PRIVATE ../editor/src ../tools/pak_cooker
+    ../engine/include ../external/glm)
+target_link_libraries(WorldNotesTests PRIVATE imgui_core Threads::Threads)
+add_test(NAME world_notes_tests COMMAND WorldNotesTests)
 
 add_executable(SettingsRegistryTests test_settings_registry.cpp)
 target_compile_features(SettingsRegistryTests PRIVATE cxx_std_20)
@@ -266,15 +295,15 @@ target_link_libraries(EditorParticleTests PRIVATE engine)
 set_target_properties(EditorParticleTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME editor_particle_tests COMMAND EditorParticleTests)
 
-# The .audiograph authored-format parser + the miniaudio instance
-# engine (deviceless, deterministic offline rendering — no device, no
-# thread, no wall clock).
 # Routing policy is testable without an audio device, engine or GPU.
 add_executable(AudioEventTests test_audio_events.cpp ../engine/src/Asset/audiograph.cpp)
 target_include_directories(AudioEventTests PRIVATE ../app/src ../engine/include)
 target_compile_features(AudioEventTests PRIVATE cxx_std_20)
 add_test(NAME audio_event_tests COMMAND AudioEventTests)
 
+# The .audiograph authored-format parser + the miniaudio instance
+# engine (deviceless, deterministic offline rendering — no device, no
+# thread, no wall clock).
 add_executable(AudioGraphTests test_audiograph.cpp)
 target_include_directories(AudioGraphTests PRIVATE ../app/src)
 
@@ -675,6 +704,15 @@ if(TARGET EditorCore)
     endforeach()
     _tourmaline_editor_link(EditorPlayLinkCheck EditorProofC TOURMALINE_EDITOR_PLAY_V1_LINKED)
     _tourmaline_editor_link(EditorCppLinkCheck EditorProofCpp TOURMALINE_EDITOR_GAME_LINKED)
+    foreach(first IN ITEMS ON OFF)
+        set(fixture "editor_entry_conflict_play_first_${first}")
+        add_test(NAME ${fixture} COMMAND "${CMAKE_COMMAND}"
+            -S "${CMAKE_CURRENT_SOURCE_DIR}/editor_entry_conflict"
+            -B "${CMAKE_CURRENT_BINARY_DIR}/${fixture}" -G "${CMAKE_GENERATOR}"
+            "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}" "-DPLAY_FIRST=${first}")
+        set_tests_properties(${fixture} PROPERTIES PASS_REGULAR_EXPRESSION
+            "Editor already has a game entry .OFF.")
+    endforeach()
 
     add_executable(EditorPersistenceTests test_editor_persistence.cpp)
     target_link_libraries(EditorPersistenceTests PRIVATE EditorCore)
@@ -781,6 +819,16 @@ add_executable(LevelPageAddressTests test_level_page_address.cpp)
 target_include_directories(LevelPageAddressTests PRIVATE "${CMAKE_SOURCE_DIR}/engine/include")
 target_compile_features(LevelPageAddressTests PRIVATE cxx_std_20)
 add_test(NAME level_page_address_tests COMMAND LevelPageAddressTests)
+
+if(TARGET world_repository)
+    add_executable(WorldRepositoryTests test_world_repository.cpp)
+    target_link_libraries(WorldRepositoryTests PRIVATE world_repository SQLiteCpp nlohmann_json::nlohmann_json)
+    add_test(NAME world_repository_tests COMMAND WorldRepositoryTests)
+    add_executable(LevelSnapshotTests test_level_snapshot.cpp)
+    target_link_libraries(LevelSnapshotTests PRIVATE level_snapshot SQLiteCpp engine)
+    set_target_properties(LevelSnapshotTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+    add_test(NAME level_snapshot_tests COMMAND LevelSnapshotTests)
+endif()
 
 # Scene tile provider CPU-only residency contract.
 add_executable(SceneTileProviderTests test_scene_tile_provider.cpp)
@@ -973,7 +1021,7 @@ add_test(NAME placement_tests COMMAND PlacementTests)
 # (the 03_fuzz precedent). CI-excluded like world_fields_gpu_tests
 # (hosted runners lack a display/ICD); plain local ctest runs it on a
 # real GPU.
-add_executable(PlacementGpuTests test_placement_gpu.cpp particle_motion_gpu.cpp)
+add_executable(PlacementGpuTests test_placement_gpu.cpp particle_motion_gpu.cpp scene_task_groups_gpu.cpp)
 
 target_link_libraries(PlacementGpuTests
     PRIVATE
@@ -1108,6 +1156,11 @@ set_target_properties(RunConfigTests PROPERTIES
 )
 
 add_test(NAME runconfig_tests COMMAND RunConfigTests)
+
+add_executable(RayHullTests ray_hulls_cpu.cpp)
+target_compile_features(RayHullTests PRIVATE cxx_std_20)
+target_include_directories(RayHullTests PRIVATE ../engine/include)
+add_test(NAME ray_hull_tests COMMAND RayHullTests)
 
 # Frame-renderer contracts (overlay-scratch discipline, mesh eligibility,
 # GPU-driven defaults). GPU-less; headless goldens via tools/golden_capture.py.
@@ -1653,9 +1706,25 @@ add_test(NAME gpu_scene_world_tests COMMAND GpuSceneWorldTests)
 # no Python3 interpreter exists (the C++ suite never depends on it).
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_FOUND)
+    if(TARGET WorldPages)
+        add_test(NAME world_pages_cli_tests COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_world_pages_cli.py" "$<TARGET_FILE:WorldPages>")
+        if(TOURMALINE_WORLD_SERVICE)
+            add_test(NAME world_service_tests COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/test_world_service.py" "$<TARGET_FILE:WorldPages>")
+            set_tests_properties(world_service_tests PROPERTIES TIMEOUT 90)
+        endif()
+    endif()
     add_test(NAME editor_tcp_loopback_tests COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/editor_tcp_loopback.py" "$<TARGET_FILE:EditorTcpTests>")
     set_tests_properties(editor_tcp_loopback_tests PROPERTIES TIMEOUT 30)
+    add_test(NAME editor_cli_tests COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_editor_cli.py")
+    set_tests_properties(editor_cli_tests PROPERTIES TIMEOUT 60)
+    if(TARGET EditorValidate)
+        set_tests_properties(editor_cli_tests PROPERTIES
+            ENVIRONMENT "EDITOR_VALIDATE_TEST=$<TARGET_FILE:EditorValidate>")
+    endif()
     add_test(NAME editor_tcp_cli_tests COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/test_editor_tcp_cli.py")
     add_test(NAME shader_variant_manifest_tests

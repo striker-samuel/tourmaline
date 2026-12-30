@@ -7,13 +7,13 @@ during a build. Scattering uses world coordinates across tile boundaries.
 from collections import Counter, defaultdict
 from functools import partial
 from island_blade import blade
+from island_import import import_geometry
 from rock_sheet import period_metres, sheet_paths
 from island_materials import build_surfaces
 import hashlib
 import math
 import shutil
 import struct
-import subprocess
 
 import cv2
 import numpy as np
@@ -3010,9 +3010,4 @@ def populate(out, library, tools, lines, masks, waterways=True, *, route, roads=
     write(out / "credits/island.txt", credits)
     print("Island placements", dict(stats), "meshes", len(meshes), flush=True)
     lines.append('source -n 0 -p "models/Island/Island.geometry" -name "Island" -resident -t 0 0 0 0 0 0;')
-    # Keep the original close-up mesh. Give distant cliff instances two
-    # more targets. The renderer still chooses by projected geometric error.
-    subprocess.run([tools / "Import", model.path, "--lods", "on", "--meshlets", "on",
-                    "--lod-ratios", "0.75,0.5,0.3,0.15,0.065,0.025", "--lod-error", "0.045",
-                    "--impostor", "off", "--force"],
-                   cwd=tools, check=True)
+    import_geometry(tools, model.path)

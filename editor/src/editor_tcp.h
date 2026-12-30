@@ -7,7 +7,9 @@
 #include "editor_ground.h"
 #include "editor_orientation.h"
 #include "editor_particle_actions.h"
+#include "editor_ray_inspection.h"
 #include "editor_workspace.h"
+#include <Engine/Renderer/procedural_paths.h>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -87,6 +89,8 @@ enum class Verb {
     Screen,
     Trace,
     Terrain,
+    Canopy,
+    CanopyStand,
     Footprint,
     Ecotope,
     Region,
@@ -99,12 +103,14 @@ enum class Verb {
     Asset,
     AssetId,
     WorkspaceMode,
+    Theme,
     Layout,
     Console,
     SelectMode,
     LayerPaint,
     Probe,
     Lighting,
+    Notes,
     Pages,
     Exchange,
     Resolution,
@@ -116,6 +122,8 @@ enum class Verb {
     Machine,
     Render,
     RayScene,
+    LevelPages,
+    Thumbnail,
     Memory,
     Gpu,
     Preview,
@@ -182,6 +190,58 @@ enum class BrushSetting {
 enum class ExchangeOp { Query, Export, Review, Copy };
 enum class ResolutionOp { Query, Assets, Grid, Spacing, Preset, Saved, Copy };
 enum class GameOp { Status, Play, Replay, Restart, Stop };
+enum class LevelOp {
+    Status,
+    Selection,
+    Service,
+    Placement,
+    SelectNode,
+    Position,
+    ReviewGroup,
+    CommitGroup,
+    Commit,
+    Sync,
+    Undo,
+    Redo,
+    Open,
+    Close,
+    Refresh,
+    Workspace,
+    Compare,
+    Page,
+    Merge,
+    KeepLocal,
+    TakeIncoming,
+    Preview,
+    Dismiss,
+    Connect,
+    Disconnect,
+    Watch,
+    Unwatch,
+    Reserve,
+    Exclusive,
+    Renew,
+    Release,
+    Shelve,
+    Shelves,
+    NextShelves,
+    ShelfAt,
+    Shelf,
+    ReviewShelf,
+    GroupAt,
+    ApplyShelf,
+    ShareShelf,
+    UnshareShelf,
+    Submit
+};
+struct LevelCommand {
+    LevelOp op = LevelOp::Status;
+    std::array<char, 49> target{};
+    std::array<char, 33> workspace{};
+    int64_t x{}, z{}, token{};
+    std::array<double, 3> position{};
+    int ttl{};
+};
 enum class PageOp { Status, Plan, Start, Pause, Resume, Refresh, Hour, Export };
 enum class PageArea { Pivot, Terrain, Pins };
 struct PagePlan {
@@ -195,6 +255,15 @@ enum class Layout { Current, Single, Quad, Focus, Panels, HelpersMain, HelpersAl
 enum class LayerOp { Status, On, Off, Layer, Radius, Strength, Stroke, Undo, Redo, Revert, Save };
 enum class ConsoleOp { Status, Level, Next, Clear };
 enum class Selection { Status, Mesh, Face, Vertex, Cycle };
+enum class NoteOp { Status, Get, Add, Edit, Delete };
+struct NoteCommand {
+    NoteOp op{};
+    uint64_t revision{};
+    int index = -1;
+    unsigned offset{}, kind{};
+    std::array<char, 385> text{};
+};
+
 enum class Lighting {
     Status,
     Point,
@@ -213,6 +282,7 @@ enum class Lighting {
     Clear,
     Tile,
     Performance,
+    Paths,
     Overlay,
     Ceiling,
     Readback,
@@ -313,6 +383,21 @@ enum class AnimationOp {
 
 struct Action {
     Verb verb = Verb::State;
+    enum class RayOp {
+        Device,
+        Status,
+        Set,
+        Close,
+        Rebuild,
+        RebuildCrowns,
+        Graph,
+        Ground,
+        RebuildGround,
+        Save,
+        Load,
+        Stats
+    } rayOp{};
+    RayInspection ray;
     uint64_t scene = 0;
     uint32_t node = UINT32_MAX;
     Tool tool = Tool::Select;
@@ -325,7 +410,7 @@ struct Action {
     Knob knob;
     Source source;
     PrototypeRequest prototype;
-    uint64_t moveGraph{}; // Graph: nonzero only for a guarded canvas move
+    uint64_t moveGraph{}; // Guard a graph edit against a change of active graph.
     std::array<uint32_t, 4> stable{};
     std::array<PenContact, maxContacts> contacts{};
     size_t contactCount{};
@@ -342,12 +427,15 @@ struct Action {
     PrefabRequest prefab;
     ReferenceOp reference = ReferenceOp::Inspect;
     GizmoSetting gizmo = GizmoSetting::Current;
+    enum class ThumbnailOp { Inspect, Sphere, Cube, SaveSphere, SaveCube, Close } thumbnail{};
     PreviewSetting preview = PreviewSetting::Current;
     Finish finish = Finish::Clay;
     History history = History::Focus;
     int64_t cursor = 0;
+    bool uploadsOnly{};
     uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
     std::optional<Workspace> workspace;
+    std::optional<size_t> theme;
     Probe probe = Probe::Status;
     ConsoleOp consoleOp{};
     LayerOp layerOp{};
@@ -355,12 +443,14 @@ struct Action {
     bool consoleDefault{};
     Selection selection{};
     Lighting lighting{};
+    NoteCommand note;
     uint32_t tileX{}, tileY{};
     GameOp game = GameOp::Status;
     uint64_t gameInstance = 0;
     std::array<uint8_t, 32> recording{};
     size_t recordingBytes = 0;
     PageOp pages = PageOp::Status;
+    LevelCommand level;
     PagePlan plan{};
     Layout layout = Layout::Current;
     MapAction map = MapAction::Status;
@@ -588,6 +678,13 @@ struct FootprintInfo {
     float peakUp{}, peakDown{};
     std::array<float, 4> bounds{}; // min XZ, max XZ of changed sample centers
 };
+struct CanopyInfo {
+    int32_t tileX{}, tileZ{};
+    uint32_t cell{}, channel{}, standIndex{}, stand{}, species{}, speciesCount{};
+    std::array<uint32_t, 4> stable{};
+    float x{}, z{}, density{}, threshold{}, draw{}, scale{};
+    bool accepted{}, standOnly{};
+};
 struct TerrainInfo {
     float height, spacing;
     Triple normal;
@@ -631,11 +728,29 @@ struct ViewInfo {
     float exposureEv;
     const char* terrain = "none"; // static layer labels only
 };
+struct LevelInfo {
+    LevelOp detail = LevelOp::Status;
+    bool open{}, connected{}, working{}, watching{}, dirty{};
+    size_t workspaces{}, pages{}, pending{}, conflicts{}, notices{}, leases{};
+    int64_t head{}, snapshot{}, x{}, z{}, fence{}, notice{};
+    std::array<char, 33> workspace{}, attempt{}, node{};
+    std::array<double, 3> position{};
+    int64_t review{};
+    size_t linked{}, shelfCount{}, shelfSize{};
+    int64_t generation{};
+    size_t beforeCount{}, afterCount{};
+    std::array<char, 33> shelfOwner{}, shelfAttempt{}, recipient{};
+    bool local{}, mergeable{};
+    const char* outcome = "idle";
+};
 struct MemoryInfo {
     bool editorProfile{}, streaming{};
     uint64_t geometry{}, textures{}, workingSet{};
     uint64_t capacity{}, budget{}, usage{};
     uint64_t resident{}, full{};
+    uint64_t frameRings{}, compactRings{}, largeRings{}, retiringRings{};
+    uint64_t bulkInitial{}, bulkLimit{};
+    bool uploadsOnly{};
 };
 struct GpuInfo {
     uint64_t frame{}, readAt{};
@@ -651,6 +766,17 @@ struct GpuPassInfo {
     float ms{};
     bool truncated{};
     std::array<char, 97> name{};
+};
+struct RayInspectionInfo {
+    RayInspection requested;
+    bool open{}, active{}, failed{}, fallback{};
+    bool unsaved{}, pending{}, statsOnly{};
+    bool groundOnly{}, groundFailed{}, groundStale{};
+    uint64_t groundGeneration{};
+    uint32_t groundTriangles{};
+    int cell{}, openings{}, radius{}, x{}, z{};
+    uint64_t generation{};
+    uint32_t stamps{}, tiles{}, split{}, lower{}, upper{}, holes{}, triangles{};
 };
 struct RaySceneInfo {
     uint64_t frame, worldRevision, textureRevision, bindingRevision;
@@ -675,6 +801,11 @@ struct GameInfo {
 struct PacingInfo {
     unsigned requested{}, active{}, limit{};
     bool benchmark{}, pending{};
+};
+struct ThumbnailInfo {
+    std::array<char, 33> guid{};
+    bool open{}, cube{}, ready{};
+    const char* save = "none";
 };
 struct PreviewInfo {
     float scale;
@@ -750,6 +881,15 @@ struct ProbeInfo {
     float lift{}, radius{}, influence{};
     Triple position{};
 };
+struct NotesInfo {
+    uint64_t revision{};
+    unsigned total{};
+    bool dirty{}, conflict{};
+    int index = -1;
+    unsigned kind{}, offset{};
+    Triple position{};
+    std::string text;
+};
 struct LightingInfo {
     Lighting op{};
     uint32_t node = UINT32_MAX, sorted = UINT32_MAX;
@@ -763,6 +903,8 @@ struct LightingInfo {
     Triple eye{}, forward{};
     size_t samples{};
     double gpuMedian{}, gpuP95{};
+    bool passTiming{};
+    tour::ProceduralPaths paths;
     const char* type = "none";
     const char* view = "off";
 };
@@ -795,6 +937,9 @@ struct MapInfo {
 struct PanelInfo {
     const char* key;
     bool open, visible, pending, separate;
+};
+struct ThemeInfo {
+    size_t index{}, loaded{}, total{};
 };
 struct WorkspaceInfo {
     Workspace mode;
@@ -866,16 +1011,20 @@ struct Result {
                  FootprintInfo,
                  ChannelFootprint,
                  TerrainInfo,
+                 CanopyInfo,
                  EcotopeInfo,
                  RegionInfo,
                  MarkerInfo,
                  NodePage,
                  ViewInfo,
                  RaySceneInfo,
+                 RayInspectionInfo,
+                 LevelInfo,
                  MemoryInfo,
                  GpuInfo,
                  GpuPassInfo,
                  RenderInfo,
+                 ThumbnailInfo,
                  PreviewInfo,
                  PacingInfo,
                  GameInfo,
@@ -885,11 +1034,13 @@ struct Result {
                  TakeInfo,
                  CueInfo,
                  WorkspaceInfo,
+                 ThemeInfo,
                  ProbeInfo,
                  ConsoleInfo,
                  LayerInfo,
                  SelectionInfo,
                  LightingInfo,
+                 NotesInfo,
                  PageInfo,
                  LayoutInfo,
                  ExchangeInfo,

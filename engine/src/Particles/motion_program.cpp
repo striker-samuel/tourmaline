@@ -316,7 +316,8 @@ void Tracker::tick(const Surface* mesh,
                    const glm::mat4& model,
                    float offset,
                    float limit,
-                   bool release) {
+                   bool release,
+                   std::span<const glm::vec4> positions) {
     if (released) {
         state.position += state.velocity / float(hz);
         return;
@@ -328,10 +329,19 @@ void Tracker::tick(const Surface* mesh,
     }
     const auto& t = mesh->triangles[a.triangle];
     auto point = [&](glm::vec4 v) { return glm::vec3(model * glm::vec4(glm::vec3(v), 1.f)); };
-    auto x = point(t.aCdf), y = point(t.b), z = point(t.c);
+    if ((valid && deformed != !positions.empty()) ||
+        (!positions.empty() &&
+         std::max({t.indices.x, t.indices.y, t.indices.z}) >= positions.size())) {
+        released = true;
+        return;
+    }
+    deformed = !positions.empty();
+    auto x = point(deformed ? positions[t.indices.x] : t.aCdf);
+    auto y = point(deformed ? positions[t.indices.y] : t.b);
+    auto z = point(deformed ? positions[t.indices.z] : t.c);
     auto n = glm::cross(y - x, z - x);
     float len = glm::length(n);
-    if (!(len > 1e-12f)) {
+    if (!(len > 1e-12f) || !std::isfinite(len)) {
         released = true;
         return;
     }

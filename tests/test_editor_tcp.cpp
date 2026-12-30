@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <thread>
 #ifdef _WIN32
@@ -22,6 +23,7 @@ const std::string key(64, 'a'); // test fixture only
 const Time start{};
 // Keep the decoded requests of each command family in a separate stack
 // frame. MSVC can reserve distinct slots for hundreds of Action temporaries.
+void editingProtocol(const auto& action);
 void nodeProtocol(const auto& action);
 void renderProtocol(const auto& action, const std::string& guid);
 void workspaceProtocol(const auto& action, const std::string& guid);
@@ -66,6 +68,72 @@ void protocol() {
     assert(!action("v2 brush 1 fit 1").action && !authorized);
     assert(!action("v2 auth invalid").action && !authorized);
     assert(action("v2 auth " + key).reply == "v2 ok authenticated\n" && authorized);
+    editingProtocol(action);
+    const std::string guid = "0123456789abcdef0123456789abcdef";
+    nodeProtocol(action);
+    renderProtocol(action, guid);
+    workspaceProtocol(action, guid);
+    assert(!action("v2 auth " + std::string(64, 'f')).action && !authorized);
+    assert(!action("v2 translate 1 4 1 2 3").action && !action("v2 view 1").action);
+}
+
+void editingProtocol(const auto& action) {
+    assert(action("v2 levelpages 1 preview 00000000000000000000000000000001 42").action->level.op ==
+           LevelOp::Preview);
+    assert(!action("v2 levelpages 1 preview 00000000000000000000000000000001 0").action);
+    assert(action("v2 levelpages 1 placement").action->level.op == LevelOp::Placement);
+    const std::string ws = "0123456789abcdef0123456789abcdef";
+    assert(action("v2 levelpages 1 select-node " + ws + " " + ws).action->level.op ==
+           LevelOp::SelectNode);
+    assert(action("v2 levelpages 1 shelves " + ws).action->level.op == LevelOp::Shelves);
+    assert(action("v2 levelpages 1 next-shelves 10").action->level.op == LevelOp::NextShelves);
+    assert(action("v2 levelpages 1 shelf").action->level.op == LevelOp::Shelf);
+    assert(action("v2 levelpages 1 shelf-at 255").action->level.op == LevelOp::ShelfAt);
+    auto linked = action("v2 levelpages 1 group-at 75 1023").action;
+    assert(linked && linked->level.op == LevelOp::GroupAt && linked->level.token == 75 &&
+           linked->level.x == 1023);
+    auto shelfPick = action("v2 levelpages 1 review-shelf 987 42").action;
+    assert(shelfPick && shelfPick->level.op == LevelOp::ReviewShelf && shelfPick->level.x == 42 &&
+           shelfPick->level.token == 987);
+    assert(action("v2 levelpages 1 apply-shelf 22").action->level.op == LevelOp::ApplyShelf);
+    assert(action("v2 levelpages 1 share-shelf 22 " + ws).action->level.op == LevelOp::ShareShelf);
+    assert(action("v2 levelpages 1 unshare-shelf 22 " + ws).action->level.op ==
+           LevelOp::UnshareShelf);
+    for (auto invalid : {"shelf-at -1",
+                         "shelf-at 256",
+                         "group-at 0 0",
+                         "group-at 1 -1",
+                         "group-at 2 1024",
+                         "group-at 2",
+                         "group-at bad 0",
+                         "apply-shelf 0",
+                         "review-shelf 1 256",
+                         "review-shelf 0 1",
+                         "next-shelves 0",
+                         "share-shelf 2 bad",
+                         "unshare-shelf 0 1"})
+        assert(!action(std::string("v2 levelpages 1 ") + invalid).action);
+    auto positioned = action("v2 levelpages 1 position " + ws + " 99 -1.125 2 3").action;
+    assert(positioned && positioned->level.op == LevelOp::Position &&
+           positioned->level.token == 99 && positioned->level.position[0] == -1.125);
+    assert(!action("v2 levelpages 1 position " + ws + " 0 1 2 3").action);
+    assert(!action("v2 levelpages 1 position " + ws + " 1 nan 2 3").action);
+    assert(!action("v2 levelpages 1 position " + ws + " 1 1 2 inf").action);
+    assert(!action("v2 levelpages 1 position " + ws + " 1 1 2").action);
+    assert(action("v2 levelpages 1 review-group " + ws + " -1 0").action->level.op ==
+           LevelOp::ReviewGroup);
+    assert(action("v2 levelpages 1 commit-group " + ws + " 55").action->level.op ==
+           LevelOp::CommitGroup);
+    assert(!action("v2 levelpages 1 commit-group " + ws + " 0").action);
+    assert(action("v2 levelpages 1 selection").action->level.op == LevelOp::Selection);
+    assert(action("v2 levelpages 1 service").action->level.op == LevelOp::Service);
+    assert(
+        action("v2 levelpages 1 sync 00000000000000000000000000000001 -1 0 0").action->level.op ==
+        LevelOp::Sync);
+    assert(!action("v2 levelpages 1 sync 00000000000000000000000000000001 -1 0 -1").action);
+    assert(
+        action("v2 levelpages 1 commit 00000000000000000000000000000001 -1 0").action->level.op ==
+        LevelOp::Commit);
     for (auto bad : {"v2 clear 0",
                      "v2 state 1",
                      "v2 select 1 4294967295",
@@ -229,12 +297,6 @@ void protocol() {
     assert(action("v2 paint 1 erase -1 -2 5 6").action->stroke == Stroke::Erase);
     assert(action("v2 undo 1 scatter").action->history == History::Scatter);
     assert(action("v2 redo 1 channels").action->history == History::Channels);
-    const std::string guid = "0123456789abcdef0123456789abcdef";
-    nodeProtocol(action);
-    renderProtocol(action, guid);
-    workspaceProtocol(action, guid);
-    assert(!action("v2 auth " + std::string(64, 'f')).action && !authorized);
-    assert(!action("v2 translate 1 4 1 2 3").action && !action("v2 view 1").action);
 }
 
 void nodeProtocol(const auto& action) {
@@ -333,10 +395,19 @@ void nodeProtocol(const auto& action) {
     assert(action("v2 footprint 1 erase -1 0 0").action->stroke == Stroke::Erase);
     assert(action("v2 footprint 1 rake -1 0 1").action->sculptOperation(0) == 4);
     assert(action("v2 terrain 1 -415 -8801").action->verb == Verb::Terrain);
+    assert(action("v2 canopy 1 -415 -8801").action->verb == Verb::Canopy);
+    assert(action("v2 canopy 1 stand -415 -8801").action->verb == Verb::CanopyStand);
+    assert(!action("v2 canopy 1 stand 0").action);
+    assert(!action("v2 canopy 1 nan 0").action);
+    assert(!action("v2 canopy 1 1 2 3").action);
     assert(action("v2 scatter 1 -415 -8801").action->verb == Verb::Scatter);
     assert(!action("v2 scatter 1 nan 0").action);
     assert(action("v2 graph 4").action->verb == Verb::Graph);
     const auto layout = action("v2 graph 4 move 7 3 -8 12.5").action;
+    const auto bundle = action("v2 graph 4 bundle 7 3 oak_1").action;
+    assert(bundle && bundle->verb == Verb::Graph && bundle->moveGraph == 7 && bundle->cursor == 3 &&
+           std::string_view(bundle->term.data()) == "oak_1");
+    assert(!action("v2 graph 4 bundle 7 3 ../outside").action);
     assert(layout && layout->verb == Verb::Graph && layout->moveGraph == 7 && layout->cursor == 3 &&
            layout->points[0] == -8 && layout->points[1] == 12.5f);
     for (auto line : {"v2 graph 3 move 0 4 0 0",
@@ -466,10 +537,92 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(!action("v2 markers 1 0 .4 .5 .4").action);
     assert(action("v2 pixels 1 .1 .1 .9 .9").action->verb == Verb::Pixels);
     assert(!action("v2 pixels 1 0 0 2 1").action);
+    assert(action("v2 levelpages 1").action->level.op == LevelOp::Status);
+    assert(action("v2 levelpages 1 open").action->level.op == LevelOp::Open);
+    assert(!action("v2 levelpages 1 connect ../remote").action);
+    assert(!action("v2 levelpages 1 keep-local a b").action);
+    assert(action("v2 levelpages 1 merge 00000000000000000000000000000001 "
+                  "00000000000000000000000000000003")
+               .action->level.op == LevelOp::Merge);
+    assert(!action("v2 levelpages 1 merge a b").action);
+    assert(action("v2 levelpages 1 keep-local 00000000000000000000000000000001 "
+                  "00000000000000000000000000000003")
+               .action->level.op == LevelOp::KeepLocal);
+    assert(!action("v2 levelpages 1 exclusive 00000000000000000000000000000001 -1 0 3601").action);
+    assert(action("v2 levelpages 1 watch 00000000000000000000000000000001 -1 0 notify")
+               .action->level.x == -1);
+    assert(!action("v2 levelpages 1 watch 00000000000000000000000000000001 0 0 invalid").action);
+    {
+        using Op = Action::ThumbnailOp;
+        assert(action("v2 thumbnail 1").action->thumbnail == Op::Inspect);
+        assert(action("v2 thumbnail 1 close").action->thumbnail == Op::Close);
+        const auto preview = action("v2 thumbnail 1 show 0123456789abcdef0123456789abcdef cube");
+        assert(preview.action->thumbnail == Op::Cube);
+        assert(std::string(preview.action->term.data()) == "0123456789abcdef0123456789abcdef");
+        assert(action("v2 thumbnail 1 save 0123456789abcdef0123456789abcdef sphere")
+                   .action->thumbnail == Op::SaveSphere);
+        assert(!action("v2 thumbnail 1 save ../out.png sphere").action);
+        assert(!action("v2 thumbnail 1 show 0123456789abcdef0123456789abcdef grid").action);
+        assert(!action("v2 thumbnail 1 save 0123456789abcdef0123456789abcdef").action);
+        assert(!action("v2 thumbnail 1 close now").action);
+        Result r;
+        r.scene = UINT64_MAX;
+        auto& info = r.data.emplace<ThumbnailInfo>();
+        std::copy_n(preview.action->term.begin(), 32, info.guid.begin());
+        info.open = info.cube = info.ready = true;
+        info.save = "pending";
+        assert(format(r).size() <= maxReply);
+        assert(format(r).ends_with(
+            " open=1 material=0123456789abcdef0123456789abcdef shape=cube ready=1 save=pending\n"));
+    }
     assert(action("v2 rayscene 1").action->verb == Verb::RayScene);
     assert(!action("v2 rayscene 1 on").action);
+    assert(action("v2 rayscene 1 inspect").action->rayOp == Action::RayOp::Status);
+    assert(action("v2 rayscene 1 close").action->rayOp == Action::RayOp::Close);
+    assert(action("v2 rayscene 1 stats").action->rayOp == Action::RayOp::Stats);
+    {
+        Result r;
+        r.scene = UINT64_MAX;
+        auto& info = r.data.emplace<RayInspectionInfo>();
+        info.generation = UINT64_MAX;
+        info.requested = {6, 1, 100, 32};
+        info.cell = 1;
+        info.openings = 100;
+        info.radius = 32;
+        info.x = info.z = -31250;
+        info.stamps = info.tiles = info.split = info.lower = info.upper = info.holes =
+            info.triangles = UINT32_MAX;
+        assert(format(r).size() <= maxReply);
+        info.statsOnly = true;
+        assert(format(r).size() <= maxReply && format(r).find(" tris=") != std::string::npos);
+    }
+    assert(action("v2 rayscene 1 rebuild-crowns").action->rayOp == Action::RayOp::RebuildCrowns);
+    assert(action("v2 rayscene 1 graph").action->rayOp == Action::RayOp::Graph);
+    assert(!action("v2 rayscene 1 graph path").action);
+    assert(!action("v2 rayscene 1 rebuild-crowns other").action);
+    assert(action("v2 rayscene 1 ground").action->rayOp == Action::RayOp::Ground);
+    assert(action("v2 rayscene 1 rebuild-ground").action->rayOp == Action::RayOp::RebuildGround);
+    assert(!action("v2 rayscene 1 rebuild-ground extra").action);
+    assert(action("v2 rayscene 1 rebuild").action->rayOp == Action::RayOp::Rebuild);
+    assert(action("v2 rayscene 1 save").action->rayOp == Action::RayOp::Save);
+    assert(action("v2 rayscene 1 load").action->rayOp == Action::RayOp::Load);
+    assert(action("v2 rayscene 1 inspect base 2 15 32").action->ray.radius == 32);
+    assert(!action("v2 rayscene 1 inspect base 2 15 33").action);
+    assert(!action("v2 rayscene 1 load file").action);
+    const auto rays = action("v2 rayscene 1 inspect layers auto 0");
+    assert(rays.action && rays.action->rayOp == Action::RayOp::Set && rays.action->ray.view == 1 &&
+           rays.action->ray.cell == 1 && rays.action->ray.openings == 0);
+    assert(action("v2 rayscene 1 inspect probe 8 100").action->ray.cell == 4);
+    assert(!action("v2 rayscene 1 inspect base 3 20").action);
+    assert(!action("v2 rayscene 1 inspect me auto 20").action);
+    assert(!action("v2 rayscene 1 inspect base off 101").action);
+    assert(!action("v2 rayscene 1 inspect base 2 -1").action);
+    assert(!action("v2 rayscene 1 inspect layers 4").action);
     assert(action("v2 memory 1").action->verb == Verb::Memory);
     assert(!action("v2 memory 1 extra").action);
+    assert(!action("v2 memory 1").action->uploadsOnly);
+    assert(action("v2 memory 1 uploads").action->uploadsOnly);
+    assert(!action("v2 memory 1 uploads extra").action);
     assert(action("v2 gpu 1").action->verb == Verb::Gpu);
     assert(action("v2 gpu 1").action->gpuFrame == 0);
     const auto pass = action("v2 gpu 1 18446744073709551615 0").action;
@@ -563,6 +716,48 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(action("v2 layout 1").action->verb == Verb::Layout);
     assert(action("v2 layout 1 single").action->layout == Layout::Single);
     assert(action("v2 layout 1 light").action->layout == Layout::Light);
+    {
+        assert(action("v2 notes 1").action->verb == Verb::Notes);
+        assert(action("v2 notes 1 get 5 0 15").action->note.offset == 15);
+        const auto add = action("v2 notes 1 add 5 hint 1 4.2 -1 Caf%C3%A9%0Awest");
+        assert(add.action && add.action->note.kind == 1 && add.action->note.op == NoteOp::Add);
+        assert(std::string_view(add.action->note.text.data()) == "Caf\xc3\xa9\nwest");
+        assert(action("v2 notes 1 edit 5 12 task 0 0 0 Rock").action->note.index == 12);
+        assert(action("v2 notes 1 delete 5 2").action->note.op == NoteOp::Delete);
+        for (auto line : {"v2 notes 1 get 1 0 384",
+                          "v2 notes 1 delete 0 0",
+                          "v2 notes 1 delete 3 -1",
+                          "v2 notes 1 delete 3 256",
+                          "v2 notes 1 edit 1 2 none 0 0 0 ok",
+                          "v2 notes 1 get 1",
+                          "v2 notes 1 add 1 hint nan 0 0 hi",
+                          "v2 notes 1 add 1 hint 1 2 3 %00",
+                          "v2 notes 1 add 1 lore 0 0 0 %20%0A",
+                          "v2 notes 1 add 1 lore 0 0 0 %80"})
+            assert(!action(line).action);
+        assert(!action("v2 notes 1 add 1 hint 0 0 0 " + std::string(385, 'x')).action);
+        Result page;
+        page.scene = UINT64_MAX;
+        auto& note = page.data.emplace<NotesInfo>();
+        note.index = 255;
+        note.revision = UINT64_MAX;
+        note.position = {-1.234567e-12f, 256, -345.6f};
+        for (int i = 0; i < 96; ++i)
+            note.text += "\xf0\x9f\x8c\xb2";
+        std::string joined;
+        do {
+            const auto response = format(page);
+            assert(response.size() <= maxReply && response.starts_with("v2 ok "));
+            const auto begin = response.find(" text=") + 6;
+            joined += response.substr(begin, response.size() - begin - 1);
+            const auto next = unsigned(std::stoul(response.substr(response.find(" next=") + 6)));
+            assert(!next || (next > note.offset && next < note.text.size() && next % 4 == 0));
+            note.offset = next;
+        } while (note.offset);
+        assert(joined.size() == 96 * 12);
+        note.offset = 1;
+        assert(format(page) == "v2 error bad_offset\n");
+    }
     assert(action("v2 lighting 1 readback 1").action->lighting == Lighting::Readback);
     assert(!action("v2 lighting 1 readback 2").action);
     assert(action("v2 vertex-paint 1").action->layerOp == LayerOp::Status);
@@ -615,6 +810,17 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(action("v2 lighting 1 spot").action->lighting == Lighting::Spot);
     assert(action("v2 lighting 1 face 5").action->lighting == Lighting::Face);
     assert(action("v2 lighting 1 affected").action->lighting == Lighting::Affected);
+    assert(action("v2 lighting 1 paths").action->lighting == Lighting::Paths);
+    assert(!action("v2 lighting 1 paths 1").action);
+    auto passQuery = action("v2 lighting 1 pass GPUSceneCascadeBuild").action;
+    assert(passQuery && passQuery->lighting == Lighting::Performance && !passQuery->panelOpen);
+    assert(std::string_view(passQuery->term.data()) == "GPUSceneCascadeBuild");
+    assert(std::string_view(action("v2 lighting 1 pass Render%20Scene").action->term.data()) ==
+           "Render Scene");
+    assert(!action("v2 lighting 1 pass Frame").action);
+    assert(!action("v2 lighting 1 pass").action);
+    assert(!action("v2 lighting 1 pass Main 1").action);
+    assert(!action("v2 lighting 1 pass Main%00").action);
     assert(action("v2 lighting 1 tile 3 2").action->tileY == 2);
     assert(!action("v2 lighting 1 tile -1 0").action);
     assert(!action("v2 lighting 1 point 1").action);
@@ -632,6 +838,7 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(!action("v2 layout 1 helpers").action);
     assert(!action("v2 layout 1 toggle").action && !action("v2 layout 1 quad focus").action);
     assert(!action("v2 particle 1 motion 2").action->particle.writes());
+    assert(action("v2 particle 1 motion 2 skinned").action->particle.writes());
     assert(action("v2 particle 1 motion 2 wall").action->particle.writes());
     assert(action("v2 particle 1 motion 2 settle 0.6").action->particle.value[0] == 0.6f);
     assert(!action("v2 particle 1 motion 2 settle").action);
@@ -675,6 +882,12 @@ void workspaceProtocol(const auto& action, const std::string& guid) {
     assert(dock && dock->separateWindow == false && !dock->panelOpen);
     assert(!action("v2 panel 1 viewport detach extra").action);
     assert(!action("v2 panel 1 tools toggle").action && !action("v2 panel 1 ../x").action);
+    assert(!action("v2 theme 1").action->theme);
+    for (size_t i = 0; i < editor::themeNames.size(); ++i) {
+        const auto theme = action("v2 theme 1 " + std::string(editor::themeNames[i])).action;
+        assert(theme && theme->verb == Verb::Theme && theme->theme == i);
+    }
+    assert(!action("v2 theme 1 blue").action && !action("v2 theme 1 graphite 2").action);
     const auto workspace = action("v2 workspace 1 animation").action;
     assert(workspace && workspace->verb == Verb::WorkspaceMode &&
            workspace->workspace == editor::Workspace::Animation);
@@ -1045,13 +1258,47 @@ void pixels() {
 }
 void queries() {
     Result r{.scene = UINT64_MAX};
-    r.data = MemoryInfo{true, false, 3221225472ULL, 2, 3, 17179869184ULL, 5, 6};
+    r.data = MemoryInfo{
+        true, false, 3221225472ULL, 2, 3, 17179869184ULL, 5, 6, 0, 0, 10, 11, 12, 13, 14, 15};
     assert(format(r).ends_with(
         " profile=editor geometry=3221225472 textures=2 working_set=3 capacity=17179869184"
         " budget=5 usage=6 streaming=0 resident=0 full=0\n"));
+    auto& uploads = std::get<MemoryInfo>(r.data);
+    uploads.uploadsOnly = true;
+    assert(
+        format(r).ends_with(" upload_frame=10 upload_compact=11"
+                            " upload_large=12 upload_retiring=13 bulk_initial=14 bulk_limit=15\n"));
+    uploads.frameRings = uploads.compactRings = uploads.largeRings = UINT64_MAX;
+    uploads.retiringRings = uploads.bulkInitial = uploads.bulkLimit = UINT64_MAX;
+    assert(format(r).size() <= maxReply);
     r.data = GpuInfo{123, 126, View::MatCap, "editing", .75f, 3.125f, 5};
     assert(format(r).ends_with(
         " frame=123 read_at=126 view=matcap profile=editing scale=0.75 ms=3.125 passes=5\n"));
+    auto& elapsed = r.data.emplace<LightingInfo>();
+    elapsed.op = Lighting::Paths;
+    assert(format(r).ends_with(" frame=0 paths=unavailable\n"));
+    elapsed.frame = UINT64_MAX;
+    elapsed.paths.placement(true, true, true, false);
+    elapsed.paths.placement(true, true, false, true);
+    elapsed.paths.placement(true, false, true, true);
+    elapsed.paths.placement(false, false, true, false);
+    elapsed.paths.placement(false, false, false, false);
+    elapsed.paths.scatter.add(false, 4);
+    assert(
+        format(r).ends_with(" trees_mesh=2 trees_indexed=1 cards_mesh=0 cards_indexed=2"
+                            " opaque_mesh=1 opaque_indexed=1 scatter_mesh=0 scatter_vertex=4\n"));
+    assert(format(r).size() <= 256);
+    elapsed.frame = 0;
+    elapsed.op = Lighting::Performance;
+    assert(format(r).ends_with(" enabled=0 frame=0 samples=0 gpu=unavailable\n"));
+    elapsed.passTiming = true;
+    assert(format(r).ends_with(" samples=0 pass=unavailable\n"));
+    elapsed.samples = 90;
+    elapsed.detailed = true;
+    elapsed.frame = 210;
+    elapsed.gpuMedian = .125;
+    elapsed.gpuP95 = 1.5;
+    assert(format(r).ends_with(" enabled=1 frame=210 samples=90 pass_p50=0.125 pass_p95=1.5\n"));
     auto& pass = r.data.emplace<GpuPassInfo>();
     pass.frame = UINT64_MAX;
     pass.index = UINT32_MAX;
@@ -1213,6 +1460,28 @@ void queries() {
                             " prototype=7 candidate=311 position=0,1,-2\n"));
     r.data = NearbyInfo{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, true, extreme, {}};
     assert(format(r).size() <= maxReply);
+    {
+        const auto saved = r.scene;
+        r.scene = UINT64_MAX;
+        auto& tree = r.data.emplace<CanopyInfo>();
+        tree.tileX = tree.tileZ = INT32_MIN;
+        tree.cell = 36863;
+        tree.x = tree.z = extreme[0];
+        tree.density = tree.threshold = tree.draw = -extreme[0];
+        assert(format(r).size() <= maxReply && format(r).ends_with(" accepted=0 reason=density\n"));
+        tree.accepted = true;
+        tree.species = 7;
+        tree.scale = .72345678f;
+        assert(format(r).size() <= maxReply && format(r).find(" species=7 ") != std::string::npos);
+        tree.standOnly = true;
+        tree.standIndex = 1023;
+        tree.speciesCount = 8;
+        assert(format(r).ends_with(" tickets=uniform\n"));
+        tree.stand = UINT32_MAX;
+        assert(format(r).size() <= maxReply &&
+               format(r).ends_with(" tint=255 tickets=7,7,7,7,7,7,7,7\n"));
+        r.scene = saved;
+    }
     r.data = ScatterInfo{-1, 0, .75f, 19, 4096, false};
     assert(format(r).ends_with(" tile=-1,0 preview=ready mask=0.75 accepted=19 candidates=4096\n"));
     r.data = ScatterInfo{-1, 0, .375f, 0, 0, true};
@@ -1290,6 +1559,47 @@ void queries() {
     assert(
         format(r).ends_with(" scale=0.75 detail=0 overlay=1 finish=terracotta angle=-35 relief=2.25"
                             " grid_visible=1 grid_cell=0.5 grid_extent=64\n"));
+    {
+        Result status;
+        status.scene = UINT64_MAX;
+        auto& info = status.data.emplace<LevelInfo>();
+        info.workspaces = info.pages = info.pending = info.conflicts = info.notices = info.leases =
+            SIZE_MAX;
+        info.x = info.z = INT64_MIN;
+        info.snapshot = info.notice = info.fence = info.head = INT64_MAX;
+        info.outcome = "disconnected";
+        std::fill_n(info.workspace.begin(), 32, 'a');
+        std::fill_n(info.attempt.begin(), 32, 'b');
+        info.linked = info.shelfCount = info.shelfSize = SIZE_MAX;
+        std::fill_n(info.shelfOwner.begin(), 32, 'd');
+        std::fill_n(info.shelfAttempt.begin(), 32, 'e');
+        std::fill_n(info.recipient.begin(), 32, 'f');
+        info.generation = info.review = INT64_MAX;
+        info.beforeCount = info.afterCount = SIZE_MAX;
+        info.position.fill(-(std::numeric_limits<double>::max)());
+        std::fill_n(info.node.begin(), 32, 'd');
+        for (auto detail : {LevelOp::Status,
+                            LevelOp::Selection,
+                            LevelOp::Service,
+                            LevelOp::Placement,
+                            LevelOp::Shelf,
+                            LevelOp::GroupAt,
+                            LevelOp::ShelfAt}) {
+            info.detail = detail;
+            assert(format(status).size() <= maxReply);
+        }
+        info.detail = LevelOp::GroupAt;
+        info.review = 12;
+        info.x = -1;
+        info.z = 3;
+        info.snapshot = 5;
+        info.generation = 4;
+        info.beforeCount = 10;
+        info.afterCount = 0;
+        info.dirty = true;
+        assert(format(status).ends_with(
+            " review=12 x=-1 z=3 snapshot=5 generation=4 before=10 after=0 changed=1\n"));
+    }
     r.data = RaySceneInfo{10, 5, 6, 43, true, false, true};
     assert(format(r).ends_with(" frame=10 supported=1 omm_supported=0 ready=1 world_rev=5 "
                                "texture_rev=6 binding_rev=43\n"));
@@ -1511,13 +1821,13 @@ void actions() {
 void workSessions() {
     std::set<std::string> seen;
     assert(sessionName(0) == "none");
-    for (uint64_t session = 1; session <= 1024; ++session) {
+    for (uint64_t session = 1; session <= givenNames.size(); ++session) {
         const auto label = sessionName(session);
         assert(label == sessionName(session) && label.ends_with(" Bot"));
         assert(label.size() > 4 && label.size() < 16 && seen.insert(label).second);
     }
     assert(seen.contains("Raul Bot") && seen.contains("Anne Bot") && seen.contains("Paul Bot"));
-    assert(sessionName(1025) == sessionName(1));
+    assert(sessionName(givenNames.size() + 1) == sessionName(1));
 
     Bridge b;
     auto acquire = [&](uint64_t who, Time now, bool busy = false) {
@@ -1577,8 +1887,12 @@ void workSessions() {
     bg.session = 5;
     bg.project = 1;
     assert(!bg.prepare(*add, 3) && add->session == 5 && add->project == 1);
-    for (auto cmd :
-         {"v2 select 1 2", "v2 workspace 1 graph", "v2 undo 1", "v2 clear 1", "v2 clip 1"}) {
+    for (auto cmd : {"v2 select 1 2",
+                     "v2 workspace 1 graph",
+                     "v2 theme 1 light",
+                     "v2 undo 1",
+                     "v2 clear 1",
+                     "v2 clip 1"}) {
         auto a = parse(cmd);
         assert(a && std::string_view(bg.prepare(*a, 3)) == "background_only");
     }

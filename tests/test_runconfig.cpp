@@ -91,6 +91,17 @@ int main() {
         SetVar("TOURMALINE_DDGI_BAKE_SOLAR", "bakes/solar");
         Check(tour::RunConfig::Parse().ddgiSolarBakeDir == "bakes/solar", "settings.ddgi-solar");
         UnsetVar("TOURMALINE_DDGI_BAKE_SOLAR");
+        SetVar("TOURMALINE_DDGI_BAKE_PLAN", "  district/pages.txt  ");
+        SetVar("TOURMALINE_DDGI_STREAM_RADIUS", " 128.5 ");
+        auto district = tour::RunConfig::Parse();
+        Check(district.ddgiBakePlan == "district/pages.txt" && district.ddgiStreamRadius == 128.5f,
+              "settings.ddgi-district");
+        for (auto bad : {"-1", "12m", "2048.1", "nan", "inf"}) {
+            SetVar("TOURMALINE_DDGI_STREAM_RADIUS", bad);
+            Check(tour::RunConfig::Parse().ddgiStreamRadius == 0.f, "settings.ddgi-bad-radius");
+        }
+        UnsetVar("TOURMALINE_DDGI_BAKE_PLAN");
+        UnsetVar("TOURMALINE_DDGI_STREAM_RADIUS");
         auto& water = settings.Water();
         const tour::RiverPoint channel[] = {{0, 35, 0, 4}, {12, 33, 2, 6}, {25, 29, 8, 9}};
         const tour::RiverPoint flat[] = {{0, 10, 0, 2}, {0, 10, 12, 4}};
@@ -204,6 +215,45 @@ int main() {
         Check(tour::RunConfig::Parse().placementDiag, "settings.placement-diag");
         UnsetVar("TOURMALINE_PLACEMENT_DIAG");
         Check(!tour::RunConfig::Parse().placementDiag, "settings.placement-diag-default-off");
+        SetVar("TOURMALINE_CANOPY_DEPTH_PREPASS", "1");
+        Check(tour::RunConfig::Parse().canopyDepthPrepass == true, "settings.canopy-depth-prepass");
+        SetVar("TOURMALINE_CANOPY_DEPTH_PREPASS", "0");
+        Check(tour::RunConfig::Parse().canopyDepthPrepass == false, "settings.canopy-depth-single");
+        UnsetVar("TOURMALINE_CANOPY_DEPTH_PREPASS");
+        Check(!tour::RunConfig::Parse().canopyDepthPrepass, "settings.canopy-depth-auto");
+        SetVar("TOURMALINE_PLACEMENT_OPAQUE_MESH", "1");
+        SetVar("TOURMALINE_PLACEMENT_CARD_MESH", "1");
+        Check(tour::RunConfig::Parse().placementOpaqueMesh, "settings.placement-opaque-opt-in");
+        Check(tour::RunConfig::Parse().placementCardMesh, "settings.placement-card-opt-in");
+        SetVar("TOURMALINE_PLACEMENT_OPAQUE_MESH", "0");
+        SetVar("TOURMALINE_PLACEMENT_CARD_MESH", "0");
+        Check(!tour::RunConfig::Parse().placementOpaqueMesh, "settings.placement-opaque-off");
+        Check(!tour::RunConfig::Parse().placementCardMesh, "settings.placement-card-off");
+        UnsetVar("TOURMALINE_PLACEMENT_OPAQUE_MESH");
+        UnsetVar("TOURMALINE_PLACEMENT_CARD_MESH");
+        Check(!tour::RunConfig::Parse().placementOpaqueMesh, "settings.placement-opaque-default");
+        Check(!tour::RunConfig::Parse().placementCardMesh, "settings.placement-card-default");
+        UnsetVar("TOURMALINE_RAYTRACED_SHADOWS");
+        UnsetVar("TOURMALINE_CANOPY_FULL");
+        Check(!tour::RunConfig::Parse().rayTracedSunShadows.has_value() &&
+                  !tour::RunConfig::Parse().canopyFull.has_value(),
+              "settings.island-defaults");
+        SetVar("TOURMALINE_RAYTRACED_SHADOWS", "1");
+        Check(tour::RunConfig::Parse().rayTracedSunShadows == true, "settings.rt-sun-on");
+        SetVar("TOURMALINE_RAYTRACED_SHADOWS", "0");
+        SetVar("TOURMALINE_CANOPY_FULL", "0");
+        Check(tour::RunConfig::Parse().rayTracedSunShadows == false &&
+                  tour::RunConfig::Parse().canopyFull == false,
+              "settings.rt-off-local-canopy");
+        UnsetVar("TOURMALINE_RAYTRACED_SHADOWS");
+        UnsetVar("TOURMALINE_CANOPY_FULL");
+        SetVar("TOURMALINE_PLACEMENT_MESH", "1");
+        Check(tour::RunConfig::Parse().placementMesh, "settings.placement-mesh");
+        SetVar("TOURMALINE_PLACEMENT_MESH", "0");
+        Check(!tour::RunConfig::Parse().placementMesh, "settings.placement-mesh-opt-out");
+        UnsetVar("TOURMALINE_PLACEMENT_MESH");
+        Check(tour::RunConfig{}.placementMesh && tour::RunConfig::Parse().placementMesh,
+              "settings.placement-mesh-default");
         using Mode = tour::PlacementFieldMode;
         for (const auto& [name, mode] : {std::pair{"baseline", Mode::Baseline},
                                          std::pair{"Schedule", Mode::Schedule},
@@ -377,6 +427,12 @@ int main() {
     SetVar("TOURMALINE_TERRAIN_RELIEF", "99");
     Check(tour::RunConfig::Parse().terrainRelief == 3, "terrain.relief-max");
     UnsetVar("TOURMALINE_TERRAIN_RELIEF");
+    SetVar("TOURMALINE_TERRAIN_SCATTER_MESH", "1");
+    Check(tour::RunConfig::Parse().terrainScatterMesh, "terrain.scatter-mesh");
+    SetVar("TOURMALINE_TERRAIN_SCATTER_MESH", "0");
+    Check(!tour::RunConfig::Parse().terrainScatterMesh, "terrain.scatter-vertex");
+    UnsetVar("TOURMALINE_TERRAIN_SCATTER_MESH");
+    Check(!tour::RunConfig::Parse().terrainScatterMesh, "terrain.scatter-mesh-opt-in");
     Check(tour::RunConfig::Parse().terrainGrass, "terrain.grass-default");
     SetVar("TOURMALINE_TERRAIN_GRASS", "0");
     Check(!tour::RunConfig::Parse().terrainGrass, "terrain.grass-off");
@@ -563,6 +619,19 @@ int main() {
           "runconfig.shadow-legacy-shared");
     UnsetVar("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES");
 
+    for (const char* invalid : {"0", "-2", "nan", "inf", "2px"}) {
+        SetVar("TOURMALINE_RAY_SUN_DISTANCE", invalid);
+        Check(tour::RunConfig::Parse().raySunDistance == 0.f, "runconfig.rt-sun-invalid");
+    }
+    SetVar("TOURMALINE_RAY_SUN_DISTANCE", " 12 ");
+    Check(tour::RunConfig::Parse().raySunDistance == 12.f, "runconfig.rt-sun-direct-range");
+    SetVar("TOURMALINE_RAY_SUN_DISTANCE", "3000");
+    Check(tour::RunConfig::Parse().raySunDistance == 2000.f, "runconfig.rt-sun-upper-limit");
+    UnsetVar("TOURMALINE_RAY_SUN_DISTANCE");
+    SetVar("TOURMALINE_RAY_HULLS", "1");
+    Check(tour::RunConfig::Parse().rayHulls, "runconfig.rt-offline-hulls");
+    UnsetVar("TOURMALINE_RAY_HULLS");
+    Check(!tour::RunConfig::Parse().rayHulls, "runconfig.rt-offline-hulls-default");
     UnsetVar("TOURMALINE_SHADOW_MIN_CASTER_TEXELS");
     Check(tour::RunConfig::Parse().shadowMinCasterTexels == 0.0f, "runconfig.caster-default");
     UnsetVar("TOURMALINE_SHADOW_RECEIVER_CULL");

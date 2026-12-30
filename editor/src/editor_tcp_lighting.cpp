@@ -8,8 +8,8 @@ tcp::Result EditorApp::TcpLighting(const tcp::Action& a) {
     const auto op = a.lighting;
     if (!m_world)
         return {"no_scene"};
-    const bool query =
-        op == L::Status || op == L::Tile || op == L::Lens || (op == L::Performance && !a.panelOpen);
+    const bool query = op == L::Status || op == L::Tile || op == L::Lens || op == L::Paths ||
+                       (op == L::Performance && !a.panelOpen);
     if (!query && a.mode != tcp::WorkMode::Active)
         return {"active_required"};
     if (!query && (m_dragVp >= 0 || m_pending.active || m_gizmoDragging || m_transposeDrag))
@@ -132,13 +132,22 @@ tcp::Result EditorApp::TcpLighting(const tcp::Action& a) {
         r.member = tile.member;
         break;
     }
-    case L::Performance:
+    case L::Paths:
+        if (d.active() && d.performance && s.current.view.scene == m_tcpScene &&
+            s.current.revision == m_sceneChangeRevision + m_lightRevision) {
+            r.frame = d.history.newest;
+            r.paths = d.paths;
+        }
+        break;
+    case L::Performance: {
         if (a.panelOpen && d.performance != *a.panelOpen) {
             d.performance = *a.panelOpen;
             d.resetTimings();
         }
         r.detailed = d.active() && d.performance;
-        if (auto it = d.history.rows.find("Frame"); it != d.history.rows.end()) {
+        r.passTiming = a.term[0] != 0;
+        const char* label = r.passTiming ? a.term.data() : "Frame";
+        if (auto it = d.history.rows.find(label); it != d.history.rows.end()) {
             const auto stats = it->second.stats(d.history.newest);
             r.samples = stats.count;
             r.frame = stats.latest;
@@ -146,12 +155,14 @@ tcp::Result EditorApp::TcpLighting(const tcp::Action& a) {
             r.gpuP95 = stats.p95;
         }
         break;
+    }
     default:
         break;
     }
     constexpr const char* names[] = {"off", "cost", "affected", "compare", "visibility"};
     r.view = names[int(d.mode)];
-    if (op != L::Performance && same && d.active() && d.readback && s.live.stats.tiles) {
+    if (op != L::Paths && op != L::Performance && same && d.active() && d.readback &&
+        s.live.stats.tiles) {
         const auto& p = s.live.stats;
         r.frame = t.frame;
         r.sorted = t.sorted;

@@ -371,6 +371,11 @@ bells->setSwitch("Weather", "Storm");
 bells->post("WeatherChanged");
 ```
 
+Sample 04 keeps the clock in the game module. The host forwards the
+request_storm callback's duration via `post("WeatherChanged", seconds)`.
+Omitting the duration uses the authored fade. A negative or nonfinite
+override fails before consuming a variation.
+
 All calls are game-thread operations. Success means the request was
 accepted. Sound can still be queued, silent or overridden by automation.
 An emitter represents a playback scope. `stop()` stops its playback and

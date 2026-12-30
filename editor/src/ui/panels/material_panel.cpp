@@ -106,6 +106,7 @@ EditorApp::MaterialThumb EditorApp::TextureThumb(smvk::TextureHandle h) {
 }
 
 void EditorApp::DropTextureThumbs() {
+    CloseMaterialPreview();
     if (m_imgui)
         for (const auto& thumb : m_matThumbs)
             m_imgui->RetireUserTexture(thumb.id);
@@ -231,7 +232,8 @@ ImTextureID EditorApp::AssetSidecarThumb(const std::string& imagePath) {
 void EditorApp::DrawMaterialBody(uint32_t mat) {
     const attr::ScopedID materialScope("material_body");
     const attr::ScopedID materialId{int(mat)};
-    tour::Material* m = m_world ? m_world->GetMaterial(mat) : nullptr;
+    const tour::World* world = m_world.get();
+    const auto* m = world ? world->GetMaterial(mat) : nullptr;
     if (!m) {
         ImGui::TextDisabled("Material resolve failed.");
         return;
@@ -287,8 +289,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
     attr::LabelCell("Preview", "Open the live primitive material preview.");
     ImGui::PushID("material_preview");
     if (ImGui::Button("Open preview", ImVec2(-1.0f, 0.0f))) {
-        m_matBallQueuedMat = mat;
-        m_showMaterialPreview = true;
+        OpenMaterialPreview(mat);
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Preview this material on a sphere or cube.");

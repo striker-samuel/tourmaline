@@ -660,7 +660,7 @@ void EditorApp::DrawAssetsPanel() {
         };
         static const VFolderDef kVFolders[6] = {
             {"Meshes", 1, IconType::Model},
-            {"Materials", 2, IconType::Texture},
+            {"Materials", 2, IconType::Material},
             {"Animation Clips", 3, IconType::Animation},
             {"GI bakes", 4, IconType::GI},
             {"Lightmap cooks", 5, IconType::GI},
@@ -696,7 +696,7 @@ void EditorApp::DrawAssetsPanel() {
         case smvk::assets::AssetKind::Geometry:
             return IconType::Model;
         case smvk::assets::AssetKind::Material:
-            return IconType::Texture;
+            return IconType::Material;
         case smvk::assets::AssetKind::Anim:
             return IconType::Animation;
         }
@@ -996,15 +996,12 @@ void EditorApp::DrawAssetsPanel() {
         }
         // icon centered (SVG texture, drawn shapes as fallback).
         const ImVec2 ico(bmin.x + (tileSz.x - iconS) * 0.5f, bmin.y + 6.0f);
-        // THE .material SIDECAR PREVIEW (the matball pass's PNG): the
-        // ball-under-default-sky thumbnail replaces the generic icon
-        // when the sidecar exists (the Material tab's Ball preview
-        // button renders it). Missing/stale = the generic icon (the
-        // button regenerates on demand).
+        // Save a preview as <file>.material.png beside the material to
+        // replace its generic icon. AssetSidecarThumb tracks file changes.
         ImTextureID sidecar = 0;
         if (!e.dir) {
-            const std::string name = e.name.Str();
-            std::string ext = fs::path(name).extension().string();
+            // Manifest rows use friendly display names without a suffix.
+            std::string ext = fs::path(e.abs.Str()).extension().string();
             for (char& c : ext)
                 c = char(std::tolower((unsigned char)c));
             if (ext == ".material")
@@ -1018,12 +1015,11 @@ void EditorApp::DrawAssetsPanel() {
         } else {
             const IconTex& icon = m_icons[size_t(e.icon)];
             if (icon.imgui != 0) {
-                dl->AddImage(icon.imgui,
-                             ico,
-                             ImVec2(ico.x + iconS, ico.y + iconS),
-                             {0, 0},
-                             {1, 1},
-                             e.dir ? IM_COL32(255, 168, 65, 255) : IM_COL32_WHITE);
+                const ImU32 tint = e.dir            ? ImGui::GetColorU32(ImGuiCol_CheckMark)
+                                   : IsLightTheme() ? ImGui::GetColorU32(ImGuiCol_Text)
+                                                    : IM_COL32_WHITE;
+                dl->AddImage(
+                    icon.imgui, ico, ImVec2(ico.x + iconS, ico.y + iconS), {0, 0}, {1, 1}, tint);
             } else {
                 DrawAssetIconFallback(dl, ico, iconS, e.icon);
             }
@@ -1192,6 +1188,15 @@ void EditorApp::DrawAssetsPanel() {
                     clearAssetSelection();
                 } else if (e.dir) {
                     navigateAssetDirectory(e.abs.Str());
+                } else if (e.dragMaterial && m_workspace == Workspace::World) {
+                    std::string guid;
+                    const int index = m_assetDb.GuidForPath(e.abs.Str(), guid)
+                                          ? MatWorldForUri("asset://" + guid)
+                                          : -1;
+                    if (index >= 0)
+                        OpenMaterialPreview(uint32_t(index));
+                    else
+                        Log("Open a scene that uses this material to preview its textures.");
                 } else if (std::filesystem::path(e.abs.Str()).extension() == ".tourfx" ||
                            std::filesystem::path(e.abs.Str()).extension() == ".statemachine" ||
                            ClassifyBrowserInspector(e.abs.Str()) ==

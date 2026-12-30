@@ -67,6 +67,7 @@ enum class Motion {
     Wall,
     Surface,
     Fracture,
+    Skinned,
     Count,
     Seed,
     Life,
@@ -78,11 +79,12 @@ enum class Motion {
     Limit,
     Strength
 };
-inline constexpr std::array<std::string_view, 15> motionNames{"inspect",
+inline constexpr std::array<std::string_view, 16> motionNames{"inspect",
                                                               "continuous",
                                                               "wall",
                                                               "surface",
                                                               "fracture",
+                                                              "skinned",
                                                               "count",
                                                               "seed",
                                                               "life",

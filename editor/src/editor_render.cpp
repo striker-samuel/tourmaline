@@ -2867,23 +2867,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             if (!lmExportThisFrame)
                 Log("Lightmap export skipped. Check atlas, UV shaders and render targets.");
         }
-        // One-shot MATERIAL BALL sidecar (the same export pattern): the
-        // queued material's offscreen ball records into this frame's
-        // graph; the post-submit wait + readback + PNG write land the
-        // sidecar next to the source .material asset.
-        const bool matBallThisFrame =
-            m_showMaterialPreview && m_matBallQueuedMat != UINT32_MAX && EnsureMatBallResources();
-        if (matBallThisFrame) {
-            RecordMatBallPass();
-            smvk::ImageSyncRequest read{};
-            read.layout = smvk::ImageLayout::ShaderReadOnlyOptimal;
-            read.barrierMasks.stageMask = smvk::PipelineStageBit_Fragment;
-            read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-            m_rendergraph->AddComputePass("MaterialPreviewRelease")
-                .AddImageHint(m_matBallLogical, read)
-                .SetRecordFn(&smvk::RecordNoop);
-        }
-
+        bool saveThumbnail = false;
         if (legacyImageLane) {
             if (m_tcpActions && liveVp != 0)
                 m_tcpPreview = {m_legacyStageImage,
@@ -2910,6 +2894,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             m_imgui->NewFrame(extent);
             DrawUI(extent);
             RecordParticleStage(fb.frameIndex);
+            saveThumbnail = RecordMaterialPreview();
             if (m_cookieRequest)
                 RecordFixtureCookie();
             // The docked live viewport now draws the inline target as a
@@ -2938,11 +2923,12 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         fc.rg = m_rendergraph.get();
         m_rendergraph->Execute(fb, &fc);
         m_context->ProcessDeferredTasks();
-        if (lmExportThisFrame) {
-            // The export pass ran in this submit: read it back + write PNG.
+        if (lmExportThisFrame || saveThumbnail)
             WaitForDeviceIdle();
+        if (lmExportThisFrame)
             ExportLightmapPng();
-        }
+        if (saveThumbnail)
+            ExportMatBallPng();
     } // Editor_Round2Scene
     ++m_frameCounter;
 }
@@ -3096,6 +3082,35 @@ void EditorApp::StopWysiwyg() {
     m_wysiwygParticleTick = 0;
 }
 
+// A map-only editor can request a CPU canopy sample with the live viewport
+// parked. Bring only changed tiles up to date using the same publication
+// path and invalidations as the next live frame.
+void EditorApp::PublishLandscapeMasks() {
+    if (m_world && m_landscape.loaded()) {
+        auto& source = m_world->terrainSource;
+        if (const auto* d = m_ecotopes.bound(m_landscape.directory)) {
+            std::vector<uint32_t> changed;
+            SMVK_PROFILE_SCOPE("Editor_PublishWorldChannels");
+            brush_trace::Span publish(&brush_trace::Sample::masks);
+            auto* placement = m_landscape.placement.get();
+            d->publish(source.masks,
+                       source.hfield.meta.resolution,
+                       m_landscape.maskRevisions,
+                       changed,
+                       placement);
+            if (brush_trace::current)
+                brush_trace::current->tiles += changed.size();
+            if (!changed.empty() && m_wysiwyg && m_wysiwygWorld == m_world.get() &&
+                !m_terrainRefreshPending)
+                m_wysiwyg->InvalidateTerrainMasks(
+                    changed,
+                    placement ? std::span<const uint32_t>(placement->changedStands)
+                              : std::span<const uint32_t>{},
+                    placement && placement->membershipChanged);
+        }
+    }
+}
+
 // ---- The synchronized-tick halves (WorldLayer's phases — see
 // editor_app.h's WorldLayer). The OLD monolithic DriveWysiwygLive ran
 // everything MID-FRAME (between the editor's recording rounds, the
@@ -3143,29 +3158,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     const int liveVp = LiveViewViewport();
     const bool wantLive = m_workspace == Workspace::World && liveVp >= 0 && m_world &&
                           (!m_uiMode || m_dockViewportVisible);
-    if (wantLive && m_landscape.loaded()) {
-        auto& source = m_world->terrainSource;
-        if (const auto* d = m_ecotopes.bound(m_landscape.directory)) {
-            std::vector<uint32_t> changed;
-            SMVK_PROFILE_SCOPE("Editor_PublishWorldChannels");
-            brush_trace::Span publish(&brush_trace::Sample::masks);
-            auto* placement = m_landscape.placement.get();
-            d->publish(source.masks,
-                       source.hfield.meta.resolution,
-                       m_landscape.maskRevisions,
-                       changed,
-                       placement);
-            if (brush_trace::current)
-                brush_trace::current->tiles += changed.size();
-            if (!changed.empty() && m_wysiwyg && m_wysiwygWorld == m_world.get() &&
-                !m_terrainRefreshPending)
-                m_wysiwyg->InvalidateTerrainMasks(
-                    changed,
-                    placement ? std::span<const uint32_t>(placement->changedStands)
-                              : std::span<const uint32_t>{},
-                    placement && placement->membershipChanged);
-        }
-    }
+    if (wantLive)
+        PublishLandscapeMasks();
     if (wantLive) {
         auto& dirty = m_landscape.dirtyHeights;
         // Newly attached terrain also installs world effects and placement layers.
@@ -3214,6 +3208,11 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
         m_wysiwyg->SetDebugView(lods    ? tour::ViewMode::Lods
                                 : unlit ? tour::ViewMode::Unlit
                                         : tour::ViewMode::Lit);
+        // Reapply session diagnostics after the normal debug view reset.
+        // Leave helpers, unlit tools and bake previews on their own path.
+        const bool inspectRays = m_rayPanel && !unlit && m_litView == 0;
+        m_wysiwyg->SetRayInspection(inspectRays ? m_raySettings.view - 1 : -1,
+                                    inspectRays && m_raySettings.cell != 0);
         using View = tour::TerrainChannelView;
         constexpr View views[] = {View::Ecotope, View::Density, View::Coverage};
         const bool show = m_tool == Tool::Channels && m_ecotopes.showOverlay &&
@@ -3290,6 +3289,9 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // black. Isolate baked contributions regardless of the Render
     // tab's ambient selection; restore session quality on exit.
     const auto& hierarchy = m_world->m_hierarchy;
+    // The source hierarchy is editable. Gizmos advance the world's transform
+    // revision even during a drag, before the edit becomes an undo command.
+    m_wysiwyg->SetPlanarSourceRevision(m_sceneChangeRevision);
     if (m_previewLights != m_lightRevision ||
         m_lightTransforms != hierarchy.globalTransformRevision) {
         m_previewLights = m_lightRevision;

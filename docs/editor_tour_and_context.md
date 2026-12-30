@@ -12,6 +12,24 @@ The Workspace menu switches between these tools and an open scene.
 The Outliner supports [prefab overrides and variants](editor_prefab_overrides.md)
 on loaded scene references.
 
+Choose **Workspace → Theme** in any workspace. Graphite is the default.
+Light, Midnight and Evergreen also apply to floating panels and controls
+over the scene. The palette changes on the next frame and the editor
+remembers it on exit. This is a local preference. It does not dirty the
+project or change the light in the scene.
+
+| Meaning | Visual cue |
+| --- | --- |
+| Selected tool | Tinted button with an underline in the theme accent |
+| Pending change | Orange edge or asterisk beside the edited value |
+| Inherited value | Violet text in the override comparison |
+| Conflict or error | Red text with a reason |
+| Warning | Yellow in dark themes, ochre on Light |
+
+The [editor TCP protocol](editor_tcp.md) exposes the same palette choice
+and reports how many SVG icons loaded. Missing icons fall back to drawn
+shapes. The background work session cannot change the user interface.
+
 The file version is `kTourVersion = 1`. The loader warns and skips
 unknown verbs. Attribute validation depends on the verb. For example,
 an unknown `setExportAttr` field fails parsing.
@@ -499,8 +517,12 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
   `Undo/Redo`, `CoalesceHistory` (keep last per collapsible class; creates/paints kept),
   `ClearHistory`. Inspector/gizmo drags coalesce via `PendingCmd` (`TrackDrag/FinishDrag`).
 * `SaveTour[To|Incremental]` (explicit save / `<stem>.NNNN.tour`), `LoadTour`
-  (replay into stack, undoable), `AutosaveTour` on every mutating path,
-  `CheckAutosaveOffer` and `DrawRecoverDialog` offer the newer recovery copy on
+  (replay into stack, undoable). The window, save prompts and TCP
+  `tour_dirty` use the same saved history position. Undoing or redoing
+  to that position clears the unsaved indicator and retires the recovery
+  file written by this document. Branching across the saved position or
+  editing outside the history invalidates it until the next save or load.
+* `CheckAutosaveOffer` and `DrawRecoverDialog` offer the newer recovery copy on
   direct source and .tour opens. The slot is keyed by the normalized absolute
   save target, including the project directory. Pre-existing unkeyed files
   directly under `autosave/` stay untouched. Check these manually before

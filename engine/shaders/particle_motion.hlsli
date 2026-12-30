@@ -6,6 +6,7 @@
 // One event owns this range through expiry. Thread order and camera
 // visibility have no bearing on the stable ordinal chosen at spawn.
 struct MotionCounters { uint requested, granted, expired, dropped; };
+struct MotionPositions { float4 value[MESHPARTICLE_MAX]; };
 struct MotionStep {
     GPU_PTR(ParticleFreeListBuffer) freeList;
     GPU_PTR(MotionCounters) counters;
@@ -16,7 +17,9 @@ struct MotionStep {
     float4 color;
     float4 rotation;
     float4x4 model;
-    uint4 delta;      // spawn, elapsed ticks, capacity, reserved
+    uint4 delta;      // spawn, elapsed ticks, capacity, pose vertex count
+    GPU_PTR_READ(MotionPositions) positions; // 192, null on rigid or detached ticks
+    uint2 reserved;
 };
 struct MotionIds { uint4 value[MESHPARTICLE_MAX]; };
 #ifdef MOTION_SURFACE
@@ -69,12 +72,19 @@ void FollowSurface(in MotionStep s, inout MeshParticleGpu p, inout uint4 id, uin
         return;
     }
     MotionTriangle t = pcMotion.resource.Get().tri[id.z];
+    // Triangle identity and area sampling stay in bind space. Fetch
+    // positions by source index, never by the draw's current LOD or order.
+    if (s.delta.w != 0) {
+        t.aCdf.xyz = s.positions.Get().value[t.indices.x].xyz;
+        t.b.xyz = s.positions.Get().value[t.indices.y].xyz;
+        t.c.xyz = s.positions.Get().value[t.indices.z].xyz;
+    }
     float3 a = mul(s.model, float4(t.aCdf.xyz, 1)).xyz;
     float3 b = mul(s.model, float4(t.b.xyz, 1)).xyz;
     float3 c = mul(s.model, float4(t.c.xyz, 1)).xyz;
     float3 n = cross(b - a, c - a);
     float len = length(n);
-    if (len <= 1e-12) {
+    if (!(len > 1e-12) || !isfinite(len)) {
         p.angVelGrav.w = 1;
         return;
     }

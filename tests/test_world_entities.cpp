@@ -109,6 +109,39 @@ void TestAffineBounds() {
     Check(b.mn.x == m[3].x && b.mx.x == m[3].x + thin.mx.x, "bounds.thin-at-18km");
 }
 
+void TestRenderFlagLists() {
+    tour::World world;
+    constexpr uint32_t solid = tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                               tour::IteratorFlagBit_StaticVertexFmt;
+    constexpr uint32_t mask = tour::IteratorFlagBit_Masked;
+    constexpr uint32_t extra = 1u << 31;
+    world.itemFlags = {solid | mask,
+                       solid,
+                       solid | mask | extra,
+                       0,
+                       solid | extra,
+                       tour::IteratorFlagBit_Renderable,
+                       solid};
+    using Ids = std::vector<uint32_t>;
+    const auto& all = world.ItemIndicesFor(solid);
+    const auto& plain = world.ItemIndicesFor(solid, mask);
+    Check(plain == Ids{1, 4, 6}, "flags.exclude-mask-in-draw-order");
+    Check(all == Ids{0, 1, 2, 4, 6} && &all == &world.ItemIndicesFor(solid, 0),
+          "flags.include-mask-cache-independent");
+    Check(world.ItemIndicesFor(solid, extra | mask) == Ids{1, 6} &&
+              world.ItemIndicesFor(solid | extra, mask) == Ids{4} &&
+              world.ItemIndicesFor(0, solid | extra) == Ids{3},
+          "flags.multi-bit-high-bit-and-no-required");
+    Check(world.ItemIndicesFor(solid | mask, mask).empty() &&
+              &plain == &world.ItemIndicesFor(solid, mask),
+          "flags.contradiction-and-reuse");
+    world.itemFlags[0] = solid;
+    world.itemFlags[1] |= mask;
+    world.flagLists.clear();
+    Check(world.ItemIndicesFor(solid, mask) == Ids{0, 4, 6},
+          "flags.same-size-material-edit-rebuilds-order");
+}
+
 void TestSelectionBounds() {
     auto page = std::make_unique<tour::WorldPage>(nullptr);
     tour::World world;
@@ -1863,6 +1896,41 @@ void TestIncrementalMergeUnmerge() {
             aRow = &row;
     Check(aRow != nullptr && w.meshLocations[aRow->mesh].cluster == aPtr,
           "incr.remerge-entry-intact");
+
+    // Streamed district slots are reusable even between two live pages.
+    // Regular unmerge tombstones above remain reserved.
+    cPtr->streamedDistrict = true;
+    const auto mat = cPtr->materials.getHandle(0);
+    const auto layer = cPtr->materials.create(::tour::Material{});
+    cPtr->materials.get(mat)->values.layerMaterials = {int(layer.index()), -1, -1, 2};
+    ::tour::WorldPage* survivor = nullptr;
+    w.RegisterPage(makePage(survivor, 1));
+    w.MergePage(*survivor, 2, false);
+    w.RebuildDerivedCaches();
+    const auto layerSlot = cPtr->materials.get(mat)->values.layerMaterials.x;
+    const auto origId = w.gpuScenePageIds.at(cPtr);
+    Check(layerSlot == 4 && w.materialLocations[layerSlot].handle == layer, "stream.local-layer");
+    bool valid = true;
+    for (int i = 0; i < 16; ++i) {
+        auto parked = w.DetachStreamedPage(*cPtr);
+        w.RebuildDerivedCaches(true);
+        valid &= parked.get() == cPtr && !cPtr->world && !w.gpuScenePageIds.contains(cPtr) &&
+                 w.StreamMeshCount() == 3 && w.meshLocations[3].cluster == survivor &&
+                 !w.meshLocations[2].cluster && w.drawItems.size() == 2;
+        w.RegisterPage(std::move(parked));
+        w.MergePage(*cPtr, 2, false);
+        w.RebuildDerivedCaches(true);
+        const auto id = cPtr->materials.get(mat)->values.layerMaterials.x;
+        valid &= w.meshLocations.size() == 4 && w.meshLodInfos.size() == 4 &&
+                 w.meshLocations[2].cluster == cPtr && w.meshLocations[3].cluster == survivor &&
+                 w.gpuScenePageIds.at(cPtr) != origId && w.materialLocations.size() == 5 &&
+                 id == layerSlot && w.materialLocations[layerSlot].handle == layer &&
+                 w.drawItems.size() == 3;
+    }
+    Check(valid, "stream.reactivate-without-growing-or-remapping-survivors");
+    Check(w.RetainPage(*cPtr), "stream.pin");
+    Check(!w.DetachStreamedPage(*cPtr) && w.retainedPages.size() == 1, "stream.no-double-owner");
+    Check(w.ReleasePage(*cPtr) && w.retainedPages.empty(), "stream.unpin");
 }
 
 static void TestRenderPoseSnapshot() {
@@ -1981,6 +2049,7 @@ void TestWorldAssetService() {
 }
 
 int main() {
+    TestRenderFlagLists();
     TestWorldAssetService();
     {
         using Span = tour::SkinOutputSpan;

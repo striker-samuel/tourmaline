@@ -85,14 +85,15 @@ struct Attachment {
 Attachment attach(const Surface&, uint32_t seed, uint32_t ordinal);
 struct Tracker {
     Translation state;
-    bool valid{}, released{};
+    bool valid{}, released{}, deformed{};
     // Once detached, no further lookup is permitted, even if geometry returns.
     void tick(const Surface* mesh,
               const Attachment&,
               const glm::mat4& model,
               float offset,
               float limit,
-              bool release);
+              bool release,
+              std::span<const glm::vec4> positions = {});
 };
 
 // Only the application's fixed clock consumes events. Input order within

@@ -3,6 +3,7 @@
 #include "editor_tcp_protocol.h"
 #include "editor_presentation.h"
 #include "editor_tcp_names.h"
+#include <Engine/Core/utf8.h>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -136,32 +137,10 @@ template <class T, size_t N> bool choice(Text text, const std::array<Text, N>& o
     out = T(it - options.begin());
     return true;
 }
-// Length of one Unicode scalar, or zero for malformed/truncated UTF-8.
-// The same check keeps bounded replies from splitting a multibyte tag.
-size_t scalarLength(Text text) {
-    if (text.empty())
-        return 0;
-    const auto first = static_cast<unsigned char>(text.front());
-    if (first < 0x80)
-        return 1;
-    if (first < 0xc2 || first > 0xf4)
-        return 0;
-    const size_t count = first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
-    if (text.size() < count)
-        return 0;
-    for (size_t i = 1; i < count; ++i)
-        if ((static_cast<unsigned char>(text[i]) & 0xc0) != 0x80)
-            return 0;
-    const auto second = static_cast<unsigned char>(text[1]);
-    if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) ||
-        (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90))
-        return 0;
-    return count;
-}
-
 // Decode an opaque display label or literal registry search term.
 // Callers never interpret it as a file path or a command.
-template <size_t N> bool decodeLabel(Text text, std::array<char, N>& label) {
+template <size_t N>
+bool decodeLabel(Text text, std::array<char, N>& label, bool multiline = false) {
     size_t i = 0;
     while (!text.empty()) {
         unsigned c = static_cast<unsigned char>(text.front());
@@ -177,23 +156,143 @@ template <size_t N> bool decodeLabel(Text text, std::array<char, N>& label) {
         } else if (c <= 32 || c >= 127) {
             return false;
         }
-        if (c < 32 || c == 127 || i >= label.size() - 1)
+        if ((c < 32 && !(multiline && (c == '\n' || c == '\t' || c == '\r'))) || c == 127 ||
+            i >= label.size() - 1)
             return false;
         label[i++] = char(c);
     }
     label[i] = '\0';
-    Text decoded(label.data(), i);
-    while (!decoded.empty()) {
-        const auto count = scalarLength(decoded);
-        if (!count)
-            return false;
-        decoded.remove_prefix(count);
-    }
-    return i > 0;
+    return i > 0 && tour::utf8::valid(Text(label.data(), i));
 }
 bool projectGuid(Text text) {
     return text.size() == 32 && text.find_first_not_of("0123456789abcdef") == Text::npos;
 }
+bool levelAction(const auto& args, size_t n, LevelCommand& out) {
+    using Op = LevelOp;
+    if (n == 2 || (n == 3 && args[2] == "status"))
+        return true;
+    const auto op = args[2];
+    if (n == 3) {
+        if (op == "shelf")
+            out.op = Op::Shelf;
+        else if (op == "selection")
+            out.op = Op::Selection;
+        else if (op == "service")
+            out.op = Op::Service;
+        else if (op == "placement")
+            out.op = Op::Placement;
+        else if (op == "open")
+            out.op = Op::Open;
+        else if (op == "close")
+            out.op = Op::Close;
+        else if (op == "refresh")
+            out.op = Op::Refresh;
+        else if (op == "disconnect")
+            out.op = Op::Disconnect;
+        else if (op == "unwatch")
+            out.op = Op::Unwatch;
+        else
+            return false;
+        return true;
+    }
+    const auto set = [&](Op verb, Text target) {
+        out.op = verb;
+        if (target.size() >= out.target.size())
+            return false;
+        std::copy(target.begin(), target.end(), out.target.begin());
+        return true;
+    };
+    if (n == 4) {
+        if (op == "shelf-at")
+            return number(args[3], out.x) && out.x >= 0 && out.x < 256 && set(Op::ShelfAt, {});
+        if (op == "apply-shelf" || op == "next-shelves")
+            return number(args[3], out.token) && out.token > 0 &&
+                   set(op == "apply-shelf" ? Op::ApplyShelf : Op::NextShelves, {});
+        if (op == "undo" || op == "redo" || op == "shelves") {
+            if (!projectGuid(args[3]))
+                return false;
+            std::copy(args[3].begin(), args[3].end(), out.workspace.begin());
+            return set(op == "undo" ? Op::Undo : op == "redo" ? Op::Redo : Op::Shelves, {});
+        }
+        if (op == "workspace" || op == "compare")
+            return projectGuid(args[3]) &&
+                   set(op == "workspace" ? Op::Workspace : Op::Compare, args[3]);
+        if (op == "connect")
+            return !args[3].empty() &&
+                   args[3].find_first_not_of(
+                       "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") ==
+                       Text::npos &&
+                   set(Op::Connect, args[3]);
+        return false;
+    }
+    if (n == 5 && op == "group-at")
+        return number(args[3], out.token) && out.token > 0 && number(args[4], out.x) &&
+               out.x >= 0 && out.x < 1024 && set(Op::GroupAt, {});
+    if (n == 5 && (op == "review-shelf" || op == "share-shelf" || op == "unshare-shelf")) {
+        if (!number(args[3], out.token) || out.token <= 0)
+            return false;
+        if (op == "review-shelf")
+            return number(args[4], out.x) && out.x >= 0 && out.x < 256 && set(Op::ReviewShelf, {});
+        return projectGuid(args[4]) &&
+               set(op == "share-shelf" ? Op::ShareShelf : Op::UnshareShelf, args[4]);
+    }
+    if (!projectGuid(args[3]))
+        return false;
+    std::copy(args[3].begin(), args[3].end(), out.workspace.begin());
+    if (n == 5) {
+        if (op == "commit-group")
+            return number(args[4], out.token) && out.token > 0 && set(Op::CommitGroup, {});
+        if (op == "dismiss" || op == "preview")
+            return number(args[4], out.token) && out.token > 0 &&
+                   set(op == "preview" ? Op::Preview : Op::Dismiss, {});
+        if (!projectGuid(args[4]))
+            return false;
+        if (op == "select-node")
+            return set(Op::SelectNode, args[4]);
+        if (op == "merge")
+            return set(Op::Merge, args[4]);
+        if (op == "keep-local")
+            return set(Op::KeepLocal, args[4]);
+        if (op == "take-incoming")
+            return set(Op::TakeIncoming, args[4]);
+        if (op == "shelve")
+            return set(Op::Shelve, args[4]);
+        if (op == "submit")
+            return set(Op::Submit, args[4]);
+        return false;
+    }
+    if (n == 8 && op == "position") {
+        for (size_t i = 0; i < 3; ++i)
+            if (!number(args[5 + i], out.position[i]) || !std::isfinite(out.position[i]))
+                return false;
+        return number(args[4], out.token) && out.token > 0 && set(Op::Position, {});
+    }
+    if (!number(args[4], out.x) || !number(args[5], out.z))
+        return false;
+    if (n == 6) {
+        if (op == "review-group")
+            return set(Op::ReviewGroup, {});
+        if (op == "commit")
+            return set(Op::Commit, {});
+        return op == "page" && set(Op::Page, {});
+    }
+    if (n == 7 && op == "sync")
+        return number(args[6], out.token) && out.token >= 0 && set(Op::Sync, {});
+    if (n == 7 && op == "watch")
+        return (args[6] == "notify" || args[6] == "refresh" || args[6] == "ignore") &&
+               set(Op::Watch, args[6]);
+    auto duration = [&](Text arg) {
+        return number(arg, out.ttl) && out.ttl >= 1 && out.ttl <= 3600;
+    };
+    if (n == 7 && (op == "reserve" || op == "exclusive"))
+        return duration(args[6]) && set(op == "reserve" ? Op::Reserve : Op::Exclusive, {});
+    if (!number(args[6], out.token) || out.token <= 0)
+        return false;
+    if (n == 7 && op == "release")
+        return set(Op::Release, {});
+    return n == 8 && op == "renew" && duration(args[7]) && set(Op::Renew, {});
+}
+
 bool animationAction(const auto& args, size_t n, Action& a) {
     using Op = AnimationOp;
     if (n == 2)
@@ -329,6 +428,37 @@ bool animationAction(const auto& args, size_t n, Action& a) {
         }
     }
     return false;
+}
+constexpr std::array<Text, 4> noteKinds{"lore", "hint", "danger", "task"};
+bool noteAction(const auto& args, size_t n, Action& a) {
+    auto& c = a.note;
+    if (n == 2)
+        return true;
+    if (n < 5 || !number(args[3], c.revision) || !c.revision)
+        return false;
+    const bool add = args[2] == "add";
+    if (!add && (!number(args[4], c.index) || c.index < 0 || c.index >= 256))
+        return false;
+    if (args[2] == "get") {
+        c.op = NoteOp::Get;
+        return n == 5 || (n == 6 && number(args[5], c.offset) && c.offset < c.text.size() - 1);
+    }
+    if (args[2] == "delete") {
+        c.op = NoteOp::Delete;
+        return n == 5;
+    }
+    if (!add && args[2] != "edit")
+        return false;
+    c.op = add ? NoteOp::Add : NoteOp::Edit;
+    const size_t start = add ? 4 : 5;
+    if (n != start + 5 || !choice(args[start], noteKinds, c.kind))
+        return false;
+    for (size_t i = 0; i < 3; ++i)
+        if (!number(args[start + i + 1], a.points[i]) || !std::isfinite(a.points[i]) ||
+            std::abs(a.points[i]) >= 1e30f)
+            return false;
+    return decodeLabel(args[n - 1], c.text, true) &&
+           Text(c.text.data()).find_first_not_of(" \t\r\n") != Text::npos;
 }
 Request control(Text rest, Text token, bool& authorized) {
     constexpr auto bad = "v2 error bad_request\n";
@@ -772,6 +902,10 @@ Request control(Text rest, Text token, bool& authorized) {
             return {bad, {}};
     } else if (cmd == "scatter" && coords(2, 2)) {
         a.verb = Verb::Scatter;
+    } else if (cmd == "graph" && n == 6 && args[2] == "bundle" && number(args[3], a.moveGraph) &&
+               a.moveGraph && number(args[4], a.cursor) && a.cursor > 0 && a.cursor <= UINT32_MAX &&
+               graphName(args[5], a.term)) {
+        a.verb = Verb::Graph;
     } else if (cmd == "graph" && n == 7 && args[2] == "move" && number(args[3], a.moveGraph) &&
                a.moveGraph && number(args[4], a.cursor) && a.cursor > 0 && a.cursor <= UINT32_MAX &&
                coords(5, 2) && std::abs(a.points[0]) <= 1e6f && std::abs(a.points[1]) <= 1e6f) {
@@ -857,6 +991,10 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Nearby;
     } else if (cmd == "terrain" && coords(2, 2)) {
         a.verb = Verb::Terrain;
+    } else if (cmd == "canopy" && coords(2, 2)) {
+        a.verb = Verb::Canopy;
+    } else if (cmd == "canopy" && n == 5 && args[2] == "stand" && coords(3, 2)) {
+        a.verb = Verb::CanopyStand;
     } else if (cmd == "ecotope" && n == 3 && number(args[2], a.cursor) && a.cursor >= 0) {
         a.verb = Verb::Ecotope;
     } else if (cmd == "ray" && coords(2, 2, true)) {
@@ -956,15 +1094,66 @@ Request control(Text rest, Text token, bool& authorized) {
                 return {bad, {}};
         } else
             return {bad, {}};
-    } else if (cmd == "memory" && n == 2) {
+    } else if (cmd == "thumbnail") {
+        using Op = Action::ThumbnailOp;
+        a.verb = Verb::Thumbnail;
+        if (n == 3 && args[2] == "close")
+            a.thumbnail = Op::Close;
+        else if (n == 5 && projectGuid(args[3]) && (args[4] == "sphere" || args[4] == "cube")) {
+            const bool cube = args[4] == "cube";
+            if (args[2] == "show")
+                a.thumbnail = cube ? Op::Cube : Op::Sphere;
+            else if (args[2] == "save")
+                a.thumbnail = cube ? Op::SaveCube : Op::SaveSphere;
+            else
+                return {bad, {}};
+            std::copy(args[3].begin(), args[3].end(), a.term.begin());
+        } else if (n != 2)
+            return {bad, {}};
+    } else if (cmd == "levelpages") {
+        if (!levelAction(args, n, a.level))
+            return {bad, {}};
+        a.verb = Verb::LevelPages;
+    } else if (cmd == "memory" && (n == 2 || (n == 3 && args[2] == "uploads"))) {
         a.verb = Verb::Memory;
+        a.uploadsOnly = n == 3;
     } else if (cmd == "gpu" && (n == 2 || n == 4)) {
         if (n == 4 && (!number(args[2], a.gpuFrame) || !a.gpuFrame || !number(args[3], a.cursor) ||
                        a.cursor < 0 || a.cursor > UINT32_MAX))
             return {bad, {}};
         a.verb = Verb::Gpu;
-    } else if (cmd == "rayscene" && n == 2) {
+    } else if (cmd == "rayscene") {
         a.verb = Verb::RayScene;
+        using Op = Action::RayOp;
+        if (n == 3 && args[2] == "inspect")
+            a.rayOp = Op::Status;
+        else if (n == 3 && args[2] == "close")
+            a.rayOp = Op::Close;
+        else if (n == 3 && args[2] == "stats")
+            a.rayOp = Op::Stats;
+        else if (n == 3 && args[2] == "rebuild")
+            a.rayOp = Op::Rebuild;
+        else if (n == 3 && args[2] == "rebuild-crowns")
+            a.rayOp = Op::RebuildCrowns;
+        else if (n == 3 && args[2] == "graph")
+            a.rayOp = Op::Graph;
+        else if (n == 3 && args[2] == "ground")
+            a.rayOp = Op::Ground;
+        else if (n == 3 && args[2] == "rebuild-ground")
+            a.rayOp = Op::RebuildGround;
+        else if (n == 3 && args[2] == "save")
+            a.rayOp = Op::Save;
+        else if (n == 3 && args[2] == "load")
+            a.rayOp = Op::Load;
+        else if ((n == 6 || n == 7) && args[2] == "inspect") {
+            a.rayOp = Op::Set;
+            a.ray.view = RayInspection::index(RayInspection::views, args[3]);
+            a.ray.cell = RayInspection::index(RayInspection::cells, args[4]);
+            if (!number(args[5], a.ray.openings) || (n == 7 && !number(args[6], a.ray.radius)) ||
+                !a.ray.valid())
+                return {bad, {}};
+        } else if (n != 2)
+            return {bad, {}};
     } else if (cmd == "render" && n == 2) {
         a.verb = Verb::Render;
     } else if (cmd == "orient" && (n == 3 || n == 4)) {
@@ -1101,6 +1290,10 @@ Request control(Text rest, Text token, bool& authorized) {
         constexpr std::array<Text, 5> modes{"status", "mesh", "face", "vertex", "cycle"};
         if (n != 2 && (n != 3 || !choice(args[2], modes, a.selection)))
             return {bad, {}};
+    } else if (cmd == "notes") {
+        a.verb = Verb::Notes;
+        if (!noteAction(args, n, a))
+            return {bad, {}};
     } else if (cmd == "lighting") {
         a.verb = Verb::Lighting;
         using L = Lighting;
@@ -1117,14 +1310,18 @@ Request control(Text rest, Text token, bool& authorized) {
                                                       {"visibility", L::Visibility},
                                                       {"pin", L::Pin},
                                                       {"clear", L::Clear},
+                                                      {"paths", L::Paths},
                                                       {"performance", L::Performance}};
             for (auto& [key, op] : choices)
                 if (args[2] == key)
                     a.lighting = op;
             if (a.lighting == L::Status)
                 return {bad, {}};
-        } else if (n == 5 && args[2] == "tile" && number(args[3], a.tileX) &&
-                   number(args[4], a.tileY))
+        } else if (n == 4 && args[2] == "pass" && decodeLabel(args[3], a.term) &&
+                   Text(a.term.data()) != "Frame")
+            a.lighting = L::Performance;
+        else if (n == 5 && args[2] == "tile" && number(args[3], a.tileX) &&
+                 number(args[4], a.tileY))
             a.lighting = L::Tile;
         else if (n == 4 && coords(3, 1)) {
             const float x = a.points[0];
@@ -1205,6 +1402,14 @@ Request control(Text rest, Text token, bool& authorized) {
                 a.panelOpen = args[3] == "show";
             else
                 return {bad, {}};
+        }
+    } else if (cmd == "theme" && (n == 2 || n == 3)) {
+        a.verb = Verb::Theme;
+        if (n == 3) {
+            const auto it = std::find(themeNames.begin(), themeNames.end(), args[2]);
+            if (it == themeNames.end())
+                return {bad, {}};
+            a.theme = size_t(it - themeNames.begin());
         }
     } else if (cmd == "workspace" && (n == 2 || n == 3)) {
         a.verb = Verb::WorkspaceMode;
@@ -1325,11 +1530,12 @@ std::string surface(Hit h) {
         return "terrain";
     return (h.surface == Surface::Mesh ? "mesh:" : "bounds:") + std::to_string(h.node);
 }
-std::string field(Text text, size_t limit, bool& truncated) {
+std::string field(Text text, size_t limit, bool& truncated, size_t* consumed = nullptr) {
+    const size_t initial = text.size();
     constexpr char digits[] = "0123456789ABCDEF";
     std::string result;
     while (!text.empty()) {
-        const auto count = scalarLength(text);
+        const auto count = tour::utf8::scalarLength(text);
         const auto c = static_cast<unsigned char>(text.front());
         const bool quote = c <= 32 || c >= 127 || c == '%' || c == '=';
         if (!count || result.size() + (quote ? count * 3 : 1) > limit) {
@@ -1346,6 +1552,8 @@ std::string field(Text text, size_t limit, bool& truncated) {
             result += char(c);
         text.remove_prefix(count);
     }
+    if (consumed)
+        *consumed = initial - text.size();
     return result;
 }
 } // namespace
@@ -1371,6 +1579,26 @@ std::string format(const Result& r) {
                " reset=" + std::to_string(c->reset) +
                " guid=" + (c->guid[0] ? c->guid.data() : "none") + " kind=" + c->kind +
                " source=" + c->source + " version=" + decimal(c->version) + "\n";
+    if (auto* n = std::get_if<NotesInfo>(&r.data)) {
+        auto line = prefix + " rev=" + decimal(n->revision);
+        if (n->index < 0)
+            return line + " total=" + decimal(n->total) + " dirty=" + decimal(int(n->dirty)) +
+                   " conflict=" + decimal(int(n->conflict)) + "\n";
+        if (n->kind >= noteKinds.size() || n->offset >= n->text.size() ||
+            !tour::utf8::scalarLength(Text(n->text).substr(n->offset)))
+            return "v2 error bad_offset\n";
+        line += " index=" + decimal(n->index) + " kind=" + std::string(noteKinds[n->kind]) +
+                " xyz=" + vec(n->position);
+        // Keep the 256-byte response bound. next is a UTF-8 byte offset or zero at EOF.
+        constexpr size_t suffix = sizeof(" next=384 text=\n") - 1;
+        if (line.size() + suffix + 12 > maxReply)
+            return "v2 error reply_too_long\n";
+        size_t used = 0;
+        bool more = false;
+        auto chunk =
+            field(Text(n->text).substr(n->offset), maxReply - line.size() - suffix, more, &used);
+        return line + " next=" + decimal(more ? n->offset + used : 0) + " text=" + chunk + "\n";
+    }
     if (auto* a = std::get_if<AnimationAssetInfo>(&r.data))
         return prefix + " version=" + decimal(a->version) + " cursor=" + decimal(a->cursor) +
                " takes=" + decimal(a->takes) + " cues=" + decimal(a->cues) +
@@ -1730,6 +1958,30 @@ std::string format(const Result& r) {
         return line + decimal(f->bounds[0]) + "," + decimal(f->bounds[1]) + "," +
                decimal(f->bounds[2]) + "," + decimal(f->bounds[3]) + "\n";
     }
+    if (auto* c = std::get_if<CanopyInfo>(&r.data)) {
+        // Both views include the stable ID so a client can join them without
+        // relaxing the fixed 256-byte reply budget.
+        auto line = prefix + " tile=" + decimal(c->tileX) + "," + decimal(c->tileZ) +
+                    " cell=" + decimal(c->cell) + " stable=" + stableId(c->stable);
+        if (c->standOnly)
+            line += " channel=" + decimal(c->channel);
+        else
+            line += " xz=" + decimal(c->x) + "," + decimal(c->z) +
+                    " density=" + decimal(c->density) + " threshold=" + decimal(c->threshold) +
+                    " draw=" + decimal(c->draw);
+        if (!c->accepted)
+            return line + " accepted=0 reason=density\n";
+        line += " accepted=1 species=" + decimal(c->species) + " scale=" + decimal(c->scale);
+        if (!c->standOnly)
+            return line + "\n";
+        line += " stand_index=" + decimal(c->standIndex) + " stand=" + decimal(c->stand) +
+                " tint=" + decimal(c->stand >> 24) + " tickets=";
+        if (!(c->stand & 0x00ffffffu))
+            return line + "uniform\n";
+        for (uint32_t i = 0; i < c->speciesCount && i < 8; ++i)
+            line += (i ? "," : "") + decimal((c->stand >> (3 * i)) & 7u);
+        return line + "\n";
+    }
     if (auto* t = std::get_if<TerrainInfo>(&r.data)) {
         auto line = prefix + " height=" + decimal(t->height) + " normal=" + vec(t->normal) +
                     " spacing=" + decimal(t->spacing) +
@@ -1833,6 +2085,11 @@ std::string format(const Result& r) {
                " limit=" + std::to_string(v->limit) + " benchmark=" + std::to_string(v->benchmark) +
                " pending=" + std::to_string(v->pending) + "\n";
     }
+    if (auto* v = std::get_if<ThumbnailInfo>(&r.data))
+        return prefix + " open=" + std::to_string(v->open) +
+               " material=" + (v->guid[0] ? v->guid.data() : "none") +
+               " shape=" + (v->cube ? "cube" : "sphere") + " ready=" + std::to_string(v->ready) +
+               " save=" + v->save + "\n";
     if (auto* v = std::get_if<PreviewInfo>(&r.data))
         return prefix + " scale=" + decimal(v->scale) + " detail=" + std::to_string(v->detail) +
                " overlay=" + std::to_string(v->overlay) +
@@ -1841,7 +2098,57 @@ std::string format(const Result& r) {
                " grid_visible=" + std::to_string(v->gridVisible) +
                " grid_cell=" + decimal(v->gridCell) +
                " grid_extent=" + std::to_string(v->gridExtent) + "\n";
-    if (auto* m = std::get_if<MemoryInfo>(&r.data))
+    if (auto* p = std::get_if<LevelInfo>(&r.data)) {
+        const auto start = prefix + " busy=" + std::to_string(p->working);
+        if (p->detail == LevelOp::GroupAt)
+            return start + " review=" + decimal(p->review) + " x=" + decimal(p->x) +
+                   " z=" + decimal(p->z) + " snapshot=" + decimal(p->snapshot) +
+                   " generation=" + decimal(p->generation) + " before=" + decimal(p->beforeCount) +
+                   " after=" + decimal(p->afterCount) + " changed=" + decimal(int(p->dirty)) + "\n";
+        if (p->detail == LevelOp::Shelf || p->detail == LevelOp::ShelfAt) {
+            auto result = start + " review=" + decimal(p->review) +
+                          " count=" + decimal(p->shelfCount) +
+                          " owner=" + (p->shelfOwner[0] ? p->shelfOwner.data() : "none") +
+                          " attempt=" + (p->shelfAttempt[0] ? p->shelfAttempt.data() : "none");
+            return result +
+                   (p->detail == LevelOp::ShelfAt
+                        ? std::string(" recipient=") +
+                              (p->recipient[0] ? p->recipient.data() : "none")
+                        : " pages=" + decimal(p->shelfSize)) +
+                   "\n";
+        }
+        if (p->detail == LevelOp::Selection)
+            return start + " workspace=" + (p->workspace[0] ? p->workspace.data() : "none") +
+                   " attempt=" + (p->attempt[0] ? p->attempt.data() : "none") +
+                   " x=" + std::to_string(p->x) + " z=" + std::to_string(p->z) +
+                   " snapshot=" + std::to_string(p->snapshot) +
+                   " dirty=" + std::to_string(p->dirty) +
+                   " mergeable=" + std::to_string(p->mergeable) + "\n";
+        if (p->detail == LevelOp::Placement)
+            return start + " node=" + (p->node[0] ? p->node.data() : "none") +
+                   " xyz=" + decimal(p->position[0]) + "," + decimal(p->position[1]) + "," +
+                   decimal(p->position[2]) + " local=" + decimal(int(p->local)) +
+                   " review=" + decimal(p->review) + " linked=" + decimal(p->linked) + "\n";
+        if (p->detail == LevelOp::Service)
+            return start + " connected=" + std::to_string(p->connected) +
+                   " head=" + std::to_string(p->head) + " leases=" + std::to_string(p->leases) +
+                   " fence=" + std::to_string(p->fence) +
+                   " watching=" + std::to_string(p->watching) +
+                   " notice=" + std::to_string(p->notice) + "\n";
+        return start + " open=" + std::to_string(p->open) +
+               " workspaces=" + std::to_string(p->workspaces) +
+               " pages=" + std::to_string(p->pages) + " pending=" + std::to_string(p->pending) +
+               " conflicts=" + std::to_string(p->conflicts) +
+               " notices=" + std::to_string(p->notices) + " outcome=" + p->outcome + "\n";
+    }
+    if (auto* m = std::get_if<MemoryInfo>(&r.data)) {
+        if (m->uploadsOnly)
+            return prefix + " upload_frame=" + std::to_string(m->frameRings) +
+                   " upload_compact=" + std::to_string(m->compactRings) +
+                   " upload_large=" + std::to_string(m->largeRings) +
+                   " upload_retiring=" + std::to_string(m->retiringRings) +
+                   " bulk_initial=" + std::to_string(m->bulkInitial) +
+                   " bulk_limit=" + std::to_string(m->bulkLimit) + "\n";
         return prefix + " profile=" + (m->editorProfile ? "editor" : "runtime") +
                " geometry=" + std::to_string(m->geometry) +
                " textures=" + std::to_string(m->textures) +
@@ -1850,6 +2157,7 @@ std::string format(const Result& r) {
                " usage=" + std::to_string(m->usage) + " streaming=" + std::to_string(m->streaming) +
                " resident=" + std::to_string(m->resident) + " full=" + std::to_string(m->full) +
                "\n";
+    }
     if (auto* gpu = std::get_if<GpuInfo>(&r.data))
         return prefix + " frame=" + std::to_string(gpu->frame) +
                " read_at=" + std::to_string(gpu->readAt) +
@@ -1862,6 +2170,34 @@ std::string format(const Result& r) {
         return prefix + " frame=" + std::to_string(pass->frame) +
                " index=" + std::to_string(pass->index) + " ms=" + decimal(pass->ms) +
                " name=" + label + " truncated=" + std::to_string(cut) + "\n";
+    }
+    if (auto* v = std::get_if<RayInspectionInfo>(&r.data)) {
+        const auto& q = v->requested;
+        if (!q.valid() || v->cell < 0 || size_t(v->cell) >= RayInspection::cells.size())
+            return "v2 error invalid_view\n";
+        const auto generation = " generation=" + std::to_string(v->generation);
+        if (v->groundOnly)
+            return prefix + " open=" + decimal(unsigned(v->open)) +
+                   " generation=" + std::to_string(v->groundGeneration) +
+                   " tris=" + decimal(v->groundTriangles) +
+                   " stale=" + decimal(unsigned(v->groundStale)) +
+                   " failed=" + decimal(unsigned(v->groundFailed)) + "\n";
+        if (v->statsOnly)
+            return prefix + generation + " tile_x=" + decimal(v->x) + " tile_z=" + decimal(v->z) +
+                   " stamps=" + decimal(v->stamps) + " tiles=" + decimal(v->tiles) +
+                   " split=" + decimal(v->split) + " lower=" + decimal(v->lower) +
+                   " upper=" + decimal(v->upper) + " holes=" + decimal(v->holes) +
+                   " tris=" + decimal(v->triangles) + "\n";
+        return prefix + " view=" + RayInspection::views[q.view] +
+               " cell=" + RayInspection::cells[q.cell] + " openings=" + decimal(q.openings) +
+               " open=" + decimal(unsigned(v->open)) + " active=" + decimal(unsigned(v->active)) +
+               " radius=" + decimal(q.radius) + generation +
+               " baked=" + RayInspection::cells[v->cell] +
+               " baked_openings=" + decimal(v->openings) + " baked_radius=" + decimal(v->radius) +
+               " pending=" + decimal(unsigned(v->pending)) +
+               " unsaved=" + decimal(unsigned(v->unsaved)) +
+               " failed=" + decimal(unsigned(v->failed)) +
+               " fallback=" + decimal(unsigned(v->fallback)) + "\n";
     }
     if (auto* rt = std::get_if<RaySceneInfo>(&r.data))
         return prefix + " frame=" + std::to_string(rt->frame) +
@@ -2033,14 +2369,29 @@ std::string format(const Result& r) {
                         " fov=" + decimal(v->fov);
             return line + "\n";
         }
+        if (v->op == L::Paths) {
+            line += " frame=" + decimal(v->frame);
+            if (!v->frame)
+                return line + " paths=unavailable\n";
+            auto counts =
+                [&](std::string name, tour::ProceduralPaths::Count count, const char* other) {
+                    line += " " + name + "_mesh=" + decimal(count.mesh) + " " + name + other +
+                            decimal(count.fallback);
+                };
+            counts("trees", v->paths.trees, "_indexed=");
+            counts("cards", v->paths.cards, "_indexed=");
+            counts("opaque", v->paths.opaque, "_indexed=");
+            counts("scatter", v->paths.scatter, "_vertex=");
+            return line + "\n";
+        }
         if (v->op == L::Performance) {
             line += " enabled=" + decimal(unsigned(v->detailed)) + " frame=" + decimal(v->frame) +
                     " samples=" + decimal(v->samples);
-            return line +
-                   (v->samples
-                        ? " gpu_p50=" + decimal(v->gpuMedian) + " gpu_p95=" + decimal(v->gpuP95)
-                        : " gpu=unavailable") +
-                   "\n";
+            const std::string timer = v->passTiming ? " pass" : " gpu";
+            if (!v->samples)
+                return line + timer + "=unavailable\n";
+            return line + timer + "_p50=" + decimal(v->gpuMedian) + timer +
+                   "_p95=" + decimal(v->gpuP95) + "\n";
         }
         if (v->op == L::Point || v->op == L::Spot || v->op == L::Range || v->op == L::Inner ||
             v->op == L::Outer)
@@ -2084,6 +2435,9 @@ std::string format(const Result& r) {
         return prefix + " panel=" + p->key + " open=" + std::to_string(p->open) +
                " visible=" + std::to_string(p->visible) + " pending=" + std::to_string(p->pending) +
                " separate=" + std::to_string(p->separate) + "\n";
+    if (auto* t = std::get_if<ThemeInfo>(&r.data))
+        return prefix + " theme=" + std::string(themeNames.at(t->index)) +
+               " icons=" + std::to_string(t->loaded) + " total=" + std::to_string(t->total) + "\n";
     if (auto* w = std::get_if<WorkspaceInfo>(&r.data)) {
         return prefix + " workspace=" + std::string(workspaceNames[size_t(w->mode)]) +
                " world=" + std::to_string(w->world) + " prefab=" + std::to_string(w->prefab) +
@@ -2299,7 +2653,9 @@ bool Client::parse(Bridge& bridge, Text token, Time now, unsigned& lines) {
             const bool search =
                 line.starts_with("v2 asset ") && count <= 256 && line.find(" text ") != Text::npos;
             const bool animation = line.starts_with("v2 anim ") && count <= 896;
-            if (!authorized || count > maxBrushLine || !(path || preset || search || animation))
+            const bool note = line.starts_with("v2 notes ") && count <= 1408;
+            if (!authorized || count > maxBrushLine ||
+                !(path || preset || search || animation || note))
                 return false;
         }
         if (!lf) {

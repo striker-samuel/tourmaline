@@ -181,7 +181,7 @@ void EditorApp::DrawSceneOutliner() {
             ImGui::SetScrollY(0);
 
         if (NameMatches("globals:World", m_filterBuf)) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.85f, 1.0f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
             if (ImGui::Selectable("globals:World", m_worldSelected))
                 SelectWorldNode();
             ImGui::PopStyleColor();
@@ -259,8 +259,9 @@ void EditorApp::DrawOutlinerNode(uint32_t node, bool filtering) {
         auto icon = [&] {
             if (FindMesh(scene, node))
                 return IconType::Model;
-            if (FindNodeLight(node))
-                return IconType::Light;
+            if (const auto* light = FindNodeLight(node))
+                return light->type == tour::SceneLight::Type::Spot ? IconType::Spot
+                                                                   : IconType::Light;
             if (FindCamera(scene, node))
                 return IconType::Camera;
             if (FindGiVolume(scene, node))
@@ -272,7 +273,8 @@ void EditorApp::DrawOutlinerNode(uint32_t node, bool filtering) {
             if (IsEnvNode(node))
                 return IconType::Env;
             if (IsRefPlaceholder(node))
-                return IconType::Scene;
+                return m_referenceLayout.prefab(ReferenceForNode(node)) ? IconType::Prefab
+                                                                        : IconType::Scene;
             return IconType::Count;
         }();
         const bool unloaded = !m_referenceLayout.unloaded.empty() && IsRefPlaceholder(node) &&
@@ -285,7 +287,12 @@ void EditorApp::DrawOutlinerNode(uint32_t node, bool filtering) {
         pos.y += (ImGui::GetItemRectSize().y - side) * .5f;
         ImDrawList* dl = ImGui::GetWindowDrawList();
         if (icon != IconType::Count && m_icons[size_t(icon)].imgui) {
-            dl->AddImage(m_icons[size_t(icon)].imgui, pos, {pos.x + side, pos.y + side});
+            dl->AddImage(m_icons[size_t(icon)].imgui,
+                         pos,
+                         {pos.x + side, pos.y + side},
+                         {0, 0},
+                         {1, 1},
+                         IsLightTheme() || dim ? color : IM_COL32_WHITE);
             pos.x += side + ImGui::GetStyle().ItemInnerSpacing.x;
         }
         dl->AddText(pos, color, name.data(), name.data() + name.size());

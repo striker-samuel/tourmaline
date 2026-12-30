@@ -15,6 +15,7 @@
 #include <mutex>
 #include <thread>
 
+#include "decoded_tail.h"
 #include "ktx.h"
 #include <Engine/Asset/ktx_decode.h> // IsKtx2Magic (fail-closed KTX2 magic gate)
 
@@ -354,62 +355,7 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
         }
         KtxGuard guard(ktxTex);
 
-        try {
-            ImageCreateInfo ci = imageCI;
-            ci.hostTransfer = true;
-            // Clamp a stale digest split into range (renders the coarsest
-            // mip rather than dropping the texture).
-            const uint32_t fullMips = std::max(1u, ktxTex->numLevels);
-            uint32_t firstMip = job.opacityInput ? 0u : std::min(job.tailFirstMip, fullMips - 1);
-            Holder<TextureHandle> holder;
-            const auto floor = streamer ? tour::TextureStreamer::MaxResidentBase(
-                                              fullMips, streamer->GetConfig().minResidentMips)
-                                        : firstMip;
-            const uint32_t baseW = std::max(1u, ktxTex->baseWidth);
-            const uint32_t baseH = std::max(1u, ktxTex->baseHeight);
-            const uint32_t layers =
-                std::max(1u, ktxTex->numLayers) * std::max(1u, ktxTex->numFaces);
-            const auto tails = tour::TextureStreamer::MipTails::FromKtx(*ktxTex);
-            if (streamer && firstMip < floor)
-                firstMip = std::min(
-                    tails.Fit(fullMips, firstMip, job.opacityInput ? caps.opacity : caps.tail),
-                    floor);
-            for (;;) {
-                try {
-                    holder = ctx.CreateStreamingTexture(
-                        *ktxTex, firstMip, fullMips - firstMip, job.debugName.c_str(), ci);
-                    break;
-                } catch (const std::bad_alloc&) {
-                    if (firstMip >= floor)
-                        throw std::runtime_error(
-                            "streaming pool exhausted at minimum texture tail");
-                    ++firstMip;
-                }
-            }
-            if (holder.valid() && streamer) {
-                if (job.opacityInput && std::getenv("TOURMALINE_TEXSTREAM_TRACE"))
-                    std::fprintf(stderr,
-                                 "[TexStream] opacity '%s' base=%u\n",
-                                 job.debugName.c_str(),
-                                 firstMip);
-                streamer->RegisterExisting(holder,
-                                           job.data,
-                                           job.dataSize,
-                                           job.debugName,
-                                           fullMips,
-                                           baseW,
-                                           baseH,
-                                           layers,
-                                           firstMip,
-                                           &tails,
-                                           job.opacityInput);
-            }
-            return holder;
-        } catch (const std::exception& e) {
-            std::cerr << "Failed to upload digest texture: " << job.debugName << " : " << e.what()
-                      << std::endl;
-            return Holder<TextureHandle>{};
-        }
+        return tour::UploadDecodedTail(ctx, streamer, job, imageCI, caps, ktxTex);
     };
 
     if (threadCount <= 1) {
@@ -462,3 +408,63 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
 }
 
 } // namespace smvk
+
+smvk::Holder<smvk::TextureHandle> tour::UploadDecodedTail(smvk::ResourceManager& ctx,
+                                                          TextureStreamer* streamer,
+                                                          const smvk::KtxTailJob& job,
+                                                          const smvk::ImageCreateInfo& imageCI,
+                                                          TextureStreamer::InitialCaps caps,
+                                                          ktxTexture2* ktxTex) {
+    using namespace smvk;
+    try {
+        ImageCreateInfo ci = imageCI;
+        ci.hostTransfer = true;
+        // Clamp a stale digest split into range (renders the coarsest
+        // mip rather than dropping the texture).
+        const uint32_t fullMips = std::max(1u, ktxTex->numLevels);
+        uint32_t firstMip = job.opacityInput ? 0u : std::min(job.tailFirstMip, fullMips - 1);
+        Holder<TextureHandle> holder;
+        const auto floor = streamer ? tour::TextureStreamer::MaxResidentBase(
+                                          fullMips, streamer->GetConfig().minResidentMips)
+                                    : firstMip;
+        const uint32_t baseW = std::max(1u, ktxTex->baseWidth);
+        const uint32_t baseH = std::max(1u, ktxTex->baseHeight);
+        const uint32_t layers = std::max(1u, ktxTex->numLayers) * std::max(1u, ktxTex->numFaces);
+        const auto tails = tour::TextureStreamer::MipTails::FromKtx(*ktxTex);
+        if (streamer && firstMip < floor)
+            firstMip = std::min(
+                tails.Fit(fullMips, firstMip, job.opacityInput ? caps.opacity : caps.tail), floor);
+        for (;;) {
+            try {
+                holder = ctx.CreateStreamingTexture(
+                    *ktxTex, firstMip, fullMips - firstMip, job.debugName.c_str(), ci);
+                break;
+            } catch (const std::bad_alloc&) {
+                if (firstMip >= floor)
+                    throw std::runtime_error("streaming pool exhausted at minimum texture tail");
+                ++firstMip;
+            }
+        }
+        if (holder.valid() && streamer) {
+            if (job.opacityInput && std::getenv("TOURMALINE_TEXSTREAM_TRACE"))
+                std::fprintf(
+                    stderr, "[TexStream] opacity '%s' base=%u\n", job.debugName.c_str(), firstMip);
+            streamer->RegisterExisting(holder,
+                                       job.data,
+                                       job.dataSize,
+                                       job.debugName,
+                                       fullMips,
+                                       baseW,
+                                       baseH,
+                                       layers,
+                                       firstMip,
+                                       &tails,
+                                       job.opacityInput);
+        }
+        return holder;
+    } catch (const std::exception& e) {
+        std::cerr << "Failed to upload digest texture: " << job.debugName << " : " << e.what()
+                  << std::endl;
+        return Holder<TextureHandle>{};
+    }
+}

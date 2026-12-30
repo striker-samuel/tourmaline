@@ -2767,7 +2767,14 @@ bool smvk::VulkanCore::Init() {
             available12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
             VkPhysicalDeviceFeatures2 countFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
                                                     &available12};
+            VkPhysicalDeviceVulkan11Features available11{
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+            available12.pNext = &available11;
             vkGetPhysicalDeviceFeatures2(physicalDevice_, &countFeatures);
+            deviceFeatures11.shaderDrawParameters =
+                enableMeshShader ? available11.shaderDrawParameters : VK_FALSE;
+            g_deviceState.caps.shaderDrawParameters =
+                deviceFeatures11.shaderDrawParameters != VK_FALSE;
             deviceFeatures12.drawIndirectCount = available12.drawIndirectCount;
             g_deviceState.caps.drawIndirectCount = available12.drawIndirectCount != VK_FALSE;
             deviceFeatures12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
@@ -3572,10 +3579,12 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
     // The ray slot remains reserved on devices without ray queries.
     VkDescriptorSetLayoutBinding bindings[kBinding_NumBindings]{};
     for (const auto& slot : smvk::EngineBindingSlots(g_deviceState.caps.rayQueriesSupported)) {
-        bindings[slot.binding] = getDSLBinding(slot.binding,
-                                               DescriptorTypeFor(slot.kind),
-                                               slot.capacity,
-                                               smvk::toVkShaderStageFlags(smvk::BindlessStages));
+        bindings[slot.binding] =
+            getDSLBinding(slot.binding,
+                          DescriptorTypeFor(slot.kind),
+                          slot.capacity,
+                          smvk::toVkShaderStageFlags(smvk::BindingStages(
+                              slot.binding, g_deviceState.caps.meshShaderSupported)));
     }
 
     const uint32_t flags = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT
@@ -3972,7 +3981,8 @@ smvk::VulkanResourceManager::~VulkanResourceManager() {
 smvk::UploadStreamer::UploadStreamer(VulkanResourceManager* rm,
                                      Submitter* transfer,
                                      Submitter* graphics)
-    : m_rm(rm), m_transfer(transfer), m_graphics(graphics) {
+    : m_rm(rm), m_transfer(transfer), m_graphics(graphics),
+      m_transferTimeline(transfer ? transfer->nextSignalPoint().semaphore : VK_NULL_HANDLE) {
     if (rm)
         m_hostCopySupported = rm->m_hostImageCopySupported;
 }
@@ -3991,6 +4001,17 @@ bool smvk::UploadStreamer::init(VkDeviceSize ringCapacity) {
     if (ringCapacityPerThread_ < tour::config::Runtime().stagingRingPerThread)
         ringCapacityPerThread_ = tour::config::Runtime().stagingRingPerThread;
     return ensureShardRing(states_[0]);
+}
+smvk::UploadRingMemory smvk::UploadStreamer::ringMemory() const noexcept {
+    UploadRingMemory totals{};
+    for (uint32_t i = 0; i < kSmallBulkBase; ++i) {
+        totals.frameBytes += states_[i].publishedCapacity.load(std::memory_order_relaxed);
+        totals.compactBytes +=
+            bulk_[kSmallBulkBase + i].publishedCapacity.load(std::memory_order_relaxed);
+        totals.largeBytes += bulk_[i].publishedCapacity.load(std::memory_order_relaxed);
+        totals.retiringBytes += bulk_[i].publishedRetiring.load(std::memory_order_relaxed);
+    }
+    return totals;
 }
 bool smvk::UploadStreamer::ensureRing(ThreadUploadState& ust,
                                       VkDeviceSize capacity,
@@ -4021,8 +4042,15 @@ bool smvk::UploadStreamer::ensureRing(ThreadUploadState& ust,
         std::fflush(stderr);
         std::abort();
     }
+    if (std::getenv("TOURMALINE_TEXSTREAM_TRACE"))
+        std::fprintf(stderr,
+                     "[UploadRing] shard=%u %s capacity=%llu MiB\n",
+                     unsigned(CurrentPoolShard()),
+                     debugName,
+                     (unsigned long long)(capacity / (1024 * 1024)));
     ust.ring.mapped = info.pMappedData;
     ust.ring.capacity = capacity;
+    ust.publishedCapacity.store(capacity, std::memory_order_relaxed);
     ust.ring.offset = 0;
 #if defined(_DEBUG)
     {
@@ -4053,6 +4081,8 @@ void smvk::UploadStreamer::destroy() {
         m_transfer->waitAll();
     if (m_graphics && m_graphics != m_transfer)
         m_graphics->waitAll();
+    for (uint32_t i = 0; i < kSmallBulkBase; ++i)
+        releaseDrainedBulk(i);
     for (auto& ust : bulk_) {
         if (ust.ring.buffer != VK_NULL_HANDLE) {
             vmaDestroyBuffer(m_rm->m_allocator, ust.ring.buffer, ust.ring.allocation);
@@ -4062,6 +4092,8 @@ void smvk::UploadStreamer::destroy() {
             ust.ring.capacity = 0;
             ust.ring.offset = 0;
         }
+        ust.publishedCapacity.store(0, std::memory_order_relaxed);
+        ust.publishedRetiring.store(0, std::memory_order_relaxed);
         ust.curCmd = VK_NULL_HANDLE;
         ust.curHandle = {};
         ust.hasPending = false;
@@ -4075,6 +4107,8 @@ void smvk::UploadStreamer::destroy() {
             ust.ring.capacity = 0;
             ust.ring.offset = 0;
         }
+        ust.publishedCapacity.store(0, std::memory_order_relaxed);
+        ust.publishedRetiring.store(0, std::memory_order_relaxed);
         ust.curCmd = VK_NULL_HANDLE;
         ust.curHandle = {};
         ust.hasPending = false;
@@ -4115,10 +4149,9 @@ VkDeviceSize smvk::UploadStreamer::allocFromRing(ThreadUploadState& ust,
         const bool ringTrace = std::getenv("TOURMALINE_TEXSTREAM_TRACE") != nullptr;
         const auto ringT0 = std::chrono::steady_clock::now();
         double waitMs = 0.0;
-        // FrameScratch: scope-local filter temp (dies before return —
-        // safe under the DrawFrame rewind; must NOT be UploadInFlight).
-        auto live = MakeFrameScratchVec<InFlightRingRange>();
-        live.reserve(ust.pendingRanges.size());
+        // Worker uploads can overlap a render-frame scratch reset. Compact
+        // this shard's own persistent ranges in place, retaining capacity.
+        size_t live = 0;
         for (const InFlightRingRange& r : ust.pendingRanges) {
             const bool overlaps = (r.start < aligned + size) && (r.end > aligned);
             const bool ready = m_transfer->isReady(r.handle);
@@ -4129,8 +4162,8 @@ VkDeviceSize smvk::UploadStreamer::allocFromRing(ThreadUploadState& ust,
                               std::chrono::steady_clock::now() - waitT0)
                               .count();
             }
-            if (!ready)
-                live.push_back(r);
+            if (!ready && !overlaps)
+                ust.pendingRanges[live++] = r;
         }
         if (ringTrace &&
             (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ringT0)
@@ -4146,9 +4179,7 @@ VkDeviceSize smvk::UploadStreamer::allocFromRing(ThreadUploadState& ust,
                 waitMs);
             std::fflush(stderr);
         }
-        ust.pendingRanges.clear();
-        for (const auto& r : live)
-            ust.pendingRanges.push_back(r);
+        ust.pendingRanges.resize(live);
     }
     if (ust.batchRingStart == VK_WHOLE_SIZE)
         ust.batchRingStart = aligned;
@@ -4191,12 +4222,10 @@ smvk::TimelinePoint smvk::UploadStreamer::submitTransfer(CommandSubmitHandle h) 
     // so waiting the newest point orders the whole chain.
     const TimelinePoint chainPrev = lastTransferPoint();
     TimelinePoint tp{};
-    if (m_transfer != m_graphics && m_rm->m_lastGraphicsSemaphore != VK_NULL_HANDLE &&
-        m_rm->m_lastGraphicsValue != 0) {
-        const TimelineWait waits[2]{
-            {TimelinePoint{m_rm->m_lastGraphicsSemaphore, m_rm->m_lastGraphicsValue},
-             VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT},
-            {chainPrev, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT}};
+    const auto graphics = m_transfer != m_graphics ? m_rm->LastGraphicsPoint() : TimelinePoint{};
+    if (graphics.valid()) {
+        const TimelineWait waits[2]{{graphics, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT},
+                                    {chainPrev, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT}};
         const uint32_t waitCount = chainPrev.valid() ? 2 : 1;
         tp = m_transfer->submit(h, std::span<const TimelineWait>(waits, waitCount));
     } else if (chainPrev.valid()) {
@@ -4208,13 +4237,7 @@ smvk::TimelinePoint smvk::UploadStreamer::submitTransfer(CommandSubmitHandle h) 
     // Publish the newest transfer point for lastTransferPoint() — the
     // swapchain's G1/G2/main submits wait it so uploaded data is a
     // semaphore-ordered dependency (same-queue submissions may overlap).
-    if (tp.valid()) {
-        m_lastTransferSemaphore = tp.semaphore;
-        uint64_t observed = m_lastTransferValue.load(std::memory_order_relaxed);
-        while (tp.value > observed && !m_lastTransferValue.compare_exchange_weak(
-                                          observed, tp.value, std::memory_order_release)) {
-        }
-    }
+    chainExternalPoint(tp);
     return tp;
 }
 void smvk::UploadStreamer::submitState(ThreadUploadState& ust, bool waitOldestIfFull) {
@@ -4528,6 +4551,61 @@ bool smvk::UploadStreamer::uploadBuffer(BufferHandle dst,
     // if we are batching many small uploads, don't submit yet – caller will flush
     return true;
 }
+// Only after an explicit drain. The caller owns this shard, or all
+// producers have stopped. Keep the active rings available for reuse.
+void smvk::UploadStreamer::releaseDrainedBulk(uint32_t shard) {
+    auto& retiring = retiringBulk_[shard];
+    if (retiring.empty())
+        return;
+    for (const auto& old : retiring)
+        vmaDestroyBuffer(m_rm->m_allocator, old.ring.buffer, old.ring.allocation);
+    retiring.clear();
+    bulk_[shard].publishedRetiring.store(0, std::memory_order_relaxed);
+}
+
+void smvk::UploadStreamer::growBulk(uint32_t shard, VkDeviceSize requested) {
+    auto& ust = bulk_[shard];
+    auto& retiring = retiringBulk_[shard];
+    if (ust.ring.capacity < requested && ust.ring.buffer) {
+        // A texture replacement can still be recording on this bank.
+        if (ust.hasPending)
+            submitState(ust, true);
+        // submitTransfer serializes the timeline, so the latest range
+        // covers all earlier reads of this backing. Never wait on another
+        // producer, a later upload or the whole device here.
+        if (ust.pendingRanges.empty()) {
+            vmaDestroyBuffer(m_rm->m_allocator, ust.ring.buffer, ust.ring.allocation);
+        } else {
+            retiring.push_back({ust.ring, ust.pendingRanges.back().handle});
+            ust.publishedRetiring.fetch_add(ust.ring.capacity, std::memory_order_relaxed);
+            ust.pendingRanges.clear();
+        }
+        ust.ring = {};
+        ust.publishedCapacity.store(0, std::memory_order_relaxed);
+    }
+
+    if (retiring.empty())
+        return;
+    const auto spare = bulkRingCapacity_ - std::max(requested, ust.ring.capacity);
+    VkDeviceSize used = 0;
+    for (const auto& old : retiring)
+        used += old.ring.capacity;
+    // Transfer completions are ordered. Drop the retired prefix, waiting
+    // only when the new backing would otherwise exceed the large budget.
+    auto first = retiring.begin();
+    while (first != retiring.end()) {
+        if (!m_transfer->isReady(first->lastRead)) {
+            if (used <= spare)
+                break;
+            m_transfer->wait(first->lastRead);
+        }
+        used -= first->ring.capacity;
+        ust.publishedRetiring.fetch_sub(first->ring.capacity, std::memory_order_relaxed);
+        vmaDestroyBuffer(m_rm->m_allocator, first->ring.buffer, first->ring.allocation);
+        ++first;
+    }
+    retiring.erase(retiring.begin(), first);
+}
 void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
                                             const void* content,
                                             std::span<const BufferBulkCopy> copies,
@@ -4549,63 +4627,74 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
                              dstAccess);
         return;
     }
-    if (!ensureBulkRing())
+    // Keep the frame/ticket ring separate. Classify by total aligned bytes
+    // of the table, so thousands of small copies can still stream as one
+    // large batch. A custom maximum <= 16 MiB needs only one bank.
+    const auto plan = PlanBulk(copies, bulkRingCapacity_);
+    if (!plan.capacity)
         return;
-    ThreadUploadState& ust = bulk_[CurrentPoolShard()];
+    VkDeviceSize capacity = plan.capacity;
+    const bool small = bulkRingCapacity_ > kSmallBulkBytes && capacity == kSmallBulkBytes;
+    const auto shard = CurrentPoolShard();
+    auto& compact = bulk_[kSmallBulkBase + shard];
+    auto& large = bulk_[shard];
+    // A compact table can wrap into a still-reading transfer (e.g. positions,
+    // shading, then indices). Only borrow an already free contiguous tail.
+    // Never allocate, grow, flush a texture batch or wrap the large ring for it.
+    const auto alignOffset = [](VkDeviceSize n) { return (n + 15) & ~VkDeviceSize(15); };
+    const auto tail = alignOffset(large.ring.offset);
+    const bool useTail =
+        small && !compact.pendingRanges.empty() &&
+        alignOffset(compact.ring.offset) + plan.bytes > kSmallBulkBytes && !large.hasPending &&
+        tail + plan.bytes <= large.ring.capacity &&
+        !m_transfer->isReady(compact.pendingRanges.back().handle) &&
+        std::none_of(large.pendingRanges.begin(), large.pendingRanges.end(), [=](const auto& r) {
+            return r.end > tail && r.start < tail + plan.bytes;
+        });
+    ThreadUploadState& ust = small && !useTail ? compact : large;
     UploadShardActiveGuard shardGuard{ust.active};
-    VkDeviceSize chunkBytes = 0; // staged bytes in the current blob
-    VkDeviceSize chunkDstMin = std::numeric_limits<VkDeviceSize>::max();
-    VkDeviceSize chunkDstMax = 0; // exclusive end of the chunk's dst span
-    VkDeviceSize chunkRingMin = std::numeric_limits<VkDeviceSize>::max();
-    VkDeviceSize chunkRingMax = 0; // exclusive end of the chunk's ring span
-    auto closeChunk = [&]() {
-        if (!ust.hasPending || ust.curCmd == VK_NULL_HANDLE)
-            return;
-        // A chunk can also hold only temp-staging fallback entries (those
-        // carry self-contained barriers); the chunk barrier + flush apply
-        // only when ring entries are present.
-        const bool haveChunk =
-            chunkDstMin != std::numeric_limits<VkDeviceSize>::max() && chunkDstMax > chunkDstMin;
-        // ONE barrier set per blob: a single release barrier covering the
-        // chunk's whole dst span (gaps included — legal, and one barrier
-        // instead of one per entry) recorded in the transfer batch, plus
-        // the matching acquire queued for the graphics follow-up submit.
-        if (haveChunk) {
-            const VkDeviceSize dstSpan = chunkDstMax - chunkDstMin;
-            finishBufferCopy(ust, *dstBuf, chunkDstMin, dstSpan, dstStages, dstAccess);
-            // One non-coherent flush covering the chunk's ring span instead
-            // of one per entry.
-            if (chunkRingMin != std::numeric_limits<VkDeviceSize>::max())
-                vmaFlushAllocation(m_rm->m_allocator,
-                                   ust.ring.allocation,
-                                   chunkRingMin,
-                                   chunkRingMax - chunkRingMin);
-        }
-        submitState(ust, false);
-        chunkBytes = 0;
-        chunkDstMin = std::numeric_limits<VkDeviceSize>::max();
-        chunkDstMax = 0;
-        chunkRingMin = std::numeric_limits<VkDeviceSize>::max();
-        chunkRingMax = 0;
-    };
-    for (const BufferBulkCopy& c : copies) {
-        if (c.size == 0)
+    if (!small) {
+        // Only grow for overlap when a second batch would wrap into an
+        // outstanding transfer. One-off uploads keep their original size.
+        // Leave room for both versions under the configured budget.
+        const VkDeviceSize active = ust.ring.capacity;
+        if (capacity <= active && capacity > active / 2 && active <= bulkRingCapacity_ / 3 &&
+            ust.ring.offset > active / 2 && !ust.pendingRanges.empty() &&
+            !m_transfer->isReady(ust.pendingRanges.back().handle))
+            capacity = active * 2;
+        capacity = std::max<VkDeviceSize>(capacity, ::tour::config::Runtime().bulkRingInitial);
+        growBulk(shard, capacity);
+    }
+    if (!ensureRing(ust,
+                    capacity,
+                    small ? "UploadStreamer Ring (small bulk)"
+                          : "UploadStreamer Ring (large bulk)"))
+        return;
+    // Reserve one contiguous staging range per chunk. Checking transfer
+    // completion and acquiring the submitter lock per mesh can cost more
+    // than staging the data.
+    const auto tableSize = copies.size();
+    // Two tables larger than half a bank cannot coexist. Let the GPU
+    // release their prefixes early so a wrap need not wait for the full
+    // transfer. Smaller tables stay together. Never split a source row.
+    constexpr VkDeviceSize prefixBytes = 64ull << 20;
+    const auto chunkTarget = plan.bytes > ust.ring.capacity / 2 ? prefixBytes : ust.ring.capacity;
+    while (!copies.empty()) {
+        const auto& c = copies.front();
+        if (!c.size) {
+            copies = copies.subspan(1);
             continue;
-        // Blob boundary: when the chunk is full (512 MB) or the next entry
-        // would not fit the remaining ring space, close it FIRST — the
-        // barrier must be recorded before whatever submits this batch, and
-        // closing here keeps chunk boundary == submit boundary (allocFromRing's
-        // wrap then finds hasPending == false and only rewinds).
-        const VkDeviceSize aligned = (ust.ring.offset + 15) & ~VkDeviceSize(15);
-        if (ust.hasPending &&
-            (chunkBytes >= bulkRingCapacity_ || aligned + c.size > ust.ring.capacity))
-            closeChunk();
-        const VkDeviceSize ringOff = allocFromRing(ust, c.size, 16);
-        if (ringOff == VK_WHOLE_SIZE) {
+        }
+        const auto remaining =
+            ust.ring.capacity - std::min(ust.ring.capacity, alignOffset(ust.ring.offset));
+        const bool wrap = c.size > remaining;
+        if (wrap && ust.hasPending)
+            submitState(ust, false);
+        if (c.size > ust.ring.capacity) {
             // Entry bigger than the whole ring: per-entry temp staging
             // (self-contained barrier + deferred destroy; mirrors
-            // uploadBuffer's fallback). Rare — a single mesh payload over
-            // 512 MB.
+            // uploadBuffer's fallback). Only for a single entry larger
+            // than the configured large ring.
             VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
             ci.size = c.size;
             ci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -4630,22 +4719,58 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
                 std::packaged_task<void()>([rm = m_rm, buf = tmpBuf, alloc = tmpAlloc] {
                     vmaDestroyBuffer(rm->m_allocator, buf, alloc);
                 }));
+            copies = copies.subspan(1);
             continue;
         }
-        memcpy(static_cast<char*>(ust.ring.mapped) + ringOff,
-               static_cast<const char*>(content) + c.srcOffset,
-               c.size);
+
+        // Reuse the initial size scan when this is the first chunk and
+        // the aligned prefix still fits in the remaining tail.
+        const VkDeviceSize space = std::min(wrap ? ust.ring.capacity : remaining,
+                                            std::max<VkDeviceSize>(c.size, chunkTarget));
+        const auto batch =
+            copies.size() == tableSize && plan.bytes <= space ? plan : PlanBulk(copies, space);
+        assert(batch.bytes && batch.count);
+        const auto base = allocFromRing(ust, batch.bytes, 16);
+        assert(base != VK_WHOLE_SIZE);
         ensureCmd(ust);
-        VkBufferCopy region{ringOff, c.dstOffset, c.size};
-        vkCmdCopyBuffer(ust.curCmd, ust.ring.buffer, dstBuf->vkBuffer, 1, &region);
+
+        // Gather scattered CPU sources directly into the final staging
+        // layout. Only a gap in destination space needs a new region.
+        VkBufferCopy regions[64];
+        uint32_t n = 0;
+        VkDeviceSize dstMin = VK_WHOLE_SIZE;
+        VkDeviceSize dstMax = 0;
+        VkDeviceSize cursor = base;
+        for (const auto& entry : copies.first(batch.count)) {
+            if (!entry.size)
+                continue;
+            if (!n || regions[n - 1].dstOffset + regions[n - 1].size != entry.dstOffset) {
+                if (n == std::size(regions)) {
+                    vkCmdCopyBuffer(ust.curCmd, ust.ring.buffer, dstBuf->vkBuffer, n, regions);
+                    n = 0;
+                }
+                cursor = alignOffset(cursor);
+                regions[n++] = {cursor, entry.dstOffset, 0};
+                dstMin = std::min(dstMin, VkDeviceSize(entry.dstOffset));
+            }
+            memcpy(static_cast<char*>(ust.ring.mapped) + cursor,
+                   static_cast<const char*>(content) + entry.srcOffset,
+                   entry.size);
+            auto& region = regions[n - 1];
+            region.size += entry.size;
+            cursor += entry.size;
+            dstMax = std::max(dstMax, region.dstOffset + region.size);
+        }
+        assert(cursor == base + batch.bytes && n);
+        vkCmdCopyBuffer(ust.curCmd, ust.ring.buffer, dstBuf->vkBuffer, n, regions);
         ust.hasPending = true;
-        chunkBytes += c.size;
-        chunkDstMin = std::min(chunkDstMin, VkDeviceSize(c.dstOffset));
-        chunkDstMax = std::max(chunkDstMax, VkDeviceSize(c.dstOffset) + VkDeviceSize(c.size));
-        chunkRingMin = std::min(chunkRingMin, ringOff);
-        chunkRingMax = std::max(chunkRingMax, ringOff + VkDeviceSize(c.size));
+        finishBufferCopy(ust, *dstBuf, dstMin, dstMax - dstMin, dstStages, dstAccess);
+        vmaFlushAllocation(m_rm->m_allocator, ust.ring.allocation, base, batch.bytes);
+        submitState(ust, false);
+        copies = copies.subspan(batch.count);
     }
-    closeChunk();
+    if (ust.hasPending)
+        submitState(ust, false); // final oversized entry
     VulkanResourceManager::BufferGlobalSyncState st{};
     st.masks.stageMask = FromVkPipelineStage(dstStages);
     if (st.masks.stageMask == PipelineStageBit_None && dstAccess != VK_ACCESS_2_NONE)
@@ -5589,17 +5714,12 @@ void smvk::UploadStreamer::flush() {
 }
 void smvk::UploadStreamer::flushLocal() {
     SMVK_PROFILE_STREAM("UploadFlushLocal");
-    // Same-thread shard only: the producer's own sequential drain (the
-    // caller IS the shard's owner - no quiescence needed). Drains BOTH the
-    // per-thread ring AND the per-shard bulk ring (a page deserializer's
-    // mesh geometry stages through bulk_[shard], its textures through
-    // states_[shard]) so a bin thread publishes its whole page locally.
-    ThreadUploadState& ust = states_[CurrentPoolShard()];
-    if (ust.hasPending)
-        submitState(ust, true);
-    ThreadUploadState& bulk = bulk_[CurrentPoolShard()];
-    if (bulk.hasPending)
-        submitState(bulk, true);
+    // Only the calling producer's rings. Every bank owns its own timeline
+    // ranges, barriers and pending cleanups.
+    const auto shard = CurrentPoolShard();
+    for (auto* st : {&states_[shard], &bulk_[shard], &bulk_[kSmallBulkBase + shard]})
+        if (st->hasPending)
+            submitState(*st, true);
     if (m_transfer)
         m_transfer->purge();
 }
@@ -5665,6 +5785,8 @@ void smvk::UploadStreamer::waitAll() {
         m_transfer->waitAll();
     if (m_graphics && m_graphics != m_transfer)
         m_graphics->waitAll();
+    for (uint32_t i = 0; i < kSmallBulkBase; ++i)
+        releaseDrainedBulk(i);
 }
 void smvk::UploadStreamer::waitLocal() {
     SMVK_PROFILE_STREAM("UploadWaitLocal");
@@ -5673,6 +5795,7 @@ void smvk::UploadStreamer::waitLocal() {
         m_transfer->waitAll();
     if (m_graphics && m_graphics != m_transfer)
         m_graphics->waitAll();
+    releaseDrainedBulk(CurrentPoolShard());
 }
 
 bool smvk::VulkanResourceManager::BulkCopyBuffer(BufferHandle dst,
@@ -5958,15 +6081,11 @@ uint64_t smvk::VulkanResourceManager::SubmitAsyncDownloadDataFromBuffers(
     const TimelinePoint chainPrev = m_streamer ? m_streamer->lastTransferPoint() : TimelinePoint{};
     TimelinePoint tp{};
     {
-        const bool waitGraphics = queue != m_submitter &&
-                                  m_lastGraphicsSemaphore != VK_NULL_HANDLE &&
-                                  m_lastGraphicsValue != 0;
+        const auto graphics = queue != m_submitter ? LastGraphicsPoint() : TimelinePoint{};
         TimelineWait waits[2]{};
         uint32_t waitCount = 0;
-        if (waitGraphics) {
-            waits[waitCount++] =
-                TimelineWait{TimelinePoint{m_lastGraphicsSemaphore, m_lastGraphicsValue},
-                             VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+        if (graphics.valid()) {
+            waits[waitCount++] = TimelineWait{graphics, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
         }
         if (chainPrev.valid()) {
             waits[waitCount++] = TimelineWait{chainPrev, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
@@ -6357,8 +6476,7 @@ uint64_t smvk::VulkanResourceManager::SubmitDepthPixelDownload(ImageHandle src,
     // Direct RHI submissions must participate in the same retirement gate
     // as rendergraph submissions so an extent change cannot free the source
     // depth image before this readback has finished.
-    m_lastGraphicsSemaphore = submitted.semaphore;
-    m_lastGraphicsValue = submitted.value;
+    NotifyGraphicsSubmit(submitted.semaphore, submitted.value);
     return submitted.value;
 }
 
@@ -8697,8 +8815,7 @@ bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
     // The next graphics submit waits on this transfer timeline point and
     // the retirement margin covers it. During bootstrap there is no such
     // point yet, so leave the synchronous drain in place.
-    if (m_lastGraphicsSemaphore != VK_NULL_HANDLE && m_lastGraphicsValue != 0 &&
-        m_streamer->hasAnyPending())
+    if (LastGraphicsPoint().valid() && m_streamer->hasAnyPending())
         m_streamer->flush();
 
     // Retire the old backing lazily: in-flight frames may still sample
@@ -9559,8 +9676,8 @@ void smvk::VulkanResourceManager::FlushDeferredTasks() {
     }
 }
 void smvk::VulkanResourceManager::NotifyGraphicsSubmit(VkSemaphore semaphore, uint64_t value) {
-    m_lastGraphicsSemaphore = semaphore;
-    m_lastGraphicsValue = value;
+    std::lock_guard lock(m_graphicsPointMutex);
+    m_graphicsPoint = {semaphore, value};
 }
 VkDevice smvk::VulkanResourceManager::VkDeviceHandle() const {
     // Test support only (see the header contract): the device handle itself
@@ -9603,8 +9720,8 @@ void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task
     // graphics point the margin above already covers submitted work, so
     // resizing a draw buffer need not wait for unrelated frame uploads.
     // Keep the full drain for non-buffer resources and inline destruction.
-    const bool inlineDestroy =
-        m_lastGraphicsSemaphore == VK_NULL_HANDLE || m_lastGraphicsValue == 0;
+    const auto graphics = LastGraphicsPoint();
+    const bool inlineDestroy = !graphics.valid();
     if (m_streamer && m_streamer->hasAnyPending(inlineDestroy ? VK_NULL_HANDLE : retiringBuffer))
         m_streamer->waitAll();
     if (inlineDestroy) {
@@ -9614,9 +9731,9 @@ void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task
     // Retire values are monotonic, so the FIFO pairing (destroy-then-free
     // at the same keyed point - see ReleaseTargetHeapClaim /
     // ReleaseTransientPlacement / the mesh heap frees) stays correct.
-    AddDeferredTask(std::move(task),
-                    TimelinePoint{m_lastGraphicsSemaphore,
-                                  m_lastGraphicsValue + smvk::limits::MaxFramesInFlight});
+    AddDeferredTask(
+        std::move(task),
+        TimelinePoint{graphics.semaphore, graphics.value + smvk::limits::MaxFramesInFlight});
     // TOURMALINE_DEFER_DIAG=1: the deferred-queue drain census (why do
     // the editor's target-heap range frees never land while 03_fuzz's
     // claims mode cycles? the marching-offsets signature).
@@ -9631,19 +9748,18 @@ void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task
             if (enq % 10 == 1) {
                 uint64_t counterNow = 0;
                 const VkResult rq =
-                    m_lastGraphicsSemaphore != VK_NULL_HANDLE
-                        ? vkGetSemaphoreCounterValue(device_, m_lastGraphicsSemaphore, &counterNow)
+                    graphics.semaphore != VK_NULL_HANDLE
+                        ? vkGetSemaphoreCounterValue(device_, graphics.semaphore, &counterNow)
                         : VK_ERROR_INITIALIZATION_FAILED;
-                std::fprintf(
-                    stderr,
-                    "[DEFER-DIAG] enqueue #%u keyed at value %llu "
-                    "(lastGraphics=%llu sem=%p counterNow=%llu rq=%d)\n",
-                    enq,
-                    (unsigned long long)(m_lastGraphicsValue + smvk::limits::MaxFramesInFlight),
-                    (unsigned long long)m_lastGraphicsValue,
-                    (void*)m_lastGraphicsSemaphore,
-                    (unsigned long long)counterNow,
-                    int(rq));
+                std::fprintf(stderr,
+                             "[DEFER-DIAG] enqueue #%u keyed at value %llu "
+                             "(lastGraphics=%llu sem=%p counterNow=%llu rq=%d)\n",
+                             enq,
+                             (unsigned long long)(graphics.value + smvk::limits::MaxFramesInFlight),
+                             (unsigned long long)graphics.value,
+                             (void*)graphics.semaphore,
+                             (unsigned long long)counterNow,
+                             int(rq));
             }
         }
     }
@@ -16252,6 +16368,27 @@ void smvk::CommandBuffer::DrawMeshTasks(uint32_t groupCountX,
     vkCmdDrawMeshTasksEXT(
         reinterpret_cast<VkCommandBuffer>(cmdOpaque_), groupCountX, groupCountY, groupCountZ);
 }
+void smvk::CommandBuffer::DrawMeshTasksIndirectCount(BufferHandle commands,
+                                                     uint64_t offset,
+                                                     BufferHandle count,
+                                                     uint64_t countOffset,
+                                                     uint32_t maxDrawCount,
+                                                     uint32_t stride) {
+    assert(maxDrawCount && maxDrawCount <= CountedMeshIndirectLimit());
+    assert(stride >= sizeof(VkDrawMeshTasksIndirectCommandEXT) && !(stride % 4u));
+    assert(!(offset % 4u) && !(countOffset % 4u));
+    auto& ctx = *static_cast<VulkanResourceManager*>(graph_->ctx_.GetVulkanOpaque());
+    const Buffer* draws = ctx.buffers_.get(commands);
+    const Buffer* counter = ctx.buffers_.get(count);
+    assert(draws && counter && draws->vkBuffer && counter->vkBuffer);
+    vkCmdDrawMeshTasksIndirectCountEXT(reinterpret_cast<VkCommandBuffer>(cmdOpaque_),
+                                       draws->vkBuffer,
+                                       offset,
+                                       counter->vkBuffer,
+                                       countOffset,
+                                       maxDrawCount,
+                                       stride);
+}
 void smvk::CommandBuffer::DrawMeshTasksIndirect(BufferHandle buffer,
                                                 uint64_t offset,
                                                 uint32_t drawCount,
@@ -16544,6 +16681,12 @@ uint32_t smvk::IndirectFirstInstanceLimit() {
 uint32_t smvk::CountedIndirectLimit() {
     return g_deviceState.caps.drawIndirectCount && g_deviceState.caps.multiDrawIndirect
                ? IndirectFirstInstanceLimit()
+               : 0u;
+}
+uint32_t smvk::CountedMeshIndirectLimit() {
+    return SupportsMeshShaders() && g_deviceState.caps.shaderDrawParameters &&
+                   vkCmdDrawMeshTasksIndirectCountEXT != nullptr
+               ? CountedIndirectLimit()
                : 0u;
 }
 bool smvk::SupportsMeshShaders() {
