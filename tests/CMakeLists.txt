@@ -35,6 +35,11 @@ if(TOURMALINE_HOT_RELOAD)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/game_publication.cmake")
 endif()
 
+add_executable(EditorPoseJournalTests test_editor_pose_journal.cpp)
+target_compile_features(EditorPoseJournalTests PRIVATE cxx_std_20)
+target_include_directories(EditorPoseJournalTests PRIVATE ../editor/src)
+add_test(NAME editor_pose_journal COMMAND EditorPoseJournalTests)
+
 add_executable(EditorTcpTests test_editor_tcp.cpp
     ../editor/src/editor_tcp.cpp ../editor/src/editor_tcp_protocol.cpp)
 target_compile_features(EditorTcpTests PRIVATE cxx_std_20)

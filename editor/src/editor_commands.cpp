@@ -3886,6 +3886,7 @@ void EditorApp::PushDone(EditCmd c) {
     AppendHistory(std::move(c));
     InvalidateBakeForEdit(m_history.back());
     RecordSceneChange(m_history.back());
+    PublishPose(&m_history.back());
     AutosaveHistory();
 }
 
@@ -3897,6 +3898,7 @@ bool EditorApp::Undo() {
     ReassertWideOverrides(m_history[m_historyCursor].node);
     InvalidateBakeForEdit(m_history[m_historyCursor]);
     RecordSceneChange(m_history[m_historyCursor], true);
+    PublishPose(&m_history[m_historyCursor]);
     AutosaveHistory();
     return true;
 }
@@ -3921,6 +3923,7 @@ bool EditorApp::Redo() {
     ++m_historyCursor;
     InvalidateBakeForEdit(c);
     RecordSceneChange(c);
+    PublishPose(&c);
     AutosaveHistory();
     return true;
 }

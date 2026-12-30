@@ -3559,6 +3559,14 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
                         m_viewports[0].viewMode,
                         m_tcpScene};
     }
+    auto& spectator = m_sessionFeed;
+    if (spectator.capture && !spectator.failed && m_frameCounter >= spectator.capture &&
+        m_wysiwygWorld == m_world.get() && !m_wysiwyg->InlineTargetImage().empty()) {
+        const auto path = spectator.captures / (std::to_string(spectator.next - 1) + ".png");
+        if (!SaveReplayPreview(*m_context, *m_wysiwyg, path))
+            StopSessionFeed("Viewport capture failed.");
+        spectator.capture = 0;
+    }
     // Optional pixel oracle for the isolated replay only. Never read back
     // in the timed path. The first gesture on each tool has ample settle
     // frames between edit, undo and redo for GPU publication.

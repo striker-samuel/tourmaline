@@ -8,6 +8,8 @@
 
 namespace editor {
 bool EditorApp::AcceptLiveInput(const tour::Event& e) {
+    if (m_sessionFeed.receive)
+        return false;
     if (!m_tcpOwner)
         return true;
     if (e.type == tour::EventType::KeyDown && e.key == tour::Key::Escape && !e.repeat)
@@ -26,7 +28,7 @@ void EditorApp::SetTcpOwner(uint64_t owner) {
         io.ClearEventsQueue();
         io.ClearInputKeys();
         io.ClearInputMouse();
-        io.SetAppAcceptingEvents(owner == 0);
+        io.SetAppAcceptingEvents(owner == 0 && !m_sessionFeed.receive);
     }
 }
 

@@ -490,10 +490,19 @@ bool EditorApp::Initialize() {
         m_pendingGltf.clear();
         // Dispatch through the open-dialog path: a queued .tour must
         // replay (OpenScene alone fails the tour as a glTF import).
-        if (!OpenAnySceneFile(p))
+        if (!OpenAnySceneFile(p)) {
             std::cerr << "[Editor] failed to load '" << p << "'\n";
+            if (!m_sessionFeed.folder.empty())
+                return false;
+        }
     }
 
+    if (!StartSessionFeed()) {
+        std::cerr
+            << "[Editor] Cannot open transform session. Check the source scene and directories.\n";
+        m_discardOnExit = true;
+        return false;
+    }
     if (m_tcpConfig.port) {
         std::string error;
         if (!m_tcp.start(m_tcpConfig, error)) {
@@ -742,6 +751,8 @@ void EditorApp::LoadPrefs() {
 }
 
 void EditorApp::SavePrefs() {
+    if (m_sessionFeed.receive)
+        return;
     if (m_prefsPath.empty())
         return;
     std::filesystem::create_directories(std::filesystem::path(m_prefsPath).parent_path());
@@ -2206,6 +2217,8 @@ void EditorApp::DrawFrame() {
     daynight::Advance(m_dayNight, float(real_delta_time_s));
     {
         SMVK_PROFILE_SCOPE("Editor_Update");
+        if (m_sessionFeed.receive)
+            PollSessionFeed();
         Update();
     }
     // Dev crash-repro vehicle (TOURMALINE_EDITOR_OPEN_AT=

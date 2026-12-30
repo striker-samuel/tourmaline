@@ -433,6 +433,17 @@ class EditorApp : public tour::App {
     void SetEditorGpuProfile(bool editor) {
         m_editorGpuProfile = editor;
     }
+    void ConfigureSessionFeed(const char* folder, bool receive, const char* captures) {
+        m_sessionFeed.folder = folder;
+        m_sessionFeed.receive = receive;
+        if (captures)
+            m_sessionFeed.captures = captures;
+        if (receive)
+            m_discardOnExit = true;
+    }
+    bool SessionFeedFailed() const {
+        return m_sessionFeed.failed;
+    }
     void ConfigureTcp(tcp::Config config) {
         m_tcpActions = !config.token.empty();
         m_tcpConfig = std::move(config);
@@ -2846,6 +2857,15 @@ class EditorApp : public tour::App {
     tcp::Config m_tcpConfig;
     tcp::Endpoint m_tcp;
     uint64_t m_tcpScene = 1;
+    struct SessionFeed {
+        std::filesystem::path folder, captures;
+        bool receive{}, failed{};
+        uint64_t next{}, capture{}, scene{}, identity{};
+    } m_sessionFeed;
+    bool StartSessionFeed();
+    void PublishPose(const EditCmd*);
+    void PollSessionFeed();
+    void StopSessionFeed(const char*);
     bool m_tcpActions = false;
     bool AcceptLiveInput(const tour::Event& e) override;
     uint64_t m_tcpOwner{};

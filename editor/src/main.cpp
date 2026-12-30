@@ -375,6 +375,9 @@ void PrintUsage(const char* prog) {
            " [--content-dir <dir>] [--display <n>] [--fullscreen] [--unlit | --matcap] [--strict]"
            " [--present fifo|mailbox|immediate|relaxed] [--max-fps N]"
            " [--editor-tcp PORT [--editor-tcp-actions [--editor-tcp-project]]]\n"
+        << "  --editor-publish DIR shares transforms in a new local directory.\n"
+        << "  --editor-follow DIR [--spectator-captures NEWDIR] watches matching scene copies "
+           "read-only.\n"
         << "  --editor-tcp PORT enables local status on IPv4 loopback (0 for a free port).\n"
         << "  --editor-tcp-project also permits explicit project writes, including bake exports "
            "and registered clip cues.\n"
@@ -471,6 +474,9 @@ int main(int argc, const char* argv[]) {
     InstallCrashHandler();
     std::string contentDir;
     const char* scenePath = nullptr;
+    const char* feed = nullptr;
+    const char* captures = nullptr;
+    bool follow = false;
     const char* outPak = nullptr;
     const char* projectDir = nullptr;
     editor::tcp::Config tcp;
@@ -506,6 +512,13 @@ int main(int argc, const char* argv[]) {
             outPak = argv[++i];
         } else if (std::strncmp(a, "--out-pak=", 10) == 0) {
             outPak = a + 10;
+        } else if ((std::strcmp(a, "--editor-publish") == 0 ||
+                    std::strcmp(a, "--editor-follow") == 0) &&
+                   !feed && i + 1 < argc) {
+            follow = std::strcmp(a, "--editor-follow") == 0;
+            feed = argv[++i];
+        } else if (std::strcmp(a, "--spectator-captures") == 0 && !captures && i + 1 < argc) {
+            captures = argv[++i];
         } else if (std::strcmp(a, "--editor-tcp") == 0 ||
                    std::strncmp(a, "--editor-tcp=", 13) == 0) {
             const char* port = a[12] == '=' ? a + 13 : (i + 1 < argc ? argv[++i] : "");
@@ -579,6 +592,12 @@ int main(int argc, const char* argv[]) {
     // never picks a project itself — the launcher (EditorLauncher.exe)
     // owns selection (recents + New/Browse) and spawns this exe with
     // --project. The old in-editor blocking modal is gone with the flow.
+    if ((feed && (!*feed || !scenePath || !*scenePath)) || (captures && (!follow || !*captures)) ||
+        (follow && (tcpActions || std::getenv("TOURMALINE_EDITOR_BRUSH_REPLAY") ||
+                    std::getenv("TOURMALINE_EDITOR_OPEN_AT")))) {
+        std::cerr << "Transform sharing requires --scene. Spectators cannot edit or replay.\n";
+        return EXIT_FAILURE;
+    }
     if (tcp.projectWrites && !tcpActions) {
         PrintUsage(argv[0]);
         return EXIT_FAILURE;
@@ -653,6 +672,8 @@ int main(int argc, const char* argv[]) {
     app.SetGameEntry(&TourmalineEditorEntry);
 #endif
     app.SetEditorGpuProfile(memory.gpuProfile == tour::config::GpuMemoryProfile::Editor);
+    if (feed)
+        app.ConfigureSessionFeed(feed, follow, captures);
     app.ConfigureTcp(std::move(tcp));
     if (unlit || matCap)
         app.StartEditingView(matCap);
@@ -700,7 +721,7 @@ int main(int argc, const char* argv[]) {
     if (outPak)
         app.SetOutPak(outPak);
     try {
-        if (!app.Run() || !app.BrushReplaySucceeded())
+        if (!app.Run() || !app.BrushReplaySucceeded() || app.SessionFeedFailed())
             return EXIT_FAILURE;
     } catch (const std::exception& e) {
         std::cerr << "\nERROR: " << e.what() << std::endl;

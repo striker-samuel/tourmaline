@@ -5,6 +5,42 @@ the read-only v1 protocol. Editor implements it and has a separately
 enabled, authenticated v2 for local editing. Both start disabled. Neither
 option is saved to a project or preferences.
 
+## Watch an editing session from a second local process
+
+For a review on one machine, use two independent project copies with
+matching scene hierarchies. Give each process a separate preferences
+directory. Start the author first and wait for `0.pose`. Both output
+directories must be new, with existing parents. Use a private, trusted
+local directory writable only by the author and spectator.
+
+```powershell
+$env:TOURMALINE_EDITOR_PREFS_DIR = "$author/prefs"
+Editor --project $author --scene "$author/content/scenes/Demo.tour" --editor-publish "$review/poses"
+```
+
+In a second terminal, start the observer.
+
+```powershell
+$env:TOURMALINE_EDITOR_PREFS_DIR = "$observer/prefs"
+Editor --project $observer --scene "$observer/content/scenes/Demo.tour" --editor-follow "$review/poses" --spectator-captures "$review/frames"
+```
+
+The optional capture directory receives a viewport PNG of the initial state
+and each change up to 64 images total. A live rendered viewport must be
+available to take captures. The spectator waits for each capture before
+advancing. Without captures it can simply follow.
+
+Only the author accepts editing gestures. Completed translations, rotations,
+scales, grouped transforms and their undo and redo travel through a temporary
+local journal. The author can use mouse controls or enable authenticated TCP
+actions. The spectator disables interactive input and scene saves and rejects
+action mode. It checks the hierarchy fingerprint, sequence, live targets and
+all matrices before applying the group. A different scene, an unsupported
+edit or malformed data stops sharing. Use a new directory to restart after
+a change to topology, materials or terrain. The journal includes no project
+assets, camera sync or network service. Close the observer separately when
+the review ends.
+
 ## Start a session
 
 From the editor build directory, run `Editor --project <dir> --editor-tcp 0`.
