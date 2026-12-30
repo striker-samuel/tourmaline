@@ -107,15 +107,16 @@ static void Terrain() {
     const auto invalid = [&](size_t at, uint32_t value) {
         auto malformed = bytes;
         std::memcpy(malformed.data() + at, &value, sizeof(value));
-        return !GroundPage::Own(std::move(malformed));
+        return !GroundPage::Own(std::move(malformed), 0);
     };
     assert(invalid(0, 0) && invalid(4, 513) && invalid(8, 3) && invalid(12, ~0u));
     assert(invalid(sizeof(GroundHeader), 0x7fc00000)); // NaN
     assert(invalid(bytes.size() - 4, 9));
     assert(invalid(sizeof(GroundHeader) + 9 * sizeof(Point), 2)); // wraps the row
-    auto held = GroundPage::Own(bytes);
+    auto held = GroundPage::Own(bytes, 123);
+    assert(held && held->contentCrc() == 123);
     assert(held && held->mesh().indices.size() == 18 * sizeof(uint32_t));
-    assert(!GroundPage::Open(bytes, {}));
+    assert(!GroundPage::Open(bytes, {}, 0));
     Asset holes;
     std::vector<unsigned> empty;
     assert(Ground(holes, empty, 0, 0, 20, 1, height, [](float, float) { return -1; }));

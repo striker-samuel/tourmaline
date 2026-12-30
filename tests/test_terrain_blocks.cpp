@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
 #include <type_traits>
@@ -117,6 +118,14 @@ bool RayGroundAgreement(bool packed) {
     }
     m.hRes = m.resolution.Cells(Surface::Height, 1024);
     GroundBake samples(m);
+    // Focus across a height tile seam and the world edge. Repeated pins,
+    // input order and off-world positions must not change the result.
+    const GroundFocus site{m.originX + 1024, m.originZ + 2048, 24};
+    const GroundFocus edge{m.originX, m.originZ + 113, 12};
+    const GroundFocus outside{m.originX - 2, m.originZ + 800, 15};
+    const std::array pins{site, edge};
+    const std::array shuffled{outside, edge, site, edge};
+    GroundBake focus(m, pins), repeat(m, shuffled);
     std::vector<uint8_t> result;
     if (samples.Finish(result) || samples.Height(0, 0, {}))
         return false;
@@ -128,7 +137,8 @@ bool RayGroundAgreement(bool packed) {
             tile.resize(m.HeightBytes());
             for (size_t i = 0; i < tile.size(); ++i)
                 tile[i] = uint8_t(i * 123u + (i >> 11) + 71 * x + 47 * z);
-            if (!samples.Height(x, z, tile))
+            if (!samples.Height(x, z, tile) || !focus.Height(x, z, tile) ||
+                !repeat.Height(x, z, tile))
                 return false;
         }
     std::vector<std::vector<uint8_t>> masks(ns * ns);
@@ -148,7 +158,7 @@ bool RayGroundAgreement(bool packed) {
                 tile[o[2]] = k == 2 ? 255 : 0;
                 tile[o[3]] = k == 3 ? 0 : 255;
             }
-            if (!samples.Mask(x, z, tile))
+            if (!samples.Mask(x, z, tile) || !focus.Mask(x, z, tile) || !repeat.Mask(x, z, tile))
                 return false;
         }
     const t::MaskSet grid{&masks, ns, t::kMaskTileRes, {}};
@@ -174,7 +184,52 @@ bool RayGroundAgreement(bool packed) {
         slots.size() != 3 || ref.indices.size() >= 6 * n * n ||
         !WriteGround(ref, slots, n, expected))
         return false;
-    return result == expected && !samples.Finish(result, true) && !samples.Mask(0, 0, masks[0]);
+    if (result != expected || samples.Finish(result, true) || samples.Mask(0, 0, masks[0]))
+        return false;
+    std::vector<uint8_t> a, b;
+    GroundView view;
+    if (!focus.Finish(a) || !repeat.Finish(b) || a != b || !ReadGround(a, view) ||
+        view.header.quads != n || view.positions.size() != ref.vertices.size() * sizeof(Point))
+        return false;
+    std::vector<Point> vertices(ref.vertices.size());
+    std::memcpy(vertices.data(), view.positions.data(), view.positions.size());
+    const float pitch = m.worldSize / n;
+    if (vertices.front().x != m.originX || vertices.front().z != m.originZ ||
+        vertices.back().x != m.originX + m.worldSize ||
+        vertices.back().z != m.originZ + m.worldSize)
+        return false;
+    std::array<std::vector<uint32_t>, 3> groups;
+    bool refined = false;
+    for (unsigned j = 0; j <= n; ++j)
+        for (unsigned i = 0; i <= n; ++i) {
+            const unsigned v = j * (n + 1) + i;
+            const auto& p = vertices[v];
+            if (!Near(p.y, t::SampleHeight(field, p.x, p.z)))
+                return false;
+            if (i == n || j == n)
+                continue;
+            const auto& q = vertices[v + n + 2];
+            if (q.x <= p.x || q.z <= p.z || std::max(q.x - p.x, q.z - p.z) > pitch * 2.001f)
+                return false;
+            if (p.x <= site.x && site.x < q.x && p.z <= site.z && site.z < q.z)
+                refined = std::max(q.x - p.x, q.z - p.z) < pitch * .6f;
+            const int slot = cell(.5f * (p.x + q.x), .5f * (p.z + q.z));
+            if (slot >= 0)
+                groups[slot].push_back(v);
+        }
+    size_t cursor = 0;
+    for (unsigned k = 0; k < groups.size(); ++k) {
+        if (view.header.counts[k] != groups[k].size() * 6)
+            return false;
+        for (auto v : groups[k]) {
+            uint32_t first;
+            std::memcpy(&first, view.indices.data() + cursor, sizeof(first));
+            if (v != first)
+                return false;
+            cursor += 6 * sizeof(first);
+        }
+    }
+    return refined;
 }
 } // namespace
 

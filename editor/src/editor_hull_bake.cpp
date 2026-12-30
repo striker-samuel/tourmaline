@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
 #include "editor_ray_placement.h"
+#include <Engine/Asset/pak.h>
 #include <Engine/Placement/baked_placement_runtime.h>
 #include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/placement_eval.h>
@@ -246,7 +247,11 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
             return "invalid_ground_tiles";
         // Preview the same final page the cooker generates. No writes to
         // the source, the saved placement bake or the project registry.
-        GroundBake grid(f.meta);
+        std::vector<GroundFocus> groundFocus;
+        AppendGroundFocus(groundFocus, m_world->m_hierarchy, [&](auto node) {
+            return m_deletedNodes.contains(node);
+        });
+        GroundBake grid(f.meta, groundFocus);
         for (unsigned z = 0; z < nh; ++z)
             for (unsigned x = 0; x < nh; ++x)
                 if (!grid.Height(x, z, f.Tile(size_t(z) * nh + x)))
@@ -266,7 +271,8 @@ const char* EditorApp::HullAction(tcp::Action::RayOp op) {
             return "invalid_ground_tiles";
         const auto size = data.size();
         const auto built = std::chrono::steady_clock::now();
-        if (!m_wysiwyg->InstallRayGround(GroundPage::Own(std::move(data))))
+        const auto crc = tour::PakCrc32(data.data(), data.size());
+        if (!m_wysiwyg->InstallRayGround(GroundPage::Own(std::move(data), crc)))
             return "ground_upload_failed";
         m_wysiwyg->InvalidateBakeAll();
         const auto end = std::chrono::steady_clock::now();

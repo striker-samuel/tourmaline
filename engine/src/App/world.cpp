@@ -373,9 +373,11 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
         }
         auto& page = terrainSource.rayGround;
         if (imagePin && imagePin->data() == reader.ImageData())
-            page = ray_hulls::GroundPage::Open(reader.Payload(*groundPage), imagePin);
+            page = ray_hulls::GroundPage::Open(
+                reader.Payload(*groundPage), imagePin, groundPage->contentCrc);
         else
-            page = ray_hulls::GroundPage::Own(reader.PayloadCopyUncached(*groundPage));
+            page = ray_hulls::GroundPage::Own(reader.PayloadCopyUncached(*groundPage),
+                                              groundPage->contentCrc);
         if (!page || page->mesh().header.quads !=
                          std::min(nS * terrain::kBlockLods[2], ray_hulls::GroundHeader::Limit)) {
             err = "terrain/rt/ground mismatch";

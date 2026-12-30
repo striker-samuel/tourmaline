@@ -5447,6 +5447,12 @@ void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
         m_ddgiBakeMaxDistance, m_headlessPins.ddgiBounces, h.spacing);
     std::string region = DdgiStem();
     PageRegion(cache, m_world, lo, hi, influence, &region);
+    // Moving a pin redistributes ground vertices across the entire proxy.
+    // Bind all pages to the actual packed triangle and palette data.
+    if (const auto& ground = m_world->terrainSource.rayGround) {
+        region += "/ground/";
+        AppendDdgiHashWord(region, ground->contentCrc());
+    }
     // A page is local to one resolved climate. Keep that in its regional
     // fingerprint, not the shared sun hash (neighbours may have other skies).
     if (m_world->terrainSource.effects && m_world->terrainSource.effects->weather) {
