@@ -80,15 +80,16 @@ def exercise(server, stack):
 
     active = action(sock, stream, b"start 7")
     assert b"mode=active" in active
-    label = re.search(rb" name=([A-Z][a-z]+%20Bot)", active)[1]
+    label = re.search(rb" name=([A-Z][a-z]+_[a-z0-9]{4}%20Bot)", active)[1]
     assert b"name=" + label in action(sock, stream, b"work")
     assert action(other, reader, b"clear 7") == b"v2 error locked\n"
     assert action(other, reader, b"end") == b"v2 error no_work\n"
     assert action(sock, stream, b"start 7") == b"v2 error already_started\n"
     background = action(other, reader, b"start 7 background")
     assert b"mode=background" in background
-    guest = re.search(rb" name=([A-Z][a-z]+%20Bot)", background)[1]
+    guest = re.search(rb" name=([A-Z][a-z]+_[a-z0-9]{4}%20Bot)", background)[1]
     owner = action(other, reader, b"work")
+    assert guest.split(b"_")[0] != label.split(b"_")[0]
     assert guest != label and b"owner_name=" + label in owner and b"name=" + guest in owner
     assert action(other, reader, b"clear 7") == b"v2 error background_only\n"
     assert b"scene=7" in action(other, reader, b"asset 2 0 *")

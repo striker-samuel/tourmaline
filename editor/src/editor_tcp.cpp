@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
+#include "editor_tcp_names.h"
 #include "editor_tcp_protocol.h"
 #include <atomic>
 #include <thread>
@@ -193,7 +194,11 @@ struct Endpoint::Server {
                 continue;
             }
             slot->socket = s;
-            slot->io.session = ++nextSession;
+            std::array<uint64_t, std::tuple_size_v<decltype(peers)>> connected{};
+            for (size_t j = 0; j < peers.size(); ++j)
+                connected[j] = peers[j].io.session;
+            nextSession = nextNamedSession(nextSession, connected);
+            slot->io.session = nextSession;
             slot->io.activity = Clock::now();
         }
     }

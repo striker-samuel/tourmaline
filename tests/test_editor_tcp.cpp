@@ -1983,10 +1983,21 @@ void workSessions() {
     for (uint64_t session = 1; session <= givenNames.size(); ++session) {
         const auto label = sessionName(session);
         assert(label == sessionName(session) && label.ends_with(" Bot"));
-        assert(label.size() > 4 && label.size() < 16 && seen.insert(label).second);
+        const auto sep = label.find('_');
+        assert(sep != label.npos && label.size() == sep + 9);
+        assert(label.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyz", sep + 1) == sep + 5);
+        assert(seen.insert(label.substr(0, sep)).second);
     }
-    assert(seen.contains("Raul Bot") && seen.contains("Anne Bot") && seen.contains("Paul Bot"));
-    assert(sessionName(givenNames.size() + 1) == sessionName(1));
+    assert(seen.contains("Raul") && seen.contains("Anne") && seen.contains("Paul"));
+    const auto firstName = sessionName(1);
+    const auto again = sessionName(givenNames.size() + 1);
+    assert(firstName.substr(0, firstName.find('_')) == again.substr(0, again.find('_')) &&
+           firstName != again);
+    // Keep two clients open while the other sockets churn past a full rotation.
+    const std::array<uint64_t, 4> connected{1, 2, 0, 0};
+    assert(nextNamedSession(givenNames.size(), connected) == givenNames.size() + 3);
+    assert(nextNamedSession(givenNames.size(), {}) == givenNames.size() + 1);
+    assert(nextNamedSession(0, {}) == 1);
 
     Bridge b;
     auto acquire = [&](uint64_t who, Time now, bool busy = false) {

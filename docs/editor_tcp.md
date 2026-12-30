@@ -94,10 +94,13 @@ server assigns these numbers. They do not grant access.
 
 The editor also assigns a display name to each connection. The `work`
 reply includes `name` and `owner_name` (or `none`). Start and end replies
-include `name`. The wire uses percent encoding, such as `Anne%20Bot`.
-The Python work context decodes the name. The editor shuffles 1,056
-first names and appends Bot. Names repeat after one pass and have no
-role in authentication. Use the session number to distinguish owners.
+include `name`. The wire uses percent encoding, such as `Joel_5fh4%20Bot`.
+The Python work context decodes the same name shown on the editor pointer
+and work lock. The server shuffles 1,056 first names and skips names still
+held by connected clients. The suffix stays fixed for one connection and
+changes when a name is reused. Keep the whole label in work logs. Labels
+are display hints and can recur across server launches. They have no role
+in authentication or ownership checks.
 
 In the 3D view, a colored, named pointer shows the most recent selection,
 hierarchy change, transform, snap, note edit or brush endpoint for up to eight

@@ -3,6 +3,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -146,5 +147,8 @@ inline constexpr std::array<std::string_view,1056> givenNames{
 };
 // clang-format on
 
+// Pick a session number whose shuffled first-name slot is free. Zero is
+// reserved for "no owner". The server owns the counter, never the client.
+uint64_t nextNamedSession(uint64_t last, std::span<const uint64_t> connected);
 std::string sessionName(uint64_t session);
 } // namespace editor::tcp

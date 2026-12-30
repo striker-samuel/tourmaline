@@ -16,6 +16,18 @@
 
 namespace editor::tcp {
 using namespace std::chrono_literals;
+uint64_t nextNamedSession(uint64_t last, std::span<const uint64_t> connected) {
+    for (size_t i = 0; i < givenNames.size(); ++i) {
+        if (!++last)
+            ++last;
+        if (std::none_of(connected.begin(), connected.end(), [last](uint64_t id) {
+                return id && (id - 1) % givenNames.size() == (last - 1) % givenNames.size();
+            }))
+            return last;
+    }
+    return last; // All first names in use. The suffix still distinguishes owners.
+}
+
 std::string sessionName(uint64_t session) {
     if (!session)
         return "none";
@@ -28,7 +40,22 @@ std::string sessionName(uint64_t session) {
         std::shuffle(ids.begin(), ids.end(), random);
         return ids;
     }();
-    return std::string(givenNames[order[(session - 1) % order.size()]]) + " Bot";
+    // A readable tag, independent of the authentication token. A per-process
+    // offset and a stride coprime to 36^4 permute the first 1,679,616 IDs.
+    // Keep the high digits on longer runs instead of wrapping a label.
+    static const uint64_t salt = uint64_t(Clock::now().time_since_epoch().count());
+    constexpr uint64_t period = 36 * 36 * 36 * 36;
+    const auto index = session - 1;
+    auto code = ((index % period) * 7919 + salt % period) % period;
+    std::string name(givenNames[order[index % order.size()]]);
+    name += '_';
+    for (int i = 0; i < 4; ++i) {
+        name += "0123456789abcdefghijklmnopqrstuvwxyz"[code % 36];
+        code /= 36;
+    }
+    if (index >= period)
+        name += std::to_string(index / period);
+    return name + " Bot";
 }
 
 namespace {
