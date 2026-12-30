@@ -44,6 +44,10 @@ class App;
 
 namespace app {
 
+namespace audio {
+class GraphBackend;
+}
+
 class AudioGraphs {
   public:
     AudioGraphs(app::ProjectRuntime& session, tour::App& host);
@@ -60,6 +64,10 @@ class AudioGraphs {
     [[nodiscard]] tour::AudioInstance create(uint64_t graphId, std::string* err = nullptr);
 
   private:
+    friend class audio::GraphBackend;
+    std::shared_ptr<const tour::AudioGraphDoc> loadGraph(uint64_t graphId, std::string* err);
+    tour::AudioInstance instantiate(const tour::AudioGraphDoc& doc, std::string* err);
+
     // The doc + clip caches + the resolver context (the engine's
     // AudioClipResolver is a plain function pointer + user data).
     struct Lane;

@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "audio/GraphBackend.h"
 #include <Engine/Asset/audiograph.h>
 #include <Engine/Audio/audio.h>
 
@@ -411,6 +412,34 @@ void TestInstances() {
         return last;
     };
 
+    // Exercise the same interface the game uses through to offline PCM.
+    // The original instance is still idle and must survive emitter teardown.
+    {
+        using namespace app::audio;
+        const char* names[] = {"calm", "storm"};
+        const Route routes[] = {{"Weather", "", "", names, 2, Selection::Sequence, 0.1f}};
+        const Profile profile{"forest", 1, routes, 1};
+        Program program;
+        Check(program.bind(profile, doc, 42, err), "ag.events.bind");
+        const auto h = audio.CreateInstance(doc, ResolveClip, &resolver, &err);
+        {
+            GraphEmitter owner(audio, AudioInstance(audio, h), std::move(program));
+            IEmitter& emitter = owner;
+            Check(emitter.post("Weather"), "ag.events.start");
+            const float calm = pump(4);
+            Check(!emitter.post("Missing") && !emitter.post("Weather", -1.0f),
+                  "ag.events.reject-without-advancing");
+            Check(emitter.post("Weather", 0.15f), "ag.events.advance");
+            Check(owner.lastDispatch() && owner.lastDispatch()->cue == 1 &&
+                      Near(owner.lastDispatch()->fadeSeconds, 0.15f),
+                  "ag.events.diagnostic");
+            Check(pump(12) > calm + 0.05f, "ag.events.audible-transition");
+            Check(emitter.stop() && pump(4) < 0.001f, "ag.events.stop");
+        }
+        Check(!audio.IsInstanceAlive(h) && audio.IsInstanceAlive(handle), "ag.events.ownership");
+        pump(1);
+    }
+
     // The default cue: the wind bed ramps 0 -> 0.8 over 3 s. Early
     // chunks are near-silent; chunks past the ramp are loud. 3 s at
     // 1024 frames / 48 kHz = ~141 chunks.
@@ -433,7 +462,11 @@ void TestInstances() {
     inst.crossFade("storm", 1.0f);
     const float midFade = pump(24);  // ~0.5 s: halfway through
     const float postFade = pump(40); // ~1.35 s: fade complete
-    Check(postFade > quiet, "ag.inst.crossfade-ends-audible");
+    Check(postFade > quiet + 0.05f, "ag.inst.crossfade-ends-audible");
+    inst.set("wind", 0.01f);
+    Check(pump(4) < 0.02f, "ag.inst.fade-end-releases-to-manual");
+    inst.playCue("storm");
+    Check(pump(4) > 0.05f, "ag.inst.zero-time-set-survives-first-chunk");
     std::cout << "  (rms quiet=" << quiet << " mid=" << midFade << " post=" << postFade << ")\n";
 
     // Stop silences the instance (its node set stays built).

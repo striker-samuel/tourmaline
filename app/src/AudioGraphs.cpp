@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-Tourmaline-Community-1.0
 
 #include "AudioGraphs.h"
+#include "audio/GraphBackend.h"
+#include <cstring>
 
 #include <Engine/App/app.h>           // tour::App (m_audio — the engine's registry)
 #include <Engine/Asset/appmanifest.h> // the catalog kind bytes
@@ -62,13 +64,13 @@ tour::ClipHandle AudioGraphs::ResolveClip(void* user, const char* soundVfsPath) 
     return clip;
 }
 
-tour::AudioInstance AudioGraphs::create(uint64_t graphId, std::string* err) {
+std::shared_ptr<const tour::AudioGraphDoc> AudioGraphs::loadGraph(uint64_t graphId, std::string* err) {
     const auto idHex = [](uint64_t v) {
         char b[32];
         std::snprintf(b, sizeof(b), "0x%llx", static_cast<unsigned long long>(v));
         return std::string(b);
     };
-    const auto fail = [&](const std::string& m) -> tour::AudioInstance {
+    const auto fail = [&](const std::string& m) -> std::shared_ptr<const tour::AudioGraphDoc> {
         if (err)
             *err = m;
         std::cerr << "[Audio] graph create failed: " << m << "\n";
@@ -101,16 +103,61 @@ tour::AudioInstance AudioGraphs::create(uint64_t graphId, std::string* err) {
         doc = parsed;
         m_lane->docs.emplace(graphId, doc);
     }
+    return doc;
+}
+
+tour::AudioInstance AudioGraphs::create(uint64_t graphId, std::string* err) {
+    auto doc = loadGraph(graphId, err);
+    return doc ? instantiate(*doc, err) : tour::AudioInstance{};
+}
+
+tour::AudioInstance AudioGraphs::instantiate(const tour::AudioGraphDoc& doc, std::string* err) {
     // The engine build (clips resolve through the session on THIS
     // thread; the mixer thread only constructs the node set).
     std::string createErr;
     const auto handle =
-        m_lane->engine->CreateInstance(*doc, &AudioGraphs::ResolveClip, m_lane.get(), &createErr);
-    if (!handle)
-        return fail(createErr.empty() ? "the engine refused the instance create" : createErr);
+        m_lane->engine->CreateInstance(doc, &AudioGraphs::ResolveClip, m_lane.get(), &createErr);
+    if (!handle) {
+        if (createErr.empty())
+            createErr = "the engine refused the instance create";
+        if (err)
+            *err = createErr;
+        std::cerr << "[Audio] graph create failed: " << createErr << "\n";
+        return {};
+    }
     if (err)
         err->clear();
     return tour::AudioInstance(*m_lane->engine, handle);
+}
+
+std::unique_ptr<audio::IEmitter> audio::GraphBackend::createEmitter(
+    const char* role, uint32_t seed, std::string& error) {
+    const Profile* match = nullptr;
+    if (role && *role && profiles_) {
+        for (size_t i = 0; i < count_; ++i) {
+            if (!profiles_[i].role || std::strcmp(profiles_[i].role, role) != 0)
+                continue;
+            if (match) {
+                error = std::string("duplicate audio role: ") + role;
+                return {};
+            }
+            match = &profiles_[i];
+        }
+    }
+    if (!match) {
+        error = std::string("unknown audio role: ") + (role ? role : "<null>");
+        return {};
+    }
+    // Validate before allocating a mixer instance or decoding any WAV.
+    // Instantiate from exactly the document against which we bound ordinals.
+    auto doc = graphs_.loadGraph(match->graph, &error);
+    Program program;
+    if (!doc || !program.bind(*match, *doc, seed, error))
+        return {};
+    auto instance = graphs_.instantiate(*doc, &error);
+    if (!instance)
+        return {};
+    return std::make_unique<GraphEmitter>(*graphs_.m_lane->engine, instance, std::move(program));
 }
 
 } // namespace app
