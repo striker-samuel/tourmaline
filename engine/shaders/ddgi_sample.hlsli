@@ -113,8 +113,8 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
             // All solar endpoints share validity, relocation and visibility.
             [branch]
             if (oppositeWeight > 0.0f) {
-                const float3 a = desc.irradiance[slot].Get().values[oppositeOffsets.x + index].rgb;
-                const float3 b = desc.irradiance[slot].Get().values[oppositeOffsets.y + index].rgb;
+                const float3 a = desc.irradiance[slot].address.Get().values[oppositeOffsets.x + index].rgb;
+                const float3 b = desc.irradiance[slot].address.Get().values[oppositeOffsets.y + index].rgb;
                 value.rgb = lerp(value.rgb, lerp(a, b, keyWeight), oppositeWeight);
             }
             irr += value * irrW[t];

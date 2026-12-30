@@ -556,6 +556,8 @@ class DdgiContractTests(unittest.TestCase):
         self.assertIn("12u - keys.y", sample)
         self.assertIn("float(params.bakedKeys >> 16u) / 65536.0f", sample)
         self.assertIn("lerp(value.rgb, lerp(a, b, keyWeight), oppositeWeight)", sample)
+        for key in ("x", "y"):
+            self.assertIn(f"desc.irradiance[slot].address.Get().values[oppositeOffsets.{key} + index]", sample)
         self.assertIn("ddgiParams.bakedWeight = pair.weight;", upload)
         self.assertEqual(upload.count("UploadDataToBuffer("), 1)
         self.assertNotIn("ReadBakeBytes(", upload)
