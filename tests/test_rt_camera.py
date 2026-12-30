@@ -36,7 +36,16 @@ class RayCamera(unittest.TestCase):
         tonemap = (shaders / "tonemap.frag.hlsl").read_text(encoding="utf-8")
         camera = tonemap.split("tp.debugView == 7u", 1)[1].split("return OUT;", 1)[0]
         self.assertIn("tp.pointSamplerIndex", camera)
-        self.assertIn("encoded * encoded", camera)
+        self.assertIn("CameraColor(uint(v))", camera)
+        decoder = tonemap.split("float3 CameraColor(uint bits)", 1)[1].split("}", 1)[0]
+        self.assertIn("bits & 255u", decoder)
+        self.assertIn("(bits >> 8u) & 255u", decoder)
+        self.assertIn("(bits >> 16u) & 255u", decoder)
+        self.assertIn("/ 255.0f", decoder)
+        self.assertIn("return c * c", decoder)
+        probe = tonemap.split("float3 ProbeInspection(float2 uv)", 1)[1].split("return sum", 1)[0]
+        self.assertIn("CameraColor(center)", probe)
+        self.assertIn("CameraColor(tap)", probe)
         renderer = (ROOT / "engine/src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
         self.assertIn("frameData.contactShadowIndex = !RayCamera()", renderer)
         self.assertIn("camera.rayMaterials = m_context->RayTracingMaterialAddress()", renderer)
