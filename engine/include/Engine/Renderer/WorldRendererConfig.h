@@ -49,12 +49,13 @@ struct WorldRendererConfig {
     bool proceduralPlacement = true; // streamed world placement layers
     bool terrainDetail = true;       // surface scatter, water geometry and spray
 
-    // Only the single-sample editing profile opts in. Wireframe, MSAA
-    // and shared depth/history draws have different coverage requirements.
+    // Opt in only for single-sample fill. Task depth, Main and motion
+    // use the same current raster projection and extent. The temporal
+    // mask partitions the current meshlets, never the previous pose.
     bool meshletSampleCull = false;
 
     [[nodiscard]] bool TestMeshletSamples(bool wireframe) const {
-        return meshletSampleCull && !wireframe && !msaa && !forwardPlusPrepass && !motionVectors;
+        return meshletSampleCull && !wireframe && !msaa;
     }
 
     static WorldRendererConfig All() {

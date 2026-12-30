@@ -483,6 +483,12 @@ int main() {
         Check((side & 255) == 255 && ((side >> 16) & 255) == 240 && (side >> 24) == 2,
               "contract.matcap-rotation-gain-clamp");
         const auto edit = attached.UnlitEditing(false);
+        auto litEditor = attached;
+        litEditor.msaa = false;
+        litEditor.meshletSampleCull = true;
+        Check(litEditor.motionVectors && litEditor.forwardPlusPrepass &&
+                  litEditor.TestMeshletSamples(false) && !litEditor.TestMeshletSamples(true),
+              "contract.editor-sample-cull-shared-single-sample-fill");
         auto multi = edit;
         multi.msaa = true;
         Check(edit.TestMeshletSamples(false) &&

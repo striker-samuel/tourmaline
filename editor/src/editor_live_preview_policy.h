@@ -60,6 +60,9 @@ struct LitPreview {
 
     tour::WorldRendererConfig passes(tour::WorldRendererConfig c) const {
         c.msaa &= aa;
+        // A whole island can project to a few hundred pixels. Keep tiny
+        // details that cover a sample and skip only the meshlets between.
+        c.meshletSampleCull = true;
         c.smaa &= aa;
         c.motionBlur &= blur;
         c.directionalShadows &= sunShadows;

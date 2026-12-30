@@ -2212,10 +2212,12 @@ two `Overview pixels` fingerprints per mode and scale after Frame All.
 Compare these lines across runs with the same project, camera, GPU and
 editor layout. The test visits Unlit, LODs and MatCap at 0.5, 1 and 0.75
 with procedural detail disabled, then restores the previous settings.
-On the GPU Scene task/mesh path these editing views can skip meshlets
-whose expanded bounds miss every pixel center in the internal render
-target. The check leaves CPU selection and projected boxes unchanged.
-Wireframe, MSAA, shared depth, motion and full Lit profiles skip this test.
+The editor's GPU Scene task/mesh path can skip meshlets whose expanded
+bounds miss every pixel center in the internal render target. Lit preview
+uses the current projection for depth, color and motion. The previous
+visibility mask only divides work between depth phases. The check leaves
+CPU selection and projected boxes unchanged. Wireframe and profiles that
+allow MSAA skip this test. No minimum object size is required.
 
 On a renderer with pass timestamps, add `--check-gpu` to exercise the
 snapshot across full Lit and editing MatCap. With `--check-frame` it also

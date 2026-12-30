@@ -245,10 +245,13 @@ void editingProtocol(const auto& action) {
         }
         const auto defaults = preview.passes(tour::WorldRendererConfig::All());
         assert(!defaults.msaa && !defaults.smaa);
+        assert(defaults.motionVectors && defaults.forwardPlusPrepass);
+        assert(defaults.TestMeshletSamples(false) && !defaults.TestMeshletSamples(true));
         preview.aa = true;
         const auto enabled = preview.passes(tour::WorldRendererConfig::All());
         const auto reduced = preview.passes(tour::WorldRendererConfig::Minimal());
         assert(enabled.msaa && enabled.smaa && !reduced.msaa && !reduced.smaa);
+        assert(!enabled.TestMeshletSamples(false));
         preview.blur = false;
         const auto lit = preview.passes(tour::WorldRendererConfig::All());
         assert(!lit.motionBlur && lit.motionVectors && lit.directionalShadows && lit.ssr);

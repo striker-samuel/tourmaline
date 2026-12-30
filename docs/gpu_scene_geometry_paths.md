@@ -155,6 +155,15 @@ The default geometry path on mesh-shader hardware. It owns the meshlet subset;
 the indexed path (B) still draws the native-suffix remainder via
 `rasterPush.meshletBoundary`.
 
+In a single-sample editor viewport, the task shader can reject a meshlet
+when its projected sphere falls between pixel centers. It uses the current
+raster projection and internal extent, including jitter and wind expansion.
+The depth seed retests the current bounds. Main and motion can reuse the
+current visibility mask. Skinned geometry, invalid bounds and bounds that
+cross the eye plane bypass this test. Wireframe and profiles that allow
+MSAA keep their original coverage rules. This optimization is independent
+of the optional minimum-size threshold.
+
 - Three dispatches produce the table. `task_group_count` computes a local
   rank and four totals per 256 work rows. `task_dispatch` converts those
   totals to absolute bases and fills the four indirect grids.
