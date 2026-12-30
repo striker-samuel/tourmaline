@@ -76,6 +76,7 @@
 
 #include <glm/glm.hpp>
 
+#include <Engine/Asset/scene_database.h>
 #include <Engine/Asset/meshlet.h> // kMeshletMaxVertices/Triangles (the engine meshlet canon)
 #include <Engine/Placement/brush_tip.h>
 #include <Engine/Scene/node_plugs.h>
@@ -718,6 +719,7 @@ std::string Fingerprint(const std::string& path);
 // Explicit saves retain one decimal record per sample for source diffs.
 // Recovery files may group adjacent R16 samples on a single text line.
 enum class HeightEncoding { Individual, Runs };
+// .scene uses SQLite storage for the same ordered commands. .tour stays text.
 bool SaveTour(const std::string& path,
               const Doc& doc,
               std::string& err,

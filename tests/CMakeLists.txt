@@ -1716,6 +1716,10 @@ add_test(NAME gpu_scene_world_tests COMMAND GpuSceneWorldTests)
 # no Python3 interpreter exists (the C++ suite never depends on it).
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_FOUND)
+    if(TARGET tourscene)
+        add_test(NAME scene_conversion_tests COMMAND "${Python3_EXECUTABLE}"
+            "${TOURMALINE_SOURCE_DIR}/tools/tourscene/test_conversion.py" "$<TARGET_FILE:tourscene>")
+    endif()
     if(TARGET WorldPages)
         add_test(NAME world_pages_cli_tests COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/test_world_pages_cli.py" "$<TARGET_FILE:WorldPages>")

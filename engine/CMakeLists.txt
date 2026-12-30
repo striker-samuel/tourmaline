@@ -62,7 +62,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$")
 endif()
 
 # Engine and RHI consume the same Core/Memory API.
-target_link_libraries(engine PUBLIC tourmaline_core)
+target_link_libraries(engine PUBLIC tourmaline_core PRIVATE sqlite3_amalgamation)
 
 # Nsight Graphics SDK integration (Engine/Utils/nsight_gfx.*): opt-in. The
 # PRIVATE definition + include only touch the engine TU that actually reads

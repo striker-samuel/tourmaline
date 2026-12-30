@@ -5324,7 +5324,7 @@ bool EditorApp::SaveTourIncremental() {
             if (!it->is_regular_file(ec))
                 continue;
             const fs::path e = it->path();
-            if (e.extension() != ".tour")
+            if (e.extension() != p.extension())
                 continue;
             const std::string s = e.stem().string();
             if (s.size() <= base.size() + 1 || s.compare(0, base.size(), base) != 0 ||
@@ -5339,9 +5339,7 @@ bool EditorApp::SaveTourIncremental() {
     }
     char num[16];
     std::snprintf(num, sizeof(num), "%04u", maxN + 1);
-    const std::string next =
-        (dir.empty() ? fs::path(base + "." + num + ".tour") : dir / (base + "." + num + ".tour"))
-            .string();
+    const std::string next = (dir / (base + "." + num + p.extension().string())).string();
     if (!SaveTourTo(next))
         return false;
     Log("Tour incrementally saved: " + next + " (" + std::to_string(m_historyCursor) +

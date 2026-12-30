@@ -4,6 +4,8 @@ This is the discoverable CLI entry point for coding agents. Read it before
 inspecting cooked content or interpreting rendering regression results.
 Commands are run from the **repository root**. Paths below are examples.
 
+See the [scene database transition proposal](scene_databases.md) for opt-in conversion and validation.
+
 For offline asset hulls, tree normals and placement stamps, see the [isosurface baker](isosurface_baker.md).
 
 For headless `.tour` edits over stdin or authenticated TLS, see the

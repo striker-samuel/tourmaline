@@ -1111,7 +1111,12 @@ bool SaveTour(const std::string& path,
             return false;
         }
     }
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    const bool database = IsSceneDatabase(path) || IsSceneDatabase(publishedName);
+    std::ofstream file;
+    std::ostringstream buffer;
+    if (!database)
+        file.open(path, std::ios::binary | std::ios::trunc);
+    std::ostream& f = database ? static_cast<std::ostream&>(buffer) : file;
     if (!f) {
         err = "cannot write: " + path;
         return false;
@@ -1482,7 +1487,10 @@ bool SaveTour(const std::string& path,
     // commands above carry them.)
     // A buffered write can fail at close (for example on a full disk).
     // Only report success when the caller can publish a complete file.
-    f.close();
+    if (database && f.good())
+        return WriteSceneDatabase(path, buffer.view(), err);
+    if (!database)
+        file.close();
     if (!f.good()) {
         err = "write failed: " + path;
         return false;
@@ -1834,6 +1842,10 @@ bool LoadTour(const std::string& path,
               Doc& doc,
               std::string& err,
               std::vector<std::string>* warnings) {
+    if (IsSceneDatabase(path)) {
+        std::string scene;
+        return ReadSceneDatabase(path, scene, err) && LoadTourFromString(scene, doc, err, warnings);
+    }
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) {
         err = "cannot open: " + path;

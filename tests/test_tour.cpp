@@ -331,6 +331,22 @@ void TestTourFormat() {
     tr.vec = glm::vec3(1.0f, 2.0f, 3.0f);
     doc.commands.push_back(tr);
     std::string err;
+    const auto scene = TempTour() + ".scene";
+    std::filesystem::remove(scene);
+    Check(tour::SaveTour(scene, doc, err), "database save");
+    tour::Doc loaded;
+    Check(tour::LoadTour(scene, loaded, err) && loaded.source == doc.source &&
+              loaded.references.size() == 1 && loaded.commands.size() == 4 &&
+              loaded.commands[2].verb == tour::Verb::SetLightAttr &&
+              loaded.commands[2].node == tour::kCreateLightRefBase &&
+              loaded.commands[2].number == 1500.0,
+          "database replays ordered commands and light reference");
+    const std::string original = "// test\r\n\n\tfutureVerb -v \"a;b\"; // untouched";
+    std::string restored;
+    Check(tour::WriteSceneDatabase(scene, original, err) &&
+              tour::ReadSceneDatabase(scene, restored, err) && original == restored,
+          "database replacement preserves unknown verbs and exact bytes");
+    std::filesystem::remove(scene);
     Check(tour::SaveTour(TempTour(), doc, err), "format save");
     std::ifstream in(TempTour(), std::ios::binary);
     std::stringstream ss;

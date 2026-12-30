@@ -62,9 +62,9 @@ bool NativeOpenFile(std::string& outPath, bool images, bool allFiles) {
     if (SUCCEEDED(CoCreateInstance(
             CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
         static const COMDLG_FILTERSPEC kFilters[] = {
-            {L"Scene files", L"*.gltf;*.glb;*.obj;*.tour"},
+            {L"Scene files", L"*.gltf;*.glb;*.obj;*.tour;*.scene"},
             {L"Model sources", L"*.gltf;*.glb;*.obj"},
-            {L"Tour files", L"*.tour"},
+            {L"Tour files", L"*.tour;*.scene"},
             {L"All files", L"*.*"},
         };
         static const COMDLG_FILTERSPEC kDccFilters[] = {
@@ -222,7 +222,7 @@ static bool SaveDocument(std::string& outPath, const std::string& suggestedPath,
     if (SUCCEEDED(CoCreateInstance(
             CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
         const COMDLG_FILTERSPEC filters[] = {
-            {png ? L"PNG images" : L"Tour scenes", png ? L"*.png" : L"*.tour"},
+            {png ? L"PNG images" : L"Tour scenes", png ? L"*.png" : L"*.tour;*.scene"},
             {L"All files", L"*.*"},
         };
         dlg->SetFileTypes(ARRAYSIZE(filters), filters);
@@ -420,7 +420,7 @@ bool NativeOpenFile(std::string& outPath, bool images, bool allFiles) {
             : (images
                    ? "--file-filter='Images | *.ktx2 *.png *.jpg *.jpeg *.tga *.bmp *.exr *.hdr' "
                      "--file-filter='All files | *'"
-                   : "--file-filter='Scene files | *.gltf *.glb *.obj *.tour' "
+                   : "--file-filter='Scene files | *.gltf *.glb *.obj *.tour *.scene' "
                      "--file-filter='All files | *'");
     if (HaveZenity())
         return RunZenity(outPath, filter);

@@ -238,7 +238,7 @@ bool EditorApp::OpenAnySceneFile(const std::string& path) {
     }
     if (path.size() >= 5) {
         const std::string ext = path.substr(path.size() - 5);
-        if (ext == ".tour" || ext == ".TOUR")
+        if (ext == ".tour" || ext == ".TOUR" || tour::IsSceneDatabase(path))
             return OpenTourFile(path);
     }
     return OpenScene(path);

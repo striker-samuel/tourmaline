@@ -3780,7 +3780,8 @@ void EditorApp::DrawSaveDialog() {
             const fs::directory_entry& e = *it;
             if (e.is_directory(ec))
                 dirs.push_back(e);
-            else if (e.is_regular_file(ec) && e.path().extension() == ".tour")
+            else if (e.is_regular_file(ec) &&
+                     (e.path().extension() == ".tour" || tour::IsSceneDatabase(e.path().string())))
                 files.push_back(e);
         }
         auto byName = [](const fs::directory_entry& a, const fs::directory_entry& b) {
@@ -3836,7 +3837,7 @@ void EditorApp::DrawSaveDialog() {
     if (ImGui::Button("Save")) {
         std::string target = m_saveBrowseSel.empty() ? std::string(m_savePathBuf) : m_saveBrowseSel;
         if (!target.empty()) {
-            if (fs::path(target).extension() != ".tour")
+            if (fs::path(target).extension() != ".tour" && !tour::IsSceneDatabase(target))
                 target += ".tour";
             if (SaveTourTo(target))
                 Log("Tour saved: " + target);
