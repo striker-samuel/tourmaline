@@ -166,6 +166,7 @@ struct Args {
     bool autoKtx = true;
     // Per-blob LZ4 compression (default on: only stores when it shrinks).
     bool compress = true;
+    bool shuffleHeight = false;
     int lz4Accel = 1;         // 1 = best ratio, higher = faster
     float sunAzimuth = 30.0f; // mirrors the runtime environment defaults
     float sunElevation = 55.0f;
@@ -692,6 +693,8 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             if (!need(v))
                 return false;
             out.dumpNodes.push_back(static_cast<uint32_t>(std::stoul(v)));
+        } else if (a == "--shuffle-height") {
+            out.shuffleHeight = true;
         } else if (a == "--terrain") {
             if (!need(out.terrainDir))
                 return false;
@@ -777,7 +780,7 @@ void Usage() {
         << "          [--ddgi-pages <GPU bake directory>] [--ray-hulls <file>]\n"
         << "          [--world <name> <tour> [--world-ddgi <dir>] [--world-ray-hulls <file>]]...\n"
         << "          [--lz4-accel 1]\n"
-        << "          [--terrain <terrain_src dir>]\n"
+        << "          [--terrain <terrain_src dir>] [--shuffle-height]\n"
         << "          [--shaders <compiled .spv dir>] (SHADER PACK:"
         << "           the recursive *.spv tree embeds verbatim as"
         << "           Shader blobs under content/shaders/ — the"
@@ -939,6 +942,7 @@ int Run(const PakArgs& c) {
     args.ignoreVfs = c.ignoreVfs;
     args.levelName = c.levelName;
     args.terrainDir = c.terrainDir;
+    args.shuffleHeight = c.shuffleHeight;
     args.sunAzimuth = c.sunAzimuth;
     args.sunElevation = c.sunElevation;
     args.sunIntensity = c.sunIntensity;
@@ -2881,7 +2885,8 @@ int Run(const PakArgs& c) {
     // runtime loads terrain straight from the Terrain blobs).
     if (!args.terrainDir.empty()) {
         std::string terrErr;
-        if (!terraincook::CookTerrainBlobs(args.terrainDir, writer, terrErr, cookPtrs)) {
+        if (!terraincook::CookTerrainBlobs(
+                args.terrainDir, writer, terrErr, cookPtrs, args.shuffleHeight, args.lz4Accel)) {
             tool::err() << "Terrain cook failed: " << terrErr << std::endl;
             return 1;
         }
@@ -3139,6 +3144,7 @@ int main(int argc, char** argv) {
     c.ignoreVfs = args.ignoreVfs;
     c.levelName = args.levelName;
     c.terrainDir = args.terrainDir;
+    c.shuffleHeight = args.shuffleHeight;
     c.sunAzimuth = args.sunAzimuth;
     c.sunElevation = args.sunElevation;
     c.sunIntensity = args.sunIntensity;

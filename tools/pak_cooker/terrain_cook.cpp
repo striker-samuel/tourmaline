@@ -9,6 +9,7 @@
 #include "terrain_channels.h"
 #include "terrain_roads.h"
 #include "world_height_bake.h"
+#include <Engine/Asset/terrain_height_codec.h>
 #include <Engine/Graph/world_effects.h>
 #include <Engine/WorldPartition/EcotopeTable.h>
 #include <artifact_cache/assetdb.h>
@@ -54,7 +55,9 @@ bool ReadFile(const std::string& path, std::string& out) {
 bool CookTerrainBlobs(const std::string& terrainDir,
                       tour::PakWriter& writer,
                       std::string& err,
-                      const std::vector<const tour::WorldPage*>& scenes) {
+                      const std::vector<const tour::WorldPage*>& scenes,
+                      bool shuffleHeight,
+                      int acceleration) {
     // terrain.meta (the engine text convention; the .meta never reaches the
     // runtime).
     std::string metaText;
@@ -100,6 +103,23 @@ bool CookTerrainBlobs(const std::string& terrainDir,
     uint64_t raisedSamples = 0;
     auto pyramid = smvk::terrain::NewOcclusionAtlas();
     tour::ray_hulls::GroundBake rayGround(meta);
+    size_t typedCount = 0, bytesSaved = 0;
+    auto writeHeight = [&](const std::string& path, std::vector<uint8_t>&& pixels) {
+        if (shuffleHeight && meta.heightR16 && writer.Compression() == smvk::PakCompression::Lz4) {
+            std::vector<uint8_t> typed;
+            if (tour::height_codec::Encode(pixels, typed, acceleration)) {
+                const auto baseline =
+                    smvk::CompressPakBlob(pixels, writer.Compression(), acceleration);
+                if (typed.size() < baseline.first.size()) {
+                    ++typedCount;
+                    bytesSaved += baseline.first.size() - typed.size();
+                    return writer.AddBlob(
+                        tour::PakAssetKind::Terrain, path, std::move(typed), true);
+                }
+            }
+        }
+        return writer.AddBlob(tour::PakAssetKind::Terrain, path, std::move(pixels));
+    };
     // H-tiles: 1024 RGBA8, RG16 height.
     for (uint32_t tz = 0; tz < nH; ++tz) {
         for (uint32_t tx = 0; tx < nH; ++tx) {
@@ -147,15 +167,12 @@ bool CookTerrainBlobs(const std::string& terrainDir,
                 err = "terrain: invalid ray height tile " + path;
                 return false;
             }
-            if (!writer.AddBlob(tour::PakAssetKind::Terrain,
-                                "terrain/occlusion/" + smvk::terrain::HTileName(tx, tz),
-                                std::move(shadowHeights))) {
+            if (!writeHeight("terrain/occlusion/" + smvk::terrain::HTileName(tx, tz),
+                             std::move(shadowHeights))) {
                 err = "terrain: occlusion tile AddBlob failed for " + path;
                 return false;
             }
-            if (!writer.AddBlob(tour::PakAssetKind::Terrain,
-                                smvk::terrain::HTileBlobPath(tx, tz),
-                                std::move(payload))) {
+            if (!writeHeight(smvk::terrain::HTileBlobPath(tx, tz), std::move(payload))) {
                 err = "terrain: AddBlob failed for " + path;
                 return false;
             }
@@ -173,6 +190,9 @@ bool CookTerrainBlobs(const std::string& terrainDir,
         err = "terrain: occlusion maximum-height pyramid AddBlob failed";
         return false;
     }
+    if (shuffleHeight)
+        std::cout << "[HeightPages] " << typedCount << " shuffled, " << bytesSaved
+                  << " bytes saved over writer default\n";
     const auto root = std::filesystem::path(terrainDir);
     const auto definition = root / "world.effects";
     if (std::filesystem::exists(definition)) {

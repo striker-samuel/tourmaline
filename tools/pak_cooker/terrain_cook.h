@@ -22,6 +22,8 @@ namespace terraincook {
 bool CookTerrainBlobs(const std::string& terrainDir,
                       tour::PakWriter& writer,
                       std::string& err,
-                      const std::vector<const tour::WorldPage*>& scenes = {});
+                      const std::vector<const tour::WorldPage*>& scenes = {},
+                      bool shuffleHeight = false,
+                      int acceleration = 1);
 
 } // namespace terraincook

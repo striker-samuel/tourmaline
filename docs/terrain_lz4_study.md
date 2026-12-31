@@ -67,3 +67,32 @@ All eight traversals reported zero missing pages. The byte counts sum payloads o
 - Preserve the direct upload path for contiguous borrowed spans. A range inside compressed bytes cannot be treated as an ordinary vertex offset. Promotion by page must validate offsets against the decoded span and pin its owner through upload. Keep uncompressed access for paths that require direct addressing.
 - Compare three outputs from identical source bytes and page boundaries. Measure uncompressed, ordinary LZ4 and lane-shuffled LZ4 separately. Log compressed bytes, actual device reads, CPU decode and transpose time, queue delay, demand misses, first draw, first useful frame, p95/p99 and peak memory. Include slow storage, constrained CPUs, already compressed textures, rapid reversals, teleports and fixed high-speed travel.
 - Require byte-for-byte reconstruction, unchanged visibility, correct handling of incomplete or corrupt blocks, and no budget overrun before widening the prototype. Include a truncated directory, an invalid split, an inflated decoded size and a checksum failure with valid neighboring pages. Keep the feature selective if the latency or working-set cost outweighs the I/O savings.
+
+## Opt-in R16 page experiment
+
+Use `Pak --terrain DIR --out-pak FILE --compress on --shuffle-height` with
+the usual VFS root. The cooker compares ordinary LZ4 and one LZ4 block
+of low then high bytes independently for each R16 ground and occlusion
+page. It selects the latter only if the entire stored record wins.
+Other channels and the maximum-height pyramid keep their existing formats.
+The default remains ordinary LZ4.
+
+The experiment stores an unflagged terrain entry with four little-endian
+32-bit words (TH16 magic, decoded byte count, plane split, block size)
+followed by the block. The stored size must be smaller than the exact
+decoded size. An ordinary raw tile is always exactly that size. The
+terrain reader checks the outer SMPA CRC and validates the header against
+the extent before decompressing. The decoded size limit is 16 MiB. Both
+resident and paged reads return interleaved pixels. Older readers cannot
+load these experimental packages.
+
+On the same 64 Highlands ground tiles (1024 squared, 134,217,728 raw
+bytes), stored payloads totalled 110,415,359 bytes for ordinary LZ4 and
+71,286,248 for shuffled LZ4. All 64 decoded byte for byte. The warm
+in-memory decode median was 0.21 ms and 0.68 ms per tile respectively
+on Windows x64 Release with SSE2 unpacking. This used the best of five
+timed decodes per tile after warm-up, alternating order. A separate
+5 km district cook with 400 masks, height, occlusion and supporting data
+produced 111,721,990, 56,940,918 and 55,612,630 bytes for raw, LZ4 and
+selective shuffle. All three passed package verification. These CPU and
+storage measurements exclude device I/O, upload queues and frame time.

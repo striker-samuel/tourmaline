@@ -111,6 +111,7 @@ struct PakArgs {
     // NON-EMPTY with an unresolved referenced path FAILS the cook.
     std::vector<std::pair<std::string, uint64_t>> soundIds;
     bool bakeAudio = false;
+    bool shuffleHeight = false;
     // The project's NODE SCHEMAS (--schema <file>, repeatable): cooked
     // into the pak's "#schemas" registry blob (the schema LAYOUTS the
     // scene's v19 schema-association rows decode against —

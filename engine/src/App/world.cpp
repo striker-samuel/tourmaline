@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include <Engine/App/world.h>
+#include <Engine/Asset/terrain_height_codec.h>
 #include <Engine/Utils/simd.h>
 #include <Engine/WorldPartition/EcotopeCollections.h>
 #include <Engine/WorldPartition/EcotopeTable.h>
@@ -414,6 +415,21 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
     constexpr size_t MiB = 1024 * 1024;
     const size_t heightBytes = meta.HeightBytes();
     const size_t maskBytes = meta.resolution.MaskBytes(terrain::kMaskTileRes);
+    // A height page always enters the cache as ordinary interleaved pixels.
+    // The uncached fetch verifies SMPA's stored CRC before any typed decode.
+    auto readHeight = [heightBytes, r16 = meta.heightR16](const PakReader& pak,
+                                                          const std::string& path) {
+        const auto* entry = pak.Find(PakAssetKind::Terrain, path);
+        if (!entry || (!entry->flags && entry->size > heightBytes))
+            throw std::runtime_error("missing or malformed " + path);
+        auto bytes = pak.PayloadCopyUncached(*entry);
+        if (bytes.size() == heightBytes)
+            return bytes;
+        std::vector<uint8_t> pixels;
+        if (!r16 || entry->flags || !height_codec::Decode(bytes, heightBytes, pixels))
+            throw std::runtime_error("invalid height page " + path);
+        return pixels;
+    };
     // The host has already mapped this exact image. Use the same positional
     // uncached page reader as the pak pager without reopening a mutable path.
     if (imagePin && imagePin->data() == reader.ImageData() && heightBytes <= 16 * MiB) {
@@ -421,10 +437,15 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
         if (!opened)
             return false;
         auto source = std::make_shared<PakReader>(std::move(*opened));
-        auto pages = [&](uint32_t n, size_t bytes, size_t budget, auto name) {
+        auto pages = [&](uint32_t n, size_t bytes, size_t budget, auto name, bool height = true) {
             return std::make_shared<TerrainTileCache>(
-                size_t(n) * n, bytes, budget, [source, imagePin, n, name](size_t i) {
+                size_t(n) * n,
+                bytes,
+                budget,
+                [source, imagePin, n, name, readHeight, height](size_t i) {
                     const auto path = name(uint32_t(i % n), uint32_t(i / n));
+                    if (height)
+                        return readHeight(*source, path);
                     const auto* e = source->Find(PakAssetKind::Terrain, path);
                     if (!e)
                         throw std::runtime_error("missing " + path);
@@ -432,7 +453,7 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
                 });
         };
         hf.pages = pages(nH, heightBytes, 32 * MiB, terrain::HTileBlobPath);
-        auto masks = pages(nS, maskBytes, 16 * MiB, terrain::STileBlobPath);
+        auto masks = pages(nS, maskBytes, 16 * MiB, terrain::STileBlobPath, false);
         if (hasOcclusion)
             terrainSource.shadowPages =
                 pages(nH, heightBytes, 16 * MiB, [](uint32_t x, uint32_t z) {
@@ -468,33 +489,23 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
     }
     for (uint32_t tz = 0; tz < nH; ++tz) {
         for (uint32_t tx = 0; tx < nH; ++tx) {
-            const PakTocEntry* found =
-                reader.Find(PakAssetKind::Terrain, terrain::HTileBlobPath(tx, tz));
-            if (!found) {
-                err = "missing " + terrain::HTileBlobPath(tx, tz);
-                return false;
-            }
-            const auto bytes = reader.Payload(*found);
-            if (bytes.size() != heightBytes) {
-                err = terrain::HTileBlobPath(tx, tz) + " bad size";
-                return false;
-            }
-            auto& dst = hf.tiles[size_t(tz) * size_t(nH) + size_t(tx)];
-            dst.assign(bytes.begin(), bytes.end());
-            if (hasOcclusion) {
-                const std::string path = "terrain/occlusion/" + terrain::HTileName(tx, tz);
-                const auto* entry = reader.Find(PakAssetKind::Terrain, path);
-                const auto shadow = entry ? reader.Payload(*entry) : std::span<const uint8_t>{};
-                if (shadow.size() != dst.size()) {
-                    err = "missing or malformed " + path;
-                    return false;
+            const size_t index = size_t(tz) * size_t(nH) + size_t(tx);
+            try {
+                auto& dst = hf.tiles[index];
+                dst = readHeight(reader, terrain::HTileBlobPath(tx, tz));
+                if (hasOcclusion) {
+                    auto shadow =
+                        readHeight(reader, "terrain/occlusion/" + terrain::HTileName(tx, tz));
+                    if (shadow != dst) {
+                        auto& tiles = terrainSource.occlusionTiles;
+                        if (tiles.empty())
+                            tiles.resize(hf.tiles.size());
+                        tiles[index] = std::move(shadow);
+                    }
                 }
-                if (!std::equal(shadow.begin(), shadow.end(), dst.begin())) {
-                    auto& tiles = terrainSource.occlusionTiles;
-                    if (tiles.empty())
-                        tiles.resize(hf.tiles.size());
-                    tiles[size_t(tz) * nH + tx].assign(shadow.begin(), shadow.end());
-                }
+            } catch (const std::exception& e) {
+                err = e.what();
+                return false;
             }
         }
     }

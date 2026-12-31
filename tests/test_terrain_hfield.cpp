@@ -20,6 +20,7 @@
 #include "../tools/pak_cooker/terrain_channels.h"
 #include <Engine/App/world.h>
 #include <Engine/Asset/pak.h>
+#include <Engine/Asset/terrain_height_codec.h>
 #include <Engine/Graph/world_effects.h>
 #include <Engine/Placement/placement_terrain.h>
 #include <Engine/Placement/terrain_bed.h>
@@ -75,6 +76,34 @@ smvk::terrain::TerrainHField MakeField(float fillH01) {
 } // namespace
 
 int main() {
+    {
+        using namespace tour::height_codec;
+        std::vector<uint8_t> pixels(2 * (32768 + 3)), page, result;
+        for (size_t i = 0; i < pixels.size() / 2; ++i) {
+            pixels[2 * i] = uint8_t(i * 123u);
+            pixels[2 * i + 1] = uint8_t(i / 300u);
+        }
+        Check(Encode(pixels, page) && page.size() < pixels.size() &&
+                  Decode(page, pixels.size(), result) && result == pixels,
+              "height shuffle roundtrip");
+        if (page.empty())
+            return 1;
+        Check(!Decode(page, Limit + 2, result) && !Decode(page, pixels.size() + 2, result),
+              "height page size limit");
+        for (size_t i = 0; i < sizeof(Header); ++i) {
+            auto broken = page;
+            broken[i] ^= 1;
+            Check(!Decode(broken, pixels.size(), result), "height page damaged header");
+        }
+        auto truncated = page;
+        truncated.pop_back();
+        Check(!Decode(truncated, pixels.size(), result) && result == pixels,
+              "height page truncated, previous tile intact");
+        Check(Decode(page, pixels.size(), result) && result == pixels,
+              "height page independent neighbor");
+        Check(!Encode(std::span<const uint8_t>(pixels).subspan(1), page),
+              "height rejects split texel");
+    }
     {
         auto f = MakeField(0);
         f.meta.baseY = 0;
