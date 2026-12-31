@@ -43,6 +43,7 @@
 #include <project_pipeline/import_pipeline.h>
 #include <project_pipeline/project.h>
 #include <project_pipeline/project_catalog.h>
+#include "review.h"
 #include <project_pipeline/project_recipe.h>
 #include <project_pipeline/recipe_resolver.h>
 
@@ -108,6 +109,8 @@ struct SelectedRelease {
 int Usage(const char* prog) {
     std::cout << "Usage: " << (prog ? prog : "Project.exe") << " <command> [flags]\n"
               << "Commands:\n"
+              << "  review --project DIR --scene content/scene.tour --notes content/scene.tour.notes\n"
+              << "         --output review-candidates/name.pak (saved artifacts only)\n"
               << "  init   --project <dir> [--name <name>] [--from-gltf <glTF|GLB>]\n"
               << "         create (or adopt) a project; --from-gltf imports the\n"
               << "         source into it after creation\n"
@@ -188,7 +191,7 @@ int main(int argc, const char* argv[]) {
     const std::string cmd = argv[1];
 
     // Shared flag scan.
-    std::string projectDir, source, name, ratiosCsv, scene, output, fromScene, recipeFile,
+    std::string projectDir, notes, source, name, ratiosCsv, scene, output, fromScene, recipeFile,
         publishDir, manifestName, headerOut, depsOut, pakDir, explainTarget;
     bool fromGltf = false, force = false, stampRefresh = false;
     bool noLods = false, noMeshlets = false, shaderLods = false;
@@ -237,6 +240,8 @@ int main(int argc, const char* argv[]) {
             name = argv[++i];
         else if (std::strncmp(a, "--name=", 7) == 0)
             name = a + 7;
+        else if (cmd == "review" && std::strcmp(a, "--notes") == 0 && i + 1 < argc)
+            notes = argv[++i];
         else if ((std::strcmp(a, "--scene") == 0) && i + 1 < argc)
             scene = argv[++i];
         else if (std::strncmp(a, "--scene=", 8) == 0)
@@ -284,6 +289,13 @@ int main(int argc, const char* argv[]) {
     if (projectDir.empty()) {
         std::cerr << "--project is required.\n";
         return Usage(argv[0]);
+    }
+
+    if (cmd == "review") {
+        if (scene.empty() || notes.empty() || output.empty() || !recipeFile.empty() ||
+            !publishDir.empty() || !headerOut.empty() || !pakDir.empty())
+            return Usage(argv[0]);
+        return BuildReview(projectDir, scene, notes, output);
     }
 
     if (cmd == "init") {

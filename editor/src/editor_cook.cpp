@@ -6,6 +6,7 @@
 // fresh import — deterministic source + tour in, pak out).
 
 #include "editor_app.h"
+#include <project_pipeline/review.h>
 #include "editor_bake_log.h"
 #include "editor_bake_progress.h"
 
@@ -196,7 +197,8 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly, bool candidate) {
         }
         const auto target = TourTarget();
         tour::notes::List saved;
-        if (target.empty() || !tour::notes::load(target + ".notes", saved) || saved.empty()) {
+        if (target.empty() ||
+            !smvk::project::ReadReviewNotes(target + ".notes", saved, candidateNotes)) {
             Log("Candidate: save at least one world note first (Window > World notes).");
             return;
         }
@@ -204,7 +206,6 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly, bool candidate) {
             Log("Candidate: notes changed on disk. Reload them before sharing.");
             return;
         }
-        candidateNotes = tour::notes::serialize(saved);
     }
     // TEMP coalesced tour snapshot (shared with Bake GI below).
     std::string tempTourPath, defHash;
