@@ -25599,7 +25599,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const bool prime =
                     m_headlessPins.canopyDepthPrepass.value_or(
                         binding.runtime->fullCanopy &&
-                        uint64_t(renderExtent.width) * renderExtent.height >= 2560u * 1440u) &&
+                        uint64_t(renderExtent.width) * renderExtent.height >= 1920u * 1080u) &&
                     placement->SeparateCoverage(
                         receivers, binding.runtime->batchCanopy && binding.material != UINT32_MAX);
                 const auto addPlacementDepth = [&](const char* name,

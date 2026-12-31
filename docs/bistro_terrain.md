@@ -196,13 +196,28 @@ far ground write both RGBA8 layers during the depth prepass. The dedicated
 Hi-Z pass stays depth-only. MSAA uses the existing depth-only fallback.
 
 - The first layer stores the octahedral world normal, roughness and metallic.
-  Main and the prepass share the height gradient, interpolated normal blend
-  and soil grain. Ground is dielectric. Base roughness blends from 0.90 on dry
+  At close range Main and the prepass share the height gradient, interpolated
+  normal blend and soil grain. Ground is dielectric. Base roughness blends from 0.90 on dry
   ground to 0.70 in wetland paint and 0.55 along damp banks.
 - The second layer stores the unlit ground albedo and material index 255,
   the unindexed fallback for procedural surfaces. The placement mask stays
   independent of roughness. Opaque Bistro draws replace both layers with
   their own normal and material where they pass depth.
+
+On terrain with an authored overview, the G-buffer fades from the full
+ground material at 160 m to the overview color, interpolated mesh normal
+and 0.8 roughness at 240 m. This avoids evaluating the detailed surface
+twice on distant dry ground. Main retains the full material at every
+distance. Both paths use the same terrain hole mask. Scatter has its own
+shader.
+
+The fade also depends on the environment. The full material remains within
+35 m of sea level, within 27 m above a river, from 700 m below the snow
+line upward, and when rain reaches 0.05. The overview reaches full weight
+at 65 m above sea level, 45 m above a river, 800 m below the snow line
+and zero rain, provided the distance condition also holds. A disabled
+snow line imposes no altitude limit. See
+[`terrain_receiver.hlsli`](../engine/shaders/terrain_receiver.hlsli).
 
 For a diagnostic run, enable SSR and set `TOURMALINE_SSR_DUMP` to a frame
 number. The `exports/ssrdump_ssr_gbuffer*_f*.rgba8` files contain the

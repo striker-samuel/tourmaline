@@ -17,6 +17,7 @@
 #include "../editor/src/editor_sculpt.h"
 #include "../editor/src/scene_terrain.h"
 #include "../engine/src/Renderer/CloudNoise.h"
+#include "../engine/shaders/terrain_receiver.hlsli"
 #include "../tools/pak_cooker/terrain_channels.h"
 #include <Engine/App/world.h>
 #include <Engine/Asset/pak.h>
@@ -167,6 +168,23 @@ int main() {
                       "cloud varies across each axis and wraps without a discontinuity");
             }
         }
+        using tour::terrain_lod::TerrainOverviewWeight;
+        using tour::terrain_lod::TerrainRiverWeight;
+        Check(TerrainOverviewWeight(160, 400, 29, 1650, 0) == 0 &&
+                  TerrainOverviewWeight(200, 400, 29, 1650, 0) == .5f &&
+                  TerrainOverviewWeight(240, 400, 29, 1650, 0) == 1,
+              "terrain receivers fade from the track window to the distant overview");
+        Check(TerrainOverviewWeight(800, 64, 29, 1650, 0) == 0 &&
+                  TerrainOverviewWeight(800, 94, 29, 1650, 0) == 1 &&
+                  TerrainRiverWeight(27) == 0 && TerrainRiverWeight(36) == .5f &&
+                  TerrainRiverWeight(45) == 1 &&
+                  TerrainOverviewWeight(800, 400, 29, 1650, .05f) == 0,
+              "wet shore, river bed and rain retain the full terrain material");
+        Check(TerrainOverviewWeight(800, 950, 29, 1650, 0) == 0 &&
+                  TerrainOverviewWeight(800, 850, 29, 1650, 0) == 1 &&
+                  TerrainOverviewWeight(800, 1200, 29, 1650, 0) == 0 &&
+                  TerrainOverviewWeight(800, 1200, 29, 0, 0) == 1,
+              "terrain overview ends before alpine cover when snow is enabled");
         Check(tour::snow::AlpineWeight(0, 4000) == 0 && tour::snow::AlpineWeight(1650, 1050) == 0 &&
                   tour::snow::AlpineWeight(1650, 1200) > 0 &&
                   tour::snow::AlpineWeight(1650, 1500) > 0 &&
