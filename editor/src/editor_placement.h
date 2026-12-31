@@ -139,6 +139,7 @@ enum class NodeKind : int {
 };
 
 const char* NodeKindName(NodeKind k);
+bool MatchesNodeSearch(NodeKind kind, std::string_view label, std::string_view query);
 const char* NodeKindCategory(NodeKind k); // Domain | Field | Flow | Output
 // Execution capability badge (spec: compiler reports what blocks GPU).
 // Offline branches never become GPU placement instructions.
@@ -521,6 +522,7 @@ struct EditorDoc {
     int linkFrom = -1;       // link-drag source node (or -1)
     std::string linkFromPin; // link-drag source pin
     float pan[2] = {0, 0};
+    char addNodeSearch[96]{}; // transient palette filter
     // History stays typed. Only persistence needs text. Neighboring
     // snapshots share unchanged blocks of stamps and immutable brush alphas.
     struct Snapshot {
