@@ -551,6 +551,8 @@ struct EditorDoc {
                   const std::string& input,
                   uint32_t from = 0,
                   const std::string& output = {});
+    // A slope insertion includes a multiply, preserving the existing density field.
+    bool insertField(uint32_t wireId, NodeKind kind);
     // Pending stamps participate in live preview. Only release commits
     // history, so cancelling a drag preserves both undo and redo branches.
     bool appendPaint(PaintStamp stamp);

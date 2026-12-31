@@ -1329,6 +1329,59 @@ static ::tour::ValidationResult ValidateTopology(const GraphDoc& doc) {
     return ::tour::Validate(topology);
 }
 
+bool EditorDoc::insertField(uint32_t wireId, NodeKind kind) {
+    auto* graph = current();
+    if (!graph || painting() || !graph->links.contains(wireId))
+        return false;
+    const auto old = graph->links.at(wireId);
+    const auto* src = graph->find(old.from);
+    const auto* dst = graph->find(old.to);
+    // Accept is the terminal sampling step. Its scale must stay directly on Layer.
+    if (!src || !dst || src->kind == NodeKind::Accept)
+        return false;
+    if (kind != NodeKind::Slope && kind != NodeKind::Clamp && kind != NodeKind::Remap &&
+        kind != NodeKind::Invert && kind != NodeKind::Power && kind != NodeKind::Smoothstep)
+        return false;
+
+    GraphDoc trial = *graph;
+    trial.removeLink(wireId);
+    // Find a free row near this wire without moving other branches.
+    auto add = [&](NodeKind type, float x, float y) {
+        for (size_t step = 0; step <= trial.nodes.size() * 3; ++step) {
+            const float row = y + float(step) * 112.f;
+            if (std::none_of(trial.nodes.begin(), trial.nodes.end(), [&](const auto& pair) {
+                    const auto& node = pair.second;
+                    const float height = 50.f + 20.f * float(NodeInputs(node.kind).size());
+                    return std::abs(node.pos[0] - x) < 205.f &&
+                           row < node.pos[1] + height && node.pos[1] < row + 96.f;
+                }))
+                return trial.addNode(type, x, row);
+        }
+        return uint32_t(0);
+    };
+    const float x = .5f * (src->pos[0] + dst->pos[0]);
+    const float y = .5f * (src->pos[1] + dst->pos[1]);
+    const bool slope = kind == NodeKind::Slope;
+    const auto op = add(slope ? NodeKind::Mul : kind, x, y);
+    if (!op || !trial.addLink(old.from, old.fromPin, op, slope ? "a" : "x") ||
+        !trial.addLink(op, "out", old.to, old.toPin))
+        return false;
+    auto focus = op;
+    if (slope) {
+        focus = add(NodeKind::Slope, x - 220.f, trial.nodes.at(op).pos[1]);
+        if (!focus || !trial.addLink(focus, "out", op, "b"))
+            return false;
+    }
+    if (!ValidateTopology(trial).ok)
+        return false;
+    pushUndo();
+    *graph = std::move(trial);
+    selectedLink = -1;
+    selected = int(focus);
+    preview.dirty = true;
+    return true;
+}
+
 KnobEdit EditorDoc::editPrototype(uint32_t node,
                                   PrototypeAction action,
                                   size_t row,

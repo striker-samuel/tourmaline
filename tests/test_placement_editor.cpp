@@ -373,6 +373,27 @@ void TestAcceptScale() {
 }
 
 void TestFieldChain() {
+    {
+        EditorDoc e;
+        const auto id = e.addGraph("Hillside");
+        auto& g = *e.current();
+        const auto extra = g.addNode(NodeKind::Invert, 20, 400);
+        g.addLink(2, "out", extra, "x");
+        const auto before = g;
+        const auto wire = g.inputLink(3, "density")->id;
+        Check(!e.insertField(g.inputLink(4, "domain")->id, NodeKind::Slope) &&
+                  !e.insertField(g.inputLink(4, "density")->id, NodeKind::Clamp) &&
+                  g == before && e.undoStack.empty(), "pe.insert.failed-drop");
+        Check(e.insertField(wire, NodeKind::Slope) && CompileGraph(g, id).ok &&
+                  g.nodes.size() == before.nodes.size() + 2 &&
+                  g.inputLink(extra, "x")->from == 2 &&
+                  g.find(uint32_t(e.selected))->kind == NodeKind::Slope, "pe.insert.slope");
+        const auto after = g;
+        Check(e.undo() && *e.current() == before && !e.insertField(wire, NodeKind::Grid) &&
+                  e.redo() && *e.current() == after, "pe.insert.atomic");
+        Check(e.undo() && e.insertField(wire, NodeKind::Remap) &&
+                  CompileGraph(*e.current(), id).ok && !e.redo(), "pe.insert.remap");
+    }
     // Density(0.25) -> Mul(Smoothstep(Noise)) -> Accept; hand-check eval.
     GraphDoc doc;
     const uint32_t grid = doc.addNode(NodeKind::Grid, 0, 0);
