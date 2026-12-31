@@ -30,6 +30,8 @@
 #include <Core/Memory/memory.h>
 #include <Core/Memory/string_view.h>
 #include <Engine/Memory/arena.h>
+#include <Engine/Memory/gpu_residency.h>
+#include "../editor/src/editor_gpu_profile.h"
 #include <Engine/Memory/linear_allocator.h>
 #include <Engine/Memory/memory.h>
 #include <Engine/Memory/pool.h>
@@ -94,11 +96,26 @@ void TestConfig() {
         Check(sizes.GeometryBytes() == 1536 * kMiB && sizes.textureHeap == 1024 * kMiB &&
                   sizes.TextureWorkingSet() == 896 * kMiB,
               "memory.config.8gib-graphics");
+        using editor::EditorGpuProfile;
+        constexpr auto small = GpuMemoryProfile::Runtime;
+        constexpr auto large = GpuMemoryProfile::Editor;
+        static_assert(EditorGpuProfile(0, "") == small);
+        static_assert(EditorGpuProfile(8 * kGiB, "auto") == small);
+        static_assert(EditorGpuProfile(12 * kGiB, "") == small);
+        static_assert(EditorGpuProfile(15872ull * kMiB - 1, "") == small);
+        static_assert(EditorGpuProfile(15872ull * kMiB, "auto") == large);
+        static_assert(EditorGpuProfile(16 * kGiB, "") == large);
+        static_assert(EditorGpuProfile(24ull * kGiB, "") == large);
+        static_assert(EditorGpuProfile(16 * kGiB, "8gb") == small);
+        static_assert(EditorGpuProfile(16 * kGiB, "runtime") == small);
+        static_assert(EditorGpuProfile(8 * kGiB, "16gb") == large);
+        static_assert(EditorGpuProfile(8 * kGiB, "editor") == large);
+        static_assert(EditorGpuProfile(16 * kGiB, "invalid") == small);
         constexpr auto editor = ProfileDefaults(GpuMemoryProfile::Editor);
         Check(editor.staticVertexHeap == kGiB && editor.staticIndexHeap == kGiB &&
                   editor.GeometryBytes() == 3 * kGiB && editor.textureHeap == 3 * kGiB &&
                   editor.TextureWorkingSet() == 2688 * kMiB,
-              "memory.config.editor-12gib-graphics");
+              "memory.config.editor-16gib-graphics");
         for (size_t mb : {3u, 1537u, 3072u, 6144u}) {
             sizes.SetGeometryMb(mb);
             Check(sizes.GeometryBytes() == mb * kMiB && sizes.staticVertexHeap % 16 == 0 &&
@@ -747,6 +764,10 @@ int main() {
     TestArenaBacking();
     TestFlightArenas();
     TestBenchmarks();
+    const auto& promoted = tour::config::GpuResidency(tour::config::GpuMemoryProfile::Editor);
+    Check(promoted.profile == tour::config::GpuMemoryProfile::Editor &&
+              &tour::config::GpuResidency() == &promoted,
+          "memory.config.gpu-profile-latched");
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
     return g_failures == 0 ? 0 : 1;
 }

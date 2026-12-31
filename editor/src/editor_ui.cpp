@@ -1627,7 +1627,10 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
             m_requestedPanel,
             &m_panelWindows,
             [&](std::string_view title) {
-                if (title == "Tool Settings" && brushInspector)
+                // An explicit detach or dock must still reach prepare() and Begin()
+                // when the World Map routes brush controls to the Inspector.
+                if (title == "Tool Settings" && brushInspector &&
+                    !m_panelWindows.explicitlyPlaced(title.data()))
                     return false;
                 const bool left = title == "Assets" || title == "Console" || title == "Outliner" ||
                                   title == "Overrides";
@@ -2429,11 +2432,12 @@ void ui::PanelWindows::workspace(ImGuiID dock) {
     space = dock;
 }
 void ui::PanelWindows::reset() {
-    for (auto& [id, p] : placements) {
-        p = {};
+    for (const auto& entry : placements) {
+        const auto id = entry.first;
         if (auto* w = ImGui::FindWindowByID(id))
             w->WindowClass.ViewportFlagsOverrideSet &= ~ImGuiViewportFlags_NoAutoMerge;
     }
+    placements.clear();
 }
 bool ui::PanelWindows::separate(const char* title) const {
     if (auto it = placements.find(ImHashStr(title));
@@ -2448,6 +2452,9 @@ bool ui::PanelWindows::pending(const char* title) const {
     return it != placements.end() && it->second.apply;
 }
 
+bool ui::PanelWindows::explicitlyPlaced(const char* title) const {
+    return placements.contains(ImHashStr(title));
+}
 void ui::PanelWindows::request(const char* title, bool separateWindow) {
     auto& p = placements[ImHashStr(title)];
     auto* window = ImGui::FindWindowByName(title);
@@ -2567,7 +2574,7 @@ void EditorApp::SetPanelOpen(const PanelBinding& panel, bool open) {
 }
 
 void EditorApp::SetPanelSeparate(const PanelBinding& panel, bool separate) {
-    if (!panel.open || !m_uiMode)
+    if (!panel.open || !m_uiMode || (separate && std::string_view(panel.key) == "tools"))
         SetPanelOpen(panel, true);
     if (m_panelWindows.separate(panel.title) != separate)
         m_panelWindows.request(panel.title, separate);

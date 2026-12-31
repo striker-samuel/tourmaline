@@ -5,6 +5,32 @@ the read-only v1 protocol. Editor implements it and has a separately
 enabled, authenticated v2 for local editing. Both start disabled. Neither
 option is saved to a project or preferences.
 
+## Fixed GPU memory tiers and live AA
+
+The editor selects one tier at startup, before loading the project. It uses
+the largest device-local heap on the selected Vulkan device. A nominal
+16 GiB card can expose slightly less memory to Vulkan, so promotion starts
+at 15,872 MiB. Smaller or unknown capacities keep the 8 GB tier, including
+12 GB cards. Changes to free memory never resize these pools.
+
+| Tier | Geometry | Texture pool | Texture target | `memory S` profile |
+| --- | ---: | ---: | ---: | --- |
+| 8 GB | 1536 MiB | 1024 MiB | 896 MiB | `runtime` |
+| 16 GB | 3072 MiB | 3072 MiB | 2688 MiB | `editor` |
+
+Leave `TOURMALINE_EDITOR_GPU_PROFILE` unset or set it to `auto` for this
+selection. To pin a tier use `8gb` or `16gb`. The previous `runtime` and
+`editor` values remain aliases. Explicit per-heap overrides still win.
+Use the GPU Memory panel or `memory S` to check the actual limits.
+
+In `view S`, `aa` reports the last recorded live viewport's edge AA mode.
+After a mode switch, wait for the viewport to render before reading it.
+Values are 0 for off, 1 for MSAA 2x, 2 for SMAA 1x, 3 for SMAA T2x and
+4 for MSAA 2x with custom resolve. The authored setting remains editable
+in the environment panel. A disabled pass or unavailable custom resolve
+can give a different live result. The GPU snapshot for mode 4 includes
+`MsaaCustomResolve`.
+
 ## Watch an editing session from a second local process
 
 For a review on one machine, use two independent project copies with

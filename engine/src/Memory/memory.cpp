@@ -4,6 +4,7 @@
 // Global linear allocator instances (see memory.h).
 
 #include <Engine/Memory/memory.h>
+#include <Engine/Memory/gpu_residency.h>
 
 #include <Engine/Memory/alloc_config.h>
 #include <Engine/Memory/arena.h>
@@ -54,6 +55,36 @@ size_t EnvSize(const char* name, size_t unit, size_t fallback) {
     return bytes;
 }
 
+void ApplyGpuBudgets(config::RuntimeConfig& c, config::GpuMemoryProfile profile) {
+    using namespace config;
+    const size_t geometry = EnvSize("TOURMALINE_MEM_GEOMETRY_MB", kMiB, c.GeometryBytes()) / kMiB;
+    if (geometry >= 3 && geometry <= kMaxGeometryMb)
+        c.SetGeometryMb(geometry);
+    else
+        std::fprintf(stderr, "[Memory] invalid geometry budget, keeping defaults\n");
+    const size_t texture = EnvSize("TOURMALINE_MEM_TEXTURE_MB", kMiB, c.textureHeap) / kMiB;
+    if (texture <= kMaxTextureMb)
+        c.textureHeap = texture * kMiB;
+    else
+        std::fprintf(stderr, "[Memory] invalid texture budget, keeping default\n");
+    c.staticVertexHeap = EnvSize("TOURMALINE_MEM_STATIC_VERTEX_MB", kMiB, c.staticVertexHeap);
+    c.staticIndexHeap = EnvSize("TOURMALINE_MEM_STATIC_INDEX_MB", kMiB, c.staticIndexHeap);
+    if (g_memCliOverrides.geometryBudgetMb >= 3 &&
+        g_memCliOverrides.geometryBudgetMb <= kMaxGeometryMb)
+        c.SetGeometryMb(g_memCliOverrides.geometryBudgetMb);
+    if (g_memCliOverrides.textureBudgetMb && g_memCliOverrides.textureBudgetMb <= kMaxTextureMb)
+        c.textureHeap = g_memCliOverrides.textureBudgetMb * kMiB;
+    std::fprintf(stderr,
+                 "[Memory] profile=%s geometry=%zu MiB (vertex pair %.1f + index %.1f), "
+                 "streamed images=%zu MiB (working set %.1f)\n",
+                 profile == GpuMemoryProfile::Editor ? "editor" : "runtime",
+                 c.GeometryBytes() / kMiB,
+                 2.0 * c.staticVertexHeap / kMiB,
+                 double(c.staticIndexHeap) / kMiB,
+                 c.textureHeap / kMiB,
+                 double(c.TextureWorkingSet()) / kMiB);
+}
+
 config::RuntimeConfig ParseRuntimeConfig() {
     using namespace config;
     const auto profile = g_memCliOverrides.gpuProfile;
@@ -90,18 +121,6 @@ config::RuntimeConfig ParseRuntimeConfig() {
         c.threadPoolQueueSlots = kThreadPoolQueueSlots;
     }
     c.commitQuantum = EnvSize("TOURMALINE_MEM_COMMIT_MB", kMiB, c.commitQuantum);
-    const size_t geometry = EnvSize("TOURMALINE_MEM_GEOMETRY_MB", kMiB, c.GeometryBytes()) / kMiB;
-    if (geometry >= 3 && geometry <= kMaxGeometryMb)
-        c.SetGeometryMb(geometry);
-    else
-        std::fprintf(stderr, "[Memory] invalid geometry budget, keeping defaults\n");
-    const size_t texture = EnvSize("TOURMALINE_MEM_TEXTURE_MB", kMiB, c.textureHeap) / kMiB;
-    if (texture <= kMaxTextureMb)
-        c.textureHeap = texture * kMiB;
-    else
-        std::fprintf(stderr, "[Memory] invalid texture budget, keeping default\n");
-    c.staticVertexHeap = EnvSize("TOURMALINE_MEM_STATIC_VERTEX_MB", kMiB, c.staticVertexHeap);
-    c.staticIndexHeap = EnvSize("TOURMALINE_MEM_STATIC_INDEX_MB", kMiB, c.staticIndexHeap);
     c.staticLightmapHeap = EnvSize("TOURMALINE_MEM_STATIC_LIGHTMAP_MB", kMiB, c.staticLightmapHeap);
     c.targetHeapBlock = EnvSize("TOURMALINE_MEM_TARGET_BLOCK_MB", kMiB, c.targetHeapBlock);
 
@@ -155,20 +174,7 @@ config::RuntimeConfig ParseRuntimeConfig() {
                      g_memCliOverrides.transientReserveMb,
                      c.transientReserve);
     }
-    if (g_memCliOverrides.geometryBudgetMb >= 3 &&
-        g_memCliOverrides.geometryBudgetMb <= kMaxGeometryMb)
-        c.SetGeometryMb(g_memCliOverrides.geometryBudgetMb);
-    if (g_memCliOverrides.textureBudgetMb && g_memCliOverrides.textureBudgetMb <= kMaxTextureMb)
-        c.textureHeap = g_memCliOverrides.textureBudgetMb * kMiB;
-    std::fprintf(stderr,
-                 "[Memory] profile=%s geometry=%zu MiB (vertex pair %.1f + index %.1f), "
-                 "streamed images=%zu MiB (working set %.1f)\n",
-                 profile == GpuMemoryProfile::Editor ? "editor" : "runtime",
-                 c.GeometryBytes() / kMiB,
-                 2.0 * c.staticVertexHeap / kMiB,
-                 double(c.staticIndexHeap) / kMiB,
-                 c.textureHeap / kMiB,
-                 double(c.TextureWorkingSet()) / kMiB);
+    ApplyGpuBudgets(c, profile);
     return c;
 }
 
@@ -184,6 +190,24 @@ const config::RuntimeConfig& config::Runtime() {
     // first call in main). Callers hold a const ref for process lifetime.
     static const RuntimeConfig cfg = ParseRuntimeConfig();
     return cfg;
+}
+
+const config::GpuResidencyConfig& config::GpuResidency(GpuMemoryProfile minimum) {
+    // Function-local initialization is the latch. A later call can never
+    // change the budgets under an existing mesh heap or image pool.
+    static const GpuResidencyConfig selected = [minimum] {
+        GpuResidencyConfig result{g_memCliOverrides.gpuProfile, Runtime()};
+        if (minimum == GpuMemoryProfile::Editor && result.profile == GpuMemoryProfile::Runtime) {
+            result.profile = minimum;
+            const auto defaults = ProfileDefaults(minimum);
+            result.sizes.staticVertexHeap = defaults.staticVertexHeap;
+            result.sizes.staticIndexHeap = defaults.staticIndexHeap;
+            result.sizes.textureHeap = defaults.textureHeap;
+            ApplyGpuBudgets(result.sizes, minimum);
+        }
+        return result;
+    }();
+    return selected;
 }
 
 LinearAllocator& ProcessAllocator() {

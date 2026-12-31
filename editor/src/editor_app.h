@@ -440,9 +440,6 @@ class EditorApp : public tour::App {
     void RequestFullPrefabEdit(const std::string& path);
     void RequestReturnFromPrefab(bool save);
     bool LoadSglm(const std::string& sglmPath); // manual lightmap atlas inspect
-    void SetEditorGpuProfile(bool editor) {
-        m_editorGpuProfile = editor;
-    }
     void ConfigureSessionFeed(const char* folder, bool receive, const char* captures) {
         m_sessionFeed.folder = folder;
         m_sessionFeed.receive = receive;
@@ -1502,7 +1499,6 @@ class EditorApp : public tour::App {
     bool m_showImportWindow = false;
     char m_importSourceBuf[1024]{};
     bool m_importOpenAfter = false;
-    bool m_editorGpuProfile = false;
     bool m_showGpuMemory = false;
     tcp::MemoryInfo m_memorySample{};
     double m_nextMemorySample = 0;

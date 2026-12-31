@@ -404,24 +404,10 @@ void PrintUsage(const char* prog) {
         << "  same as TOURMALINE_STRICT=1 — see AGENTS.md).\n";
 }
 
-tour::config::GpuMemoryProfile EditorGpuProfile() {
-    using tour::config::GpuMemoryProfile;
-    const char* value = std::getenv("TOURMALINE_EDITOR_GPU_PROFILE");
-    if (!value || !*value || std::strcmp(value, "editor") == 0)
-        return GpuMemoryProfile::Editor;
-    if (std::strcmp(value, "runtime") != 0)
-        std::fprintf(
-            stderr, "[Editor] Unknown TOURMALINE_EDITOR_GPU_PROFILE='%s', using runtime\n", value);
-    return GpuMemoryProfile::Runtime;
-}
-
 } // namespace
 
 int main(int argc, const char* argv[]) {
-    // InitMemory freezes the profile and per-heap overrides on first use.
-    tour::config::MemCliOverrides memory{};
-    memory.gpuProfile = EditorGpuProfile();
-    tour::config::ApplyMemCliOverrides(memory);
+    // GPU residency is selected once the active device is known.
     tour::InitMemory();
     // Mute the periodic engine dashboards ([GfxProbe]/[GfxFilter]
     // view + dispatch, [exposure] record/download — SMVK_TRACE_LOG):
@@ -672,7 +658,6 @@ int main(int argc, const char* argv[]) {
 #elif defined(TOURMALINE_EDITOR_GAME_LINKED)
     app.SetGameEntry(&TourmalineEditorEntry);
 #endif
-    app.SetEditorGpuProfile(memory.gpuProfile == tour::config::GpuMemoryProfile::Editor);
     if (feed)
         app.ConfigureSessionFeed(feed, follow, captures);
     app.ConfigureTcp(std::move(tcp));

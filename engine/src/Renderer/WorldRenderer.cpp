@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "../../shaders/ocean_mirror.hlsl.h"
+#include <Engine/Memory/gpu_residency.h>
 #include "CloseupDraw.h"
 #include "CloudLayers.h"
 #include <algorithm>
@@ -3311,7 +3312,7 @@ bool WorldRenderer::onAttach() {
     }
     if (m_textureStreamingEnabled && !m_textureStreamer) {
         tour::TextureStreamerConfig streamCfg;
-        streamCfg.budgetBytes = tour::config::Runtime().TextureWorkingSet();
+        streamCfg.budgetBytes = tour::config::GpuResidency().sizes.TextureWorkingSet();
         streamCfg.minResidentMips = 2;
         streamCfg.initialResidentDimCap = 1024;
         streamCfg.maxUpgradesPerFrame = 4;
@@ -29666,6 +29667,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // ---------------------------------------------------------------------
     const bool smaaActive = SmaaActive();
     const bool smaaT2x = SmaaT2xActive();
+    m_lastFrameAaMode = customMsaaResolve ? AaMode::Msaa2xCustom
+                        : useMsaa         ? AaMode::Msaa2x
+                        : smaaT2x         ? AaMode::SmaaT2x
+                        : smaaActive      ? AaMode::Smaa1x
+                                          : AaMode::Off;
     const bool swapIsSrgb = FrameSwapIsSrgb(fb);
     // Redirect only the final SDR writer. Snapshot recording and UI keep
     // their own destinations, including on the first frame of a fracture.
