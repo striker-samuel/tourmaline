@@ -330,6 +330,7 @@ struct PreviewPoint {
     uint32_t candidate = 0; // candidateIndex (recomputes the StableID)
     tour::StableID id;
     tour::TileID tile{}; // scene-terrain preview domain used by the graph trace
+    float rejectedDensity = 0.f; // scaled, quantized value at the acceptance test
 };
 // A draw-list stride reshuffles the dots whenever sorting inserts a
 // placement. Rank by a uniformly mixed word of the placement ID instead.
@@ -503,6 +504,8 @@ struct PreviewCache {
     void beginRefresh(uint64_t graph);
     void restoreTrace();
     bool pin(int index);
+    bool pinRejected(int index);
+    int rejectedIndex() const;
     int indexOf(const tour::StableID& id) const;
     const PreviewPoint* traced() const;
     std::vector<float> traceValues();
