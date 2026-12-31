@@ -518,6 +518,9 @@ set_target_properties(CookAtlasCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAK
 tourmaline_stage_sdl3(CookAtlasCheck)
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME project_review_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_project_review.py" "$<TARGET_FILE:Project>" "$<TARGET_FILE:Import>"
+        "$<TARGET_FILE:Cook>" "$<TARGET_FILE:Pak>")
     add_test(NAME import_shape_cli COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/test_import_shape.py" "$<TARGET_FILE:Import>")
     add_test(NAME seam_baker_cli COMMAND "${Python3_EXECUTABLE}"

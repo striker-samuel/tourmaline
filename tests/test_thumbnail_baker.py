@@ -10,10 +10,11 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from PIL import Image, ImageChops
 
 
 def run(root):
+    from PIL import Image, ImageChops
+
     guid = "01" * 16
     db = root / ".tourmaline"
     db.mkdir()
