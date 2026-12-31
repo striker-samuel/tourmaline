@@ -4,6 +4,8 @@
 #include <Engine/Camera/cinematic_camera.h>
 #include <Engine/Camera/sequence_motion.h>
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <memory>
 #include <set>
 #include <string>
@@ -68,8 +70,38 @@ struct SequenceView {
         return owned_;
     }
 
+    // Render-only interpolation between the last two simulation samples.
+    // The host may draw any number of pictures without advancing gameplay.
+    bool CanInterpolate() const {
+        return previous_.has_value();
+    }
+    CinematicFrame Interpolated(float alpha) const {
+        if (!(alpha >= 0.f && alpha <= 1.f))
+            throw std::invalid_argument("invalid sequence render fraction");
+        if (!previous_ || alpha == 1.f)
+            return frame;
+        const auto& a = *previous_;
+        if (alpha == 0.f)
+            return a;
+        auto out = frame;
+        out.eye = glm::mix(a.eye, frame.eye, alpha);
+        out.target = glm::mix(a.target, frame.target, alpha);
+        out.fovY = std::lerp(a.fovY, frame.fovY, alpha);
+        if (a.lens && frame.lens) {
+            const auto& l = *a.lens;
+            const auto& r = *frame.lens;
+            out.lens = CinematicLens{std::lerp(l.focusDistance, r.focusDistance, alpha),
+                                     std::lerp(l.focusRange, r.focusRange, alpha),
+                                     std::lerp(l.blurRadius, r.blurRadius, alpha),
+                                     std::lerp(l.exposureStops, r.exposureStops, alpha),
+                                     std::lerp(l.motionBlur, r.motionBlur, alpha)};
+        }
+        return out;
+    }
+
   private:
     friend class CameraSequencePlayer;
+    std::optional<CinematicFrame> previous_;
     bool owned_ = false;
 };
 
@@ -157,6 +189,8 @@ class CameraSequencePlayer {
         bindings_ = std::move(bindings);
         index_ = 0;
         time_ = 0;
+        tickRate_ = 0;
+        view->previous_.reset();
         events_.clear();
         paused_ = complete_ = false;
         view->owned_ = active_ = cut_ = true;
@@ -182,7 +216,46 @@ class CameraSequencePlayer {
             return Stop();
         if (paused_ || dt == 0)
             return;
+        tickRate_ = 0;
+        view->previous_.reset();
         Step(std::min(time_ + dt, asset_.duration), *group, *view, height, false);
+    }
+
+    // Absolute tick times avoid adding a rounded dt at every marker or cut.
+    // Query before advancing to prepare the subjects for that simulation tick.
+    double NextTickTime(uint32_t hz = 60) const {
+        if (!hz)
+            throw std::invalid_argument("zero sequence tick rate");
+        if (!active_ || paused_)
+            return time_;
+        const double next =
+            tickRate_ == hz ? tickOrigin_ + double(tickIndex_ + 1) / hz : time_ + 1.0 / hz;
+        return std::min(next, asset_.duration);
+    }
+
+    template <class Height> void AdvanceTick(Height&& height, uint32_t hz = 60) {
+        const double next = NextTickTime(hz);
+        if (!active_)
+            return;
+        auto group = bindings_.group.lock();
+        auto view = bindings_.output.lock();
+        auto pins = motion_.Pin();
+        if (!view || !group || !Valid(*group) || !motion_.Valid(group->members.size()))
+            return Stop();
+        if (paused_)
+            return;
+        if (tickRate_ != hz) {
+            tickRate_ = hz;
+            tickOrigin_ = time_;
+            tickIndex_ = 0;
+        }
+        ++tickIndex_;
+        const auto before = view->frame;
+        tickCut_ = false;
+        view->previous_.reset();
+        Step(next, *group, *view, height, false);
+        if (active_ && !tickCut_ && before.lens.has_value() == view->frame.lens.has_value())
+            view->previous_ = before;
     }
 
     template <class Height> void Skip(Height&& height) {
@@ -243,6 +316,8 @@ class CameraSequencePlayer {
             for (const auto& step : history.subspan(1))
                 Evaluate(step.time, step.sample, *view, height);
         }
+        tickRate_ = 0;
+        view->previous_.reset();
         cut_ = true;
         return true;
     }
@@ -347,11 +422,13 @@ class CameraSequencePlayer {
                 const double sampleTime = at - (remaining - dt);
                 frame = rig_.Update(
                     float(dt), motion_.Sample(sampleTime, g.members), g.motion, g.aspect, height);
-                cut_ |= frame.cut;
+                if (frame.cut)
+                    tickCut_ = cut_ = true;
                 remaining -= dt;
             } while (remaining > 0);
         }
-        cut_ |= entering || (g.alternate != alternate_);
+        if (entering || g.alternate != alternate_)
+            tickCut_ = cut_ = true;
         alternate_ = g.alternate;
         frame.cut = false;
         return frame;
@@ -397,6 +474,7 @@ class CameraSequencePlayer {
     void Release(SequenceView& view, bool restore) {
         if (restore)
             view.frame = captured_;
+        view.previous_.reset();
         view.owned_ = false;
         cut_ = true;
     }
@@ -410,6 +488,10 @@ class CameraSequencePlayer {
     std::vector<uint32_t> states_, events_;
     size_t index_ = 0;
     double time_ = 0;
+    double tickOrigin_ = 0;
+    uint64_t tickIndex_ = 0;
+    uint32_t tickRate_ = 0;
+    bool tickCut_ = false;
     bool active_ = false, cut_ = false, paused_ = false, complete_ = false, alternate_ = false;
 };
 } // namespace tour

@@ -34,6 +34,86 @@ int main() {
     const Player::Bindings bind{1, 2, group, view};
     {
         auto story = sequence;
+        story.subtitles = {{0, 2, "A"}, {2, 4, "B"}};
+        auto optics = bank;
+        optics.shots[1].lensKeys = {{0, 40, {2, 1, 0, -1, 0}}, {4, 70, {16, 5, 6, 1, 1}}};
+        Player reel(story, optics);
+        assert(reel.Play(bind, floor));
+        assert(reel.TakeCut() && !view->CanInterpolate());
+        assert(reel.TakeMarkers() == std::vector<uint32_t>{1});
+        const auto start = view->frame;
+        assert(reel.NextTickTime() == 1. / 60);
+        reel.AdvanceTick(floor);
+        const auto end = view->frame;
+        assert(view->CanInterpolate() && end.lens && start.lens);
+        assert(view->Interpolated(0).eye == start.eye && view->Interpolated(1).eye == end.eye);
+        for (int draw = 0; draw < 5; ++draw) {
+            const auto inner = view->Interpolated(.5f);
+            assert(inner.eye == glm::mix(start.eye, end.eye, .5f));
+            assert(inner.target == glm::mix(start.target, end.target, .5f));
+            assert(inner.fovY == std::lerp(start.fovY, end.fovY, .5f));
+            assert(inner.lens->focusDistance ==
+                   std::lerp(start.lens->focusDistance, end.lens->focusDistance, .5f));
+            assert(inner.lens->blurRadius ==
+                   std::lerp(start.lens->blurRadius, end.lens->blurRadius, .5f));
+            assert(inner.lens->motionBlur ==
+                   std::lerp(start.lens->motionBlur, end.lens->motionBlur, .5f));
+            assert(inner.lens->exposureStops ==
+                   std::lerp(start.lens->exposureStops, end.lens->exposureStops, .5f));
+            assert(inner.lens->focusRange ==
+                   std::lerp(start.lens->focusRange, end.lens->focusRange, .5f));
+        }
+        assert(reel.Time() == 1. / 60 && !reel.TakeCut() && reel.TakeMarkers().empty());
+        reel.Pause(true);
+        reel.AdvanceTick(floor);
+        assert(reel.NextTickTime() == 1. / 60);
+        reel.Pause(false);
+        for (int tick = 2; tick < 120; ++tick) {
+            assert(reel.NextTickTime() == tick / 60.);
+            reel.AdvanceTick(floor);
+        }
+        assert(reel.CurrentSubtitle()->text == "A" && reel.TakeMarkers().empty());
+        reel.AdvanceTick(floor);
+        assert(reel.Time() == 2 && reel.CurrentSubtitle()->text == "B");
+        assert(reel.TakeCut() && !view->CanInterpolate() &&
+               view->Interpolated(0).eye == view->frame.eye);
+        assert((reel.TakeMarkers() == std::vector<uint32_t>{2, 3}));
+        for (int tick = 120; tick < 360; ++tick)
+            reel.AdvanceTick(floor);
+        assert(!reel.Active() && reel.TakeCompletion() && !view->CanInterpolate());
+        assert((reel.TakeMarkers() == std::vector<uint32_t>{4, 5, 6}));
+        assert(reel.Play(bind, floor));
+        reel.AdvanceTick(floor, 120);
+        assert(reel.Time() == 1. / 120);
+        assert(reel.Seek(.75, {}, floor) && !view->CanInterpolate());
+        reel.AdvanceTick(floor, 30);
+        assert(reel.Time() == .75 + 1. / 30);
+        reel.Advance(.125, floor);
+        assert(!view->CanInterpolate());
+        const double t = reel.Time();
+        reel.AdvanceTick(floor, 30);
+        assert(reel.Time() == t + 1. / 30);
+        reel.AdvanceTick(floor, 60);
+        assert(reel.Time() == t + 1. / 30 + 1. / 60);
+        bool invalid = false;
+        try {
+            reel.AdvanceTick(floor, 0);
+        } catch (const std::invalid_argument&) {
+            invalid = true;
+        }
+        assert(invalid);
+        invalid = false;
+        try {
+            (void)view->Interpolated(std::numeric_limits<float>::quiet_NaN());
+        } catch (const std::invalid_argument&) {
+            invalid = true;
+        }
+        assert(invalid);
+        reel.Stop();
+        assert(!view->CanInterpolate());
+    }
+    {
+        auto story = sequence;
         story.subtitles = {{0, 1, "First line", "Pier"},
                            {1, 2.5, "Through the cut"},
                            {4, 5, "We found them.\nBoth of them.", "Tower"}};
