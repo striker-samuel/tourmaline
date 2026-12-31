@@ -264,8 +264,11 @@ void PreviewCache::clearTrace() {
 }
 
 void PreviewCache::beginRefresh(uint64_t graph) {
-    if (traceGraph != graph)
+    cachedViewNode = -1;
+    if (traceGraph != graph) {
+        viewNode = -1;
         clearTrace();
+    }
     traceGraph = graph;
     picked = -1;
 }
@@ -299,7 +302,44 @@ std::vector<float> PreviewCache::traceValues() {
     const auto* point = traced();
     if (!point)
         return {};
-    const auto& pp = *point;
+    return valuesAt(*point);
+}
+
+bool PreviewCache::prepareFieldView() {
+    if (!ok || dirty || viewNode < 0 || !compiled.hasLayer)
+        return false;
+    if (cachedViewNode == viewNode)
+        return true;
+    const auto& ids = compiled.instrToNode;
+    // Accept can emit both a constant and a product. Inspect the final result.
+    const auto it = std::find(ids.rbegin(), ids.rend(), viewNode);
+    if (it == ids.rend()) {
+        viewNode = -1;
+        return false;
+    }
+    const size_t index = size_t(it.base() - ids.begin()) - 1;
+    auto sample = [&](const std::vector<PreviewPoint>& points, uint32_t budget,
+                      std::vector<float>& values) {
+        values.resize(points.size());
+        const MarkerSample visible{points.size(), budget};
+        for (size_t i = 0; i < points.size(); ++i) {
+            if (!visible.includes(points[i].id))
+                continue;
+            const auto v = valuesAt(points[i]);
+            if (index >= v.size())
+                return false;
+            values[i] = v[index];
+        }
+        return true;
+    };
+    if (!sample(accepted, MarkerSample::Accepted, acceptedField) ||
+        !sample(rejected, MarkerSample::Rejected, rejectedField))
+        return false;
+    cachedViewNode = viewNode;
+    return true;
+}
+
+std::vector<float> PreviewCache::valuesAt(const PreviewPoint& pp) {
     ::tour::DomainSample s;
     const auto* mask = paint.mask.valid() ? &paint.mask : nullptr;
     if (const auto cell = scatter.cells.find({pp.tile.x, pp.tile.z});

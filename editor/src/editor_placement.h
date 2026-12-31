@@ -485,6 +485,12 @@ struct PreviewCache {
     tour::DomainKind domainKind = tour::DomainKind::Grid;
     std::vector<PreviewPoint> accepted; // sorted (system order)
     std::vector<PreviewPoint> rejected; // capped sample
+    // Inspector state. No changes to the authored layer or its history.
+    int viewNode = -1;
+    int cachedViewNode = -1;
+    std::vector<float> acceptedField, rejectedField;
+    std::vector<float> valuesAt(const PreviewPoint& point);
+    bool prepareFieldView();
     uint32_t candidateTotal = 0;
     uint32_t meshTris = 0; // mesh domain extraction info
     double genMs = 0.0;

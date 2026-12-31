@@ -680,6 +680,7 @@ void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
     m_placement.finishPaint(true);
     m_placement.preview.scatter.anchor.reset();
     m_placement.preview.clearTrace();
+    m_placement.preview.viewNode = -1;
     m_placement.graphs.clear();
     m_placement.paintStamps.clear();
     m_placement.undoStack.clear();
