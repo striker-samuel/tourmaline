@@ -79,6 +79,18 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(third["status"], "different")
         self.assertTrue((self.root / "third" / "diff.png").is_file())
 
+    def test_failed_texture_pool_cannot_produce_a_baseline(self):
+        def renderer(argv, cwd, **kwargs):
+            kwargs["stdout"].write("Cannot preallocate streamed texture pool, lower --texture-budget-mb\n")
+            return self.writer()(argv, cwd, **kwargs)
+
+        rc, result = self.invoke(renderer=renderer)
+        self.assertEqual(rc, 1)
+        self.assertEqual(result["status"], "app_failed")
+        self.assertEqual(result["app_exit_code"], 0)
+        self.assertIsNone(result["capture"])
+        self.assertTrue((self.root / "output" / "capture.png").exists())
+
     def test_no_fresh_image_fails(self):
         rc, result = self.invoke({"out": "none"}, lambda *a, **k: SimpleNamespace(returncode=0))
         self.assertEqual(rc, 4)

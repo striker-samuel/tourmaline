@@ -278,6 +278,15 @@ def main(argv=None):
         if dest.resolve() == shot.resolve():
             raise CaptureError("capture destination conflicts with renderer output")
         shutil.copy2(shot, dest)
+        # A failed streaming pool can leave an apparently valid screenshot
+        # with every texture missing. Keep it for diagnosis, but don't publish
+        # a baseline fingerprint or report a passing comparison.
+        with log_file.open("rb") as log:
+            if any(b"Cannot preallocate streamed texture pool" in line for line in log):
+                report.update(status="app_failed", message="texture pool allocation failed (see app.log)")
+                (output_dir / "capture.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                _emit(report, args.json)
+                return 1
         metadata = _fingerprint(dest)
         report["capture"] = {"image": "capture.png", "source_image": str(shot),
                              "fresh_file_count": len(fresh), **metadata}
