@@ -526,3 +526,18 @@ baseline initializes state. Subsequent changes support `notify` (inbox),
 `refresh` (request safe editor refresh) or `ignore` (advance silently).
 Poll repeatedly to continue receiving changes. The CLI never loads models,
 runs game logic, discards local edits or replaces an open document.
+
+## Check local asset streams
+
+After an [editor checkout](asset_udp.md), send the following JSON line
+to WorldPages with the corresponding workspace open.
+
+```json
+{"op":"checkout-streams","scope":{"x":-1,"z":0},"asset":"33333333333333333333333333333333"}
+```
+
+The asset must appear on the working page. The command opens the adjacent
+`.leveldb.sqlite` cache read-only and looks up the project's exact workspace,
+snapshot and asset. It checks each stream's SHA-256 before reporting name,
+version, digest and byte size. Missing bindings, oversized streams or
+damaged bytes fail the inspection. The editor preview uses a smaller budget.

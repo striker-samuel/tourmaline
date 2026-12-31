@@ -7,6 +7,7 @@
 #include "editor_change_ui.h"
 #ifdef TOURMALINE_LEVEL_PAGES
 #include "editor_level_preview.h"
+#include <world_checkout.h>
 #include <world_repository.h>
 #ifdef TOURMALINE_WORLD_SERVICE
 #include <world_repository_ipc.h>
@@ -62,6 +63,7 @@ struct View {
     ShelfReview shelves;
     std::shared_ptr<ReviewedGroup> review;
     pages::Level observerLevel;
+    std::string observerFile;
     std::string moved;
     std::vector<Home> homes;
     Focus focus;
@@ -69,6 +71,9 @@ struct View {
     std::vector<std::string> pending;
     std::vector<pages::Notice> notices;
     std::vector<pages::Lease> leases;
+    bool checkoutAvailable{};
+    std::string inspectedAsset;
+    std::vector<std::string> streamSummary;
     std::vector<pages::Issue> issues;
     std::vector<NodeRow> nodes;
     std::string name, description, message;
@@ -195,10 +200,17 @@ const pages::Lease* owned(const View& view) {
             return &l;
     return nullptr;
 }
+void disconnectService(View& view) {
+    view.focus.watch.reset();
+    view.focus.service.clear();
+    view.leases.clear();
+    view.head = 0;
+}
 void loadLocal(View& out, const Home& home, const Command& cmd) {
     auto& focus = out.focus;
     out.name = home.label;
     out.observerLevel = home.info.level;
+    out.observerFile = home.file;
     auto& db = *out.observer;
     out.version = db.externalRevision();
     out.canUndo = db.canUndo();
@@ -371,9 +383,14 @@ void remote(View& out, const Home& home, const Command& cmd, const std::string& 
             out.message = grant.granted ? "Reservation granted."
                                         : "This page already has a conflicting reservation.";
         } else if (cmd.op == Op::Renew) {
-            client->renew(id, {{page, cmd.token}}, cmd.ttl);
-            out.outcome = "renewed";
-            out.message = "Reservation renewed.";
+            const auto renewed = client->renew(id, {{page, cmd.token}}, cmd.ttl);
+            require(renewed.size() == 1 && renewed[0].scope == page && renewed[0].workspace == id &&
+                        renewed[0].fence == cmd.token,
+                    "Reservation changed. Review it before publishing.");
+            const bool hold = std::string_view(cmd.target.data()) == "hold";
+            out.outcome = hold ? "holding" : "renewed";
+            out.message =
+                hold ? "Renewing while this page stays selected." : "Reservation renewed once.";
         } else {
             client->release(id, {{page, cmd.token}});
             out.outcome = "released";
@@ -567,13 +584,56 @@ View execute(const std::string& root,
     out.observer =
         std::make_shared<LocalDb>(home.file, home.info.level, f.id, LocalDb::Access::Inspect);
     loadLocal(out, home, cmd);
+    // Only an explicit refresh reads product bytes. The local page and
+    // immutable checkout revision decide the binding, never a UI path.
+    std::error_code cacheError;
+    out.checkoutAvailable = fs::is_regular_file(fs::u8path(home.file + ".sqlite"), cacheError);
+    if (cmd.op == Op::Refresh && cmd.target[0] && out.local && out.checkoutAvailable) {
+        const auto& nodes = out.local->working;
+        auto it = std::find_if(
+            nodes.begin(), nodes.end(), [&](auto& n) { return n.id == cmd.target.data(); });
+        if (it != nodes.end() && !it->asset.empty()) {
+            try {
+                pages::CheckoutCache cache(home.file, home.info);
+                out.inspectedAsset = it->asset;
+                const auto snapshot = out.local->snapshot;
+                int64_t budget = 32 * 1024 * 1024;
+                bool complete = true;
+                for (const auto& stream : cache.list(snapshot, it->asset)) {
+                    std::string line = stream.name + "   " + std::to_string(stream.size) + " B";
+                    if (stream.size > budget) {
+                        line += "   exceeds preview budget";
+                        complete = false;
+                    } else {
+                        auto data = cache.read(snapshot, it->asset, stream, budget);
+                        budget -= stream.size;
+                        line += "   verified";
+                        if (data.size() <= 65536 && !data.empty() && data.front() == '{') {
+                            auto summary = level_review::ModelSummary(data);
+                            if (!summary.empty())
+                                line += "\n" + summary;
+                        }
+                    }
+                    out.streamSummary.push_back(std::move(line));
+                }
+                out.outcome = out.streamSummary.empty() ? "asset_missing"
+                              : complete                ? "asset_verified"
+                                                        : "asset_partial";
+                if (out.streamSummary.empty())
+                    out.message = "No checkout for this asset at the selected revision.";
+            } catch (const std::exception& e) {
+                out.streamSummary.clear();
+                out.outcome = "asset_error";
+                out.message = e.what();
+            }
+        }
+    }
 #ifdef TOURMALINE_WORLD_SERVICE
     if (!out.focus.service.empty()) {
         try {
             remote(out, home, cmd, reason);
         } catch (const std::exception& e) {
-            out.focus.service.clear();
-            out.focus.watch.reset();
+            disconnectService(out);
             out.message += (out.message.empty() ? "" : " ") + std::string("Offline. ") + e.what();
             out.outcome = "offline";
         }
@@ -656,6 +716,81 @@ struct EditorApp::LevelPanel {
         bool reset{};
     };
     std::future<Check> check;
+#ifdef TOURMALINE_WORLD_SERVICE
+    // A hold never follows a selection to another page, service or fence.
+    struct Hold {
+        std::string workspace, service;
+        pages::Scope page;
+        int64_t fence;
+        int seconds;
+        bool operator==(const Hold&) const = default;
+        bool matches(const View& v) const {
+            auto* lease = owned(v);
+            return lease && v.focus.id == workspace && v.focus.service == service &&
+                   v.focus.page == page && lease->fence == fence;
+        }
+    };
+    struct Renewal {
+        Hold key;
+        int64_t expires{};
+        std::string error;
+    };
+    std::future<Renewal> renewal;
+    std::optional<Hold> hold, requested;
+    Clock::time_point nextRenew{};
+    void loseHold(const std::string& reason) {
+        hold.reset();
+        disconnectService(view);
+        outcome = "lease_lost";
+        message = "Reservation lost. Local edits kept. Reconnect before submitting. " + reason;
+    }
+    void tickHold(Clock::time_point now) {
+        if (hold && !hold->matches(view)) {
+            if (hold->workspace == view.focus.id && hold->page == view.focus.page &&
+                hold->service == view.focus.service)
+                loseHold("Reservation changed.");
+            else
+                hold.reset();
+        }
+        if (renewal.valid()) {
+            if (renewal.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                return;
+            auto result = renewal.get();
+            if (hold && *hold == result.key) {
+                if (!result.error.empty()) {
+                    loseHold(result.error);
+                    return;
+                }
+                for (auto& lease : view.leases)
+                    if (lease.workspace == hold->workspace && lease.scope == hold->page &&
+                        lease.fence == hold->fence)
+                        lease.expires = result.expires;
+            }
+        }
+        if (!hold || now < nextRenew || !view.observer)
+            return;
+        nextRenew = now + std::chrono::milliseconds(hold->seconds * 1000 / 3);
+        renewal = std::async(
+            std::launch::async,
+            [key = *hold,
+             info = pages::WorkspaceInfo{view.observerLevel, view.focus.id},
+             file = view.observerFile] {
+                Renewal result{key, 0, {}};
+                try {
+                    LocalDb reader(file, info.level, info.id, LocalDb::Access::Inspect);
+                    auto client = pages::ipc::Connect(key.service, info, reader.credential());
+                    auto rows = client->renew(key.workspace, {{key.page, key.fence}}, key.seconds);
+                    require(rows.size() == 1 && rows[0].scope == key.page &&
+                                rows[0].workspace == key.workspace && rows[0].fence == key.fence,
+                            "Reservation changed.");
+                    result.expires = rows[0].expires;
+                } catch (const std::exception& e) {
+                    result.error = e.what();
+                }
+                return result;
+            });
+    }
+#endif
     View view;
     std::future<View> task;
     Clock::time_point nextCheck{}, nextPoll{};
@@ -757,6 +892,8 @@ struct EditorApp::LevelPanel {
             message.clear();
             return nullptr;
         }
+        if (cmd.op == Op::Refresh && !automatic && placement(selected))
+            copy(cmd.target, selected);
         if (cmd.op == Op::Position) {
             if (!placement(selected) || cmd.token != review)
                 return "stale_placement";
@@ -811,6 +948,15 @@ struct EditorApp::LevelPanel {
             outcome = "pending";
             message.clear();
         }
+#ifdef TOURMALINE_WORLD_SERVICE
+        requested.reset();
+        if (cmd.op == Op::Renew && std::string_view(cmd.target.data()) == "hold")
+            requested =
+                Hold{view.focus.id, view.focus.service, view.focus.page, cmd.token, cmd.ttl};
+        if (cmd.op == Op::Renew || cmd.op == Op::Release || cmd.op == Op::Disconnect ||
+            cmd.op == Op::Connect || cmd.op == Op::Workspace)
+            hold.reset();
+#endif
         // Capture data only. This task has no EditorApp, rendering, UI or
         // live asset access and cannot publish into another project.
         task = std::async(
@@ -850,6 +996,11 @@ struct EditorApp::LevelPanel {
                 }
 #ifdef TOURMALINE_WORLD_SERVICE
                 shelfRecipient.clear();
+                if (requested && next.outcome == std::string_view("holding") &&
+                    requested->matches(next)) {
+                    hold = requested;
+                    nextRenew = now + std::chrono::milliseconds(hold->seconds * 1000 / 3);
+                }
 #endif
                 view = std::move(next);
                 if (!placement(selected) && view.local && !view.local->working.empty())
@@ -863,6 +1014,10 @@ struct EditorApp::LevelPanel {
             nextCheck = now + std::chrono::milliseconds(600);
             nextPoll = now + std::chrono::seconds(2);
         }
+#ifdef TOURMALINE_WORLD_SERVICE
+        if (app.m_showLevelPages)
+            tickHold(now);
+#endif
         if (draft || !app.m_showLevelPages || confirm.op != Op::Status || !view.observer)
             return;
         if (check.valid()) {
@@ -871,10 +1026,7 @@ struct EditorApp::LevelPanel {
             const auto update = check.get();
             if (update.source == view.observer) {
                 if (!update.error.empty()) {
-                    view.focus.watch.reset();
-                    view.focus.service.clear();
-                    view.leases.clear();
-                    view.head = 0;
+                    disconnectService(view);
                     outcome = "offline";
                     message = "Subscription interrupted. " + update.error;
                 } else if (update.reset) {
@@ -1518,6 +1670,16 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem("Asset updates")) {
+                if (const auto* node = placement(selected);
+                    view.checkoutAvailable && node && !node->asset.empty()) {
+                    ImGui::TextUnformatted(node->name.c_str());
+                    button("Check cached streams", Op::Refresh);
+                    if (view.inspectedAsset == node->asset) {
+                        for (const auto& line : view.streamSummary)
+                            ImGui::TextWrapped("%s", line.c_str());
+                    }
+                    ImGui::Separator();
+                }
 #ifdef TOURMALINE_WORLD_SERVICE
                 if (f.watch) {
                     ImGui::Text("Watching %s at snapshot %lld",
@@ -1665,9 +1827,20 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                 ImGui::SetNextItemWidth(220);
                 ImGui::SliderInt("Duration", &ttl, 1, 3600, "%d s", ImGuiSliderFlags_AlwaysClamp);
                 if (owned(view)) {
-                    button("Renew", Op::Renew);
+                    if (hold) {
+                        if (ImGui::Button("Stop auto-renew"))
+                            hold.reset();
+                    } else {
+                        button("Renew", Op::Renew);
+                        ImGui::SameLine();
+                        if (ImGui::Button("Auto-renew"))
+                            invoke(command(Op::Renew, "hold"));
+                    }
                     ImGui::SameLine();
                     button("Release", Op::Release);
+                    if (hold)
+                        ImGui::TextDisabled("Auto-renewing this page every %.1f s",
+                                            hold->seconds / 3.f);
                 } else {
                     ImGui::SetNextItemWidth(280);
                     ImGui::InputText("Reason", reason, sizeof(reason));

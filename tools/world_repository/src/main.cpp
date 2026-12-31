@@ -6,9 +6,11 @@
 #include "codec.h"
 #include "ledger_maintenance.h"
 #include "level_snapshot.h"
+#include <world_checkout.h>
 #ifdef TOURMALINE_WORLD_SERVICE
 #include "world_repository_ipc.h"
 #endif
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <limits>
@@ -138,6 +140,27 @@ struct Client {
         }
         if (op == "status")
             return Json{{"identity", info}, {"pages", ws->pages()}, {"pending", ws->pending()}};
+        if (op == "checkout-streams") {
+            const auto page = ws->read(scope(req.at("scope")));
+            const auto uid = req.at("asset").get<std::string>();
+            need(page && !uid.empty() &&
+                     std::any_of(page->working.begin(),
+                                 page->working.end(),
+                                 [&](const Node& n) { return n.asset == uid; }),
+                 "Select a cached page asset");
+            CheckoutCache cache(file, info);
+            auto rows = cache.list(page->snapshot, uid);
+            need(!rows.empty(), "No checkout for this asset at the cached revision");
+            auto result = Json::array();
+            for (const auto& stream : rows) {
+                cache.read(page->snapshot, uid, stream, 512 * 1024 * 1024);
+                result.push_back({{"name", stream.name},
+                                  {"version", stream.version},
+                                  {"sha256", stream.digest},
+                                  {"size", stream.size}});
+            }
+            return result;
+        }
         if (op == "read") {
             auto s = scope(req.at("scope"));
             auto page = ws->read(s);

@@ -417,9 +417,25 @@ class EditorCheckoutTests(unittest.TestCase):
                 manifest = self.client.pin_manifest(
                     dict(manifest, at=1, products=pins), archive, first)
                 streams = self.client.bind_files(manifest, self.root)
-                self.client.checkout(manifest, self.cache, lambda sha: streams[sha][0].read_bytes(),
-                                     second, [self.page])
-                self.assertEqual(len(self.cache.inventory(self.level["project"])), 2)
+                from contextlib import closing
+                with closing(self.client.AssetCache(str(files[1]) + ".sqlite")) as cache:
+                    self.client.checkout(manifest, cache, lambda sha: streams[sha][0].read_bytes(),
+                                         second, [self.page])
+                    self.assertEqual(len(cache.inventory(self.level["project"])), 2)
+                    checked = second("checkout-streams", scope=self.page, asset=uid)
+                    self.assertEqual([row["name"] for row in checked], ["main"])
+                    self.assertEqual(checked[0]["sha256"], manifest["streams"][0]["sha256"])
+                    with cache.db:
+                        cache.db.execute("UPDATE blobs SET data=X'00'")
+                    with self.assertRaisesRegex(RuntimeError, "digest mismatch"):
+                        second("checkout-streams", scope=self.page, asset=uid)
+                    # Simulate an incomplete copy made outside the cache API.
+                    cache.db.execute("PRAGMA foreign_keys=OFF")
+                    with cache.db:
+                        cache.db.execute("DELETE FROM streams")
+                    cache.db.execute("PRAGMA foreign_keys=ON")
+                    with self.assertRaisesRegex(RuntimeError, "Incomplete checkout"):
+                        second("checkout-streams", scope=self.page, asset=uid)
                 self.assertEqual(second("read", scope=self.page)["working"][0]["name"], "Oak")
             finally:
                 server.terminate()

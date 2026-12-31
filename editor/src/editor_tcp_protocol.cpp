@@ -313,6 +313,8 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
         return false;
     if (n == 7 && op == "release")
         return set(Op::Release, {});
+    if (n == 8 && op == "hold")
+        return duration(args[7]) && set(Op::Renew, "hold");
     return n == 8 && op == "renew" && duration(args[7]) && set(Op::Renew, {});
 }
 

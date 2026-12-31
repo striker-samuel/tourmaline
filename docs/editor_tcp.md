@@ -2082,7 +2082,7 @@ paths, secret keys or a remote host.
 | `review-group WS X Z` | Review the applied undo groups linked to the selected page. |
 | `group-at REVIEW N` | Inspect linked page N in the current group, including signed coordinates, base snapshot and generation, before and after node counts and the changed flag. |
 | `commit-group WS REVIEW` | Freeze all reviewed pages together, with known exclusive fences. |
-| `open`, `close`, `refresh` | Show, hide or refresh the panel. |
+| `open`, `close`, `refresh` | Show, hide or refresh the panel. Explicit refresh checks the selected placement in an adjacent [private checkout](asset_udp.md). Inspect status for `asset_verified`, `asset_partial` (32 MiB budget), `asset_missing` or `asset_error`. |
 | `workspace WS`, `page WS X Z`, `compare ATTEMPT` | Select a private workspace, cached page or pending change. |
 | `connect NAME`, `disconnect` | Use a same-user local service. |
 | `sync WS X Z REVISION` | Fetch an exact revision. |
@@ -2097,7 +2097,8 @@ paths, secret keys or a remote host.
 | `merge WS ATTEMPT` | When `mergeable=1`, combine independent edits in one local undo group. Expect `outcome=merged`. A conflicting field or changed working copy prevents the merge. |
 | `keep-local WS ATTEMPT`, `take-incoming WS ATTEMPT` | Resolve the entire selected group. Take incoming discards the reviewed local version. |
 | `reserve WS X Z TTL`, `exclusive WS X Z TTL` | Request a lease for the selected page, for 1 to 3600 seconds. |
-| `renew WS X Z FENCE TTL`, `release WS X Z FENCE` | Use the exact returned fence. |
+| `renew WS X Z FENCE TTL`, `release WS X Z FENCE` | Use the exact returned fence. Renew once or release the reservation. |
+| `hold WS X Z FENCE TTL` | Renew now and then every TTL/3 seconds while the panel stays open on this page. Expect `holding`. Loss produces `lease_lost`, disconnects and preserves private edits. A manual renew stops automatic renewal. |
 | `preview WS ID` | Read the latest matching inbox item into the isolated file preview. A stale registry or invalid file returns `outcome=deferred`. |
 | `watch WS X Z POLICY`, `unwatch`, `dismiss WS ID` | Watch the cached snapshot with `notify`, `refresh` or `ignore`, stop watching, or dismiss an inbox row. |
 

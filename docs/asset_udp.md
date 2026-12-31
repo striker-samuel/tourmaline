@@ -205,7 +205,33 @@ entries. Only a successful receipt supplies the fences for editing.
    ledger can leave leases active until their expiry. Submit explicitly and
    release when finished. Local edits remain possible after expiry, while
    publication with a stale fence fails. Refresh the host manifest after a
-   publication. The GUI does not yet consume this checkout or renew leases.
+   publication.
+
+### Inspect a checkout in the editor
+
+For a project with an existing workspace under `.tourmaline/workspaces`,
+place the private cache beside the workspace with the suffix `.sqlite`.
+For example, run this from the project directory with the tools on PYTHONPATH.
+
+```sh
+python -m tools.editor_checkout join --server 8766 --workspace .tourmaline/workspaces/west.leveldb --cache .tourmaline/workspaces/west.leveldb.sqlite --lock -1 0
+```
+
+Open **Workspace → Level pages**, select the workspace, page and placement,
+then choose **Asset updates → Check cached streams**. The editor checks
+the selected asset at the exact local page revision, with a combined 32 MiB
+read budget. Larger streams are listed as unverified. Small glTF JSON
+documents also show mesh and node counts. Automatic polling never reads
+payloads. This inspection leaves the live scene and project files unchanged.
+
+On **Reservations**, connect to the same local service. Select an owned
+reservation, set its duration and click **Auto-renew**. Keep the panel open
+on that page. It renews the same fence every third of the requested duration.
+Use one renewal owner per reservation. Use **Stop auto-renew** to let the
+lease expire, or **Release** to relinquish it. On loss, the panel goes
+offline and keeps local edits and undo history. Reconnect and review the
+current page before submitting. Other pages in a multi-page checkout need
+their own renewal or the CLI group holder.
 
 The private SQLite cache holds the project GUID, asset UID, opaque version,
 stream name, SHA-256 and complete mesh, texture or other bytes. Use

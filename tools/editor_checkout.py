@@ -38,6 +38,11 @@ class AssetCache:
                 project TEXT, uid TEXT, version TEXT, name TEXT, digest TEXT NOT NULL,
                 PRIMARY KEY(project, uid, version, name),
                 FOREIGN KEY(project, digest) REFERENCES blobs(project, digest));
+            CREATE TABLE IF NOT EXISTS checkout_streams(
+                project TEXT, workspace TEXT, at_revision INTEGER, uid TEXT, name TEXT,
+                version TEXT, digest TEXT NOT NULL,
+                PRIMARY KEY(project,workspace,at_revision,uid,name),
+                FOREIGN KEY(project,uid,version,name) REFERENCES streams(project,uid,version,name));
         """)
 
     def close(self):
@@ -51,6 +56,22 @@ class AssetCache:
         if row and hashlib.sha256(row[1]).hexdigest() == row[0]:
             return row[1]
         return None
+
+    def pin_checkout(self, project, workspace, revision, streams):
+        # The editor may only pick the exact version reviewed at this snapshot.
+        # Never use the most recently downloaded stream as an implicit update.
+        with self.db:
+            for stream in streams:
+                key = (project, workspace, revision, stream["uid"], stream["name"])
+                value = (stream["version"], stream["sha256"])
+                self.db.execute("INSERT OR IGNORE INTO checkout_streams VALUES(?,?,?,?,?,?,?)",
+                                (*key, *value))
+                found = self.db.execute("""
+                    SELECT version,digest FROM checkout_streams
+                    WHERE project=? AND workspace=? AND at_revision=? AND uid=? AND name=?
+                """, key).fetchone()
+                if found != value:
+                    raise ValueError("checkout changed at the same revision")
 
     def inventory(self, project):
         return self.db.execute("""
@@ -377,7 +398,8 @@ def world_pages(executable, workspace, pipe):
 
 
 def checkout(manifest, cache, download, call, pages):
-    identity = call("status")["identity"]["level"]
+    workspace = call("status")["identity"]
+    identity = workspace["level"]
     if identity != manifest["level"] or call("head") != manifest["at"]:
         raise ValueError("wrong workspace or stale world manifest")
     if not pages or any(page not in manifest["pages"] for page in pages):
@@ -408,6 +430,9 @@ def checkout(manifest, cache, download, call, pages):
     try:
         if call("head") != manifest["at"]:
             raise ValueError("world changed during checkout")
+        if workspace.get("id"):
+            cache.pin_checkout(identity["project"], workspace["id"], manifest["at"],
+                               manifest["streams"])
     except Exception:
         call("release", fences=fences)
         raise
