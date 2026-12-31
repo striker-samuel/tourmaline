@@ -320,7 +320,7 @@ enum class Lighting {
     Glyphs
 };
 enum class Channel { Ecotope, Density, Coverage, Mix };
-enum class Pin { Current, Clear, Pick, Map, Id, Value };
+enum class Pin { Current, Clear, Pick, Map, Id, Value, Rejected };
 enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
 enum class View {
     Current,
@@ -441,7 +441,7 @@ struct Action {
     Knob knob;
     Source source;
     PrototypeRequest prototype;
-    enum class GraphOp { Inspect, Move, Bundle, Add, Insert, Preview } graphOp{};
+    enum class GraphOp { Inspect, Move, Bundle, Add, Insert, Preview, Expose, Hide } graphOp{};
     uint64_t moveGraph{}; // Guard a graph edit against a change of active graph.
     std::array<uint32_t, 4> stable{};
     std::array<PenContact, maxContacts> contacts{};
@@ -662,6 +662,8 @@ struct PinInfo {
     int index = -1;
     uint32_t prototype{}, candidate{};
     Triple position{};
+    bool rejected{};
+    float density{}, threshold{};
 };
 struct PinValue {
     std::array<uint32_t, 4> stable{};

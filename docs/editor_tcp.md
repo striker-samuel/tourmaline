@@ -1076,6 +1076,7 @@ stays the same.
 | `graph S [CURSOR]` | Read one node, its canvas position and pin names in the active Placement Graph. |
 | `graph S add GRAPH KIND X Y` | Add one registered node at canvas coordinates. Use the schema token without `placement.`, such as `noise`. |
 | `graph S insert GRAPH TARGET INPUT KIND` | Insert a field on the wire feeding an input. Use `slope` for Multiply by slope. Undo restores the original branch in one step. |
+| `graph S control GRAPH NODE KNOB on\|off` | Expose or unpin a named knob in Layer controls. Change its value with the normal knob command. |
 | `graph S preview GRAPH NODE` | View a connected field in the active overlay. Zero restores Final layer. The reply reports `preview=-1` for Final layer. Preview changes do not edit the asset. |
 | `graph S move GRAPH NODE X Y` | Move a placement node to an absolute canvas position in one undo step. |
 | `prototype S GRAPH NODE [ROW]` | Read a prototype's weight and spacing radius. Omit the row to read row zero and the total count. |
@@ -1088,6 +1089,7 @@ stays the same.
 | `pin S pick U V` | Pin a displayed dot in the primary viewport. |
 | `pin S map X Z PX_PER_M` | Pin a Scatter dot on a virtual World Map centered at XZ. |
 | `pin S id HEX32` | Pin an accepted placement by the stable ID reported by `nearby`. |
+| `pin S rejected INDEX` | Pin a sampled rejection and read its density and random threshold. A missing sample does not imply acceptance. |
 | `pin S value I` | Read instruction I of the pinned placement’s graph trace. |
 | `terrain S X Z` | Read editable ground height, surface normal, height sample spacing, resolved mask bytes and painted palette weights at world XZ. |
 | `ecotope S INDEX` | Read a terrain palette row by zero-based index. Returns a percent-encoded name, truncation flag and heath and wetland bytes. |

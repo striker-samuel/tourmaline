@@ -568,8 +568,13 @@ void EditorApp::EvaluatePlacement(uint64_t graph,
                                                    : ::tour::SampleMeshSurface(meshStorage, id)));
         std::vector<float> values = ::tour::EvaluateProgram(cr.program, s, lb.ecotope);
         if (!::tour::AcceptCandidate(values[cr.program.acceptIndex], id, cr.config.densityScale)) {
-            pv.rejected.push_back({s.p, 0, i, id, {},
-                ::tour::QuantizeDensity(values[cr.program.acceptIndex] * cr.config.densityScale)});
+            pv.rejected.push_back(
+                {s.p,
+                 0,
+                 i,
+                 id,
+                 {},
+                 ::tour::QuantizeDensity(values[cr.program.acceptIndex] * cr.config.densityScale)});
             ++shown;
         }
     }

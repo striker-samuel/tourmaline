@@ -386,6 +386,9 @@ void TestAcceptScale() {
               "pe.field.density");
         pv.viewNode = 3;
         Check(pv.prepareFieldView() && pv.acceptedField.front() == .25f, "pe.field.accept-product");
+        Check(pv.pinRejected(0) && !pv.traced() &&
+                  pv.traceValues().at(pv.compiled.program.acceptIndex) == .25f,
+              "pe.field.trace-rejected-product");
         pv.viewNode = 999;
         Check(!pv.prepareFieldView() && pv.viewNode == -1, "pe.field.deleted");
         pv.viewNode = 2;
@@ -523,17 +526,19 @@ void TestKnobHistory() {
         ed.addGraph("Forest");
         ed.preview.dirty = false;
         Check(ed.exposeKnob(2, "value", true) && !ed.exposeKnob(2, "value", true) &&
-                  !ed.exposeKnob(2, "out", true) && !ed.preview.dirty, "pe.controls.pin");
+                  !ed.exposeKnob(2, "out", true) && !ed.preview.dirty,
+              "pe.controls.pin");
         GraphDoc loaded;
-        Check(ParseGraph(SerializeGraph(*ed.current()), loaded) &&
-                  loaded.find(2)->exposes("value"), "pe.controls.reopen");
+        Check(ParseGraph(SerializeGraph(*ed.current()), loaded) && loaded.find(2)->exposes("value"),
+              "pe.controls.reopen");
         PNode duplicate;
         Check(ParseNode("n placement.density control=value control=bad control=value", duplicate) &&
-                  duplicate.controls.size() == 1, "pe.controls.schema");
+                  duplicate.controls.size() == 1,
+              "pe.controls.schema");
         Check(ed.editKnob(2, "value", .25f) == KnobEdit::Changed &&
                   ed.exposeKnob(2, "value", false) && !ed.current()->find(2)->exposes("value") &&
-                  ReadKnobAs<float>(*ed.current()->find(2), "value") == .25f &&
-                  ed.undo() && ed.current()->find(2)->exposes("value") && ed.undo() &&
+                  ReadKnobAs<float>(*ed.current()->find(2), "value") == .25f && ed.undo() &&
+                  ed.current()->find(2)->exposes("value") && ed.undo() &&
                   ReadKnobAs<float>(*ed.current()->find(2), "value") == .5f,
               "pe.controls.undo-and-unpin");
         ed.current()->removeNode(2);

@@ -1058,6 +1058,11 @@ Request control(Text rest, Text token, bool& authorized) {
             return {bad, {}};
     } else if (cmd == "scatter" && coords(2, 2)) {
         a.verb = Verb::Scatter;
+    } else if (cmd == "graph" && n == 7 && args[2] == "control" && number(args[3], a.moveGraph) &&
+               a.moveGraph && number(args[4], a.cursor) && a.cursor > 0 && a.cursor <= UINT32_MAX &&
+               graphName(args[5], a.term) && (args[6] == "on" || args[6] == "off")) {
+        a.verb = Verb::Graph;
+        a.graphOp = args[6] == "on" ? Action::GraphOp::Expose : Action::GraphOp::Hide;
     } else if (cmd == "graph" && n == 7 && args[2] == "add" && number(args[3], a.moveGraph) &&
                a.moveGraph && graphName(args[4], a.term) && coords(5, 2) &&
                std::abs(a.points[0]) <= 1e6f && std::abs(a.points[1]) <= 1e6f) {
@@ -1145,6 +1150,9 @@ Request control(Text rest, Text token, bool& authorized) {
         else if (args[2] == "map" && coords(3, 3) && a.points[2] >= .00001f &&
                  a.points[2] <= 4096.f)
             a.pin = Pin::Map;
+        else if (args[2] == "rejected" && n == 4 && number(args[3], a.cursor) && a.cursor >= 0 &&
+                 a.cursor <= INT32_MAX)
+            a.pin = Pin::Rejected;
         else if (args[2] == "value" && n == 4 && number(args[3], a.cursor) && a.cursor >= 0 &&
                  a.cursor < UINT32_MAX)
             a.pin = Pin::Value;
@@ -1996,6 +2004,11 @@ std::string format(const Result& r) {
         if (!q->stable)
             return prefix + " state=none\n";
         const auto id = " stable=" + stableId(*q->stable);
+        if (q->rejected)
+            return prefix + " state=rejected" + id + " index=" + std::to_string(q->index) +
+                   " candidate=" + std::to_string(q->candidate) +
+                   " density=" + decimal(q->density) + " threshold=" + decimal(q->threshold) +
+                   " position=" + vec(q->position) + "\n";
         if (q->index < 0)
             return prefix + " state=missing" + id + "\n";
         return prefix + " state=ready" + id + " index=" + std::to_string(q->index) +

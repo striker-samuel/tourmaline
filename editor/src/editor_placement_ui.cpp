@@ -1014,7 +1014,8 @@ void EditorApp::DrawPlacementGraph() {
     // Side panel: params + trace.
     ImGui::BeginChild("##ppanel", ImVec2(-1, -traceH), true);
     {
-        if (std::any_of(doc->nodes.begin(), doc->nodes.end(),
+        if (std::any_of(doc->nodes.begin(),
+                        doc->nodes.end(),
                         [](const auto& entry) { return !entry.second.controls.empty(); }) &&
             ImGui::CollapsingHeader("Layer controls", ImGuiTreeNodeFlags_DefaultOpen)) {
             const attr::ScopedID section{"layerControls"};
@@ -1023,8 +1024,8 @@ void EditorApp::DrawPlacementGraph() {
                 if (node.controls.empty())
                     continue;
                 const attr::ScopedID source{int(id)};
-                const std::string label = std::string(DisplayName(node.kind)) + " #" +
-                                          std::to_string(id);
+                const std::string label =
+                    std::string(DisplayName(node.kind)) + " #" + std::to_string(id);
                 if (ImGui::Selectable(label.c_str(), m_placement.selected == int(id))) {
                     m_placement.selected = int(id);
                     m_placement.selectedLink = -1;
@@ -1041,8 +1042,8 @@ void EditorApp::DrawPlacementGraph() {
                         const auto key = ImGui::GetID("drag");
                         const bool edit = DrawKnob(*knob, *value);
                         bool active = !ImGui::IsItemActivated() && storage->GetBool(key);
-                        if (edit && m_placement.editKnob(id, name, *value, !active) ==
-                                        KnobEdit::Changed) {
+                        if (edit &&
+                            m_placement.editKnob(id, name, *value, !active) == KnobEdit::Changed) {
                             active = true;
                             storage->SetBool(key, true);
                         }
@@ -1178,14 +1179,26 @@ void EditorApp::DrawPlacementGraph() {
                 const auto& pp = *point;
                 const char* domain = "Grid";
                 switch (pv.compiled.domainKind) {
-                case DomainKind::MeshSurface: domain = "Mesh surface"; break;
-                case DomainKind::Heightfield: domain = "Terrain"; break;
-                case DomainKind::PointCloud: domain = "Point cloud"; break;
-                default: break;
+                case DomainKind::MeshSurface:
+                    domain = "Mesh surface";
+                    break;
+                case DomainKind::Heightfield:
+                    domain = "Terrain";
+                    break;
+                case DomainKind::PointCloud:
+                    domain = "Point cloud";
+                    break;
+                default:
+                    break;
                 }
                 ImGui::TextWrapped("%s / %s / tile (%d, %d, %d) / seed %llu / candidate %u",
-                    doc->name.c_str(), domain, pp.tile.x, pp.tile.y, pp.tile.z,
-                    static_cast<unsigned long long>(pv.compiled.seed), pp.candidate);
+                                   doc->name.c_str(),
+                                   domain,
+                                   pp.tile.x,
+                                   pp.tile.y,
+                                   pp.tile.z,
+                                   static_cast<unsigned long long>(pv.compiled.seed),
+                                   pp.candidate);
                 char idb[96];
                 std::snprintf(idb,
                               sizeof(idb),
@@ -1194,20 +1207,24 @@ void EditorApp::DrawPlacementGraph() {
                               pp.id.w[1],
                               pp.id.w[2],
                               pp.id.w[3]);
-                ImGui::TextWrapped("Position (%.2f, %.2f, %.2f) / ID %s",
-                                   pp.p.x, pp.p.y, pp.p.z, idb);
+                ImGui::TextWrapped(
+                    "Position (%.2f, %.2f, %.2f) / ID %s", pp.p.x, pp.p.y, pp.p.z, idb);
                 const auto values = pv.traceValues();
                 const auto accept = pv.compiled.program.acceptIndex;
                 if (rejected >= 0 || accept < values.size()) {
-                    const float density = rejected >= 0 ? pp.rejectedDensity :
-                        QuantizeDensity(values[accept] * pv.compiled.config.densityScale);
+                    const float density =
+                        rejected >= 0
+                            ? pp.rejectedDensity
+                            : QuantizeDensity(values[accept] * pv.compiled.config.densityScale);
                     ImGui::TextWrapped("%s / density %.6f / fixed threshold %.6f",
-                        rejected >= 0 ? "Rejected by density" : "Accepted",
-                        density, Random01(pp.id, RandomChannel::Density));
+                                       rejected >= 0 ? "Rejected by density" : "Accepted",
+                                       density,
+                                       Random01(pp.id, RandomChannel::Density));
                 }
                 if (rejected < 0)
                     ImGui::Text("Prototype %u", pp.proto);
-                if (!values.empty() && ImGui::BeginTable("##ptracevals",
+                if (!values.empty() &&
+                    ImGui::BeginTable("##ptracevals",
                                       2,
                                       ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
                     ImGui::TableSetupColumn("Node");
@@ -1239,10 +1256,10 @@ void EditorApp::DrawPlacementGraph() {
                     ImGui::EndTable();
                 }
             } else {
-                ImGui::TextDisabled(pv.traceId
-                                        ? "Pinned ID is outside the current samples. Enable Rejected "
-                                          "or return to the original tile to check again."
-                                        : "Shift-click a Scatter dot or enter a Trace index.");
+                ImGui::TextDisabled(
+                    pv.traceId ? "Pinned ID is outside the current samples. Enable Rejected "
+                                 "or return to the original tile to check again."
+                               : "Shift-click a Scatter dot or enter a Trace index.");
             }
         }
     }

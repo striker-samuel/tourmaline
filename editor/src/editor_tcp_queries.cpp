@@ -133,7 +133,19 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             };
             const auto kind = it->second.kind;
             out.node = it->first;
-            if (a.graphOp == Op::Bundle) {
+            if (a.graphOp == Op::Expose || a.graphOp == Op::Hide) {
+                const auto* type = placement::PlacementType(kind);
+                if (!type || kind == placement::NodeKind::RayWorld ||
+                    !type->findKnob(a.term.data()))
+                    return {"invalid_knob"};
+                const bool enabled = a.graphOp == Op::Expose;
+                if (it->second.exposes(a.term.data()) != enabled) {
+                    if (!m_placement.exposeKnob(id, a.term.data(), enabled))
+                        return {"inactive_knob"};
+                    SetTourDirty(true);
+                    out.changed = true;
+                }
+            } else if (a.graphOp == Op::Bundle) {
                 const auto edit = m_placement.editRayBundle(out.node, a.term.data());
                 if (edit == placement::KnobEdit::Invalid)
                     return {"invalid_bundle"};
@@ -359,8 +371,11 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             std::copy(a.stable.begin(), a.stable.end(), id.w);
             if (!preview.pin(preview.indexOf(id)))
                 return {"no_marker"};
+        } else if (a.pin == Pin::Rejected) {
+            if (!preview.pinRejected(int(a.cursor)))
+                return {"no_marker"};
         } else if (a.pin == Pin::Value) {
-            if (!preview.traced())
+            if (!preview.traced() && preview.rejectedIndex() < 0)
                 return {"no_trace"};
             const auto values = preview.traceValues();
             const auto slot = size_t(a.cursor);
@@ -387,6 +402,14 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             out.position = xyz(point->p);
             out.prototype = point->proto;
             out.candidate = point->candidate;
+        } else if (const auto i = preview.rejectedIndex(); i >= 0) {
+            const auto& sample = preview.rejected[size_t(i)];
+            out.index = i;
+            out.position = xyz(sample.p);
+            out.candidate = sample.candidate;
+            out.rejected = true;
+            out.density = sample.rejectedDensity;
+            out.threshold = tour::Random01(sample.id, tour::RandomChannel::Density);
         }
         return result;
     }

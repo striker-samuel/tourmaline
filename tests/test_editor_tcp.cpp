@@ -573,6 +573,11 @@ void nodeProtocol(const auto& action) {
     assert(action("v2 pin 3").action->pin == Pin::Current);
     assert(action("v2 pin 3 clear").action->pin == Pin::Clear);
     assert(action("v2 pin 3 value 0").action->pin == Pin::Value);
+    assert(action("v2 pin 3 rejected 12").action->pin == Pin::Rejected);
+    assert(!action("v2 pin 3 rejected -1").action);
+    assert(action("v2 graph 3 control 2 5 scale on").action->graphOp == Action::GraphOp::Expose);
+    assert(action("v2 graph 3 control 2 5 scale off").action->graphOp == Action::GraphOp::Hide);
+    assert(!action("v2 graph 3 control 2 5 scale toggle").action);
     assert(action("v2 pin 3 pick .2 .3").action->pin == Pin::Pick);
     assert(action("v2 pin 3 map -415 -8801 4").action->pin == Pin::Map);
     const auto pin = action("v2 pin 3 id 000000000000002aFEDcba9800000001").action;

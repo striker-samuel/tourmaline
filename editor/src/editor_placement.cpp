@@ -319,6 +319,8 @@ const PreviewPoint* PreviewCache::traced() const {
 
 std::vector<float> PreviewCache::traceValues() {
     const auto* point = traced();
+    if (const auto i = rejectedIndex(); i >= 0)
+        point = &rejected[size_t(i)];
     if (!point)
         return {};
     return valuesAt(*point);
@@ -696,9 +698,13 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
                 const auto values = tour::EvaluateProgram(program, s, binding.ecotope);
                 if (!tour::AcceptCandidate(
                         values[program.acceptIndex], stable, binding.config.densityScale))
-                    cell.rejected.push_back({s.p, 0, i, stable, work.tile,
-                        tour::QuantizeDensity(values[program.acceptIndex] *
-                                              binding.config.densityScale)});
+                    cell.rejected.push_back({s.p,
+                                             0,
+                                             i,
+                                             stable,
+                                             work.tile,
+                                             tour::QuantizeDensity(values[program.acceptIndex] *
+                                                                   binding.config.densityScale)});
             }
         }
     });
