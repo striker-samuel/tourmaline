@@ -248,7 +248,10 @@ Open World Channels and wait for `resolution S` to report a source. Query
    for float metres. Append `all` for the four masks and `flip` for reversed Z.
 2. Poll until `job=exported`. The output is in
    `.tourmaline/terrain-exchange/<id>` under the project. Edit the maps.
-3. `exchange S review` starts a dry run. Wait for `job=reviewed`. Check
+3. `exchange S review` starts a dry run with exact sample comparison.
+   For a height PNG edited in Photoshop CS6, use `exchange S review photoshop`
+   to preserve samples affected only by its 16-bit rounding. The copy reuses
+   that review mode. Wait for `job=reviewed`. Check
    `tiles`, changed height samples in `height` and changed mask channel
    samples in `masks`.
 4. `exchange S copy` requires a review with changes. Poll for `job=copied`

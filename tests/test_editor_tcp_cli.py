@@ -184,6 +184,7 @@ class EditorClientTests(unittest.TestCase):
             ("exchange 3", "v2 exchange 3"),
             ("exchange 3 export tiff all flip", "v2 exchange 3 export tiff all flip"),
             ("exchange 3 review", "v2 exchange 3 review"),
+            ("exchange 3 review photoshop", "v2 exchange 3 review photoshop"),
             ("exchange 3 copy", "v2 exchange 3 copy"),
             ("resolution 3", "v2 resolution 3"),
             ("resolution 3 grid 6144", "v2 resolution 3 grid 6144"),

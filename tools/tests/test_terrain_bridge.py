@@ -58,6 +58,43 @@ class TerrainBridgeTests(unittest.TestCase):
         data[rect] = value
         Image.fromarray(data).save(path)
 
+    def test_cs6_png_conversion_and_review(self):
+        # Expected values from an invert/invert/save of a grayscale CS6 ramp.
+        ramp = np.arange(65536, dtype=np.uint16)
+        expected = np.arange(65536, dtype=np.uint16)
+        expected[1:32768:2] += 1
+        expected[32770::2] -= 1
+        np.testing.assert_array_equal(bridge.photoshop_height(ramp), expected)
+        before = self.snapshot()
+        bridge.export_maps(self.root, self.folder, layers=["height", "coverage"], flip_z=True)
+        path = self.folder / "height.png"
+        original = pixels(path)
+        cs6 = expected[original]
+        Image.fromarray(cs6).save(path)
+        plain = bridge.import_maps(self.root, self.folder, dry_run=True)
+        self.assertEqual(plain["changed_pixels"]["height"], 2 * 1024**2)
+        clean = bridge.import_maps(self.root, self.folder, dry_run=True, photoshop=True)
+        self.assertEqual(clean["tiles"], [])
+
+        # Keep a deliberate one-step edit opposite to the measured rounding,
+        # and a second sample over the tile seam. Leave mask changes untouched.
+        cs6[1023, 1023:1025] = [0, 32769]
+        Image.fromarray(cs6).save(path)
+        self.edit("coverage", (0, 0), 254)
+        reviewed = bridge.import_maps(self.root, self.folder, dry_run=True, photoshop=True)
+        self.assertEqual(reviewed["changed_pixels"], {"height": 2, "coverage": 1})
+        dest = self.folder.parent / "patch"
+        args = dict(review=reviewed["review"], patch_out=dest)
+        with self.assertRaisesRegex(ValueError, "changed since review"):
+            bridge.import_maps(self.root, self.folder, **args)
+        bridge.import_maps(self.root, self.folder, photoshop=True, **args)
+        self.assertEqual(before, self.snapshot())
+        self.assertEqual(pixels(dest / "h_00_01.png")[0, -1].tolist(), [0, 0, 17, 0])
+        self.assertEqual(pixels(dest / "h_00_01.png")[0, -2].tolist(), [0, 1, 17, 0])
+        self.assertEqual(pixels(dest / "h_01_01.png")[0, 0].tolist(), [128, 1, 17, 0])
+        bridge.import_maps(self.root, self.folder, photoshop=True)
+        self.assertEqual(bridge.import_maps(self.root, self.folder, photoshop=True)["tiles"], [])
+
     def test_seam_flip_precision_and_repeat(self):
         before = self.snapshot()
         layers = bridge.export_maps(self.root, self.folder, flip_z=True)
@@ -128,6 +165,8 @@ class TerrainBridgeTests(unittest.TestCase):
     def test_world_height_tiff(self):
         bridge.export_maps(self.root, self.folder, ["height"], metres=True)
         path = self.folder / "height.tif"
+        with self.assertRaisesRegex(ValueError, "PNG height"):
+            bridge.import_maps(self.root, self.folder, dry_run=True, photoshop=True)
         atlas = pixels(path)
         self.assertEqual(atlas[0, 0], -40)
         atlas[0, 0] = 380

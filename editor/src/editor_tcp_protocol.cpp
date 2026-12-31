@@ -1388,6 +1388,8 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Exchange;
         if (n == 3 && args[2] == "review")
             a.exchange = ExchangeOp::Review;
+        else if (n == 4 && args[2] == "review" && args[3] == "photoshop")
+            a.exchange = ExchangeOp::ReviewPhotoshop;
         else if (n == 3 && args[2] == "copy")
             a.exchange = ExchangeOp::Copy;
         else if (n >= 4 && args[2] == "export" && (args[3] == "png" || args[3] == "tiff")) {

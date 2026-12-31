@@ -17,7 +17,7 @@ struct TerrainExchangeReport {
 };
 struct TerrainExchange {
     std::filesystem::path script, folder;
-    bool metres{}, masks{}, flipZ{};
+    bool metres{}, masks{}, flipZ{}, photoshop{};
     TerrainExchangeReport run(const std::filesystem::path& source,
                               const std::filesystem::path& stage,
                               bool exporting) const;

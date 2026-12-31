@@ -111,6 +111,13 @@ def plane(pixels, name):
     return pixels[..., MASKS.index(name)]
 
 
+def photoshop_height(values):
+    """16-bit grayscale PNG as read and saved by Photoshop CS6 (32,769 levels)."""
+    # Below the midpoint odd samples round up. Above it even samples round down.
+    # Measured over a full ramp, including the 32768 and 32769 fixed points.
+    return np.where(values <= 32768, values + (values & 1), values - (1 - (values & 1)))
+
+
 def fingerprint(array):
     # Include only sample values, independent of PNG compression or host byte order.
     return digest(array.astype("<u2" if array.itemsize == 2 else "u1", copy=False).tobytes())
@@ -226,7 +233,8 @@ def publish(source, folder, stage, changed, data, original):
     return str(backup)
 
 
-def import_maps(source, folder, layers=None, dry_run=False, *, patch_out=None, review=None):
+def import_maps(source, folder, layers=None, dry_run=False, *, patch_out=None, review=None,
+                photoshop=False):
     """Review, publish in place or produce a verified set of replacement tiles.
 
     The editor only requests patches. Its asset pipeline creates the new
@@ -256,6 +264,10 @@ def import_maps(source, folder, layers=None, dry_run=False, *, patch_out=None, r
     # Bind approval to the selected layers, decoded DCC samples and current
     # source tiles. A second edit between review and publication needs review.
     check.update(json.dumps(sorted(layers)).encode("utf-8"))
+    if photoshop:
+        if data["metres"] or "height" not in layers:
+            raise ValueError("Photoshop rounding requires a PNG height map")
+        check.update(b"photoshop-cs6-height")
     parent = patch_out.parent if patch_out is not None else (None if dry_run else source)
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
         stage = Path(tmp) / "tiles"
@@ -277,6 +289,13 @@ def import_maps(source, folder, layers=None, dry_run=False, *, patch_out=None, r
                     old = plane(pixels, name)
                     if fingerprint(old) != baseline[name]:
                         raise ValueError(f"Conflicting source edits in {file} ({name}). Export again")
+                    if photoshop and name == "height":
+                        # Only restore samples equal to the exact conversion of
+                        # this source pixel. An arbitrary one-step delta is an edit.
+                        patch = np.where(patch == photoshop_height(old), old, patch)
+                        new = fingerprint(patch)
+                        if new == baseline[name]:
+                            continue
                     counts[name] += int(np.count_nonzero(old != patch))
                     if name == "height":
                         pixels[..., 0] = patch >> 8
@@ -317,6 +336,8 @@ def main():
             cmd.add_argument("--metres", action="store_true", help="float32 height TIFF in world metres")
             cmd.add_argument("--flip-z", action="store_true", help="top row at high Z")
         else:
+            cmd.add_argument("--photoshop", action="store_true",
+                             help="preserve unchanged heights rounded by Photoshop CS6")
             cmd.add_argument("--dry-run", action="store_true", help="validate and count changes")
             cmd.add_argument("--patch-out", type=Path, help="emit changed tiles in a new directory without publishing")
             cmd.add_argument("--review", help="review id from the preceding dry run")
@@ -330,7 +351,7 @@ def main():
             result = export_maps(source, folder, args.layers or LAYERS, args.region, args.flip_z, args.metres)
         else:
             result = import_maps(source, folder, args.layers, args.dry_run,
-                                 patch_out=args.patch_out, review=args.review)
+                                 patch_out=args.patch_out, review=args.review, photoshop=args.photoshop)
         print(json.dumps(result, indent=2), file=report)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, Image.DecompressionBombError) as e:
         if report:

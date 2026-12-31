@@ -109,12 +109,17 @@ void EditorApp::DrawTerrainExchange() {
         return;
     }
 #ifdef _WIN32
-    if (!ex.folderId.empty() && ex.report.heightWidth && ex.error.empty()) {
+    if (!ex.folderId.empty() && ex.error.empty()) {
         if (ImGui::Button("Open in Photoshop CS6")) {
             std::string reason;
-            if (!OpenPhotoshopHeight(
-                    ex.request.folder / (ex.request.metres ? "height.tif" : "height.png"), reason))
+            if (!OpenPhotoshopHeight(ex.request.folder /
+                                         (ex.request.metres ? "height.tif" : "height.png"),
+                                     reason)) {
                 Log(reason);
+            } else {
+                ex.request.photoshop = !ex.request.metres;
+                ex.report.review.clear();
+            }
         }
         ImGui::TextWrapped("Save to the exported file at its original dimensions and bit depth.");
     }
@@ -125,17 +130,21 @@ void EditorApp::DrawTerrainExchange() {
         return;
     ImGui::BeginDisabled(busy || dirty || grid);
     ImGui::SeparatorText("Import");
+    if (!ex.request.metres &&
+        ImGui::Checkbox("Correct Photoshop CS6 rounding", &ex.request.photoshop))
+        ex.report.review.clear();
     if (ImGui::Button("Review changes"))
         StartExchange(false, false, false, false);
     if (!ex.report.review.empty()) {
-        ImGui::TextWrapped("%zu modified tiles", ex.report.tiles);
+        ImGui::TextWrapped("%zu modified tile%s", ex.report.tiles, ex.report.tiles == 1 ? "" : "s");
         constexpr const char* names[] = {
             "Height", "Blend", "Attribute G", "Attribute B", "Coverage"};
         for (size_t i = 0; i < ex.report.samples.size(); ++i)
             if (ex.report.samples[i])
-                ImGui::TextWrapped("%s   %llu samples",
+                ImGui::TextWrapped("%s   %llu sample%s",
                                    names[i],
-                                   static_cast<unsigned long long>(ex.report.samples[i]));
+                                   static_cast<unsigned long long>(ex.report.samples[i]),
+                                   ex.report.samples[i] == 1 ? "" : "s");
         if (ex.report.tiles && ImGui::Button("Create scene copy"))
             StartTerrainCopy(true);
     }

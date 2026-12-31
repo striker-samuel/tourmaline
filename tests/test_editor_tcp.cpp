@@ -757,6 +757,8 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(action("v2 view 1 matcap").action->view == View::MatCap);
     assert(action("v2 exchange 1").action->exchange == ExchangeOp::Query);
     assert(action("v2 exchange 1 review").action->exchange == ExchangeOp::Review);
+    assert(action("v2 exchange 1 review photoshop").action->exchange ==
+           ExchangeOp::ReviewPhotoshop);
     assert(action("v2 exchange 1 copy").action->exchange == ExchangeOp::Copy);
     {
         const auto ex = action("v2 exchange 1 export tiff all flip").action;

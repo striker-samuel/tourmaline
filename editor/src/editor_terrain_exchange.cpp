@@ -17,6 +17,9 @@ std::string utf8(const fs::path& path) {
 nlohmann::json execute(const TerrainExchange& job,
                        const fs::path& stage,
                        std::vector<std::string> args) {
+    // Review and patch must use the same height conversion.
+    if (job.photoshop && args.front() == "import")
+        args.push_back("--photoshop");
     const auto file = stage / "result.json";
     args.insert(args.end(), {"--report", utf8(file)});
     std::string error;

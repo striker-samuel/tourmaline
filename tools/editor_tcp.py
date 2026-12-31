@@ -403,7 +403,7 @@ def main():
                 "Edit the graph using an active block."))
         elif name == "exchange":
             cmd.add_argument("operation", nargs="*", help=(
-                "export png|tiff [all] [flip] | review | copy. Requires --editor-tcp-project. "
+                "export png|tiff [all] [flip] | review [photoshop] | copy. Requires --editor-tcp-project. "
                 "Omit the operation to poll progress."))
         elif name == "resolution":
             cmd.add_argument("operation", nargs="*", help=(

@@ -218,7 +218,7 @@ enum class BrushSetting {
     ResetTip,
     Gesture
 };
-enum class ExchangeOp { Query, Export, Review, Copy };
+enum class ExchangeOp { Query, Export, Review, Copy, ReviewPhotoshop };
 enum class ResolutionOp { Query, Assets, Grid, Spacing, Preset, Saved, Copy, Resize, Channel };
 enum class GameOp { Status, Play, Replay, Restart, Stop };
 enum class LevelOp {

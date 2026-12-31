@@ -19,16 +19,34 @@ interpreter executable if the default interpreter lacks these packages.
    `.tourmaline/terrain-exchange/<id>` under the project. Keep the manifest
    and map dimensions intact while editing. For an existing exchange, use
    **Choose folder** to select its directory.
-4. Click **Review changes** and check the tile and sample counts. After
+4. **Open in Photoshop CS6** turns on **Correct Photoshop CS6 rounding**
+   for PNG heights. Select it manually when picking an existing CS6 exchange.
+   Leave it off for tools that preserve full 16-bit values. Changing the option
+   invalidates the previous review.
+5. Click **Review changes** and check the tile and sample counts. After
    further DCC edits, review again. **Create scene copy** verifies the
    reviewed samples before publishing new terrain and scene assets.
-5. Save any pending scene edits, then use **Open scene copy** to inspect
+6. Save any pending scene edits, then use **Open scene copy** to inspect
    the result. The copied scene has the sculpt overrides from the moment
    you requested the copy. These still take precedence over edited heights.
 
 The original scene, original terrain and exchange baseline stay intact.
 Keep a separate backup of work in progress outside the project cache.
 Large maps beyond the atlas limit can use the CLI region option.
+
+### Photoshop CS6 precision
+
+The 16-bit grayscale PNG path in Photoshop CS6 stores 32,769 levels internally.
+In a ramp of all 65,536 values, odd heights below 32,768 rounded up one step
+and even heights above 32,768 rounded down one step. The bridge restores the
+original height only when the returned value equals this exact conversion.
+An intentional edit to that same value is indistinguishable from rounding.
+Use the normal import for exact values or a float TIFF workflow in metres.
+The correction leaves masks alone. It never writes to the Photoshop document.
+
+For a CS6 PNG, add `--photoshop` to the CLI import command on both review
+and apply. Each review covers the source tiles, returned data and conversion
+mode. If a source tile also changed, export again to avoid overwriting it.
 
 ## Command line with in-place updates
 

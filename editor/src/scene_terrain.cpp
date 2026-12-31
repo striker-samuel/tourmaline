@@ -270,9 +270,15 @@ tcp::Result EditorApp::TcpExchange(const tcp::Action& a) {
                 return {"review_required"};
             if (!StartTerrainCopy(true))
                 return {"copy_failed"};
-        } else if (!StartExchange(
-                       a.exchange == Op::Export, a.exchangeMetres, a.exchangeMasks, a.exchangeFlip))
-            return {"exchange_failed"};
+        } else {
+            if (a.exchange == Op::ReviewPhotoshop && ex.request.metres)
+                return {"png_required"};
+            if (a.exchange != Op::Export)
+                ex.request.photoshop = a.exchange == Op::ReviewPhotoshop;
+            if (!StartExchange(
+                    a.exchange == Op::Export, a.exchangeMetres, a.exchangeMasks, a.exchangeFlip))
+                return {"exchange_failed"};
+        }
     }
     tcp::Result result;
     result.scene = m_tcpScene;
