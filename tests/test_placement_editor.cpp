@@ -518,6 +518,29 @@ void TestCanvasMove() {
 }
 
 void TestKnobHistory() {
+    {
+        EditorDoc ed;
+        ed.addGraph("Forest");
+        ed.preview.dirty = false;
+        Check(ed.exposeKnob(2, "value", true) && !ed.exposeKnob(2, "value", true) &&
+                  !ed.exposeKnob(2, "out", true) && !ed.preview.dirty, "pe.controls.pin");
+        GraphDoc loaded;
+        Check(ParseGraph(SerializeGraph(*ed.current()), loaded) &&
+                  loaded.find(2)->exposes("value"), "pe.controls.reopen");
+        PNode duplicate;
+        Check(ParseNode("n placement.density control=value control=bad control=value", duplicate) &&
+                  duplicate.controls.size() == 1, "pe.controls.schema");
+        Check(ed.editKnob(2, "value", .25f) == KnobEdit::Changed &&
+                  ed.exposeKnob(2, "value", false) && !ed.current()->find(2)->exposes("value") &&
+                  ReadKnobAs<float>(*ed.current()->find(2), "value") == .25f &&
+                  ed.undo() && ed.current()->find(2)->exposes("value") && ed.undo() &&
+                  ReadKnobAs<float>(*ed.current()->find(2), "value") == .5f,
+              "pe.controls.undo-and-unpin");
+        ed.current()->removeNode(2);
+        const auto replacement = ed.current()->addNode(NodeKind::Density, 10, 10);
+        Check(replacement == 2 && ed.current()->find(replacement)->controls.empty(),
+              "pe.controls.reused-id");
+    }
     EditorDoc e;
     e.addGraph("Forest");
     auto* g = e.current();

@@ -169,6 +169,9 @@ struct PNode {
     std::vector<float> f;       // params (kind-specific layout, see above)
     std::vector<int> i;         // int params (Mesh node id)
     std::vector<std::string> s; // string params (uris, seed)
+    // UI references to schema controls. Values live only in the original attributes.
+    std::vector<std::string> controls;
+    bool exposes(const std::string& knob) const;
 };
 struct PLink {
     bool operator==(const PLink&) const = default;
@@ -566,6 +569,7 @@ struct EditorDoc {
                            Float2 params = {},
                            bool firstDelta = true);
     KnobEdit bindTerrain(uint32_t node, int source);
+    bool exposeKnob(uint32_t node, const std::string& name, bool enabled);
     KnobEdit editKnob(uint32_t node,
                       const std::string& name,
                       const KnobValue& value,

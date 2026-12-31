@@ -201,6 +201,25 @@ void EditorApp::DrawPlacementParams(GraphDoc&, PNode& target) {
     }
     const auto* type = PlacementType(target.kind);
     if (type && !type->knobs.empty()) {
+        if (target.kind != NodeKind::RayWorld) {
+            if (ImGui::Button("Expose controls..."))
+                ImGui::OpenPopup("Layer controls");
+            ImGui::SetItemTooltip("Choose parameters to keep available across node selections.");
+            if (ImGui::BeginPopup("Layer controls")) {
+                for (const auto& knob : type->knobs) {
+                    bool exposed = target.exposes(knob.name);
+                    if (ImGui::Checkbox(knob.label, &exposed) &&
+                        m_placement.exposeKnob(target.id, knob.name, exposed)) {
+                        SetTourDirty(true);
+                        AutosaveTour();
+                    }
+                }
+                ImGui::Separator();
+                if (ImGui::Button("Done") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+                    ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+        }
         for (const auto& knob : type->knobs) {
             const attr::ScopedID knobId{knob.name};
             auto value = ReadKnob(target, knob.name);
@@ -995,6 +1014,66 @@ void EditorApp::DrawPlacementGraph() {
     // Side panel: params + trace.
     ImGui::BeginChild("##ppanel", ImVec2(-1, -traceH), true);
     {
+        if (std::any_of(doc->nodes.begin(), doc->nodes.end(),
+                        [](const auto& entry) { return !entry.second.controls.empty(); }) &&
+            ImGui::CollapsingHeader("Layer controls", ImGuiTreeNodeFlags_DefaultOpen)) {
+            const attr::ScopedID section{"layerControls"};
+            const attr::ScopedID graphKey{std::to_string(m_placement.active).c_str()};
+            for (const auto& [id, node] : doc->nodes) {
+                if (node.controls.empty())
+                    continue;
+                const attr::ScopedID source{int(id)};
+                const std::string label = std::string(DisplayName(node.kind)) + " #" +
+                                          std::to_string(id);
+                if (ImGui::Selectable(label.c_str(), m_placement.selected == int(id))) {
+                    m_placement.selected = int(id);
+                    m_placement.selectedLink = -1;
+                }
+                ImGui::SetItemTooltip("Select the source node");
+                for (const auto& name : node.controls) {
+                    const auto* knob = PlacementType(node.kind)->findKnob(name);
+                    if (!knob)
+                        continue;
+                    const attr::ScopedID item{name.c_str()};
+                    auto value = ReadKnob(node, name);
+                    if (value) {
+                        auto* storage = ImGui::GetStateStorage();
+                        const auto key = ImGui::GetID("drag");
+                        const bool edit = DrawKnob(*knob, *value);
+                        bool active = !ImGui::IsItemActivated() && storage->GetBool(key);
+                        if (edit && m_placement.editKnob(id, name, *value, !active) ==
+                                        KnobEdit::Changed) {
+                            active = true;
+                            storage->SetBool(key, true);
+                        }
+                        if (active && !ImGui::IsItemActive()) {
+                            storage->SetBool(key, false);
+                            AutosaveTour();
+                        }
+                        PNode defaults;
+                        defaults.kind = node.kind;
+                        const auto initial = ReadKnob(defaults, name);
+                        ImGui::BeginDisabled(!initial || value == initial);
+                        if (ImGui::SmallButton("Reset") && initial &&
+                            m_placement.editKnob(id, name, *initial) == KnobEdit::Changed)
+                            AutosaveTour();
+                        ImGui::EndDisabled();
+                        ImGui::SetItemTooltip("Restore the node default");
+                        ImGui::SameLine();
+                    } else {
+                        ImGui::TextWrapped("%s is unavailable for this source.", knob->label);
+                    }
+                    if (ImGui::SmallButton("Unpin")) {
+                        if (m_placement.exposeKnob(id, name, false)) {
+                            SetTourDirty(true);
+                            AutosaveTour();
+                        }
+                        break; // removing the name invalidates the iterator
+                    }
+                }
+            }
+            ImGui::Separator();
+        }
         if (m_placement.selected >= 0) {
             if (PNode* n = doc->find((uint32_t)m_placement.selected))
                 DrawPlacementParams(*doc, *n);

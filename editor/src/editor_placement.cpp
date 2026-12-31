@@ -1063,6 +1063,8 @@ std::string SerializeNode(const PNode& n) {
     if (!t)
         return "0 0 0"; // unknown kind: minimal legacy line
     std::string o = "n " + t->name;
+    for (const auto& name : n.controls)
+        o += " control=" + name;
     const bool prototypes = n.kind == NodeKind::Prototypes;
     if (prototypes)
         o += " rows=" + std::to_string(n.s.size());
@@ -1095,6 +1097,7 @@ bool ParseNode(const std::string& val, PNode& out, std::string* repaired) {
     out.f.clear();
     out.i.clear();
     out.s.clear();
+    out.controls.clear();
     // Split off |-separated pieces first (strings section).
     std::vector<std::string> parts;
     {
@@ -1148,6 +1151,12 @@ bool ParseNode(const std::string& val, PNode& out, std::string* repaired) {
             const std::string name = tok.substr(0, eq);
             const std::string value = tok.substr(eq + 1);
             const dg::NodeType* t = PlacementType(out.kind);
+            if (name == "control") {
+                if (t && out.kind != NodeKind::RayWorld && t->findKnob(value) &&
+                    !out.exposes(value))
+                    out.controls.push_back(value);
+                return;
+            }
             const dg::AttributeDef* a = t ? t->findAttr(name.c_str()) : nullptr;
             if (!a || !a->is(dg::kAttrStorable))
                 return; // unknown attr: forward-compat skip
@@ -1597,6 +1606,24 @@ KnobEdit EditorDoc::bindTerrain(uint32_t node, int source) {
     SetAttrI(*target, "terrainBind", source);
     preview.dirty = true;
     return KnobEdit::Changed;
+}
+
+bool PNode::exposes(const std::string& name) const {
+    return std::find(controls.begin(), controls.end(), name) != controls.end();
+}
+
+bool EditorDoc::exposeKnob(uint32_t node, const std::string& name, bool enabled) {
+    auto* graph = current();
+    auto* target = graph ? graph->find(node) : nullptr;
+    if (!target || painting() || target->kind == NodeKind::RayWorld ||
+        target->exposes(name) == enabled || (enabled && !ReadKnob(*target, name)))
+        return false;
+    pushUndo();
+    if (enabled)
+        target->controls.push_back(name);
+    else
+        std::erase(target->controls, name);
+    return true;
 }
 
 KnobEdit EditorDoc::editKnob(uint32_t node,
