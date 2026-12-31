@@ -77,7 +77,23 @@ int main() {
         assert(dl.VtxBuffer.Size == outline);
         drawBox(reel.CurrentSubtitle());
         assert(dl.VtxBuffer.Size > outline);
-        assert(dl.VtxBuffer[outline].col == IM_COL32(0, 0, 0, 184));
+        auto boxes = [&](int start) {
+            std::vector<float> widths;
+            float bottom = origin.y;
+            for (int i = start; i < dl.VtxBuffer.Size; ++i) {
+                if (dl.VtxBuffer[i].col != IM_COL32(0, 0, 0, 184))
+                    continue;
+                assert(i + 3 < dl.VtxBuffer.Size);
+                const auto a = dl.VtxBuffer[i].pos, b = dl.VtxBuffer[i + 2].pos;
+                assert(a.y > bottom && b.y > a.y && b.x > a.x);
+                widths.push_back(b.x - a.x);
+                bottom = b.y;
+                i += 3;
+            }
+            return widths;
+        };
+        const auto widths = boxes(outline);
+        assert(widths.size() == 3 && widths[0] < widths[2] && widths[2] < widths[1]);
         for (auto v : dl.VtxBuffer) {
             assert(v.pos.x > origin.x && v.pos.x < origin.x + extent.x);
             assert(v.pos.y > origin.y + extent.y * .5f && v.pos.y < origin.y + extent.y);
@@ -86,14 +102,13 @@ int main() {
         const Asset::Subtitle longLine{
             0, 1, "The hydrophone picked up a whistle under the boards. Can you hear it too?"};
         drawBox(&longLine);
-        float minY = extent.y + origin.y, maxY = origin.y;
+        // Every soft wrap produces a new, non-overlapping box too.
+        assert(boxes(first).size() >= 2);
         for (int i = first; i < dl.VtxBuffer.Size; ++i) {
             const auto v = dl.VtxBuffer[i].pos;
             assert(v.x > origin.x && v.x < origin.x + extent.x);
-            minY = std::min(minY, v.y);
-            maxY = std::max(maxY, v.y);
+            assert(v.y > origin.y && v.y < origin.y + extent.y);
         }
-        assert(maxY - minY > 24); // Wrapped naturally, no explicit newline.
         ImGui::Render();
         ImGui::DestroyContext();
 

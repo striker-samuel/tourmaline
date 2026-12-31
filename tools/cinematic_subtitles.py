@@ -56,9 +56,13 @@ def export(spec, dest, aspect=2.39):
     rate = 100 if ass else 1000
     rows = ["WEBVTT", ""]
     if ass:
-        # libass style 4 draws one padded rectangle across the speaker and
-        # every line. Its alpha is transparency, the inverse of ImGui's.
-        border = ("&H47000000", "4,1,16") if spec.get("subtitleBox") else ("&H70080402", "1,3.2,2")
+        # Style 3 follows each line. Keep vertical borders at zero so
+        # adjacent backgrounds never stack their alpha at the seam.
+        boxed = spec.get("subtitleBox", False)
+        colors = "&H47000000,&HFF000000" if boxed else "&H300B0704,&H70080402"
+        border = "3,1,0" if boxed else "1,3.2,2"
+        padding = r"\xbord14\ybord0" if boxed else ""
+        gap = r"\N{\fs5\bord0}\h\N" if boxed else r"\N"
         rows = [
             "[Script Info]", "ScriptType: v4.00+", "ScaledBorderAndShadow: yes",
             f"PlayResX: {round(1080 * aspect)}", "PlayResY: 1080", "WrapStyle: 0", "",
@@ -66,8 +70,8 @@ def export(spec, dest, aspect=2.39):
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
             "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
             "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-            "Style: Dialogue,Segoe UI Semibold,69,&H00FFFFFF,&H00FFFFFF,&H300B0704,"
-            f"{border[0]},0,0,0,0,100,100,0,0,{border[1]},2,100,100,92,1", "",
+            "Style: Dialogue,Segoe UI Semibold,69,&H00FFFFFF,&H00FFFFFF,"
+            f"{colors},0,0,0,0,100,100,0,0,{border},2,100,100,92,1", "",
             "[Events]",
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
         ]
@@ -78,14 +82,14 @@ def export(spec, dest, aspect=2.39):
         speaker = cue.get("speaker", "")
         lines = [line.strip() for line in cue["text"].splitlines() if line.strip()]
         if ass:
-            tag = ""
+            parts = []
             if speaker:
                 rgb = spec.get("speakerColors", {}).get(speaker, "#FFFFFF")
                 bgr = rgb[5:7] + rgb[3:5] + rgb[1:3]
-                tag = (r"{\fs43\fsp3\c&H" + bgr + "&}" + _ass_text(speaker)
-                       + r"\N{\rDialogue}")
-            text = r"\N".join(map(_ass_text, lines))
-            rows.append(f"Dialogue: 0,{a},{b},Dialogue,,0,0,0,,{tag}{text}")
+                parts.append("{" + padding + r"\fs43\fsp3\c&H" + bgr + "&}" + _ass_text(speaker))
+            reset = r"{\rDialogue" + padding + "}"
+            parts.extend(reset + _ass_text(line) for line in lines)
+            rows.append(f"Dialogue: 0,{a},{b},Dialogue,,0,0,0,,{gap.join(parts)}")
         else:
             rows.append(f"{a} --> {b}")
             if speaker:

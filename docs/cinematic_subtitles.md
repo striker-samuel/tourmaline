@@ -26,8 +26,9 @@ if (showCaptions) {
 The current cue comes from the same clock as the camera. Pause retains it.
 Seek resamples it directly. Stop, skip and completion clear it. Keep each
 line short and check the smallest intended viewport. The renderer wraps
-long text and respects explicit newlines. DarkBox surrounds the speaker
-and all lines with a single 72% black rectangle. The outline is the default.
+long text and respects explicit newlines. DarkBox fits a separate 72% black
+rectangle to the speaker and each displayed line, including soft wraps.
+The outline is the default.
 
 ## Export
 

@@ -39,7 +39,7 @@ class Subtitles(unittest.TestCase):
         ass = file.read_text(encoding="utf-8")
         self.assertIn("PlayResX: 1920", ass)
         self.assertIn(r"\c&H12CDAB&}LAB\N", ass)
-        self.assertIn(r"A & B\N<now>", ass)
+        self.assertIn(r"A & B\N{\rDialogue}<now>", ass)
         self.assertNotIn(r"{\pos(", ass)
         self.assertEqual(ass.count("Dialogue: 0,"), 2)
         self.assertIn(",1,3.2,2,2,", ass)
@@ -47,8 +47,10 @@ class Subtitles(unittest.TestCase):
         subtitles.export(self.reel, file)
         boxed = file.read_text(encoding="utf-8")
         self.assertIn("&H47000000", boxed)
-        self.assertIn(",4,1,16,2,", boxed)
-        self.assertEqual(ass.split("[Events]")[1], boxed.split("[Events]")[1])
+        self.assertIn(",3,1,0,2,", boxed)
+        self.assertEqual(boxed.count(r"\xbord14\ybord0"), 4)
+        self.assertEqual(boxed.count(r"\N{\fs5\bord0}\h\N"), 2)
+        self.assertEqual(boxed.count("Dialogue: 0,"), 2)
         self.reel["subtitleBox"] = "false"
         with self.assertRaises(ValueError):
             subtitles.validate(self.reel)
