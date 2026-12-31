@@ -1,13 +1,17 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// One bounded request per connection. Serialized dispatch keeps a slow
-// reader from accumulating replies. No TCP listener and no user paths.
+// One bounded request per connection. A fixed pool bounds in-flight frames
+// and lets other workspaces progress during slow transfers. No TCP listener and no user paths.
 #include "rpc.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <iostream>
 #include <stdexcept>
 #ifdef _WIN32
@@ -199,9 +203,49 @@ void handle(Channel& c, const Handler& handler) {
     } catch (const std::exception&) { // A cancelled or malformed frame affects only this client.
     }
 }
+
+// One waiting channel at most. Keep excess requests in the OS backlog.
+// Destroy workers first so stop-aware waits finish before the handler dies.
+class Workers {
+    const Handler& handler;
+    std::mutex mutex;
+    std::condition_variable_any changed;
+    std::unique_ptr<Channel> pending;
+    std::vector<std::jthread> threads;
+
+    void run(std::stop_token stop) {
+        for (;;) {
+            std::unique_lock lock(mutex);
+            if (!changed.wait(lock, stop, [&] { return pending != nullptr; }))
+                return;
+            auto peer = std::move(pending);
+            lock.unlock();
+            changed.notify_all();
+            handle(*peer, handler);
+#ifdef _WIN32
+            DisconnectNamedPipe(peer->value);
+#endif
+        }
+    }
+
+  public:
+    Workers(unsigned count, const Handler& callback) : handler(callback) {
+        for (unsigned i = 0; i < count; ++i)
+            threads.emplace_back([this](std::stop_token stop) { run(stop); });
+    }
+
+    void submit(std::unique_ptr<Channel> peer) {
+        std::unique_lock lock(mutex);
+        changed.wait(lock, [&] { return !pending; });
+        pending = std::move(peer);
+        lock.unlock();
+        changed.notify_all();
+    }
+};
 } // namespace
 void Listen(const std::string& name, const Handler& handler) {
     auto a = address(name);
+    constexpr unsigned count = 2;
 #ifdef _WIN32
     auto acl = L"D:P(A;;GA;;;" + owner(GetCurrentProcess()) + L")";
     Allocation descriptor;
@@ -209,15 +253,18 @@ void Listen(const std::string& name, const Handler& handler) {
               acl.c_str(), SDDL_REVISION_1, &descriptor.ptr, nullptr) != 0,
           "Cannot secure Level pipe");
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor.ptr, FALSE};
-    Channel pipe(CreateNamedPipeW(
-        a.c_str(),
-        PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
-        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-        1,
-        65536,
-        65536,
-        1000,
-        &security));
+    auto openPipe = [&](DWORD flags) {
+        return std::make_unique<Channel>(CreateNamedPipeW(
+            a.c_str(),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | flags,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            count + 3, // workers, pending client, accepted client and next listener
+            65536,
+            65536,
+            1000,
+            &security));
+    };
+    auto pipe = openPipe(FILE_FLAG_FIRST_PIPE_INSTANCE);
 #else
     auto lockPath = std::string(a.sun_path) + ".lock";
     Channel lock(open(lockPath.c_str(), O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600));
@@ -231,28 +278,30 @@ void Listen(const std::string& name, const Handler& handler) {
               !listen(listener.value, 16),
           "Cannot listen on Level endpoint");
 #endif
+    Workers workers(count, handler);
     std::cout << "ready" << std::endl;
     for (;;) {
 #ifdef _WIN32
         Operation op;
-        if (!ConnectNamedPipe(pipe.value, &op.io)) {
+        if (!ConnectNamedPipe(pipe->value, &op.io)) {
             auto state = GetLastError();
             if (state == ERROR_IO_PENDING)
-                op.finish(pipe.value, INFINITE);
+                op.finish(pipe->value, INFINITE);
             else if (state == ERROR_NO_DATA) {
-                DisconnectNamedPipe(pipe.value);
+                DisconnectNamedPipe(pipe->value);
                 continue;
             } else
                 check(state == ERROR_PIPE_CONNECTED, "Level pipe accept failed");
         }
-        handle(pipe, handler);
-        DisconnectNamedPipe(pipe.value);
+        // Keep an instance alive continuously, including between clients.
+        auto next = openPipe(0);
+        workers.submit(std::move(pipe));
+        pipe = std::move(next);
 #else
         auto h = accept(listener.value, nullptr, nullptr);
         if (h < 0 && errno == EINTR)
             continue;
-        Channel peer(h);
-        handle(peer, handler);
+        workers.submit(std::make_unique<Channel>(h));
 #endif
     }
 }

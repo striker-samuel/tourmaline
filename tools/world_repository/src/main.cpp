@@ -239,6 +239,18 @@ struct Client {
                                         selection(req),
                                         req.at("exclusive").get<bool>(),
                                         ttl(req)});
+        if (op == "page-owner") {
+            const auto page = scope(req.at("scope"));
+            Json owner = nullptr;
+            Json advisory = Json::array();
+            for (const auto& lease : db.leases(page, page)) {
+                if (lease.exclusive)
+                    owner = lease;
+                else
+                    advisory.push_back(lease);
+            }
+            return Json{{"owner", owner}, {"advisory", advisory}};
+        }
         if (op == "leases")
             return db.leases(scope(req.at("min")), scope(req.at("max")));
         if (op == "renew")

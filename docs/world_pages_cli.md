@@ -390,7 +390,10 @@ administrator. It does not isolate malicious programs running as that user.
 The endpoint never accepts file paths, registry mutations or enrollment.
 Each request and reply is a little-endian 32-bit byte length followed by
 one [local Protobuf message](../tools/world_repository/src/local.proto)
-up to 48 MiB. Service calls are serialized. Local changes carry canonical
+up to 48 MiB. The service runs two workers.
+One worker handles each connection from request through reply.
+Transfers and Protobuf processing can overlap. The ledger serializes
+authorization, reads, lease changes and publication. Local changes carry canonical
 page bytes with their digests. This profile uses bounded polls and inline
 bodies in place of separate stream and staging services.
 
@@ -472,8 +475,14 @@ then import it as a single undoable local edit.
 {"op":"manifest","at":1,"rangeBytes":1048576,"pages":[{"x":0,"z":0},{"x":-1,"z":0}]}
 {"op":"batch","at":1,"pages":[{"x":0,"z":0},{"x":-1,"z":0}]}
 {"op":"reserve","attempt":"66666666666666666666666666666666","exclusive":true,"ttl":120,"reason":"Move grove","pages":[{"x":-1,"z":0}]}
+{"op":"page-owner","scope":{"x":-1,"z":0}}
 {"op":"leases","min":{"x":-2,"z":-2},"max":{"x":2,"z":2}}
 ```
+
+Use `page-owner` locally or over `--pipe` to check a single editing page.
+The result contains the active exclusive lease in `owner` (or `null`) and
+an `advisory` array. The workspace ID identifies each holder. This query
+does not reserve the page. Another editor can acquire it after the check.
 
 Check `granted` and use the actual returned `fence` for each scope.
 The following examples assume fence 1. Supply it when freezing an edit.

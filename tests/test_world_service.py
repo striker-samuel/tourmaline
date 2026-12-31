@@ -4,6 +4,8 @@
 import concurrent.futures
 import contextlib
 import json
+import os
+import socket
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -110,9 +112,23 @@ def run(exe, base):
         call(10, enroll, mode="local")
         assert call(10, head, sync, op("lookup", 30)) == [0, True, {"status": "unknown_attempt"}]
         call(11, sync)
-        assert grant(12, 1, [a], exclusive=False)["granted"]
+        owner = dict(op="page-owner", scope=a)
+        vacant = dict(owner=None, advisory=[])
+        if os.name == "posix":
+            # A partial frame must not occupy the entire service for its 10 s timeout.
+            with socket.socket(socket.AF_UNIX) as stalled:
+                stalled.connect(f"/tmp/tourmaline-ledger-{os.geteuid()}/{name}.sock")
+                stalled.sendall(b"\x01")
+                started = time.monotonic()
+                assert call(11, owner) == [vacant]
+                assert time.monotonic() - started < 8
+        advice = grant(12, 1, [a], exclusive=False)
+        assert advice["granted"]
         held = grant(10, 2, [a])
         assert held["granted"] and held == grant(10, 2, [a])
+        expected = dict(owner=held["leases"][0], advisory=advice["leases"])
+        assert call(11, owner, dict(owner, scope=b)) == [expected, vacant]
+        assert call(11, owner, mode="local") == [expected]
         fence = token(held["leases"][0])
         assert not grant(11, 3, [b, a])["granted"]
         assert len(call(10, leases)[0]) == 2
@@ -178,6 +194,7 @@ def run(exe, base):
         assert call(11, query) == [cover] == call(10, query, mode="local")
         assert call(11, op("lookup", 30)) == [{"status": "unknown_attempt"}]
         call(10, dict(op="release", fences=[fence]))
+        assert call(11, owner) == [dict(owner=None, advisory=advice["leases"])]
         policies = {11: "notify", 12: "refresh", 13: "ignore"}
         hints = [dict(scope=a, snapshot=1)]
         watch = dict(op="watch", hints=hints)

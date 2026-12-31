@@ -6,6 +6,7 @@
 #include "rpc.h"
 #include "local.pb.h"
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <utility>
 namespace tour::authoring::ipc {
@@ -759,11 +760,17 @@ std::unique_ptr<Repository> Connect(std::string name, WorkspaceInfo info, std::s
 void Serve(const std::string& name, Ledger& ledger, const std::string& registry) {
     if (!registry.empty())
         ledger.reconcile(registry);
+    std::mutex ledgerMutex;
     Listen(name, [&](const std::string& data) {
         try {
             Request req;
             require(req.ParseFromString(data), "Malformed request");
-            auto reply = dispatch(ledger, registry, req);
+            // Keep authorization, lease checks and publication on the same
+            // serialized ledger connection. Framing and codecs run in parallel.
+            auto reply = [&] {
+                std::lock_guard lock(ledgerMutex);
+                return dispatch(ledger, registry, req);
+            }();
             require(reply.ByteSizeLong() <= (48u << 20), "Narrow the requested range");
             return reply.SerializeAsString();
         } catch (const std::exception& e) {
