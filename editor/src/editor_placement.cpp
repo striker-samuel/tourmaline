@@ -318,20 +318,20 @@ bool PreviewCache::prepareFieldView() {
         return false;
     }
     const size_t index = size_t(it.base() - ids.begin()) - 1;
-    auto sample = [&](const std::vector<PreviewPoint>& points, uint32_t budget,
-                      std::vector<float>& values) {
-        values.resize(points.size());
-        const MarkerSample visible{points.size(), budget};
-        for (size_t i = 0; i < points.size(); ++i) {
-            if (!visible.includes(points[i].id))
-                continue;
-            const auto v = valuesAt(points[i]);
-            if (index >= v.size())
-                return false;
-            values[i] = v[index];
-        }
-        return true;
-    };
+    auto sample =
+        [&](const std::vector<PreviewPoint>& points, uint32_t budget, std::vector<float>& values) {
+            values.resize(points.size());
+            const MarkerSample visible{points.size(), budget};
+            for (size_t i = 0; i < points.size(); ++i) {
+                if (!visible.includes(points[i].id))
+                    continue;
+                const auto v = valuesAt(points[i]);
+                if (index >= v.size())
+                    return false;
+                values[i] = v[index];
+            }
+            return true;
+        };
     if (!sample(accepted, MarkerSample::Accepted, acceptedField) ||
         !sample(rejected, MarkerSample::Rejected, rejectedField))
         return false;
@@ -739,7 +739,8 @@ bool MatchesNodeSearch(NodeKind kind, std::string_view label, std::string_view q
                 ch = char(ch - 'A' + 'a');
         return result;
     };
-    std::string terms = std::string(label) + " " + NodeKindName(kind) + " " + NodeKindCategory(kind);
+    std::string terms =
+        std::string(label) + " " + NodeKindName(kind) + " " + NodeKindCategory(kind);
     if (kind == NodeKind::Mul)
         terms += " multiply";
     if (kind == NodeKind::Prototypes)
@@ -1438,6 +1439,33 @@ static ::tour::ValidationResult ValidateTopology(const GraphDoc& doc) {
     return ::tour::Validate(topology);
 }
 
+uint32_t EditorDoc::placeNode(NodeKind kind, glm::vec2 at) {
+    auto* graph = current();
+    if (!graph || painting() || int(kind) < 0 || kind >= NodeKind::Count || !std::isfinite(at.x) ||
+        !std::isfinite(at.y))
+        return 0;
+    pushUndo();
+    const auto id = graph->addNode(kind, at.x, at.y);
+    selected = int(id);
+    selectedLink = -1;
+    preview.dirty = true;
+    return id;
+}
+
+bool EditorDoc::setFieldView(int node) {
+    if (node < 0) {
+        preview.viewNode = -1;
+        return true;
+    }
+    const auto& ids = preview.compiled.instrToNode;
+    if (!current() || !current()->find(uint32_t(node)) || preview.dirty || !preview.ok ||
+        !preview.compiled.hasLayer || std::find(ids.begin(), ids.end(), node) == ids.end())
+        return false;
+    preview.viewNode = node;
+    showOverlay = true;
+    return true;
+}
+
 bool EditorDoc::insertField(uint32_t wireId, NodeKind kind) {
     auto* graph = current();
     if (!graph || painting() || !graph->links.contains(wireId))
@@ -1461,8 +1489,8 @@ bool EditorDoc::insertField(uint32_t wireId, NodeKind kind) {
             if (std::none_of(trial.nodes.begin(), trial.nodes.end(), [&](const auto& pair) {
                     const auto& node = pair.second;
                     const float height = 50.f + 20.f * float(NodeInputs(node.kind).size());
-                    return std::abs(node.pos[0] - x) < 205.f &&
-                           row < node.pos[1] + height && node.pos[1] < row + 96.f;
+                    return std::abs(node.pos[0] - x) < 205.f && row < node.pos[1] + height &&
+                           node.pos[1] < row + 96.f;
                 }))
                 return trial.addNode(type, x, row);
         }
@@ -1592,8 +1620,12 @@ WireEdit EditorDoc::wire(uint32_t to,
     if (!target || painting())
         return WireEdit::InvalidPin;
     const auto pins = NodeInputs(target->kind);
-    if (std::none_of(pins.begin(), pins.end(), [&](const PinDef& p) { return input == p.name; }))
+    const auto pin =
+        std::find_if(pins.begin(), pins.end(), [&](const PinDef& p) { return input == p.name; });
+    if (pin == pins.end())
         return WireEdit::InvalidPin;
+    if (from && WireTargets(*graph, from, output).hint(to, *pin) == WireTargets::Hint::Terminal)
+        return WireEdit::InvalidGraph;
     const auto* old = graph->inputLink(to, input);
     if (from == 0 && !output.empty())
         return WireEdit::InvalidPin;

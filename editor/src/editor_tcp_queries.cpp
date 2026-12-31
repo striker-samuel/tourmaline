@@ -84,7 +84,39 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                 return {"stale_graph"};
             auto& out = result.data.emplace<tcp::GraphInfo>();
             out.graph = m_placement.active;
-            auto it = a.cursor ? graph->nodes.find(uint32_t(a.cursor)) : graph->nodes.begin();
+            using Op = tcp::Action::GraphOp;
+            auto id = uint32_t(a.cursor);
+            if (a.graphOp == Op::Add || a.graphOp == Op::Insert) {
+                auto desired = placement::NodeKind::Count;
+                for (int k = 0; k < int(placement::NodeKind::Count); ++k) {
+                    const auto kind = placement::NodeKind(k);
+                    std::string_view name = placement::NodeKindName(kind);
+                    if (name.starts_with("placement."))
+                        name.remove_prefix(10);
+                    if (name == a.term.data()) {
+                        desired = kind;
+                        break;
+                    }
+                }
+                if (desired == placement::NodeKind::Count)
+                    return {"invalid_kind"};
+                if (a.graphOp == Op::Add) {
+                    id = m_placement.placeNode(desired, {p[0], p[1]});
+                    if (!id)
+                        return {"invalid_node"};
+                } else {
+                    const auto* edge = graph->inputLink(id, a.wire.input.data());
+                    if (!edge || !m_placement.insertField(edge->id, desired))
+                        return {"invalid_insertion"};
+                    id = uint32_t(m_placement.selected);
+                }
+                out.changed = true;
+            } else if (a.graphOp == Op::Preview) {
+                if (!m_placement.setFieldView(id ? int(id) : -1))
+                    return {"unavailable_field"};
+            }
+            out.preview = m_placement.preview.viewNode;
+            auto it = id ? graph->nodes.find(id) : graph->nodes.begin();
             if (it == graph->nodes.end()) {
                 if (a.cursor)
                     return {"invalid_cursor"};
@@ -101,12 +133,12 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             };
             const auto kind = it->second.kind;
             out.node = it->first;
-            if (a.moveGraph && a.term[0]) {
+            if (a.graphOp == Op::Bundle) {
                 const auto edit = m_placement.editRayBundle(out.node, a.term.data());
                 if (edit == placement::KnobEdit::Invalid)
                     return {"invalid_bundle"};
                 out.changed = edit == placement::KnobEdit::Changed;
-            } else if (a.moveGraph) {
+            } else if (a.graphOp == Op::Move) {
                 out.changed = m_placement.moveNode(out.node, {p[0], p[1]}, true);
             }
             if (out.changed)

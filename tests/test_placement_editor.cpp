@@ -379,12 +379,13 @@ void TestAcceptScale() {
         pv.grid = pv.compiled.grid;
         pv.accepted.resize(1);
         pv.rejected.resize(1);
-        pv.viewNode = 2;
+        Check(e.setFieldView(2) && !e.setFieldView(4) && pv.viewNode == 2 && e.showOverlay,
+              "pe.field.select-only-compiled");
         Check(pv.prepareFieldView() && pv.acceptedField.front() == .5f &&
-                  pv.rejectedField.front() == .5f, "pe.field.density");
+                  pv.rejectedField.front() == .5f,
+              "pe.field.density");
         pv.viewNode = 3;
-        Check(pv.prepareFieldView() && pv.acceptedField.front() == .25f,
-              "pe.field.accept-product");
+        Check(pv.prepareFieldView() && pv.acceptedField.front() == .25f, "pe.field.accept-product");
         pv.viewNode = 999;
         Check(!pv.prepareFieldView() && pv.viewNode == -1, "pe.field.deleted");
         pv.viewNode = 2;
@@ -415,17 +416,20 @@ void TestFieldChain() {
         const auto before = g;
         const auto wire = g.inputLink(3, "density")->id;
         Check(!e.insertField(g.inputLink(4, "domain")->id, NodeKind::Slope) &&
-                  !e.insertField(g.inputLink(4, "density")->id, NodeKind::Clamp) &&
-                  g == before && e.undoStack.empty(), "pe.insert.failed-drop");
+                  !e.insertField(g.inputLink(4, "density")->id, NodeKind::Clamp) && g == before &&
+                  e.undoStack.empty(),
+              "pe.insert.failed-drop");
         Check(e.insertField(wire, NodeKind::Slope) && CompileGraph(g, id).ok &&
-                  g.nodes.size() == before.nodes.size() + 2 &&
-                  g.inputLink(extra, "x")->from == 2 &&
-                  g.find(uint32_t(e.selected))->kind == NodeKind::Slope, "pe.insert.slope");
+                  g.nodes.size() == before.nodes.size() + 2 && g.inputLink(extra, "x")->from == 2 &&
+                  g.find(uint32_t(e.selected))->kind == NodeKind::Slope,
+              "pe.insert.slope");
         const auto after = g;
         Check(e.undo() && *e.current() == before && !e.insertField(wire, NodeKind::Grid) &&
-                  e.redo() && *e.current() == after, "pe.insert.atomic");
+                  e.redo() && *e.current() == after,
+              "pe.insert.atomic");
         Check(e.undo() && e.insertField(wire, NodeKind::Remap) &&
-                  CompileGraph(*e.current(), id).ok && !e.redo(), "pe.insert.remap");
+                  CompileGraph(*e.current(), id).ok && !e.redo(),
+              "pe.insert.remap");
     }
     // Density(0.25) -> Mul(Smoothstep(Noise)) -> Accept; hand-check eval.
     GraphDoc doc;
@@ -547,6 +551,16 @@ void TestKnobHistory() {
 }
 
 void TestRewire() {
+    {
+        EditorDoc canvas;
+        canvas.addGraph("Forest");
+        const auto initial = *canvas.current();
+        auto id = canvas.placeNode(NodeKind::Noise, {129.f, -12.f});
+        const auto placed = *canvas.current();
+        Check(id && canvas.selected == int(id) && canvas.preview.dirty && canvas.undo() &&
+                  *canvas.current() == initial && canvas.redo() && *canvas.current() == placed,
+              "pe.palette.undo-redo");
+    }
     EditorDoc e;
     e.addGraph("Forest");
     auto* g = e.current();
@@ -571,10 +585,13 @@ void TestRewire() {
         GraphDoc audio;
         const auto clouds = audio.addNode(NodeKind::Clouds, 0, 0);
         const auto emitter = audio.addNode(NodeKind::AudioEmitter, 0, 0);
-        Check(WireTargets(audio, clouds, "instances").hint(
-                  emitter, {"source", PinType::Instances}) == Hint::Terminal,
-              "pe.wire.audio-requires-layer");
+        Check(
+            WireTargets(audio, clouds, "instances").hint(emitter, {"source", PinType::Instances}) ==
+                Hint::Terminal,
+            "pe.wire.audio-requires-layer");
     }
+    Check(e.wire(a, "a", 3, "out") == WireEdit::InvalidGraph,
+          "pe.wire.terminal-blocked-when-submitted");
     Check(e.wire(a, "a", src, "out") == WireEdit::Unchanged &&
               e.wire(a, "a", domain, "domain") == WireEdit::InvalidPin &&
               e.wire(a, "missing", src, "out") == WireEdit::InvalidPin &&

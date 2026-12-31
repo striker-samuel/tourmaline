@@ -441,6 +441,7 @@ struct Action {
     Knob knob;
     Source source;
     PrototypeRequest prototype;
+    enum class GraphOp { Inspect, Move, Bundle, Add, Insert, Preview } graphOp{};
     uint64_t moveGraph{}; // Guard a graph edit against a change of active graph.
     std::array<uint32_t, 4> stable{};
     std::array<PenContact, maxContacts> contacts{};
@@ -632,6 +633,7 @@ struct GraphInfo {
     std::string type, inputs, outputs;
     float x{}, y{};
     bool changed{};
+    int preview = -1;
 };
 struct PrototypeInfo {
     PrototypeRequest request;

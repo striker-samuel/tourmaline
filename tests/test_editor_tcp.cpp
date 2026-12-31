@@ -487,6 +487,18 @@ void nodeProtocol(const auto& action) {
     assert(action("v2 scatter 1 -415 -8801").action->verb == Verb::Scatter);
     assert(!action("v2 scatter 1 nan 0").action);
     assert(action("v2 graph 4").action->verb == Verb::Graph);
+    const auto noise = action("v2 graph 4 add 7 noise 150.25 -123").action;
+    const auto insert = action("v2 graph 4 insert 7 3 density slope").action;
+    const auto preview = action("v2 graph 4 preview 7 0").action;
+    assert(noise && noise->graphOp == Action::GraphOp::Add && noise->points[0] == 150.25f &&
+           std::string_view(noise->term.data()) == "noise");
+    assert(insert && insert->graphOp == Action::GraphOp::Insert && insert->cursor == 3 &&
+           std::string_view(insert->wire.input.data()) == "density" &&
+           std::string_view(insert->term.data()) == "slope");
+    assert(preview && preview->graphOp == Action::GraphOp::Preview && !preview->cursor);
+    assert(!action("v2 graph 4 preview 7 -1").action);
+    assert(!action("v2 graph 4 add 7 noise nan 0").action);
+    assert(!action("v2 graph 4 insert 0 3 density slope").action);
     const auto layout = action("v2 graph 4 move 7 3 -8 12.5").action;
     const auto bundle = action("v2 graph 4 bundle 7 3 oak_1").action;
     assert(bundle && bundle->verb == Verb::Graph && bundle->moveGraph == 7 && bundle->cursor == 3 &&

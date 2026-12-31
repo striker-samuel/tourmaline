@@ -593,14 +593,13 @@ void EditorApp::DrawPlacementGraph() {
         ImGui::SetNextItemWidth(std::min(225.f, .55f * ImGui::GetContentRegionAvail().x));
         if (ImGui::BeginCombo("Viewport preview", label(pv.viewNode).c_str())) {
             if (ImGui::Selectable("Final layer", pv.viewNode < 0))
-                pv.viewNode = -1;
+                m_placement.setFieldView(-1);
             for (auto it = ids.begin(); it != ids.end(); ++it) {
                 if (*it < 0 || !doc->find(uint32_t(*it)) ||
                     std::find(it + 1, ids.end(), *it) != ids.end())
                     continue;
                 if (ImGui::Selectable(label(*it).c_str(), pv.viewNode == *it)) {
-                    pv.viewNode = *it;
-                    m_placement.showOverlay = true;
+                    m_placement.setFieldView(*it);
                 }
             }
             ImGui::EndCombo();
@@ -614,18 +613,21 @@ void EditorApp::DrawPlacementGraph() {
                 case DomainKind::Heightfield:
                     if (layer.terrainBind == kSceneTerrain)
                         return "Scene terrain";
-                    return layer.terrainBind == UINT32_MAX ? "Analytic hills" :
-                        "Terrain group #" + std::to_string(layer.terrainBind);
+                    return layer.terrainBind == UINT32_MAX
+                               ? "Analytic hills"
+                               : "Terrain group #" + std::to_string(layer.terrainBind);
                 case DomainKind::PointCloud:
                     return "Point cloud";
                 default:
                     return "Grid";
                 }
             }();
-            ImGui::TextWrapped("%s / %s", source.c_str(),
-                !m_placement.showOverlay ? "Turn on Overlay to see the field." :
-                "Sampled values. Dark blue = 0, bright yellow = 1. "
-                "Enable Rejected to include skipped samples.");
+            ImGui::TextWrapped("%s / %s",
+                               source.c_str(),
+                               !m_placement.showOverlay
+                                   ? "Turn on Overlay to see the field."
+                                   : "Sampled values. Dark blue = 0, bright yellow = 1. "
+                                     "Enable Rejected to include skipped samples.");
         }
     }
 
@@ -814,19 +816,22 @@ void EditorApp::DrawPlacementGraph() {
                     ImGui::SetTooltip("This connection would feed back into itself.");
                     break;
                 case Hint::Terminal:
-                    ImGui::SetTooltip("%s", ins[k].type == PinType::Instances
-                        ? "Audio needs instances from a Layer."
-                        : "Connect Accept directly to Layer density.");
+                    ImGui::SetTooltip("%s",
+                                      ins[k].type == PinType::Instances
+                                          ? "Audio needs instances from a Layer."
+                                          : "Connect Accept directly to Layer density.");
                     break;
                 case Hint::WrongType:
-                    ImGui::SetTooltip("%s needs %s. This output supplies %s.", ins[k].name,
+                    ImGui::SetTooltip("%s needs %s. This output supplies %s.",
+                                      ins[k].name,
                                       PinTypeName(ins[k].type),
                                       targets->type ? PinTypeName(*targets->type) : "no value");
                     break;
                 }
                 if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
                     if (valid && !ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-                        const auto result = m_placement.wire(nid, ins[k].name,
+                        const auto result = m_placement.wire(nid,
+                                                             ins[k].name,
                                                              uint32_t(m_placement.linkFrom),
                                                              m_placement.linkFromPin);
                         if (result == WireEdit::Changed)
@@ -910,9 +915,11 @@ void EditorApp::DrawPlacementGraph() {
                 ImGui::SetKeyboardFocusHere();
             }
             ImGui::SetNextItemWidth(-1);
-            const bool enter = ImGui::InputTextWithHint(
-                "##findNode", "Search nodes or categories", filter, sizeof filter,
-                ImGuiInputTextFlags_EnterReturnsTrue);
+            const bool enter = ImGui::InputTextWithHint("##findNode",
+                                                        "Search nodes or categories",
+                                                        filter,
+                                                        sizeof filter,
+                                                        ImGuiInputTextFlags_EnterReturnsTrue);
             const char* lastCat = nullptr;
             for (int k = 0; k < int(NodeKind::Count); ++k) {
                 const auto kind = NodeKind(k);
@@ -944,14 +951,10 @@ void EditorApp::DrawPlacementGraph() {
                 if (add || (enter && first)) {
                     // The pointer can travel across the menu or scroll before selection.
                     const ImVec2 at = ImGui::GetMousePosOnOpeningCurrentPopup();
-                    m_placement.pushUndo();
-                    const auto nid = doc->addNode(kind,
-                        at.x - origin.x - m_placement.pan[0] - kNodeW * 0.5f,
-                        at.y - origin.y - m_placement.pan[1] - 20.f);
-                    m_placement.selected = int(nid);
-                    m_placement.selectedLink = -1;
-                    MarkPlacementDirty();
-                    AutosaveTour();
+                    if (m_placement.placeNode(kind,
+                                              {at.x - origin.x - m_placement.pan[0] - kNodeW * 0.5f,
+                                               at.y - origin.y - m_placement.pan[1] - 20.f}))
+                        AutosaveTour();
                     ImGui::CloseCurrentPopup();
                     break;
                 }
@@ -1006,28 +1009,34 @@ void EditorApp::DrawPlacementGraph() {
                 const auto& edge = link->second;
                 const auto* src = doc->find(edge.from);
                 const auto* dst = doc->find(edge.to);
-                ImGui::TextWrapped("#%u.%s to #%u.%s", edge.from, edge.fromPin.c_str(),
-                                   edge.to, edge.toPin.c_str());
-                const auto* pin = src ? PlacementType(src->kind)->findOutput(edge.fromPin.c_str())
-                                      : nullptr;
+                ImGui::TextWrapped("#%u.%s to #%u.%s",
+                                   edge.from,
+                                   edge.fromPin.c_str(),
+                                   edge.to,
+                                   edge.toPin.c_str());
+                const auto* pin =
+                    src ? PlacementType(src->kind)->findOutput(edge.fromPin.c_str()) : nullptr;
                 if (pin && dst && pin->channel == dg::Channel::Field) {
                     if (src->kind == NodeKind::Accept) {
                         ImGui::TextWrapped("Select the density wire before Accept to add a mask.");
                     } else {
                         ImGui::SeparatorText("Insert on wire");
                         ImGui::BeginDisabled(m_placement.painting());
-                        for (const auto& [label, kind] : {
-                                 std::pair{"Multiply by slope", NodeKind::Slope},
-                                 {"Remap", NodeKind::Remap}, {"Clamp to 0-1", NodeKind::Clamp},
-                                 {"Invert", NodeKind::Invert}, {"Power", NodeKind::Power},
-                                 {"Smoothstep", NodeKind::Smoothstep}}) {
+                        for (const auto& [label, kind] :
+                             {std::pair{"Multiply by slope", NodeKind::Slope},
+                              {"Remap", NodeKind::Remap},
+                              {"Clamp to 0-1", NodeKind::Clamp},
+                              {"Invert", NodeKind::Invert},
+                              {"Power", NodeKind::Power},
+                              {"Smoothstep", NodeKind::Smoothstep}}) {
                             if (!ImGui::Button(label, {-1, 0}))
                                 continue;
                             if (m_placement.insertField(edge.id, kind)) {
                                 MarkPlacementDirty();
                                 AutosaveTour();
                             } else {
-                                Log("Cannot insert on this wire. The original connection is intact.");
+                                Log("Cannot insert on this wire. The original connection is "
+                                    "intact.");
                             }
                             break;
                         }

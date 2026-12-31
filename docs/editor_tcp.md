@@ -1074,6 +1074,9 @@ stays the same.
 | `scatter S X Z` | Read the active scene Scatter preview at a world XZ. Returns the tile and preview state. A ready tile includes the bilinear density mask and accepted and candidate counts. |
 | `nearby S X Z R` | Count accepted Scatter preview points within R metres of XZ and identify the closest one by stable ID and graph trace index. |
 | `graph S [CURSOR]` | Read one node, its canvas position and pin names in the active Placement Graph. |
+| `graph S add GRAPH KIND X Y` | Add one registered node at canvas coordinates. Use the schema token without `placement.`, such as `noise`. |
+| `graph S insert GRAPH TARGET INPUT KIND` | Insert a field on the wire feeding an input. Use `slope` for Multiply by slope. Undo restores the original branch in one step. |
+| `graph S preview GRAPH NODE` | View a connected field in the active overlay. Zero restores Final layer. The reply reports `preview=-1` for Final layer. Preview changes do not edit the asset. |
 | `graph S move GRAPH NODE X Y` | Move a placement node to an absolute canvas position in one undo step. |
 | `prototype S GRAPH NODE [ROW]` | Read a prototype's weight and spacing radius. Omit the row to read row zero and the total count. |
 | `prototype S GRAPH NODE ROW WEIGHT RADIUS` | Update both values together. |

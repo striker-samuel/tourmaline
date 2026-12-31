@@ -1058,14 +1058,30 @@ Request control(Text rest, Text token, bool& authorized) {
             return {bad, {}};
     } else if (cmd == "scatter" && coords(2, 2)) {
         a.verb = Verb::Scatter;
+    } else if (cmd == "graph" && n == 7 && args[2] == "add" && number(args[3], a.moveGraph) &&
+               a.moveGraph && graphName(args[4], a.term) && coords(5, 2) &&
+               std::abs(a.points[0]) <= 1e6f && std::abs(a.points[1]) <= 1e6f) {
+        a.verb = Verb::Graph;
+        a.graphOp = Action::GraphOp::Add;
+    } else if (cmd == "graph" && n == 7 && args[2] == "insert" && number(args[3], a.moveGraph) &&
+               a.moveGraph && number(args[4], a.cursor) && a.cursor > 0 && a.cursor <= UINT32_MAX &&
+               graphName(args[5], a.wire.input) && graphName(args[6], a.term)) {
+        a.verb = Verb::Graph;
+        a.graphOp = Action::GraphOp::Insert;
+    } else if (cmd == "graph" && n == 5 && args[2] == "preview" && number(args[3], a.moveGraph) &&
+               a.moveGraph && number(args[4], a.cursor) && a.cursor >= 0 && a.cursor <= INT32_MAX) {
+        a.verb = Verb::Graph;
+        a.graphOp = Action::GraphOp::Preview;
     } else if (cmd == "graph" && n == 6 && args[2] == "bundle" && number(args[3], a.moveGraph) &&
                a.moveGraph && number(args[4], a.cursor) && a.cursor > 0 && a.cursor <= UINT32_MAX &&
                graphName(args[5], a.term)) {
         a.verb = Verb::Graph;
+        a.graphOp = Action::GraphOp::Bundle;
     } else if (cmd == "graph" && n == 7 && args[2] == "move" && number(args[3], a.moveGraph) &&
                a.moveGraph && number(args[4], a.cursor) && a.cursor > 0 && a.cursor <= UINT32_MAX &&
                coords(5, 2) && std::abs(a.points[0]) <= 1e6f && std::abs(a.points[1]) <= 1e6f) {
         a.verb = Verb::Graph;
+        a.graphOp = Action::GraphOp::Move;
     } else if (cmd == "graph" && (n == 2 || (n == 3 && number(args[2], a.cursor) && a.cursor >= 0 &&
                                              a.cursor <= UINT32_MAX))) {
         a.verb = Verb::Graph;
@@ -1927,7 +1943,8 @@ std::string format(const Result& r) {
     }
     if (auto* q = std::get_if<GraphInfo>(&r.data)) {
         auto line = prefix + " graph=" + std::to_string(q->graph) +
-                    " node=" + std::to_string(q->node) + " next=" + std::to_string(q->next);
+                    " node=" + std::to_string(q->node) + " next=" + std::to_string(q->next) +
+                    " preview=" + std::to_string(q->preview);
         if (!q->node)
             return line + "\n";
         // Only registered schema tokens cross this boundary, never user strings.
