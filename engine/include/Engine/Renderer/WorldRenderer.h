@@ -2544,6 +2544,10 @@ class WorldRenderer : public IRenderer {
     AmbientMode GetAmbientMode() const {
         return m_ambientMode;
     }
+    // The last recorded graph may fall back from the requested AA mode.
+    AaMode LastFrameAaMode() const {
+        return m_lastFrameAaMode;
+    }
     void SetAaMode(AaMode m) {
         m_aaMode = m;
     }
@@ -6521,6 +6525,7 @@ class WorldRenderer : public IRenderer {
     // Off / Msaa2x / Smaa1x / SmaaT2x. T2x adds a quarter-pixel alternating
     // camera jitter (UpdateFrameUniforms) and the temporal resolve.
     AaMode m_aaMode = AaMode::SmaaT2x;
+    AaMode m_lastFrameAaMode = AaMode::Off;
     // Texture filtering (trilinear <-> aniso 16x, UI toggle + shortcut).
     // Default trilinear (linear-between-mips); applied in-place to the
     // bindless texture samplers (see ApplyTextureFiltering).

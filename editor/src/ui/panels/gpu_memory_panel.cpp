@@ -2,16 +2,18 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_app.h"
+#include <Engine/Memory/gpu_residency.h>
 #include <Engine/Memory/alloc_config.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/texture_streamer.h>
 
 namespace editor {
 tcp::MemoryInfo EditorApp::ReadGpuMemory(bool uploadsOnly) {
-    const auto& config = tour::config::Runtime();
+    const auto& residency = tour::config::GpuResidency();
+    const auto& config = residency.sizes;
     tcp::MemoryInfo info{};
     info.uploadsOnly = uploadsOnly;
-    info.editorProfile = m_editorGpuProfile;
+    info.editorProfile = residency.profile == tour::config::GpuMemoryProfile::Editor;
     info.geometry = config.GeometryBytes();
     info.textures = config.textureHeap;
     info.workingSet = config.TextureWorkingSet();
@@ -124,7 +126,7 @@ void EditorApp::DrawGpuMemoryPanel() {
                               "Each producer has its own bulk upload limit.");
 
         ImGui::SeparatorText("Startup limits");
-        ImGui::Text("Profile    %s", m.editorProfile ? "Editor" : "Runtime");
+        ImGui::Text("Profile    %s", m.editorProfile ? "16 GB (editor)" : "8 GB (runtime)");
         if (ImGui::BeginTable(
                 "Limits", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
             row("Static geometry", m.geometry);

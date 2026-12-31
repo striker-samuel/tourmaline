@@ -1800,7 +1800,9 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                     look.motionBlurEnabled,
                                     look.autoExposure,
                                     look.aoMode,
-                                    look.aaMode,
+                                    LiveViewViewport() == 0 && m_wysiwyg
+                                        ? int(m_wysiwyg->LastFrameAaMode())
+                                        : int(tour::AaMode::Off),
                                     look.tonemapMode,
                                     look.exposureEvBias,
                                     renderedTerrain()};

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include <algorithm>
+#include <Engine/Memory/gpu_residency.h>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -8581,7 +8582,7 @@ VmaPool smvk::VulkanResourceManager::StreamingImagePool(const VkImageCreateInfo&
             throw std::runtime_error("No compatible device-local memory for streamed images");
         // Precommit once. Equal min/max counts and NEVER_ALLOCATE keep live
         // images and in-flight replacements inside the same physical limit.
-        const auto bytes = tour::config::Runtime().textureHeap;
+        const auto bytes = tour::config::GpuResidency().sizes.textureHeap;
         size_t blocks = 1;
         while (bytes / blocks > 512 * tour::config::kMiB && bytes % (2 * blocks) == 0)
             blocks *= 2;

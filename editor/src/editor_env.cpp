@@ -1306,12 +1306,17 @@ void EditorApp::DrawRenderSettingsPanel() {
         {
             attr::Check("Motion blur", &r.motionBlurEnabled, "Camera motion blur (M)");
             attr::Check("Depth of field", &r.dofEnabled, "Bokeh depth of field");
-            int aam = std::clamp(r.aaMode, 0, 3);
+            int aam = std::clamp(r.aaMode, 0, 4);
             if (attr::Enum("Anti-aliasing",
                            &aam,
-                           "Off\0MSAA 2x\0SMAA 1x\0SMAA T2x\0",
+                           "Off\0MSAA 2x\0SMAA 1x\0SMAA T2x\0MSAA 2x custom resolve\0",
                            "The edge AA strategy"))
                 r.aaMode = aam;
+            if (m_wysiwyg && m_wysiwygValid) {
+                constexpr const char* names[] = {
+                    "Off", "MSAA 2x", "SMAA 1x", "SMAA T2x", "MSAA 2x custom resolve"};
+                ImGui::TextDisabled("Last live frame: %s", names[int(m_wysiwyg->LastFrameAaMode())]);
+            }
             attr::Check("Cubemap IBL", &r.cubemapEnabled, "Baked cubemap specular ambient");
             attr::Slider("Cubemap intensity",
                          &r.cubemapIntensity,
@@ -1328,21 +1333,16 @@ void EditorApp::DrawRenderSettingsPanel() {
     m_world->m_hierarchy.hasRenderSettings = true;
     // The finished-edit edge (see lookBefore above): one autosave
     // per settled edit, never per drag tick.
-    if (std::memcmp(&lookBefore, &r, sizeof(lookBefore)) != 0)
+    if (std::memcmp(&lookBefore, &r, sizeof(lookBefore)) != 0) {
         m_renderLookEditing = true;
-    else if (m_renderLookEditing) {
+        // Opening Options must not overwrite live startup overrides such
+        // as custom MSAA with the authored look. Push only actual edits.
+        if (m_wysiwyg && m_wysiwygValid)
+            m_wysiwyg->PushPostfxEnv(r, m_world->m_hierarchy.environment);
+    } else if (m_renderLookEditing) {
         m_renderLookEditing = false;
         AutosaveTour();
     }
-    // THE LIVE VIEW PUSH: the Lit-mode WYSIWYG renderer seeds once per
-    // scene LOAD (PushPostfxEnv at attach) — panel edits after that never
-    // reached it (the "the live view doesn't get affected by render
-    // settings" report). Push the SAME seed live per edit: the function
-    // is plain member writes, the renderer reads them per frame, so the
-    // knobs hit the WYSIWYG view immediately (and the App-parity contract
-    // holds — the seed and the live push are one code path).
-    if (m_wysiwyg && m_wysiwygValid)
-        m_wysiwyg->PushPostfxEnv(r, m_world->m_hierarchy.environment);
 }
 
 void EditorApp::DrawWorldPanel() {

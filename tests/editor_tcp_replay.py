@@ -1704,6 +1704,10 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
         assert report["view"] == info["view"] and report["profile"] == info["profile"], report
         assert report["scale"] == float(info["scale"])
         rows = report["passes"]
+        aa = int(expect(f"view {scene}")["aa"])
+        custom = any(p["name"] == "MsaaCustomResolve" for p in rows)
+        assert (aa == 4) == custom, (info["view"], aa, custom)
+        print("Effective AA", info["view"], aa, "custom resolve", custom, flush=True)
         assert any(p["name"] == "Main" and p["ms"] > 0 for p in rows), rows
         assert client.request(f"v2 gpu {scene} {frame} {len(rows)}") == "v2 error invalid_cursor"
         first = expect(f"gpu {scene} {frame} 0", frame=frame, index=0)
@@ -1735,6 +1739,21 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
         print("Restored", info, flush=True)
         if args.check_gpu and profile not in checked_profiles:
             check_gpu(info)
+            if mode == "lit":
+                # Viewing Options must preserve startup overrides even when
+                # the authored AA mode differs from the active renderer.
+                aa = expect(f"view {scene}")["aa"]
+                panel = f"panel {scene} options"
+                with client.work(scene):
+                    opened = expect(panel)["open"]
+                    expect(panel + " show", open=1)
+                    for _ in range(6):
+                        expect("state")
+                    expect(panel, visible=1, pending=0)
+                    expect(f"view {scene}", aa=aa)
+                    check_gpu(expect(f"render {scene}"))
+                    if opened == "0":
+                        expect(panel + " hide", open=0)
             checked_profiles.add(profile)
         if profile == "full":
             assert info["enabled"] != "none", info

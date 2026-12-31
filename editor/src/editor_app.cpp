@@ -12,8 +12,10 @@
 #endif
 
 #include "editor_app.h"
+#include <Engine/Memory/gpu_residency.h>
 #include "editor_brush_trace.h"
 #include "editor_camera_gestures.h"
+#include "editor_gpu_profile.h"
 #include "editor_change_ui.h"
 #include "editor_hierarchy.h"
 #include "editor_particle_stage.h"
@@ -256,6 +258,23 @@ EditorApp::EditorApp() : m_guidResolver(*this) {
 bool EditorApp::Initialize() {
     if (!Super::Initialize())
         return false;
+    // Use the physical device selected by Vulkan, before loading any project.
+    uint64_t capacity = 0;
+    for (const auto& heap : m_context->GetGpuMemoryInfo())
+        if (heap.deviceLocal)
+            capacity = std::max(capacity, heap.heapSizeBytes);
+    const char* raw = std::getenv("TOURMALINE_EDITOR_GPU_PROFILE");
+    const std::string_view pin = raw ? raw : "";
+    if (!pin.empty() && pin != "auto" && pin != "runtime" && pin != "editor" && pin != "8gb" &&
+        pin != "16gb")
+        std::fprintf(stderr, "[Editor] Unknown GPU profile '%s', using 8 GB tier\n", raw);
+    const auto requested = EditorGpuProfile(capacity, pin);
+    const auto& residency = tour::config::GpuResidency(requested);
+    std::fprintf(stderr,
+                 "[Editor] GPU heap %llu MiB, fixed tier %s (%s)\n",
+                 static_cast<unsigned long long>(capacity / tour::config::kMiB),
+                 residency.profile == tour::config::GpuMemoryProfile::Editor ? "16 GB" : "8 GB",
+                 pin.empty() ? "auto" : raw);
     // Fibers backend (the editor's ONLY off-main-thread lane — the
     // cook/bake workers ride it; see editor_fibers.h). Before anything
     // that can Post a job.
@@ -1010,7 +1029,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
     m_bindlessBySlot.clear();
     if (m_textureStreamingEnabled && m_texMode != TexMode::Full) {
         tour::TextureStreamerConfig streamCfg;
-        streamCfg.budgetBytes = tour::config::Runtime().TextureWorkingSet();
+        streamCfg.budgetBytes = tour::config::GpuResidency().sizes.TextureWorkingSet();
         // Coarsest-only mode pins the floor to the single coarsest mip
         // with no demand and no hysteresis (one Update() decays all).
         streamCfg.minResidentMips = (m_texMode == TexMode::Coarse) ? 1 : 2;

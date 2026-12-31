@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include <Engine/Memory/alloc_config.h> // ::tour::config::Runtime() (the heap budgets)
+#include <Engine/Memory/gpu_residency.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/smvk.h>
@@ -90,15 +91,10 @@ void AllocateStaticVertexFmt(smvk::ResourceManager& ctx) {
         staticVertexFmtHeap.m_staticIndexBuffer.valid()) {
         return;
     }
-    // The budgets come from tour::config::Runtime() (the compile-time
-    // defaults + the TOURMALINE_MEM_STATIC_VERTEX_MB /
-    // TOURMALINE_MEM_STATIC_INDEX_MB /
-    // TOURMALINE_MEM_STATIC_LIGHTMAP_MB program-entry overrides) — read
-    // AT ALLOCATION TIME. The old code parsed the env overrides into
-    // the runtime config but still allocated the hardcoded 512 MiB
-    // values, so the overrides silently did nothing.
-    const uint64_t vertexHeapBytes = tour::config::Runtime().staticVertexHeap;
-    const uint64_t indexHeapBytes = tour::config::Runtime().staticIndexHeap;
+    // Geometry and streamed images share the tier latched before scene loading.
+    const auto& sizes = tour::config::GpuResidency().sizes;
+    const uint64_t vertexHeapBytes = sizes.staticVertexHeap;
+    const uint64_t indexHeapBytes = sizes.staticIndexHeap;
     // The OPTIONAL lightmap stream's own (much smaller) budget: carved
     // only for meshes with chart data — lightmaps are deprecated, so
     // this heap is usually empty.

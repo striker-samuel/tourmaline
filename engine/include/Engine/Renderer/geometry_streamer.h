@@ -82,6 +82,7 @@
 // before the range returns to the free list.
 
 #include <Core/Memory/alloc_config.h>
+#include <Engine/Memory/gpu_residency.h>
 #include <Engine/App/geometry_budget.h>
 #include <algorithm>
 #include <cstdint>
@@ -300,7 +301,7 @@ struct GeometryStreamer {
 [[nodiscard]] inline GeometryStreamingConfig GeometryStreamingRuntimeConfig(
     const GeometryBudget& budget) {
     GeometryStreamingConfig config{};
-    config.gpuBudgetBytes = budget.PromotionBytes(tour::config::Runtime().GeometryBytes());
+    config.gpuBudgetBytes = budget.PromotionBytes(tour::config::GpuResidency().sizes.GeometryBytes());
     if (budget.idleFrames)
         config.idleFramesBeforeEvict = *budget.idleFrames;
     return config;

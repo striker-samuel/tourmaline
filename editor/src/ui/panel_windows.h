@@ -22,6 +22,7 @@ class PanelWindows {
     void reset();
     bool separate(const char* title) const;
     bool pending(const char* title) const;
+    bool explicitlyPlaced(const char* title) const;
     void request(const char* title, bool separateWindow);
     void prepare(const char* title, bool dockable = true);
 };
