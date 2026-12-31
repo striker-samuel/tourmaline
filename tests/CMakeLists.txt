@@ -512,6 +512,33 @@ set_target_properties(GiTests PROPERTIES
 
 add_test(NAME gi_tests COMMAND GiTests)
 
+add_executable(CookAtlasCheck check_cook_atlas.cpp)
+target_link_libraries(CookAtlasCheck PRIVATE CookLib engine source_import)
+set_target_properties(CookAtlasCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+tourmaline_stage_sdl3(CookAtlasCheck)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME project_review_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_project_review.py" "$<TARGET_FILE:Project>" "$<TARGET_FILE:Import>"
+        "$<TARGET_FILE:Cook>" "$<TARGET_FILE:Pak>")
+    add_test(NAME import_shape_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_import_shape.py" "$<TARGET_FILE:Import>")
+    add_test(NAME seam_baker_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_seam_baker.py" "$<TARGET_FILE:SeamBaker>" "$<TARGET_FILE:Import>")
+    add_test(NAME terrain_resample_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_terrain_resample.py" "$<TARGET_FILE:TerrainResample>")
+    add_test(NAME gi_layout_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_gi_layout_cli.py" "$<TARGET_FILE:Import>" "$<TARGET_FILE:GiBaker>")
+    if(TARGET ClipCues)
+        add_test(NAME clip_cues_cli COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_clip_cues_cli.py" "$<TARGET_FILE:ClipCues>")
+    endif()
+    add_test(NAME cook_lighting_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_cook_lighting.py"
+        "$<TARGET_FILE:Import>" "$<TARGET_FILE:Cook>" "$<TARGET_FILE:CookAtlasCheck>")
+    set_tests_properties(cook_lighting_cli PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
 add_executable(ReferenceSceneTests test_reference_scene.cpp)
 target_link_libraries(ReferenceSceneTests PRIVATE engine)
 set_target_properties(ReferenceSceneTests PROPERTIES
@@ -823,7 +850,7 @@ add_test(NAME world_map_tests COMMAND WorldMapTests)
 add_executable(EcotopeBrushTests test_ecotope_brush.cpp
     ../editor/src/editor_ecotope.cpp ../editor/src/editor_ecotope_panel.cpp)
 target_include_directories(EcotopeBrushTests PRIVATE ../editor/src ../external/stb)
-target_link_libraries(EcotopeBrushTests PRIVATE engine)
+target_link_libraries(EcotopeBrushTests PRIVATE engine terrain_grid)
 set_target_properties(EcotopeBrushTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME ecotope_brush_tests COMMAND EcotopeBrushTests)
 
@@ -855,7 +882,12 @@ add_test(NAME level_page_address_tests COMMAND LevelPageAddressTests)
 
 if(TARGET world_repository)
     add_executable(WorldRepositoryTests test_world_repository.cpp)
-    target_link_libraries(WorldRepositoryTests PRIVATE world_repository SQLiteCpp nlohmann_json::nlohmann_json)
+    target_link_libraries(WorldRepositoryTests PRIVATE world_repository SQLiteCpp)
+    if(TARGET Editor)
+        add_executable(EditorLevelPreviewTests test_editor_level_preview.cpp)
+        target_link_libraries(EditorLevelPreviewTests PRIVATE world_repository SQLiteCpp nlohmann_json::nlohmann_json)
+        add_test(NAME editor_level_preview_tests COMMAND EditorLevelPreviewTests)
+    endif()
     add_test(NAME world_repository_tests COMMAND WorldRepositoryTests)
     add_executable(LevelSnapshotTests test_level_snapshot.cpp)
     target_link_libraries(LevelSnapshotTests PRIVATE level_snapshot SQLiteCpp engine)
@@ -1194,6 +1226,17 @@ add_executable(RayHullTests ray_hulls_cpu.cpp)
 target_compile_features(RayHullTests PRIVATE cxx_std_20)
 target_include_directories(RayHullTests PRIVATE ../engine/include)
 add_test(NAME ray_hull_tests COMMAND RayHullTests)
+
+add_executable(PakHullCheck check_pak_hulls.cpp)
+target_link_libraries(PakHullCheck PRIVATE engine source_import)
+set_target_properties(PakHullCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+tourmaline_stage_sdl3(PakHullCheck)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME pak_saved_hulls COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_pak_hulls.py" "$<TARGET_FILE:Import>"
+        "$<TARGET_FILE:Cook>" "$<TARGET_FILE:Pak>" "$<TARGET_FILE:PakHullCheck>")
+endif()
 
 # Frame-renderer contracts (overlay-scratch discipline, mesh eligibility,
 # GPU-driven defaults). GPU-less; headless goldens via tools/golden_capture.py.

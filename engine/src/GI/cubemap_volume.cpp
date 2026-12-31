@@ -1047,6 +1047,7 @@ bool ChooseGiVolumeGridLayout(const TriangleBvh& bvh,
     double bestScore = 1e30;
     GiGridLayoutResult best{};
     uint64_t rejectedCap = 0;
+    bool overBudget = false;
 
     // Candidate memory model: canonical GV6H residency = 9 BC6H
     // lobe + 8 visibility + 8 fog-mean bytes/probe (excluding block padding).
@@ -1079,6 +1080,10 @@ bool ChooseGiVolumeGridLayout(const TriangleBvh& bvh,
             const uint64_t n = candidateProbes(s, ph, dims, gridMin);
             if (n == 0) {
                 ++rejectedCap;
+                continue;
+            }
+            if (opts.maxProbes && n > opts.maxProbes) {
+                overBudget = true;
                 continue;
             }
             any = true;
@@ -1172,7 +1177,8 @@ bool ChooseGiVolumeGridLayout(const TriangleBvh& bvh,
     }
     if (!any) {
         if (err)
-            *err = "grid layout: every candidate exceeds kGiVolumeMaxDim "
+            *err = overBudget ? "grid layout: no candidate fits the probe budget" :
+                   "grid layout: every candidate exceeds kGiVolumeMaxDim "
                    "(lower the density)";
         return false;
     }

@@ -7,11 +7,12 @@ project(ProjectCli)
 # project_pipeline library (the editor uses the same implementation).
 add_executable(Project
     main.cpp
+    review.cpp
 )
 
 target_link_libraries(Project
     PRIVATE
-        project_pipeline
+        project_pipeline PakLib
 )
 
 set_target_properties(Project PROPERTIES
