@@ -8,7 +8,13 @@ window, graphics context, ImGui session or TCP listener.
 ## Make a copy with edits
 
 Save the scene in the editor first. Inspect the saved hierarchy to find node UUIDs.
-Use project-relative scene paths. An unsaved viewport change or selection is invisible
+Use project-relative scene paths. Headless resolves prefab IDs from saved
+project metadata under `content/`. Keep the `.meta` sidecar with each prefab
+when moving it. Missing prefab IDs and ambiguous bindings stop the operation.
+Headless does not create sidecars or repair duplicates. It binds references
+into one editable hierarchy before applying scene overrides, as in the GUI.
+
+An unsaved viewport change or selection is invisible
 to a separate process.
 
 ```sh

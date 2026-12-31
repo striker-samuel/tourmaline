@@ -26,6 +26,7 @@ struct MeshletConfig;
 } // namespace smvk
 
 struct SourceArtifactCache;
+struct SourceGuidResolver;
 struct MeshOptConfig;
 
 namespace tourworld {
@@ -39,6 +40,8 @@ struct BuildOptions {
     SourceArtifactCache* artifactCache = nullptr; // scratch hook, nullable
     smvk::MeshOptConfig meshOpt{};
     smvk::MeshletConfig meshlets{};
+    SourceGuidResolver* guidResolver = nullptr; // borrowed during reference binding
+    bool separateReferencePages = true; // editors replay against a single authoring hierarchy
 };
 
 struct BuiltWorld {

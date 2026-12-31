@@ -2,12 +2,63 @@
 #include "session.h"
 #include "edit_history.h"
 #include <Engine/Scene/scene.h>
+#include <artifact_cache/assetdb.h>
 #include <project_pipeline/project.h>
+#include <source_import/gltf.h>
 #include <source_import/tour_world.h>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace editor {
 namespace fs = std::filesystem;
+
+namespace {
+// Headless must never mint sidecars, repair IDs or create an editor database.
+// Read the same project metadata as the GUI, including nested prefab roots.
+class SavedAssetResolver final : public SourceGuidResolver {
+  public:
+    explicit SavedAssetResolver(const fs::path& project) : root_(fs::canonical(project)) {}
+
+    std::string PathForGuid(const std::string& guid) override {
+        if (!indexed_) {
+            const auto directory = root_ / "content";
+            if (fs::is_directory(directory)) {
+                for (const auto& entry : fs::recursive_directory_iterator(directory)) {
+                    const auto& meta = entry.path();
+                    if (meta.extension() != ".meta" || !entry.is_regular_file())
+                        continue;
+                    auto file = meta;
+                    file.replace_extension();
+                    if (!fs::is_regular_file(file) || !inside(meta) || !inside(file))
+                        continue;
+                    std::string id, error;
+                    if (!smvk::cache::ReadAssetMeta(file.generic_string(), id, error))
+                        continue;
+                    auto [it, added] = paths_.emplace(id, file.generic_string());
+                    if (!added)
+                        it->second.clear();
+                }
+            }
+            indexed_ = true;
+        }
+        const auto it = paths_.find(guid);
+        if (it == paths_.end())
+            return {};
+        if (it->second.empty())
+            throw std::runtime_error("Ambiguous project asset GUID " + guid);
+        return it->second;
+    }
+
+  private:
+    bool inside(const fs::path& file) const {
+        const auto relative = fs::canonical(file).lexically_relative(root_);
+        return !relative.empty() && *relative.begin() != "..";
+    }
+    fs::path root_;
+    bool indexed_ = false;
+    std::unordered_map<std::string, std::string> paths_;
+};
+} // namespace
 
 Session::Session(const fs::path& project, const fs::path& input) {
     std::string error;
@@ -30,7 +81,12 @@ Session::Session(const fs::path& project, const fs::path& input) {
 void Session::Replay() {
     doc_.commands.resize(baseline_);
     doc_.commands.insert(doc_.commands.end(), edits_.begin(), edits_.begin() + cursor_);
+    SavedAssetResolver resolver(root_);
     tourworld::BuildOptions options;
+    options.guidResolver = &resolver;
+    // Like the GUI, bind prefab children before replaying the owner's
+    // namespaced edits. Streaming pages are a cook-time decision.
+    options.separateReferencePages = false;
     options.contentDir = root_.generic_string();
     options.importTextureAssets = options.importMaterialAssets = true;
     std::vector<std::string> warnings;
@@ -39,7 +95,8 @@ void Session::Replay() {
     if (!built)
         throw std::runtime_error("Scene replay failed: " + error);
     if (built->refsApplied < built->refsTopLevel || !warnings.empty())
-        throw std::runtime_error(warnings.empty() ? "Unresolved scene reference" : warnings.front());
+        throw std::runtime_error(warnings.empty() ? "Unresolved scene reference"
+                                                  : warnings.front());
     built->world->ResolveAndFixup_pages();
     world_ = std::move(built->world);
 }
@@ -108,7 +165,10 @@ void Session::SaveCopy(const fs::path& output) const {
     const auto temp = target.parent_path() / (tour::GenerateUuid() + ".tour");
     try {
         std::string error;
-        if (!tour::SaveTour(temp.generic_string(), doc_, error, tour::HeightEncoding::Individual,
+        if (!tour::SaveTour(temp.generic_string(),
+                            doc_,
+                            error,
+                            tour::HeightEncoding::Individual,
                             target.filename().string()))
             throw std::runtime_error(error);
         Session verified(root_, temp);

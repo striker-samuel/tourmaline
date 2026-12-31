@@ -57,6 +57,33 @@ def run(root):
 
     initial = invoke("--inspect")
     assert f'node 2 parent 1 uuid {a}' in initial, initial
+    # A prefab can move after authoring. Its ID is the binding, and
+    # headless must not mint a replacement or rewrite a duplicate sidecar.
+    prefab_id = "05" * 16
+    prefab = content / "moved.tour"
+    # A distinct geometry triggers the offline page split that used to
+    # hide this subtree from the owner's replay. Reusing the root masks it.
+    annex = content / "annex.gltf"
+    annex.write_bytes((content / "floor.gltf").read_bytes())
+    subprocess.run([importer, annex], check=True)
+    prefab.write_text(scene.read_text().splitlines()[0].replace("floor.", "annex.") + "\n")
+    meta = prefab.with_suffix(".tour.meta")
+    meta.write_text(f"guid={prefab_id}\nimporter=scene\nversion=1\n")
+    linked = content / "linked.tour"
+    linked.write_text(scene.read_text().splitlines()[0] + "\n" +
+                      f'reference -n 0 -guid {prefab_id} -name "Annex";\n'
+                      'rename -n 5 -name "Annex:FloorShape0" "Annex:Landing";\n')
+    assert "Annex:Landing" in invoke("--inspect", name=linked.name)
+    duplicate = content / "copy.tour"
+    duplicate.write_bytes(prefab.read_bytes())
+    copy_meta = duplicate.with_suffix(".tour.meta")
+    copy_meta.write_bytes(meta.read_bytes())
+    invoke("--inspect", name=linked.name, expect="Ambiguous project asset GUID")
+    assert meta.read_bytes() == copy_meta.read_bytes()
+    copy_meta.unlink()
+    meta.unlink()
+    invoke("--inspect", name=linked.name, expect="unresolved prefab GUID")
+    assert not meta.exists()
     changed = content / "changed.tour"
     out = ["--out", "content/changed.tour"]
     invoke("--rename", "00" * 16, "Missing", *out, expect="No live node")

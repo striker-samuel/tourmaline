@@ -10,8 +10,8 @@
 
 #include <filesystem>
 
-#include <Engine/App/world_page.h>
 #include <Engine/App/world.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/tour.h>
 #include <Engine/Vfs/vfs.h>
 
@@ -47,19 +47,19 @@ std::unique_ptr<BuiltWorld> BuildWorldFromDoc(const tour::Doc& doc,
                                            opt.meshlets,
                                            0,
                                            nullptr,
-                                           nullptr,
+                                           &warnings,
                                            nullptr,
                                            opt.autoKtx,
                                            !doc.fileNodes.empty() ? &doc.fileNodes : nullptr,
                                            opt.artifactCache,
-                                           nullptr /* guidResolver — path-only */,
+                                           opt.guidResolver,
                                            nullptr /* outImages */,
                                            opt.contentDir /* contentRoot — project-relative
                                                              sources resolve against the project
                                                              tree, not the tool's own CWD copy */
                                            ,
-                                           &partPages,
-                                           &partNames);
+                                           opt.separateReferencePages ? &partPages : nullptr,
+                                           opt.separateReferencePages ? &partNames : nullptr);
         tool::out() << "Definition: bound " << refsApplied << " reference subtree(s) ("
                     << doc.references.size() << " top-level, " << partPages.size()
                     << " partitioned part cluster(s))\n";
@@ -86,7 +86,9 @@ std::unique_ptr<BuiltWorld> BuildWorldFromDoc(const tour::Doc& doc,
                 return nullptr;
             }
             std::string imErr;
-            if (smvk::assets::ImportTextureAssetToCluster(*cluster, hp, nullptr, imErr, false, nullptr, ta.path).empty()) {
+            if (smvk::assets::ImportTextureAssetToCluster(
+                    *cluster, hp, nullptr, imErr, false, nullptr, ta.path)
+                    .empty()) {
                 err = "Tour textureAsset import failed: '" + ta.path + "': " + imErr;
                 tool::err() << err << "\n";
                 return nullptr;
