@@ -435,12 +435,12 @@ static smvk::ParticlesDesc MakeParticlesDesc() {
 
 // -----------------------------------------------------------------------------
 // Local-light shadow atlas config (tile descriptors live in spotshadow.h).
-// The atlas is fixed at kMaxLocalShadowTiles slots (8 spot tiles + 12
+// The atlas is fixed at kMaxLocalShadowTiles slots (16 spot tiles + 12
 // point cube-face tiles); the per-frame selections pick at most
 // m_spotShadowMax spots + m_pointShadowMax points (upper limit +
 // distance/screenspace heuristic, see SelectSpotShadowCasters /
 // SelectPointShadowCasters). Point faces ride the SAME atlas/descriptor
-// buffer/bindless index - only the tile math differs (six 90-degree
+// buffer/bindless index - only the tile math differs (up to six 90-degree
 // perspective faces per light).
 // -----------------------------------------------------------------------------
 static constexpr uint32_t SPOT_SHADOW_RES = 1024; // ceiling (the member clamps below)

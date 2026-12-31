@@ -1017,6 +1017,11 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(action("v2 lighting 1 tile 3 2").action->tileY == 2);
     assert(!action("v2 lighting 1 tile -1 0").action);
     assert(!action("v2 lighting 1 point 1").action);
+    assert(action("v2 lighting 1 faces 0").action->lighting == Lighting::ShadowFaces);
+    assert(action("v2 lighting 1 faces 63").action->points[0] == 63.f);
+    assert(!action("v2 lighting 1 faces 64").action);
+    assert(!action("v2 lighting 1 faces -1").action);
+    assert(!action("v2 lighting 1 faces 1.5").action);
     assert(action("v2 lighting 1 bounce 1").action->points[0] == 1.f);
     assert(action("v2 lighting 1 bounce 0").action->points[0] == 0.f);
     assert(!action("v2 lighting 1 bounce 0.5").action);

@@ -309,6 +309,7 @@ enum class Lighting {
     Inner,
     Outer,
     Bounce,
+    ShadowFaces,
     Face,
     Lens,
     Off,
@@ -1010,6 +1011,7 @@ struct NotesInfo {
     std::string text;
 };
 struct LightingInfo {
+    uint32_t shadowFaces = 0;
     Lighting op{};
     uint32_t node = UINT32_MAX, sorted = UINT32_MAX;
     uint64_t frame{}, baseline{}, pairs{};

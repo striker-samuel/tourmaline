@@ -699,14 +699,14 @@ void EditorApp::DrawInspector() {
                 Do(c);
             }
             // Cast-shadow participation: spots get one perspective tile,
-            // points get six cube-face tiles - both ride the local-light
+            // points get up to six cube-face tiles - both ride the local-light
             // shadow atlas (spotshadow.h).
             if (isSpot || li->type == ::tour::SceneLight::Type::Point) {
                 bool lshadow = (li->flags & ::tour::SceneLight::kSceneLightFlag_CastShadow) != 0;
                 if (attr::Bool("Shadows",
                                lshadow,
                                isSpot ? "Spot shadow map participation"
-                                      : "Point shadow map participation (six cube-face tiles)")) {
+                                      : "Request a shadow map for each enabled face")) {
                     EditCmd c{};
                     c.verb = EditVerb::SetLightAttr;
                     c.node = node;
@@ -715,6 +715,38 @@ void EditorApp::DrawInspector() {
                     ReadNodeLightAttr(
                         node, "shadow", c.beforeVec4, c.beforeNum, c.beforeFlag, c.beforeText);
                     Do(c);
+                }
+                if (!isSpot) {
+                    const uint32_t before = li->ShadowFaces();
+                    uint32_t faces = before;
+                    ImGui::PushID("pointShadowFaces");
+                    ImGui::TextUnformatted("Shadow faces");
+                    ImGui::SetItemTooltip(
+                        "World axes. Unchecked faces stay lit and use no atlas space.");
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("All"))
+                        faces = tour::SceneLight::kAllShadowFaces;
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("None"))
+                        faces = 0;
+                    constexpr const char* labels[] = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+                    if (ImGui::BeginTable("Axes", 3, ImGuiTableFlags_SizingStretchSame)) {
+                        for (unsigned face : {0u, 2u, 4u, 1u, 3u, 5u}) {
+                            ImGui::TableNextColumn();
+                            ImGui::CheckboxFlags(labels[face], &faces, 1u << face);
+                        }
+                        ImGui::EndTable();
+                    }
+                    ImGui::PopID();
+                    if (faces != before) {
+                        EditCmd cmd{};
+                        cmd.verb = EditVerb::SetLightAttr;
+                        cmd.node = node;
+                        cmd.lightAttr = "shadowFaces";
+                        cmd.beforeNum = before;
+                        cmd.number = faces;
+                        Do(cmd);
+                    }
                 }
                 const bool bounce = (li->flags & tour::SceneLight::kSceneLightFlag_DdgiBounce) != 0;
                 if (attr::Bool("DDGI bounce",

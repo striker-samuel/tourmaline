@@ -5,6 +5,7 @@
 #include <Engine/Renderer/gpu_scene_render_view_bridge.h>
 #include <Engine/Renderer/gpu_scene_validation.h>
 #include <Engine/Renderer/gpu_visibility_frame.h>
+#include <Engine/Rendergraph/spotshadow.h>
 
 #include <cmath>
 #include <cstddef>
@@ -65,11 +66,11 @@ void CheckDoubleView() {
     RenderDatabase db{};
     const auto mesh = db.meshes.Insert(Mesh{0, 1, 1, MeshFlagCompleteBounds});
     CHECK(mesh);
-    Instance near{};
-    near.worldPosition = tour::SplitDoubleFloat(eye + glm::dvec3(0.25, 0.0, 0.5));
-    near.localSphere = glm::vec4(0, 0, 0, 0.01f);
-    near.refs = glm::uvec4(mesh.slot, mesh.generation, 0u, 0u);
-    const auto id = db.instances.Insert(near);
+    Instance nearInstance{};
+    nearInstance.worldPosition = tour::SplitDoubleFloat(eye + glm::dvec3(0.25, 0.0, 0.5));
+    nearInstance.localSphere = glm::vec4(0, 0, 0, 0.01f);
+    nearInstance.refs = glm::uvec4(mesh.slot, mesh.generation, 0u, 0u);
+    const auto id = db.instances.Insert(nearInstance);
     CHECK(id);
     CHECK(ReferenceInstanceVisible(db, id, frustum));
     // Exercise the runtime path. Changing a rounded absolute translation
@@ -87,11 +88,11 @@ void CheckDoubleView() {
     lod.SetLodEye(packed.origin, 2.5f);
     CHECK(lod.lodEyeBudget == glm::vec4(eye, 2.5f));
     CHECK(glm::vec3(lod.lodEyeLowXY, lod.lodEyeLowZ) == glm::vec3(packed.origin.low));
-    const auto local = tour::DoubleFloatRelative(near.worldPosition, packed.origin);
+    const auto local = tour::DoubleFloatRelative(nearInstance.worldPosition, packed.origin);
     CHECK(glm::length(local - glm::vec3(.25f, 0, .5f)) < .001f);
     CHECK(std::abs((relative * glm::vec4(local, 1)).x - .2505f) < .0001f);
-    near.worldPosition = tour::SplitDoubleFloat(eye + glm::dvec3(10.0, 0.0, 0.5));
-    CHECK(db.instances.Update(id, near));
+    nearInstance.worldPosition = tour::SplitDoubleFloat(eye + glm::dvec3(10.0, 0.0, 0.5));
+    CHECK(db.instances.Update(id, nearInstance));
     CHECK(!ReferenceInstanceVisible(db, id, frustum));
     CHECK(!ReferenceInstanceVisible(db, id, live));
 
@@ -580,7 +581,52 @@ void CheckGpuVisibilityFrameAbi() {
     CHECK(std::is_trivially_copyable_v<GpuVisibilityFrame>);
 }
 
+static void CheckPointFaceBudget() {
+    std::vector<smvk::ForwardPlusLight> lights(5);
+    for (unsigned i = 0; i < lights.size(); ++i) {
+        auto& light = lights[i];
+        light.type = smvk::kForwardPlusPoint;
+        light.flags = smvk::kForwardPlusFlag_CastShadow;
+        light.intensity = float(5 - i);
+        light.position = glm::vec3(0, 0, 1);
+        light.range = 2.f;
+    }
+    const auto select = [&](uint32_t count) {
+        return smvk::SelectPointShadowCasters(lights, glm::mat4(1), glm::vec3(0), 30.f, count, 1.f);
+    };
+    auto full = select(12);
+    CHECK(full.size() == 2 && full[0].lightIndex == 0 && full[1].lightIndex == 1);
+    lights[0].flags |= 63 << 8; // strongest light explicitly disabled
+    lights[1].flags |= 3 << 8;  // four faces
+    lights[2].flags |= 1 << 8;  // five faces
+    lights[4].flags |= 7 << 8;  // three fit after skipping the next complete cube
+    auto mixed = select(12);
+    CHECK(mixed.size() == 3 && mixed[0].lightIndex == 1 && mixed[1].lightIndex == 2 &&
+          mixed[2].lightIndex == 4);
+    CHECK(select(1).size() == 1);
+    CHECK(select(0).empty());
+
+    // A one-tile shortfall must never leave a partial, misindexed cube.
+    lights.resize(1);
+    for (uint32_t mask = 0; mask < 64; ++mask) {
+        lights[0].flags = smvk::kForwardPlusFlag_CastShadow | int32_t((mask ^ 63u) << 8);
+        for (uint32_t budget = 0; budget <= 6; ++budget) {
+            const auto result =
+                smvk::SelectPointShadowCasters(lights,
+                                               glm::mat4(1),
+                                               glm::vec3(0),
+                                               30.f,
+                                               1,
+                                               1.f,
+                                               std::allocator<smvk::SpotShadowCandidate>{},
+                                               budget);
+            CHECK(result.size() == size_t(mask && uint32_t(std::popcount(mask)) <= budget));
+        }
+    }
+}
+
 int main() {
+    CheckPointFaceBudget();
     CheckDoubleView();
     CheckInstancePlaneReach();
     CheckGpuSceneCloseupDither();

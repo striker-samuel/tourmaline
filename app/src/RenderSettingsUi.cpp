@@ -1679,8 +1679,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                     "Shadow spots max", &spotMax, 0, (int)smvk::kMaxSpotShadows))
                                 m_spotShadowMax = spotMax;
                             ImGui::SliderFloat(
-                                "Shadow max distance (m)", &m_spotShadowMaxDistance, 5.0f, 120.0f);
-                            // Point lights: six cube-face tiles per selected light in
+                                "Shadow max distance (m)", &m_spotShadowMaxDistance, 5.0f, 300.0f);
+                            // Point lights: up to six cube-face tiles per selected light in
                             // the SAME atlas (PCF or the EVSM moments).
                             ImGui::Checkbox("Point shadows (per-light flag)",
                                             &m_pointShadowsEnabled);
@@ -1690,10 +1690,12 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                                  0,
                                                  (int)smvk::kMaxPointShadowLights))
                                 m_pointShadowMax = pointMax;
+                            ImGui::SetItemTooltip(
+                                "Up to 12 faces shared by the highest-ranked lights.");
                             ImGui::SliderFloat("Point shadow max distance (m)",
                                                &m_pointShadowMaxDistance,
                                                5.0f,
-                                               120.0f);
+                                               300.0f);
                             ImGui::Separator();
                             // EVSM: RGBA32F 2xMSAA moments + async separable blur,
                             // 1-frame-lag pipelined. Off = PCF depth atlases.
@@ -2652,10 +2654,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 m_spotShadowMax,
                                 m_viewportResources.spotShadows.atlasExtent.width,
                                 m_viewportResources.spotShadows.atlasExtent.height);
-                    ImGui::Text("Point shadows: %u lights / %u (%u face tiles, 6 each)",
+                    ImGui::Text("Point shadows: %u lights, %u / %u face tiles",
                                 m_pointShadowLightCount,
-                                smvk::kMaxPointShadowLights,
-                                m_pointShadowTileCount);
+                                m_pointShadowTileCount,
+                                smvk::kMaxPointShadowTiles);
                     if (!m_viewportResources.spotShadows.Valid())
                         ImGui::TextDisabled("Spot atlas: MISSING (spots run unshadowed)");
                     ImGui::Separator();

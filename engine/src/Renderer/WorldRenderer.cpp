@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "../../shaders/ocean_mirror.hlsl.h"
-#include <Engine/Memory/gpu_residency.h>
 #include "CloseupDraw.h"
 #include "CloudLayers.h"
+#include <Engine/Memory/gpu_residency.h>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -903,6 +903,8 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
         m_spotShadowResolution = 1024;
         m_spotShadowMax = int(smvk::kMaxSpotShadows);
         m_spotShadowMaxDistance = 280.f;
+        m_pointShadowMax = int(smvk::kMaxPointShadowLights);
+        m_pointShadowMaxDistance = 280.f;
         m_shadowLodPixelBudget = 1.f;
         m_shadowFadeFraction = .10f;
     }
@@ -10884,8 +10886,9 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             pl.intensity = L.intensity;
             pl.layerMask = L.layerMask;
             pl.type = (int32_t)smvk::kForwardPlusPoint;
+            pl.flags |= int32_t((~L.ShadowFaces() & 0x3fu) << 8u);
             // Authored cast-shadow request (the same flag spots use; the
-            // frame's point selection honors it - six cube-face tiles).
+            // frame's point selection honors it for enabled faces).
             if ((L.flags & ::tour::SceneLight::kSceneLightFlag_CastShadow) != 0)
                 pl.flags |= smvk::kForwardPlusFlag_CastShadow;
             if ((L.flags & ::tour::SceneLight::kSceneLightFlag_ContactShadow) != 0)
@@ -11018,7 +11021,7 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
 // selections run here: spots carrying the cast-shadow request flag
 // are ranked by the screenspace/distance heuristic and the top-N
 // (upper limit m_spotShadowMax) get ONE atlas tile each; requesting
-// POINTS get SIX consecutive cube-face tiles each (upper limit
+// POINTS get their enabled faces packed consecutively (upper limit
 // m_pointShadowMax). shadowTile / shadowMapIndex are patched before
 // upload. Results land in m_spotShadowCount / m_spotShadowMapIndex /
 // m_pointShadow{LightCount,TileCount} for the frame's passes.
@@ -11215,18 +11218,8 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
         }
     }
 
-    // ---- Point-light shadow selection (six cube-face tiles per light) ----
-    // Same gate/shape as the spot selection above: requesting points
-    // ranked by the screenspace/distance heuristic; each winner claims
-    // SIX consecutive tiles ([m_spotShadowCount + k*6, +6) - spots
-    // occupy the front of the frame numbering) and carries shadowTile =
-    // the FIRST face tile (the sampler adds the dominant-axis face
-    // number, see shadows.hlsli GetPointShadowFactorTile). Face tiles
-    // address the SAME atlas the spots do: the D32 PCF atlas by
-    // default, the prefiltered EVSM moments whenever EVSM is active
-    // (shadowMapIndex flips to the blurred-moments bindless - the
-    // receive sites pick the sampler by a per-light index, so both
-    // paths stay uniform with the spot convention).
+    // Pack the winning lights' enabled faces immediately after the spots.
+    // The local atlas and render-view budgets stay fixed at twelve point faces.
     m_pointShadowLightCount = 0;
     m_pointShadowTileCount = 0;
     m_pointShadowTiles.clear();
@@ -11235,24 +11228,19 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
         SMVK_PROFILE_RENDER("Shadows_SelectPoint");
         const uint32_t wantMax =
             (uint32_t)std::clamp(m_pointShadowMax, 0, (int)smvk::kMaxPointShadowLights);
-        // Tile headroom: the spots already claimed m_spotShadowCount of
-        // the kMaxLocalShadowTiles slots; every point needs six more.
-        const uint32_t claimed =
-            std::min(m_spotShadowCount, m_viewportResources.spotShadows.slotCount);
-        const uint32_t headroom = (m_viewportResources.spotShadows.slotCount > claimed)
-                                      ? (m_viewportResources.spotShadows.slotCount - claimed) / 6u
-                                      : 0u;
-        const uint32_t budget = std::min(wantMax, headroom);
-        if (budget > 0) {
+        const uint32_t capacity = m_viewportResources.spotShadows.slotCount;
+        const uint32_t headroom = capacity - std::min(capacity, m_spotShadowCount);
+        if (wantMax && headroom) {
             const float proj11 = std::abs(frame.proj[1][1]);
             auto selected = smvk::SelectPointShadowCasters(
                 lights,
                 frame.viewProj,
                 frame.cameraPos,
                 m_pointShadowMaxDistance,
-                budget,
+                wantMax,
                 proj11,
-                tour::LinearAllocatorSTL<smvk::SpotShadowCandidate>{&tour::FrameAllocator()});
+                tour::LinearAllocatorSTL<smvk::SpotShadowCandidate>{&tour::FrameAllocator()},
+                headroom);
             const int32_t atlasIdx = m_viewportResources.spotShadows.BindlessIndex(*m_context);
             if (atlasIdx >= 0 && !selected.empty()) {
                 // Face tiles sample the same atlas kind the spots do:
@@ -11265,28 +11253,33 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
                                    : -1;
                 const int32_t sampleIdx = (evsmIdx >= 0) ? evsmIdx : atlasIdx;
                 tour::FrameVector<smvk::GpuCascadeDescription> tiles(
-                    selected.size() * 6u,
-                    smvk::GpuCascadeDescription{},
                     tour::LinearAllocatorSTL<smvk::GpuCascadeDescription>{&tour::FrameAllocator()});
+                tiles.reserve(smvk::kMaxPointShadowTiles);
                 const uint32_t faceBase0 = m_spotShadowCount;
                 for (size_t k = 0; k < selected.size(); ++k) {
                     smvk::ForwardPlusLight& pl = lights[selected[k].lightIndex];
                     const glm::vec3 lightPos(pl.position[0], pl.position[1], pl.position[2]);
-                    const uint32_t base = faceBase0 + (uint32_t)k * 6u;
-                    for (uint32_t f = 0; f < smvk::kPointShadowFaceCount; ++f)
-                        tiles[k * 6 + f] = m_viewportResources.spotShadows.BuildPointFaceTile(
+                    const uint32_t base = faceBase0 + uint32_t(tiles.size());
+                    const uint32_t disabled = (uint32_t(pl.flags) >> 8u) & 0x3fu;
+                    for (uint32_t f = 0; f < smvk::kPointShadowFaceCount; ++f) {
+                        if (disabled & (1u << f))
+                            continue;
+                        tiles.push_back(m_viewportResources.spotShadows.BuildPointFaceTile(
                             lightPos,
                             f,
                             pl.range,
-                            base + f,
+                            faceBase0 + uint32_t(tiles.size()),
                             SPOT_SHADOW_NEAR,
                             SPOT_SHADOW_BIAS,
                             // PCSS penumbra knobs the EVSM point path
                             // reads through the SAME tile pads the spot
                             // path uses (always written; PCF ignores them).
                             m_evsmSpotLightSize,
-                            m_evsmSoftness);
-                    pl.shadowTile = (int32_t)base;
+                            m_evsmSoftness));
+                    }
+                    // Low 16 bits index the first physical tile. The shader uses
+                    // the high bits to skip disabled faces for PCF and EVSM.
+                    pl.shadowTile = int32_t(base | (disabled << 16u));
                     pl.shadowMapIndex = sampleIdx;
                     pl.shadowBias = SPOT_SHADOW_BIAS;
                 }
@@ -21275,7 +21268,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     //   main camera            -> 1 view,
     //   directional sun        -> 1 view per shadow cascade (4),
     //   shadowed spot lights   -> 1 view per selected atlas tile,
-    //   shadowed point lights  -> 6 views (one per cube-face tile).
+    //   shadowed point lights  -> one view per enabled cube face.
     // Indices are stable for the frame; the GPU slab is indexed through
     // PushConstants::renderViews + the per-pass renderViewIndex.
     // ---------------------------------------------------------------------
@@ -25105,24 +25098,22 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // cooperative builds are in flight.
     if (pointPassesOn) {
         const uint32_t faceCount = pointSlotCount;
-        // 12 max: kMaxPointShadowLights x 6 faces. Label = light
-        // ordinal + face (selection order, not the light's index).
-        const char* pointNames[smvk::kMaxPointShadowLights * smvk::kPointShadowFaceCount] = {
-            "PointShadow0F0",
-            "PointShadow0F1",
-            "PointShadow0F2",
-            "PointShadow0F3",
-            "PointShadow0F4",
-            "PointShadow0F5",
-            "PointShadow1F0",
-            "PointShadow1F1",
-            "PointShadow1F2",
-            "PointShadow1F3",
-            "PointShadow1F4",
-            "PointShadow1F5",
+        // A physical slot can hold a different cube face for each light.
+        static constexpr const char* pointNames[] = {
+            "PointShadowTile0",
+            "PointShadowTile1",
+            "PointShadowTile2",
+            "PointShadowTile3",
+            "PointShadowTile4",
+            "PointShadowTile5",
+            "PointShadowTile6",
+            "PointShadowTile7",
+            "PointShadowTile8",
+            "PointShadowTile9",
+            "PointShadowTile10",
+            "PointShadowTile11",
         };
-        static_assert(sizeof(pointNames) / sizeof(pointNames[0]) >=
-                      smvk::kMaxPointShadowLights * smvk::kPointShadowFaceCount);
+        static_assert(std::size(pointNames) == smvk::kMaxPointShadowTiles);
 
         SMVK_PROFILE_CATEGORY("PointShadows", Optick::Category::Rendering);
         SMVK_PROFILE_TAG("pointFaceCount", faceCount);

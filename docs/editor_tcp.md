@@ -2416,6 +2416,10 @@ Inspector's light creation, property and undo handlers.
 - `lighting S point` and `lighting S spot` create and select a light.
   `lighting S range R` sets metres in [0,500]. Spot `inner A` and `outer A`
   set half-angles in degrees in [0,89].
+- `lighting S faces 59` updates shadow faces on the selected point light.
+  Mask bits 0 through 5 enable +X, -X, +Y, -Y, +Z, -Z in world space.
+  59 disables the upward face. Use 63 for all or 0 for none. Status
+  reports the enabled mask. This is separate from looking through a face.
 - `lighting S bounce 1` includes the selected point or spot lamp in diffuse
   DDGI transport. Use `0` to remove it. The status reply from `lighting S`
   includes `bounce=0` or `bounce=1`. Changes use the Inspector undo history.

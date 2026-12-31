@@ -47,9 +47,9 @@ namespace smvk {
 //
 // Shadow fields (spots AND points):
 //  shadowTile      – SPOTS: tile index into the local-light shadow atlas
-//                    descriptor buffer. POINTS: the FIRST of SIX consecutive
-//                    cube-face tiles (the sampler adds the dominant-axis
-//                    face number, see shadows.hlsli GetPointShadowFactorTile).
+//                    descriptor buffer. POINTS: base tile in bits 0..15,
+//                    disabled cube faces in bits 16..21. The sampler counts
+//                    prior enabled faces in dominant-axis order.
 //                    -1 when this light casts no shadow this frame.
 //  shadowMapIndex  – bindless index of the atlas the light samples: the D32
 //                    tile atlas for points (always) and spots (PCF mode);
@@ -59,7 +59,7 @@ namespace smvk {
 // `flags` bit kForwardPlusFlag_CastShadow is the *request* flag: the app sets
 // it on lights allowed to cast shadows; per-frame selection then assigns
 // shadowTile/MapIndex only to the top-N casters (see spotshadow.h - spots
-// take 1 tile each, points take 6).
+// take 1 tile each, points take up to 6).
 //
 // Light cookie (spot only): cookieIndex is the bindless texture index of a
 // gobo projected through the spot cone (cone-UV convention matches the
@@ -79,7 +79,7 @@ struct alignas(16) ForwardPlusLight {
     float innerAngle = 0.0f;           // 48 radians (spot)
     float outerAngle = 0.0f;           // 52 radians (spot)
     int32_t type = 0;                  // 56 0=point, 1=spot
-    int32_t flags = 0;                 // 60 bit0 = shadow request
+    int32_t flags = 0;                 // 60 shadow request bit 0, disabled point faces 8..13
     int32_t shadowTile = -1;           // 64 tile in spot atlas, -1 = none
     int32_t shadowMapIndex = -1;       // 68 bindless atlas index, -1 = none
     float shadowBias = 0.0f;           // 72 receiver-depth bias

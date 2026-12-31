@@ -736,7 +736,7 @@ static void WriteCommandLine(std::ostream& f,
             f << " -type \"string\" -v " << Quote(c.name);
         else if (c.text == "static" || c.text == "shadow" || c.text == "ddgiBounce")
             f << " -type \"bool\" -v " << (c.flag ? "on" : "off");
-        else if (c.text == "layerMask" || c.text == "receiverMask")
+        else if (c.text == "layerMask" || c.text == "receiverMask" || c.text == "shadowFaces")
             f << " -v " << uint32_t(c.number); // exact 32-bit mask (no float precision loss)
         else
             f << " -v " << c.number;
@@ -3240,6 +3240,7 @@ bool LoadTourFromString(const std::string& text,
                                            "static",
                                            "shadow",
                                            "ddgiBounce",
+                                           "shadowFaces",
                                            "name",
                                            "position",
                                            "rotation",
@@ -3291,6 +3292,11 @@ bool LoadTourFromString(const std::string& text,
                     err = "line " + std::to_string(lineNo) + ": bad value '" + w + "'";
                     return false;
                 }
+            }
+            if (fl.at == "shadowFaces" &&
+                !(c.number >= 0 && c.number <= 63 && c.number == int(c.number))) {
+                err = "line " + std::to_string(lineNo) + ": shadowFaces expects an integer 0..63";
+                return false;
             }
         } else if (effVerb == "setGiVolumeAttr" && (fl.hasN || fl.hasRef || fl.hasUuid) &&
                    fl.hasAt) {
@@ -5826,6 +5832,16 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 def->functionSpeed = std::max(float(c.number), 0.01f);
             } else if (c.text == "functionScale") {
                 def->functionScale = std::clamp(float(c.number), 0.0f, 1.0f);
+            } else if (c.text == "shadowFaces") {
+                if (def->type != tour::SceneLight::Type::Point ||
+                    !(c.number >= 0 && c.number <= 63 && c.number == int(c.number))) {
+                    if (err)
+                        *err = "tour: shadowFaces requires a point light and an integer 0..63";
+                    if (!failCmd(c))
+                        return false;
+                    break;
+                }
+                def->SetShadowFaces(uint32_t(c.number));
             } else if (c.text == "layerMask") {
                 def->layerMask = uint32_t(c.number);
             } else if (c.text == "position" || c.text == "rotation") {

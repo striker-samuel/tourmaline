@@ -955,13 +955,12 @@ void EditorApp::DrawViewportQuality() {
         attr::Slider("Spot shadow max distance",
                      &q.spotShadowMaxDistance,
                      5.0f,
-                     120.0f,
+                     300.0f,
                      "%.0f",
                      "Hard cutoff on camera->light distance (m)");
         attr::Check("Point shadows",
                     &q.pointShadowsEnabled,
-                    "Six cube-face tiles per selected point "
-                    "in the shared atlas");
+                    "Selected points share 12 tiles. Each enabled shadow face uses one tile.");
         {
             int m = q.pointShadowMax;
             if (attr::Int("Shadow points max",
@@ -974,7 +973,7 @@ void EditorApp::DrawViewportQuality() {
         attr::Slider("Point shadow max distance",
                      &q.pointShadowMaxDistance,
                      5.0f,
-                     120.0f,
+                     300.0f,
                      "%.0f",
                      "Hard cutoff on camera->light distance (m)");
         ImGui::SeparatorText("Sun contact shadows");
@@ -1315,7 +1314,8 @@ void EditorApp::DrawRenderSettingsPanel() {
             if (m_wysiwyg && m_wysiwygValid) {
                 constexpr const char* names[] = {
                     "Off", "MSAA 2x", "SMAA 1x", "SMAA T2x", "MSAA 2x custom resolve"};
-                ImGui::TextDisabled("Last live frame: %s", names[int(m_wysiwyg->LastFrameAaMode())]);
+                ImGui::TextDisabled("Last live frame: %s",
+                                    names[int(m_wysiwyg->LastFrameAaMode())]);
             }
             attr::Check("Cubemap IBL", &r.cubemapEnabled, "Baked cubemap specular ambient");
             attr::Slider("Cubemap intensity",

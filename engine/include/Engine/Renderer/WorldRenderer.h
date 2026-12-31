@@ -4296,10 +4296,8 @@ class WorldRenderer : public IRenderer {
     bool m_spotShadowsEnabled = true;
     int m_spotShadowMax = 8;               // upper limit, clamped to kMaxSpotShadows (16)
     float m_spotShadowMaxDistance = 45.0f; // hard cutoff on camera->light distance (m)
-    // Point-shadow selection (same shape, six tiles per light): the
-    // per-light opt-in is the same authored cast-shadow flag; each selected
-    // point claims 6 consecutive atlas tiles (cube faces) + 6 depth passes,
-    // so the budget stays at kMaxPointShadowLights.
+    // Point lights share a twelve-face budget. The maximum light count
+    // also applies when authors request partial cubes.
     bool m_pointShadowsEnabled = true;
     int m_pointShadowMax = 1;               // shadowed points, clamped to kMaxPointShadowLights
     float m_pointShadowMaxDistance = 45.0f; // hard cutoff on camera->light distance (m)
@@ -4578,11 +4576,9 @@ class WorldRenderer : public IRenderer {
     int32_t m_spotShadowMapIndex = -1; // bindless spot atlas, -1 = none
     tour::ArenaFlatArray<smvk::GpuCascadeDescription>
         m_spotShadowTiles; // spot tiles this frame (feed the spot RenderViews)
-    // Point-light shadows (six cube-face tiles per light, same atlas):
-    // frame numbering is spots first, faces after, so the combined tile
-    // index of face f of light k is m_spotShadowCount + k*6 + f.
+    // Enabled cube faces are packed after the spots, in CubemapFace order.
     uint32_t m_pointShadowLightCount = 0; // shadowed points this frame
-    uint32_t m_pointShadowTileCount = 0;  // 6 * light count (face tiles used)
+    uint32_t m_pointShadowTileCount = 0;  // number of resident face tiles
     tour::ArenaFlatArray<smvk::GpuCascadeDescription>
         m_pointShadowTiles; // face tiles this frame (feed the face RenderViews, CubemapFace order
                             // per light)

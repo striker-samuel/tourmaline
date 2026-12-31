@@ -789,8 +789,8 @@ float GetSpotShadowFactorFromPC(
 
 #endif // ENGINE_HAS_PC
 
-// ---- Point-light shadows (six 90-degree cube-face tiles per light) ----
-// The light's shadowTile is the FIRST face tile; the face is picked by the
+// ---- Point-light shadows (up to six 90-degree cube-face tiles per light) ----
+// shadowTile packs the first tile and disabled mask. Pick the face by the
 // DOMINANT AXIS of (biased receiver - light position) - the same
 // major-axis selection cubemap_prefilter DirectionToFaceUv uses (X-first
 // tie-breaks, then Y, then Z; face order +X,-X,+Y,-Y,+Z,-Z = CubemapFace).
@@ -811,15 +811,16 @@ float GetPointShadowFactorTile(
     float3 faceNormal,
     float3 lightPosition,
     GPU_PTR(SpotShadowBuffer) tiles,
-    uint tileBase,        // light.shadowTile: FIRST face tile index
+    uint packedBase,      // low 16 bits = first resident tile, bits 16..21 = disabled faces
     uint tileCount,       // frame total (spot tiles + point faces)
     uint atlasIdx         // bindless D32 atlas (light.shadowMapIndex)
 )
 {
+    const uint tileBase = packedBase & 0xffffu;
     if (tileBase >= tileCount)
         return 1.0f;
 
-    // All six face tiles of a light are built together and share the
+    // The enabled face tiles of a light are built together and share the
     // normal bias: read it from the BASE tile, bias the receiver, THEN
     // pick the face from the biased direction (keeps the projection
     // inside the NDC square by construction - see the block comment).
@@ -852,7 +853,13 @@ float GetPointShadowFactorTile(
     else
         face = dir.z > 0.0f ? 4u : 5u;
 
-    const uint tile = tileBase + face;
+    // Faces disabled by the author receive direct light without an
+    // atlas tap. Count only live faces preceding the selected direction.
+    const uint faces = ~(packedBase >> 16u) & 63u;
+    const uint bit = 1u << face;
+    if ((faces & bit) == 0u)
+        return 1.0f;
+    const uint tile = tileBase + countbits(faces & (bit - 1u));
     if (tile >= tileCount)
         return 1.0f;
     const GpuCascadeDescription t = tiles.Get().tiles[tile];
@@ -939,13 +946,14 @@ float GetPointShadowFactorEvsmTile(
     float3 faceNormal,
     float3 lightPosition,
     GPU_PTR(SpotShadowBuffer) tiles,
-    uint tileBase,        // light.shadowTile: FIRST face tile index
+    uint packedBase,      // low 16 bits = first resident tile, bits 16..21 = disabled faces
     uint tileCount,       // frame total (spot tiles + point faces)
     uint momentsIdx,      // bindless blurred-moment atlas (light.shadowMapIndex)
     float exponent,
     float2 pix
 )
 {
+    const uint tileBase = packedBase & 0xffffu;
     if (tileBase >= tileCount || momentsIdx == 0xFFFFFFFFu)
         return 1.0f;
     // Face selection from the biased direction - MUST mirror the PCF path
@@ -972,7 +980,13 @@ float GetPointShadowFactorEvsmTile(
         face = dir.y > 0.0f ? 2u : 3u;
     else
         face = dir.z > 0.0f ? 4u : 5u;
-    const uint tile = tileBase + face;
+    // Faces disabled by the author receive direct light without an
+    // atlas tap. Count only live faces preceding the selected direction.
+    const uint faces = ~(packedBase >> 16u) & 63u;
+    const uint bit = 1u << face;
+    if ((faces & bit) == 0u)
+        return 1.0f;
+    const uint tile = tileBase + countbits(faces & (bit - 1u));
     if (tile >= tileCount)
         return 1.0f;
     const GpuCascadeDescription t = tiles.Get().tiles[tile];

@@ -414,9 +414,8 @@ struct DirectionalCascadeBuffer
 // Must match C++ smvk::ForwardPlusLight (96 bytes).
 // flags bit0 = shadow request (kForwardPlusFlag_CastShadow); shadowTile >= 0
 // means this frame assigned a local-light shadow tile: SPOTS get one
-// perspective tile (index into the atlas descriptor array), POINTS get SIX
-// consecutive cube-face tiles (shadowTile = the first; the sampler adds the
-// dominant-axis face number - see shadows.hlsli GetPointShadowFactorTile).
+// perspective tile. POINTS pack their first tile index in bits 0..15 and
+// disabled faces in bits 16..21 (see GetPointShadowFactorTile).
 // shadowMapIndex is the bindless atlas the light samples (the D32 tile
 // atlas for points; the blurred EVSM moments for spots when evsmMode on).
 // cookieIndex >= 0 = bindless gobo texture projected through the spot cone
@@ -440,7 +439,7 @@ struct ForwardPlusLight
     float outerAngle;   // 52 radians (spot)
     int type;           // 56 0=point, 1=spot
     int flags;          // 60 bit0 = atlas request, bit1 = contact-shadow request
-    int shadowTile;     // 64 spot: tile index; point: FIRST of 6 face tiles; -1 = unshadowed
+    int shadowTile;     // 64 spot: tile index; point: packed base and mask; -1 = unshadowed
     int shadowMapIndex; // 68 bindless atlas index, -1 = unshadowed
     float shadowBias;   // 72 receiver-depth bias (perspective)
     uint layerMask;     // 76 light-linking channels (uint32 bitset)
@@ -450,13 +449,13 @@ struct ForwardPlusLight
     float functionScale; // 92 modulation depth / pattern scale
 };
 
-// Local-light shadow tiles: 16 spot tiles + 6 cube-face tiles per shadowed
-// point light (2 max). MUST match C++ kMaxSpotShadows / kMaxPointShadowLights
+// Local-light shadow tiles: 16 spots + 12 enabled point faces.
+// MUST match C++ kMaxSpotShadows / kMaxPointShadowTiles
 // / kMaxLocalShadowTiles (spotshadow.h) - both sides size the per-frame
 // descriptor ring off these.
 #define MAX_SPOT_SHADOWS 16
-#define MAX_POINT_SHADOW_LIGHTS 2
-#define MAX_LOCAL_SHADOW_TILES (MAX_SPOT_SHADOWS + 6 * MAX_POINT_SHADOW_LIGHTS)
+#define MAX_POINT_SHADOW_TILES 12
+#define MAX_LOCAL_SHADOW_TILES (MAX_SPOT_SHADOWS + MAX_POINT_SHADOW_TILES)
 
 // Local-light shadow tile descriptors (spot tiles + point cube-face tiles;
 // the frame numbering is spots first, faces after). Reuses

@@ -39,6 +39,18 @@ tcp::Result EditorApp::TcpLighting(const tcp::Action& a) {
         if (c.beforeFlag != c.afterFlag)
             Do(c);
     }
+    if (op == L::ShadowFaces) {
+        if (!local || spot)
+            return {"point_required"};
+        EditCmd c{};
+        c.verb = EditVerb::SetLightAttr;
+        c.node = m_selected;
+        c.lightAttr = "shadowFaces";
+        c.beforeNum = light->ShadowFaces();
+        c.number = a.points[0];
+        if (c.number != c.beforeNum)
+            Do(c);
+    }
     if (op == L::Range || op == L::Inner || op == L::Outer) {
         if (!local || (op != L::Range && !spot))
             return {"invalid_light"};
@@ -61,6 +73,7 @@ tcp::Result EditorApp::TcpLighting(const tcp::Action& a) {
         r.node = m_selected;
         r.type = spot ? "spot" : "point";
         r.range = light->range;
+        r.shadowFaces = spot ? 0u : light->ShadowFaces();
         r.ddgiBounce = (light->flags & tour::SceneLight::kSceneLightFlag_DdgiBounce) != 0;
         r.inner = glm::degrees(light->innerConeAngle);
         r.outer = glm::degrees(light->outerConeAngle);

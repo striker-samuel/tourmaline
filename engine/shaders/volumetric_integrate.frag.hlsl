@@ -685,7 +685,9 @@ PSOut mainPS(PSIn IN)
     float giT = -1e30; // distance of the last refresh (expired -> seg 0)
 
     // Light refresh cadence: DECOUPLED from the GI cadence (unchanged).
-    static const float kVolLightRefreshDist = 3.0;
+    // At the highest march budget a 3 m hold breaks narrow lamp cones
+    // into detached bands. Evaluate these lights at every sample.
+    const float kVolLightRefreshDist = vp.steps == 128u ? 0.0 : 3.0;
     float lightT = -1e30;
 
     // ---- World-field DENSITY cadence (the perf plan item 3): the

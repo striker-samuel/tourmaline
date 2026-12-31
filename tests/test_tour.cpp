@@ -1789,6 +1789,32 @@ void TestLightVerbs() {
           "non-light receiver mask tour roundtrip");
     Check(cluster->m_hierarchy.localTransform[newNode][3].x == 1.0f, "light replay position");
 
+    // A masked point is authored through the normal created-light reference.
+    tour::Doc masked;
+    masked.commands.push_back(back.commands[0]);
+    masked.commands[0].vec4.x = 1.f;
+    masked.commands[0].text = "Pier";
+    auto mask = back.commands[1];
+    mask.text = "shadowFaces";
+    mask.number = 27.0;
+    masked.commands.push_back(mask);
+    Check(tour::SaveTour(TempTour(), masked, err), "save point shadow faces");
+    tour::Doc reload;
+    Check(tour::LoadTour(TempTour(), reload, err, &warns), "load point shadow faces");
+    Check(tour::ApplyTourToCluster(*cluster, reload, &warns, &err), "replay point shadow faces");
+    const auto* row = FindLight(cluster->m_hierarchy, uint32_t(newNode + 1));
+    const auto* point = row ? cluster->lights.get(cluster->lights.getHandle(row->light)) : nullptr;
+    Check(point && point->ShadowFaces() == 27u &&
+              (point->flags & tour::SceneLight::kSceneLightFlag_CastShadow),
+          "point faces preserve the shadow request");
+    for (const char* value : {"-1", "64", "3.5"}) {
+        tour::Doc invalid;
+        Check(
+            !tour::LoadTourFromString(
+                std::string("setLightAttr -n 0 -at shadowFaces -v ") + value + ";\n", invalid, err),
+            "reject invalid point face masks");
+    }
+
     // Out-of-range -ref fails loudly; unknown attr fails at parse.
     tour::Doc bad;
     tour::Command bc{};

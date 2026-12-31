@@ -11,9 +11,9 @@
 // of them using a screenspace/distance heuristic (see below), so most spots
 // stay cheap.
 //
-// Point lights ride the SAME atlas as six 90-degree "cube face" tiles per
+// Point lights ride the SAME atlas as up to six 90-degree "cube face" tiles per
 // light (GetPointShadowFaceVP / BuildPointFaceTile): a shadowed point light
-// claims 6 consecutive slots [base, base+6) in CubemapFace order, and the
+// packs its enabled faces consecutively in CubemapFace order, and the
 // sampling side (shadows.hlsli GetPointShadowFactorTile) picks the face by
 // dominant axis - the exact selection cubemap_prefilter
 // DirectionToFaceUv uses - then reuses the spot tile math verbatim
@@ -44,6 +44,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -58,19 +59,16 @@ namespace smvk {
 // moment atlas size). The descriptor buffer / HLSL SpotShadowBuffer are
 // sized for the combined total below, not this alone.
 static constexpr uint32_t kMaxSpotShadows = 16;
-// Shadowed point lights per frame: each claims SIX atlas tiles (one per
-// cube face), so 2 lights = 12 tiles. Kept small on purpose - the
-// RenderView budget (kMaxRenderViews 64: 1 main + 4 cascades + 16 spot
-// tiles + 12 faces = 33) and the raster cost (6 depth passes per light)
-// both scale with it.
-static constexpr uint32_t kMaxPointShadowLights = 2;
+// Keep a fixed twelve-face budget. Two complete cubes or up to twelve
+// partial lights fit the same atlas and RenderView allocation.
 static constexpr uint32_t kPointShadowFaceCount = 6;
+static constexpr uint32_t kMaxPointShadowTiles = 12;
+static constexpr uint32_t kMaxPointShadowLights = kMaxPointShadowTiles;
 // Total atlas/descriptor capacity: spot tiles first, point faces after.
 // MUST stay in sync with MAX_LOCAL_SHADOW_TILES in common.hlsli (the HLSL
 // SpotShadowBuffer array bound and the C++ ring-buffer stride both key
 // off it - editing either without the other mis-frames every shadow).
-static constexpr uint32_t kMaxLocalShadowTiles =
-    kMaxSpotShadows + kMaxPointShadowLights * kPointShadowFaceCount;
+static constexpr uint32_t kMaxLocalShadowTiles = kMaxSpotShadows + kMaxPointShadowTiles;
 
 struct SpotShadowMapDesc {
     uint32_t slotCount = 4;            // active tiles this frame (<= cap)
@@ -321,7 +319,7 @@ struct SpotShadowAtlas {
     // One cube-face tile of a shadowed POINT light (see the file header).
     // tileIndex is the face's slot in the combined frame numbering (spots
     // first, then point faces); the light's ForwardPlusLight.shadowTile
-    // stores the FIRST face's index and the sampler adds the face number
+    // packs the base index and mask. The sampler counts prior enabled faces
     // (dominant-axis selection, shadows.hlsli GetPointShadowFactorTile).
     // Face order is CubemapFace (+X, -X, +Y, -Y, +Z, -Z) - the same table
     // the sampling side's selection mirrors.
@@ -489,12 +487,12 @@ inline std::vector<SpotShadowCandidate, CandidateAllocator> SelectSpotShadowCast
 
 // ---------------------------------------------------------------------------
 // Caster selection, point-light variant: which requesting points get one
-// of `maxCount` SIX-TILE face sets. Same shape as SelectSpotShadowCasters
+// of the remaining atlas slots. Same shape as SelectSpotShadowCasters
 // (hard culls, then score, deterministic order) with one difference: a
 // point is omnidirectional, so there is no cone term - the score is the
 // spot scorer with cone = 1 (bright, close, on-screen lights win). Each
-// selected light costs SIX atlas tiles + six depth passes, which is why
-// kMaxPointShadowLights stays small.
+// selected light consumes only its enabled faces. Admit the highest
+// ranked lights that fit as complete requests, never a partial request.
 // ---------------------------------------------------------------------------
 template <typename LightAllocator,
           typename CandidateAllocator = std::allocator<SpotShadowCandidate>>
@@ -505,7 +503,8 @@ inline std::vector<SpotShadowCandidate, CandidateAllocator> SelectPointShadowCas
     float maxDistance,
     uint32_t maxCount,
     float proj11Abs,
-    CandidateAllocator allocator = {}) {
+    CandidateAllocator allocator = {},
+    uint32_t faceBudget = kMaxPointShadowTiles) {
     std::vector<SpotShadowCandidate, CandidateAllocator> out{allocator};
     if (maxCount == 0 || maxDistance <= 0.0f)
         return out;
@@ -561,8 +560,20 @@ inline std::vector<SpotShadowCandidate, CandidateAllocator> SelectPointShadowCas
                 return a.score > b.score;
             return a.lightIndex < b.lightIndex;
         });
-    if (out.size() > maxCount)
-        out.resize(maxCount);
+    faceBudget = std::min(faceBudget, kMaxPointShadowTiles);
+    size_t accepted = 0;
+    for (const auto& candidate : out) {
+        const auto& light = lights[candidate.lightIndex];
+        const uint32_t faces = ~(uint32_t(light.flags) >> 8u) & 0x3fu;
+        const uint32_t cost = uint32_t(std::popcount(faces));
+        if (!cost || cost > faceBudget)
+            continue;
+        out[accepted++] = candidate;
+        faceBudget -= cost;
+        if (!faceBudget || accepted == maxCount)
+            break;
+    }
+    out.resize(accepted);
     return out;
 }
 

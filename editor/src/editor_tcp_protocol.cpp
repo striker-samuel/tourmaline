@@ -1574,7 +1574,13 @@ Request control(Text rest, Text token, bool& authorized) {
         else if (n == 5 && args[2] == "tile" && number(args[3], a.tileX) &&
                  number(args[4], a.tileY))
             a.lighting = L::Tile;
-        else if (n == 4 && coords(3, 1)) {
+        else if (n == 4 && args[2] == "faces") {
+            uint32_t mask = 0;
+            if (!number(args[3], mask) || mask > 63)
+                return {bad, {}};
+            a.lighting = L::ShadowFaces;
+            a.points[0] = float(mask);
+        } else if (n == 4 && coords(3, 1)) {
             const float x = a.points[0];
             if (args[2] == "range" && x >= 0 && x <= 500)
                 a.lighting = L::Range;
@@ -2683,7 +2689,10 @@ std::string format(const Result& r) {
         line += " readback=" + decimal(unsigned(v->readback));
         if (v->op == L::Status || v->op == L::Bounce)
             line += " bounce=" + decimal(unsigned(v->ddgiBounce));
-        if (v->op == L::Bounce)
+        if (v->type == "point" &&
+            (v->op == L::Status || v->op == L::Point || v->op == L::ShadowFaces))
+            line += " faces=" + decimal(v->shadowFaces);
+        if (v->op == L::Bounce || v->op == L::ShadowFaces)
             return line + "\n";
         if (v->op == L::Lens || v->op == L::Face) {
             line += " dual=" + decimal(unsigned(v->dual)) +

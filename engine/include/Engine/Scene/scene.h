@@ -79,6 +79,16 @@ struct SceneLight {
     // A fixed local lamp can contribute diffuse bounce to both live and
     // baked DDGI while retaining its normal Forward+ direct light and shadows.
     static constexpr uint32_t kSceneLightFlag_DdgiBounce = 1 << 3;
+    // Existing light records have zero in these bits. Store disabled faces
+    // so those records keep their complete cubemap. Expose a positive mask
+    // to authors, in world-space CubemapFace order (+X,-X,+Y,-Y,+Z,-Z).
+    static constexpr uint32_t kAllShadowFaces = 0x3fu;
+    uint32_t ShadowFaces() const {
+        return ~(flags >> 8u) & kAllShadowFaces;
+    }
+    void SetShadowFaces(uint32_t enabled) {
+        flags = (flags & ~(kAllShadowFaces << 8u)) | ((~enabled & kAllShadowFaces) << 8u);
+    }
     Type type = Type::Point;
     glm::vec3 color{1.0f, 1.0f, 1.0f};
     // Units match the runtime shaders (see Renderer/light.h):
