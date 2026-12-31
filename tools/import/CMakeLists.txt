@@ -12,6 +12,12 @@ project(Import)
 # derive-if-stale all run the SAME MeshImporter. import.exe is the
 # headless/CLI form.
 add_executable(Import main.cpp raster_impostor.cpp)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_custom_target(check_import_shape
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/test_import_shape.py" "$<TARGET_FILE:Import>"
+        DEPENDS Import VERBATIM)
+endif()
 
 # Matching offline pipeline for the vegetation generators and artists.
 add_executable(CutoutMips cutout_cli.cpp)
