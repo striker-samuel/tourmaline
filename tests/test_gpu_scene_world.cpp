@@ -1032,6 +1032,7 @@ int main() {
         const auto first = sync.Synchronize(world, snapshot, 1);
         CHECK(first.topologyReconciled && first.geometryRefreshed);
         CHECK(!sync.SourceForNode(0).registration);
+        CHECK(!sync.InstanceForNode(UINT32_MAX));
         CHECK(sync.SourceForNode(UINT32_MAX).slot == InvalidIndex);
 
         const auto unchanged = sync.Synchronize(world, snapshot, 1);
@@ -1070,6 +1071,7 @@ int main() {
         CHECK(b.Synchronize(world, other).created == 3);
         const auto id = a.Find(a.SourceForNode(world.drawItems[0].node));
         const auto peer = b.Find(b.SourceForNode(world.drawItems[0].node));
+        CHECK(a.InstanceForNode(world.drawItems[0].node) == id);
         const auto leaf = a.LeafForInstance(id);
         const auto leaves = db.leaves.Revision();
         const auto topology = world.gpuSceneTopologyRevision;
@@ -1466,6 +1468,52 @@ int main() {
     SourceRecord b = a;
     b.instance = {200, 7, 2};
 
+    {
+        // A district can reuse a merged node with another page identity, and
+        // a returning source can find its old slot occupied by a new generation.
+        RenderDatabase pages{};
+        SceneRegistry registry{};
+        std::array<SceneRegistry::InstanceId, 6> bindings{};
+        auto first = a;
+        auto second = b;
+        first.worldNode = 4;
+        second.worldNode = 1;
+        std::array records{first, second};
+        CHECK(registry.Reconcile(records, pages, bindings, true).created == 2);
+        const auto oldFirst = bindings[4], oldSecond = bindings[1];
+        CHECK(oldFirst && oldSecond && oldFirst != oldSecond);
+        std::reverse(records.begin(), records.end());
+        records[0].material = 17;
+        auto pulse = registry.Reconcile(records, pages, bindings, true);
+        CHECK(!pulse.created && !pulse.retired && pulse.updated == 1);
+        CHECK(bindings[4] == oldFirst && bindings[1] == oldSecond);
+        CHECK(pages.instances.Get(oldSecond)->refs.z == 17);
+        // Keep only the second instance. The first hint is now stale.
+        pulse = registry.Reconcile(std::span(records).first(1), pages, bindings, true);
+        CHECK(pulse.retired == 1 && !bindings[4] && !pages.instances.Contains(oldFirst));
+        auto other = first;
+        other.worldNode = 2;
+        ++other.instance.registration;
+        std::array grown{records[0], other};
+        CHECK(registry.Reconcile(grown, pages, bindings, true).created == 1);
+        const auto third = bindings[2];
+        CHECK(third && third != oldFirst);
+        // Return and report a duplicate. Only the first copy owns a binding.
+        auto repeated = first;
+        repeated.worldNode = 5;
+        std::array mixed{first, other, repeated};
+        pulse = registry.Reconcile(mixed, pages, bindings, true);
+        CHECK(pulse.created == 1 && pulse.retired == 1 && registry.LiveCount() == 2);
+        CHECK(!bindings[5] && bindings[4] == registry.Find(first.instance));
+        CHECK(bindings[4] && bindings[4] != oldFirst && bindings[2] == third);
+        std::swap(mixed[0].worldNode, mixed[1].worldNode);
+        pulse = registry.Reconcile(mixed, pages, bindings, true);
+        CHECK(!pulse.created && !pulse.retired && bindings[4] == third);
+        CHECK(bindings[2] == registry.Find(first.instance));
+        registry.Clear(pages);
+        CHECK(registry.Reconcile(records, pages, bindings, true).created == 2);
+        CHECK(!pages.instances.Contains(oldSecond) && !pages.instances.Contains(third));
+    }
     std::vector<SourceRecord> list{a, b};
     auto stats = bridge.Reconcile(list, db);
     CHECK(stats.created == 2 && stats.meshesCreated == 1);

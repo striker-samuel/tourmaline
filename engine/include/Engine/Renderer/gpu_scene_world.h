@@ -144,7 +144,7 @@ class SceneRegistry {
     using InstanceId = Handle<Instance>;
     [[nodiscard]] InstanceId Find(SourceKey key) const {
         auto it = instances_.find(key);
-        return it == instances_.end() ? InstanceId{} : it->second.id;
+        return it == instances_.end() ? InstanceId{} : it->second;
     }
     [[nodiscard]] uint32_t LiveCount() const {
         return static_cast<uint32_t>(instances_.size());
@@ -163,12 +163,13 @@ class SceneRegistry {
     }
     void Clear(RenderDatabase& db) {
         for (const auto& kv : instances_) {
-            retired_.push_back(kv.second.id);
-            (void)db.instances.Erase(kv.second.id);
+            retired_.push_back(kv.second);
+            (void)db.instances.Erase(kv.second);
         }
         for (auto& kv : meshes_)
             EraseMesh(kv.second, db);
         instances_.clear();
+        hints_.clear();
         meshes_.clear();
     }
 
@@ -316,7 +317,7 @@ class SceneRegistry {
         auto it = instances_.find(key);
         if (it == instances_.end())
             return false;
-        return UpdateBound(it->second.id, model, db);
+        return UpdateBound(it->second, model, db);
     }
 
     [[nodiscard]] bool UpdateBound(InstanceId id, const glm::dmat4& model, RenderDatabase& db) {
@@ -350,8 +351,14 @@ class SceneRegistry {
 
     SyncStats Reconcile(std::span<const SourceRecord> sources,
                         RenderDatabase& db,
-                        std::span<InstanceId> bindings = {}) {
+                        std::span<InstanceId> bindings = {},
+                        bool cacheBindings = false) {
         std::fill(bindings.begin(), bindings.end(), InstanceId{});
+        // Only streaming worlds retain hints between topology changes.
+        // Neither the merged node nor the previous draw order owns an ID.
+        hints_.resize(cacheBindings ? bindings.size() : 0);
+        seen_.assign(db.instances.Size(), 0);
+        size_t distinct = 0;
         SyncStats stats{};
         // A district change can leave hundreds of thousands of instances
         // untouched. Mark their existing records instead of building two
@@ -359,8 +366,13 @@ class SceneRegistry {
         for (const SourceRecord& r : sources) {
             if (!r.instance.registration || !r.mesh.registration)
                 continue;
-            auto it = instances_.find(r.instance);
-            if (it != instances_.end() && it->second.seen)
+            // The merged node is only a locality hint. Verify both the
+            // source lifetime and the database generation before reuse.
+            auto* hint = r.worldNode < hints_.size() ? &hints_[r.worldNode] : nullptr;
+            const auto prior = hint && hint->key == r.instance && db.instances.Contains(hint->id)
+                                   ? hint->id
+                                   : Find(r.instance);
+            if (prior && (prior.slot >= seen_.size() || seen_[prior.slot] == prior.generation))
                 continue;
             auto mesh = meshes_.find(r.mesh);
             if (mesh == meshes_.end()) {
@@ -379,36 +391,43 @@ class SceneRegistry {
             data.refs =
                 glm::uvec4(mesh->second.id.slot, mesh->second.id.generation, r.material, r.flags);
             data.userData = r.userData;
-            if (it == instances_.end()) {
-                auto handle = db.instances.Insert(data);
-                if (handle) {
-                    if (r.worldNode < bindings.size())
-                        bindings[r.worldNode] = handle;
-                    instances_.emplace(r.instance, InstanceState{handle, true});
-                    changed_.push_back(handle);
-                    ++stats.created;
-                }
+            auto id = prior;
+            if (!id) {
+                id = db.instances.Insert(data);
+                if (!id)
+                    continue;
+                instances_.emplace(r.instance, id);
+                changed_.push_back(id);
+                ++stats.created;
+                if (id.slot >= seen_.size())
+                    seen_.resize(size_t(id.slot) + 1);
             } else {
-                if (r.worldNode < bindings.size())
-                    bindings[r.worldNode] = it->second.id;
-                it->second.seen = true;
-                const Instance* old = db.instances.Get(it->second.id);
+                const Instance* old = db.instances.Get(id);
                 if (old && std::memcmp(old, &data, sizeof(data)) != 0 &&
-                    db.instances.Update(it->second.id, data)) {
-                    changed_.push_back(it->second.id);
+                    db.instances.Update(id, data)) {
+                    changed_.push_back(id);
                     ++stats.updated;
                 }
             }
+            seen_[id.slot] = id.generation;
+            ++distinct;
+            if (r.worldNode < bindings.size())
+                bindings[r.worldNode] = id;
+            if (hint)
+                *hint = {r.instance, id};
         }
-        for (auto it = instances_.begin(); it != instances_.end();) {
-            if (!it->second.seen) {
-                retired_.push_back(it->second.id);
-                (void)db.instances.Erase(it->second.id);
+        // Pure additions do not need a sweep of the full registry.
+        if (distinct != instances_.size()) {
+            for (auto it = instances_.begin(); it != instances_.end();) {
+                const auto id = it->second;
+                if (id.slot < seen_.size() && seen_[id.slot] == id.generation) {
+                    ++it;
+                    continue;
+                }
+                retired_.push_back(id);
+                (void)db.instances.Erase(id);
                 it = instances_.erase(it);
                 ++stats.retired;
-            } else {
-                it->second.seen = false;
-                ++it;
             }
         }
         for (auto it = meshes_.begin(); it != meshes_.end();) {
@@ -425,10 +444,12 @@ class SceneRegistry {
     }
 
   private:
-    struct InstanceState {
+    struct Hint {
+        SourceKey key;
         InstanceId id;
-        bool seen = false;
     };
+    std::vector<Hint> hints_;
+    std::vector<uint32_t> seen_;
     struct MeshState {
         Handle<Mesh> id{};
         std::array<Handle<Lod>, 16> lods{};
@@ -448,7 +469,7 @@ class SceneRegistry {
     }
     std::vector<InstanceId> changed_;
     std::vector<InstanceId> retired_;
-    std::unordered_map<SourceKey, InstanceState, SourceKeyHash> instances_;
+    std::unordered_map<SourceKey, InstanceId, SourceKeyHash> instances_;
     std::unordered_map<SourceKey, MeshState, SourceKeyHash> meshes_;
 };
 
@@ -497,14 +518,18 @@ class WorldSynchronizer {
                 }
             }
             if (nodeCount > nodeKeyCapacity_) {
+                // AppArena is monotonic. Reserve room for small district
+                // arrivals instead of copying the island into it each time.
+                const size_t capacity =
+                    world.PageStreamer() ? nodeCount + nodeCount / 8 : nodeCount;
                 nodeKeys_ = static_cast<SourceKey*>(
-                    smvk::AppArena().Allocate(nodeCount * sizeof(SourceKey), alignof(SourceKey)));
-                std::uninitialized_value_construct_n(nodeKeys_, nodeCount);
+                    smvk::AppArena().Allocate(capacity * sizeof(SourceKey), alignof(SourceKey)));
+                std::uninitialized_value_construct_n(nodeKeys_, capacity);
                 using Id = SceneRegistry::InstanceId;
-                nodeInstances_ = static_cast<Id*>(
-                    smvk::AppArena().Allocate(nodeCount * sizeof(Id), alignof(Id)));
-                std::uninitialized_value_construct_n(nodeInstances_, nodeCount);
-                nodeKeyCapacity_ = nodeCount;
+                nodeInstances_ =
+                    static_cast<Id*>(smvk::AppArena().Allocate(capacity * sizeof(Id), alignof(Id)));
+                std::uninitialized_value_construct_n(nodeInstances_, capacity);
+                nodeKeyCapacity_ = capacity;
             }
             nodeKeyCount_ = nodeCount;
             if (nodeKeyCount_)
@@ -719,7 +744,8 @@ class WorldSynchronizer {
                 });
             stats = registry_.Reconcile(std::span<const SourceRecord>(records, recordCount),
                                         db,
-                                        {nodeInstances_, nodeKeyCount_});
+                                        {nodeInstances_, nodeKeyCount_},
+                                        world.PageStreamer() != nullptr);
             std::destroy_n(records, recordCount);
             stats.topologyReconciled = true;
             std::sort(userDataBindings_.begin(),
@@ -915,9 +941,14 @@ class WorldSynchronizer {
     [[nodiscard]] Handle<Mesh> FindMesh(SourceKey k) const {
         return registry_.FindMesh(k);
     }
-    // Canonical cluster-local source identity for a merged World node.
-    // Only valid for the current topology revision; callers must never
-    // persist the merged ::tour::NodeId itself as an ownership key.
+    // These lookups refer to the current topology only. Reconcile already
+    // resolved a generational ID for each admitted source. Duplicate and
+    // non-draw nodes may have no direct binding, so retain key lookup.
+    [[nodiscard]] SceneRegistry::InstanceId InstanceForNode(::tour::NodeId node) const {
+        if (node < nodeKeyCount_ && nodeInstances_[node])
+            return nodeInstances_[node];
+        return Find(SourceForNode(node));
+    }
     [[nodiscard]] SourceKey SourceForNode(::tour::NodeId node) const noexcept {
         return node < nodeKeyCount_ ? nodeKeys_[node] : SourceKey{};
     }

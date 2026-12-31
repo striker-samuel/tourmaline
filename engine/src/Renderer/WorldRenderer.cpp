@@ -20936,7 +20936,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             for (size_t i = 0; i < total; ++i) {
                 const auto& item = m_world->drawItems[i];
                 const auto key = m_gpuSceneSync.SourceForNode(item.node);
-                const auto instance = m_gpuSceneSync.Find(key);
+                const auto instance = m_gpuSceneSync.InstanceForNode(item.node);
                 const auto* mesh = m_world->GetMesh(item.mesh);
                 const tour::gpu_scene::RasterAlphaMode alphaMode =
                     (item.flags & tour::IteratorFlagBit_Transparent)
