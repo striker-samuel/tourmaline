@@ -3,7 +3,7 @@
 
 // SPD (Single Pass Downsampler) for the bloom chain.
 //
-// Replaces the five fullscreen-triangle 13-tap Karis downsample passes
+// Replaces the five fullscreen-triangle 13-tap downsample passes
 // (bloom_down.frag.hlsl) with ONE compute dispatch that cascades all five
 // bloom mips through groupshared memory — the FidelityFX SPD idea adapted
 // to this engine's separated-images bloom chain (MipBuilder::BuildSeparated
@@ -12,16 +12,16 @@
 //
 // Tile geometry: 16x16 threads cover a 16x16 tile of bloom mip 0
 // (== 32x32 HDR texels). Cascade: 16x16 -> 8x8 -> 4x4 -> 2x2 -> 1x1,
-// each level a 2x2 Karis average of its parent held in groupshared
+// each level a 2x2 average of its parent held in groupshared
 // (256 + 64 + 16 + 4 = 340 float4 = ~5.4 KB LDS). No intermediate global
 // memory: parent levels are consumed straight out of LDS behind barriers.
 //
 // Filtering fidelity vs the raster path it replaces:
-//  - Mip 0: 2x2 HDR box (not 13-tap) + the SAME soft-knee Prefilter with
+//  - Mip 0: 2x2 HDR Karis average (not 13-tap) + the SAME soft-knee Prefilter with
 //    the SAME threshold/knee push values — threshold behavior identical,
 //    footprint tighter (less light leaking from far taps).
-//  - Mips 1..4: 2x2 Karis average per level (firefly suppression is kept
-//    through the chain, like the old per-level 13-tap Karis).
+//  - Mips 1..4: linear 2x2 averages preserve the prefiltered bloom energy.
+//    Repeating Karis here would suppress bright edges next to dark texels.
 //  - NaN/inf defense: every HDR tap is SanitizeHdr'd (see common.hlsli),
 //    same poison contract as bloom_down.frag.hlsl.
 //  - Odd extents: parent fetches clamp (min(2x+1, parentExtent-1)) so the
@@ -102,6 +102,11 @@ float3 SpdKaris4(float3 s0, float3 s1, float3 s2, float3 s3)
     return sum / max(w0 + w1 + w2 + w3, 1e-5f);
 }
 
+float3 SpdAverage4(float3 s0, float3 s1, float3 s2, float3 s3)
+{
+    return (s0 + s1 + s2 + s3) * 0.25f;
+}
+
 [numthreads(SPD_BLOCK, SPD_BLOCK, 1)]
 void mainCS(uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID)
 {
@@ -132,7 +137,7 @@ void mainCS(uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID)
         float3 s1 = gsTile[SPD_GS0 + p.y * 16 + min(p.x + 1u, 15u)].rgb;
         float3 s2 = gsTile[SPD_GS0 + min(p.y + 1u, 15u) * 16 + p.x].rgb;
         float3 s3 = gsTile[SPD_GS0 + min(p.y + 1u, 15u) * 16 + min(p.x + 1u, 15u)].rgb;
-        float3 v1 = SpdKaris4(s0, s1, s2, s3);
+        float3 v1 = SpdAverage4(s0, s1, s2, s3);
         gsTile[SPD_GS1 + gtid.y * 8 + gtid.x] = float4(v1, 1.0f);
         uint2 px1 = gid.xy * 8u + gtid.xy;
         uint ew1 = max(spd.baseWidth >> 1u, 1u), eh1 = max(spd.baseHeight >> 1u, 1u);
@@ -149,7 +154,7 @@ void mainCS(uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID)
         float3 s1 = gsTile[SPD_GS1 + p.y * 8 + min(p.x + 1u, 7u)].rgb;
         float3 s2 = gsTile[SPD_GS1 + min(p.y + 1u, 7u) * 8 + p.x].rgb;
         float3 s3 = gsTile[SPD_GS1 + min(p.y + 1u, 7u) * 8 + min(p.x + 1u, 7u)].rgb;
-        float3 v2 = SpdKaris4(s0, s1, s2, s3);
+        float3 v2 = SpdAverage4(s0, s1, s2, s3);
         gsTile[SPD_GS2 + gtid.y * 4 + gtid.x] = float4(v2, 1.0f);
         uint2 px2 = gid.xy * 4u + gtid.xy;
         uint ew2 = max(spd.baseWidth >> 2u, 1u), eh2 = max(spd.baseHeight >> 2u, 1u);
@@ -166,7 +171,7 @@ void mainCS(uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID)
         float3 s1 = gsTile[SPD_GS2 + p.y * 4 + min(p.x + 1u, 3u)].rgb;
         float3 s2 = gsTile[SPD_GS2 + min(p.y + 1u, 3u) * 4 + p.x].rgb;
         float3 s3 = gsTile[SPD_GS2 + min(p.y + 1u, 3u) * 4 + min(p.x + 1u, 3u)].rgb;
-        float3 v3 = SpdKaris4(s0, s1, s2, s3);
+        float3 v3 = SpdAverage4(s0, s1, s2, s3);
         gsTile[SPD_GS3 + gtid.y * 2 + gtid.x] = float4(v3, 1.0f);
         uint2 px3 = gid.xy * 2u + gtid.xy;
         uint ew3 = max(spd.baseWidth >> 3u, 1u), eh3 = max(spd.baseHeight >> 3u, 1u);
@@ -182,7 +187,7 @@ void mainCS(uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID)
         float3 s1 = gsTile[SPD_GS3 + 1].rgb;
         float3 s2 = gsTile[SPD_GS3 + 2].rgb;
         float3 s3 = gsTile[SPD_GS3 + 3].rgb;
-        float3 v4 = SpdKaris4(s0, s1, s2, s3);
+        float3 v4 = SpdAverage4(s0, s1, s2, s3);
         uint2 px4 = gid.xy;
         uint ew4 = max(spd.baseWidth >> 4u, 1u), eh4 = max(spd.baseHeight >> 4u, 1u);
         if (px4.x < ew4 && px4.y < eh4)

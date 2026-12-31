@@ -12,12 +12,12 @@
 // Chain layout:
 //   base = hdrExtent / baseDivisor (default half-res), mip[i+1] = mip[i] / 2.
 //   down (SPD, default): one compute dispatch cascades all 5 mips through
-//          groupshared (2x2 Karis per level, prefilter on mip 0) — see
+//          groupshared (Karis + prefilter on mip 0, linear 2x2 thereafter) — see
 //          spd_downsample.cs.hlsl. Falls back to the raster path below
 //          when useSpd is off, mipCount != 5, or the SPD program failed.
 //   down (raster fallback):
-//          mip[0] = prefilter(HDR, threshold+knee) + 13-tap downsample
-//          mip[i] = 13-tap downsample(mip[i-1])            (DontCare -> Store)
+//          mip[0] = prefilter(13-tap Karis downsample of HDR, threshold+knee)
+//          mip[i] = linear 13-tap downsample(mip[i-1])     (DontCare -> Store)
 //   up:    mip[i] += tentUpsample(mip[i+1])  (Load -> Store, Blend::Add)
 // After the up chain, mip[0] holds the combined bloom (HDR, pre-tonemap).
 // Composite in the tonemapper: hdr += bloom * intensity, then ACES.
