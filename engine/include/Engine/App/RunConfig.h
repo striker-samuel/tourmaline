@@ -4,6 +4,7 @@
 #pragma once
 #include <Engine/App/geometry_budget.h>
 #include <Engine/Placement/placement_ir.h>
+#include <Engine/Renderer/virtual_shadow.h>
 #include <Engine/Renderer/visibility_policy.h>
 #include <Engine/Scene/atmosphere_settings.h>
 #include <Engine/Scene/water_settings.h>
@@ -209,6 +210,9 @@ struct RunConfig {
     bool evsm = false; // default OFF (PCF)
     float evsmSoft = -1.0f;
     bool sdsm = false;
+    shadow_pages::Mode shadowMaps = shadow_pages::Mode::Cascades;
+    float shadowPageMetres = 40.f;
+    bool cinematicShadows = false;
     int evsmDump = -1;
     int capture = -1; // frame index, must be < --bench
     bool decalsSet = false;

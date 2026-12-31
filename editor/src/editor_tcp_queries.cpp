@@ -523,6 +523,15 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                 !RequestPreviewFocus({p[0], p[1]}, p[2]))
                 return {"focus_unavailable"};
             break;
+        case tcp::PreviewSetting::Shadows:
+        case tcp::PreviewSetting::SetShadows:
+            if (a.mode != tcp::WorkMode::Active)
+                return {"active_required"};
+            if (a.preview == tcp::PreviewSetting::SetShadows) {
+                m_renderQuality.shadowMaps = tour::shadow_pages::Mode(a.viewSwitch);
+                m_renderQuality.shadowPageMetres = p[0];
+            }
+            break;
         case tcp::PreviewSetting::PlacementLimit:
             if (a.mode != tcp::WorkMode::Active)
                 return {"active_required"};
@@ -595,7 +604,11 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             m_focusPick.pending,
             m_focusPick.miss,
             m_renderQuality.dofFocusDistance,
-            PreviewFocusRadius()};
+            PreviewFocusRadius(),
+            a.preview == tcp::PreviewSetting::Shadows ||
+                a.preview == tcp::PreviewSetting::SetShadows,
+            int(m_renderQuality.shadowMaps),
+            m_renderQuality.shadowPageMetres};
         return result;
     }
     // World Map has its own painting mode, independent of the hidden 3D tool.

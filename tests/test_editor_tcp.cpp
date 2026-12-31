@@ -277,6 +277,14 @@ void editingProtocol(const auto& action) {
     assert(!action("v2 preview 7 focus nan .5 8").action);
     assert(!action("v2 preview 7 focus .5 .5 65").action);
     assert(action("v2 preview 7 passes").action->preview == PreviewSetting::Passes);
+    assert(action("v2 preview 7 shadows").action->preview == PreviewSetting::Shadows);
+    const auto shadowPages = action("v2 preview 7 shadows feedback 64").action;
+    assert(shadowPages && shadowPages->preview == PreviewSetting::SetShadows &&
+           shadowPages->viewSwitch == 2 && shadowPages->points[0] == 64);
+    assert(!action("v2 preview 7 shadows feedback nan").action);
+    assert(!action("v2 preview 7 shadows camera 257").action);
+    assert(!action("v2 preview 7 shadows camera").action);
+    assert(!action("v2 preview 7 shadows other 40").action);
     assert(action("v2 preview 7 lit 0").action->preview == PreviewSetting::Lit);
     assert(action("v2 reference 7 3 import").action->reference == ReferenceOp::Import);
     assert(action("v2 reference 7 3 open_prefab").action->reference == ReferenceOp::OpenPrefab);

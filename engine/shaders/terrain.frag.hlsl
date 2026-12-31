@@ -384,7 +384,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
             if (view == VIEW_CASCADES && pcT.numCascades > 0u && pcT.hfShadow >= 1u)
             {
                 float depth = max(-mul(frame.view, float4(IN.worldPos, 1.f)).z, 0.f);
-                color = CascadeDebugColor(SelectCascadeGpu(depth, pcT.cascadeBuffer, pcT.numCascades))
+                color = CascadeDebugColor(SelectReceiverTile(depth, IN.worldPos, pcT.cascadeBuffer, pcT.numCascades))
                       * (.3f + .7f * csm);
             }
             if (view == VIEW_CONTACT_SHADOWS && !scatter && pcT.hfShadow >= 1u)

@@ -258,7 +258,9 @@ float SampleFogSunCSM(float3 wpos, float4x4 view)
     float lastEnd = vp.cascadeBuffer.Get().dir.cascades[vp.numCascades - 1u].splitEnd;
     if (fade > 0.0 && viewDepth >= lastEnd)
         return 1.0;
-    int first = SelectCascadeGpu(viewDepth, vp.cascadeBuffer, vp.numCascades);
+    // Fog samples the always-resident root, independent of surface page churn.
+    int first = (vp.cascadeBuffer.Get().dir.flags & 1) != 0
+                    ? 3 : SelectCascadeGpu(viewDepth, vp.cascadeBuffer, vp.numCascades);
 
     // BDA discipline (see shadows.hlsli SelectCascadeGpu): do NOT hoist
     // vp.cascadeBuffer.Get() into a by-value local - DirectionalCascadeBuffer

@@ -111,7 +111,7 @@ uint32_t reuseTiles = 0;
 std::array<CascadeDepthInputs, smvk::kMaxCascades> nextDepthInputs{};
 if (cacheableCascades) {
     const glm::vec3 fwd = glm::normalize(m_cameraPositioner.getForward());
-    const bool depthCull = m_sdsmStatsValid && m_sdsmCutCooldown == 0 &&
+    const bool depthCull = !VirtualShadows() && m_sdsmStatsValid && m_sdsmCutCooldown == 0 &&
                            glm::dot(m_sunLightDir, fwd) > 0.0f;
     for (uint32_t ci = 0; ci < NUM_CASCADES; ++ci) {
         auto& key = nextDepthInputs[ci];
@@ -131,7 +131,7 @@ if (cacheableCascades) {
         key.registry = m_world->materialTextureRegistryRevision;
         key.textures = m_context->NonCubeTextureBindingRevision();
         key.lightVP = m_renderViews.Get(cascadeViewBase + ci).m_viewProjectionMatrix;
-        key.eye = m_cameraPositioner.cameraPosition_;
+        key.eye = VirtualShadows() ? glm::dvec3(0.0) : m_cameraPositioner.cameraPosition_;
         key.sun = m_sunLightDir;
         key.depthCull = depthCull ? glm::vec4(fwd, m_sdsmMax * 1.05f) : glm::vec4(0.0f);
         key.receiverPlanes = receivers[1u + ci].planes;
@@ -231,7 +231,7 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
                      uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u;
                 const uint32_t mainView = m_renderViews.MainViewIndex();
                 if (hizBda != 0 && prevHz.mipCount != 0u && prevHz.width != 0u &&
-                    prevHz.height != 0u && hizOcclusion && m_sdsmStatsValid &&
+                    prevHz.height != 0u && hizOcclusion && !VirtualShadows() && m_sdsmStatsValid &&
                     mainView != smvk::RenderViewSet::kInvalidIndex) {
                     const auto packedMain = tour::gpu_scene::MakeGpuSceneRenderView(
                         m_renderViews.Get(mainView), mainView, origin);
@@ -302,7 +302,7 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
         // fits. Retry from the complete ticket set, keeping the direct path
         // for every cascade that cannot publish a complete GPU submission.
         const auto pin = m_headlessPins.shadowCpuCascadeLeaves;
-        const bool perCascade = tour::gpu_scene::SelectShadowLeavesPerCascade(
+        const bool perCascade = VirtualShadows() || tour::gpu_scene::SelectShadowLeavesPerCascade(
             selected.status, pin == OnOffPin::On, pin == OnOffPin::Off);
         uint32_t overflowMask = 0;
         uint32_t readyMask = reuseTiles;
@@ -394,7 +394,7 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
                         const glm::vec3 camFwd = glm::normalize(m_cameraPositioner.getForward());
                         const bool shadowDeepens = glm::dot(m_sunLightDir, camFwd) > 0.0f;
                         const float furthestDepth =
-                            (m_sdsmStatsValid && m_sdsmCutCooldown == 0 && shadowDeepens)
+                            (!VirtualShadows() && m_sdsmStatsValid && m_sdsmCutCooldown == 0 && shadowDeepens)
                                 ? m_sdsmMax * 1.05f
                                 : 0.0f;
                         cull.shadowCullParams = glm::vec4(camFwd, furthestDepth);

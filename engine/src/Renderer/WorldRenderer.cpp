@@ -893,6 +893,18 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
         m_cascadeResolution = std::clamp(preset.resolution, 512u, 4096u);
         m_shadowFadeFraction = std::clamp(preset.fade, 0.f, 1.f);
     }
+    m_shadowMaps = run.shadowMaps;
+    SetShadowPageWidth(run.shadowPageMetres);
+    if (run.cinematicShadows) {
+        m_cascadeResolution = 2048;
+        m_cascadeMaxDistance = 360.f;
+        m_cascadeLambda = .6f;
+        m_spotShadowResolution = 1024;
+        m_spotShadowMax = int(smvk::kMaxSpotShadows);
+        m_spotShadowMaxDistance = 280.f;
+        m_shadowLodPixelBudget = 1.f;
+        m_shadowFadeFraction = .10f;
+    }
     // A project supplies its own default camera. Until a world is loaded,
     // start at the origin looking down -Z. Initialize frames unpinned views.
     const glm::vec3 camPos(0.f);
@@ -3142,8 +3154,8 @@ bool WorldRenderer::onAttach() {
             .shaderCount = 1};
         for (uint32_t f = 0; f < 2; ++f)
             m_sdsmStatsBuffers[f] =
-                m_context->CreateBuffer(kSdsmStatsBytes, smvk::BufferType_Storage, "sdsm stats");
-        m_pendingSdsmStats.assign(kSdsmStatsBytes, 0);
+                m_context->CreateBuffer(kSdsmCapacity, smvk::BufferType_Storage, "sdsm stats");
+        m_pendingSdsmStats.assign(kSdsmCapacity, 0);
     } catch (...) {
         std::cerr << "[WorldRenderer] sdsm_stats unavailable - SDSM falls back to the fixed split "
                      "range\n";
@@ -8853,7 +8865,9 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
     // escaping the applied one by > 30% snap immediately.
     float splitNear = default_near_clip;
     float splitFar = CascadeFar();
-    const bool sdsmUsable = m_sdsmEnabled && m_sdsmStatsValid && m_sdsmPctMax > m_sdsmPctMin;
+    const bool paged = VirtualShadows();
+    const bool sdsmUsable =
+        !paged && m_sdsmEnabled && m_sdsmStatsValid && m_sdsmPctMax > m_sdsmPctMin;
     if (sdsmUsable) {
         // Camera teleport cut: a large single-frame position jump. A fast
         // flythrough is ~0.2 m/frame; a cut/teleport is meters instantly.
@@ -9050,6 +9064,12 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
         casterFit.valid = true;
     }
 
+    // Tile 3 must cover all receiver depths, including a miss beside the
+    // eye. The first three fits are replaced by fixed light-space pages.
+    auto fitSplits = splits;
+    if (paged)
+        for (uint32_t i = 0; i < NUM_CASCADES; ++i)
+            fitSplits[i] = default_near_clip * float(i + 1) / float(NUM_CASCADES);
     smvk::GpuDirectionalLightDescription dir =
         m_viewportResources.directionalShadows.BuildDirectionalLight(
             lightDir,
@@ -9058,7 +9078,7 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
             light.shadow_map_index,
             invView,
             invProj,
-            splits,
+            fitSplits,
             CASCADE_Z_PADDING,
             // Soft directional shadows: the environment's sun disc
             // angular radius becomes the physical penumbra angle.
@@ -9066,6 +9086,52 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
             m_evsmSoftness,
             casterFit.valid ? &casterFit : nullptr,
             m_shadowFadeFraction);
+    if (paged) {
+        static_assert(NUM_CASCADES == shadow_pages::Slots + 1);
+        auto& table = m_shadowTable;
+        const glm::vec3 eye = m_cameraPositioner.cameraPosition_;
+        const float distance =
+            m_cinematicLens ? m_cinematicLens->focusDistance : m_shadowPageMetres * .65f;
+        const auto focus = eye + glm::normalize(m_cameraPositioner.getForward()) *
+                                     std::clamp(distance, 0.f, splitFar);
+        table.Select(m_shadowMaps,
+                     lightDir,
+                     focus,
+                     m_shadowPageMetres,
+                     m_frameCounter,
+                     m_cameraCutThisFrame,
+                     m_renderTiming.shaderDeltaSeconds);
+        constexpr float upstream = smvk::kDirectionalShadowMaxDistance;
+        const float width = table.pitch * (1.f + 2.f * shadow_pages::Guard);
+        const auto bias = smvk::ComputeCascadeReceiverBias(width / float(CascadeTileExtent().width),
+                                                           splitFar * 2.f + upstream + 256.f);
+        glm::vec4 weights(0.f);
+        for (int i = 0; i < shadow_pages::Slots; ++i) {
+            const auto& entry = table.entries[i];
+            auto& tile = dir.cascades[i];
+            const auto vp = table.PageMatrix(i, eye, splitFar, upstream);
+            std::memcpy(tile.lightVP, &vp, sizeof(tile.lightVP));
+            tile.pad_ = width;
+            tile.bias = bias.depthNdc;
+            tile.normalBias = bias.normalWorld;
+            tile.splitEnd = splits[i + 1];
+            // Only PCF uses virtual maps. EVSM owns these lanes otherwise.
+            tile.pad2_[0] = float(entry.page.x);
+            tile.pad2_[1] = float(entry.page.y);
+            weights[i] = entry.blend;
+        }
+        // Reuse the duplicated fallback transform in the directional buffer
+        // for the address transform and three residency weights. Light itself
+        // still carries a valid single-map projection.
+        dir.flags = 1;
+        const auto lookup = glm::transpose(glm::mat4(glm::vec4(table.right / table.pitch, 0),
+                                                     glm::vec4(table.up / table.pitch, 0),
+                                                     weights,
+                                                     glm::vec4(0, 0, 0, shadow_pages::Guard)));
+        std::memcpy(dir.lightVP, &lookup, sizeof(dir.lightVP));
+    } else if (m_shadowTable.mode != shadow_pages::Mode::Cascades) {
+        m_shadowTable.Reset();
+    }
     // UI bias scales over the engine's texel-scaled per-cascade bias.
     for (uint32_t i = 0; i < NUM_CASCADES; ++i) {
         dir.cascades[i].bias *= m_cascadeDepthBiasScale;
@@ -9083,7 +9149,8 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
         m_cascadeTexelDensity[i] = static_cast<float>(CascadeTileExtent().width) / orthoW;
     }
     // Keep lights[0].lightVP in sync for legacy single-cascade path / debug
-    std::memcpy(light.lightVP, dir.lightVP, sizeof(light.lightVP));
+    std::memcpy(
+        light.lightVP, paged ? dir.cascades[3].lightVP : dir.lightVP, sizeof(light.lightVP));
 
     constexpr size_t LIGHT_FRAME_STRIDE =
         sizeof(smvk::Light) * tour::renderer::limits::MaxSimultaneousLights;
@@ -9113,7 +9180,7 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
     if (laggedEvsm && m_dirSamplePrevValid)
         dirSample = m_dirSamplePrev; // sample with the fit that BAKED the stale atlas
     m_dirSamplePrev = dir;           // trail one frame for the next lagged frame
-    m_dirSamplePrevValid = true;
+    m_dirSamplePrevValid = !paged;
     m_context->UploadDataToBuffer(m_resources.directionalCascadeBuffer,
                                   &dirSample,
                                   sizeof(dirSample),
@@ -10148,11 +10215,19 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, bool meterGate) {
     if (m_sdsmReadbackTicket != 0) {
         const smvk::BufferDownload sdsmDl{m_sdsmStatsBuffers[m_sdsmReadbackSlot % 2],
                                           m_pendingSdsmStats.data(),
-                                          kSdsmStatsBytes,
+                                          m_shadowReadback.enabled ? kSdsmCapacity
+                                                                   : kSdsmStatsBytes,
                                           0};
         if (m_context->PollAsyncDownloadDataFromBuffers(
                 m_sdsmReadbackTicket, std::span<const smvk::BufferDownload>(&sdsmDl, 1))) {
             m_sdsmReadbackTicket = 0;
+            if (m_shadowReadback.enabled) {
+                std::array<uint32_t, shadow_pages::Bins> histogram;
+                std::memcpy(histogram.data(),
+                            m_pendingSdsmStats.data() + kSdsmStatsBytes,
+                            kShadowFeedbackBytes);
+                m_shadowTable.Accept(m_shadowReadback, histogram);
+            }
             // Merge the 256 partial histograms + the true min/max, then
             // the 1%/99% percentile range (the histogram point: one tiny
             // distant object must not dictate the whole split range).
@@ -10512,8 +10587,12 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, bool meterGate) {
     // slot N+2's rewrite (the exposure ring's guarantee).
     if (m_sdsmStatsArmed && m_sdsmReadbackTicket == 0 &&
         !m_sdsmStatsBuffers[frameSlot % 2].empty()) {
-        const smvk::BufferDownload sdsmDl{
-            m_sdsmStatsBuffers[frameSlot % 2], m_pendingSdsmStats.data(), kSdsmStatsBytes, 0};
+        m_shadowReadback = m_shadowTable.request;
+        const smvk::BufferDownload sdsmDl{m_sdsmStatsBuffers[frameSlot % 2],
+                                          m_pendingSdsmStats.data(),
+                                          m_shadowReadback.enabled ? kSdsmCapacity
+                                                                   : kSdsmStatsBytes,
+                                          0};
         m_sdsmReadbackSlot = frameSlot;
         m_sdsmReadbackTicket = m_context->SubmitAsyncDownloadDataFromBuffers(
             std::span<const smvk::BufferDownload>(&sdsmDl, 1));
@@ -13030,7 +13109,7 @@ void WorldRenderer::RecordSdsm(smvk::CommandBuffer& cmd,
     const SdsmFrame& f = fc.rg->FrameData().Get<SdsmFrame>(pd.frameSlot);
     cmd.BindComputePipeline(*f.program);
     cmd.PushConstants(0, sizeof(f.push), &f.push, smvk::ShaderStage::Compute);
-    cmd.Dispatch(kSdsmGroups, 1, 1);
+    cmd.Dispatch(kSdsmGroups + f.push.feedback, 1, 1);
 }
 void WorldRenderer::RecordParticlesEmit(smvk::CommandBuffer& cmd,
                                         const smvk::FrameContext& fc,
@@ -21712,7 +21791,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // Automatic water captures use terrain heightfield shadows,
                 // unshadowed props and placement with numCascades = 0. Only
                 // Main reads PCF in that case. Keep other receivers conservative.
-                if (!cullingFrozen && m_headlessPins.shadowReceiverCull &&
+                if (!VirtualShadows() && !cullingFrozen && m_headlessPins.shadowReceiverCull &&
                     m_shadowContributionCulling && !EvsmActive() && !m_planarReflectionCapture &&
                     (waterMirror || planarView == smvk::RenderViewSet::kInvalidIndex)) {
                     const auto& v = frameData.view;
@@ -24750,6 +24829,24 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (binding.casts)
                 binding.runtime->HintDraws(pass, m_gpuPlacementViewLogical, fb.frameIndex, true);
     };
+    if ((m_headlessPins.cinematicShadows || VirtualShadows()) &&
+        (m_frameCounter % 60 == 0 || m_cameraCutThisFrame)) {
+        const auto& t = m_shadowTable;
+        std::fprintf(stderr,
+                     "[ShadowPages] frame=%llu mode=%u tile=%u spot=%u count=%u "
+                     "pitch=%.1f hit=%u feedback=%u/%u depthReuse=0x%x cut=%d\n",
+                     (unsigned long long)m_frameCounter,
+                     uint32_t(t.mode),
+                     CascadeTileExtent().width,
+                     m_spotShadowResolution,
+                     m_spotShadowCount,
+                     t.pitch,
+                     t.matched,
+                     t.covered,
+                     t.samples,
+                     reuseTiles,
+                     int(m_cameraCutThisFrame));
+    }
     const bool rasterDirectional = m_passes.directionalShadows && reuseTiles != allTiles;
     if (rasterDirectional) {
         SMVK_PROFILE_CATEGORY("ShadowCascades", Optick::Category::Rendering);
@@ -25107,7 +25204,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const bool ddgiWants =
         LiveDdgiRequested() && m_context && m_context->SupportsRayQueries() && m_world;
     const bool ddgiNeedsStats = ddgiWants && ddgiCount > 1 && m_ddgiFarOverride < 0.0f;
-    if ((m_sdsmEnabled || ddgiNeedsStats) && m_passes.directionalShadows &&
+    const bool pageFeedback = VirtualShadows() && m_shadowTable.request.enabled;
+    if ((m_sdsmEnabled || ddgiNeedsStats || pageFeedback) && m_passes.directionalShadows &&
         m_resources.sdsmStatsProgram.shaderCount == 1 &&
         m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
         !m_sdsmStatsBuffers[fb.frameIndex % 2].empty()) {
@@ -25133,7 +25231,19 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // ~65k decimated samples (~a 256^2 mip) - see the shader's lane
         // addressing (gid joins the walk; groups PARTITION the samples).
         sdsmPush.stride = (renderExtent.width * renderExtent.height + 65535u) / 65536u;
-        sdsmPush.pad0 = 0;
+        if (pageFeedback) {
+            sdsmPush.feedback = 1;
+            // Fold the histogram origin into the inverse projection on CPU.
+            // Feedback bins remain local even on maps far from world zero.
+            const auto& t = m_shadowTable;
+            const auto inv = glm::inverse(glm::dmat4(frameData.viewProj));
+            sdsmPush.pageX = glm::vec4(
+                glm::dvec4(glm::dvec3(t.right) / double(t.pitch), -double(t.request.origin.x)) *
+                inv);
+            sdsmPush.pageY = glm::vec4(
+                glm::dvec4(glm::dvec3(t.up) / double(t.pitch), -double(t.request.origin.y)) * inv);
+            sdsmPush.pageW = glm::vec4(glm::dvec4(0, 0, 0, 1) * inv);
+        }
         SdsmFrame& sdsmFrame = m_rendergraph->PassFrameData<SdsmFrame>(sdsmPass);
         sdsmFrame.program = &m_resources.sdsmStatsProgram;
         sdsmFrame.push = sdsmPush;

@@ -86,7 +86,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
         // BDA discipline (see SelectCascadeGpu in shadows.hlsli): select
         // through the cascade buffer POINTER + pc.numCascades — scalar
         // splitEnd loads, no by-value 624 B dir aggregate.
-        int cascade = SelectCascadeGpu(viewDepth, pc.cascadeBuffer, pc.numCascades);
+        int cascade = SelectReceiverTile(viewDepth, IN.worldPos, pc.cascadeBuffer, pc.numCascades);
 
         float3 faceN = normalize(IN.normal);
         if (FlipMaterialNormal(mat, IN.isFrontFace))

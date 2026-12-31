@@ -1614,6 +1614,24 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         // ---- Shadows: directional cascades, local-light tiles
                         // and the filtering mode.
                         ImGui::SeparatorText("Shadows");
+                        int mapping = int(m_shadowMaps);
+                        if (ImGui::Combo("Directional maps",
+                                         &mapping,
+                                         "Cascades\0Virtual (camera)\0Virtual (GPU feedback)\0"))
+                            m_shadowMaps = tour::shadow_pages::Mode(mapping);
+                        if (mapping) {
+                            ImGui::SliderFloat(
+                                "Page width", &m_shadowPageMetres, 8.f, 256.f, "%.1f m");
+                            if (!VirtualShadows())
+                                ImGui::TextDisabled(
+                                    "Virtual maps require raster sun shadows with PCF.");
+                            else if (mapping == 2)
+                                ImGui::TextDisabled(
+                                    "Detail samples %u / %u   Retained pages %u / 3",
+                                    m_shadowTable.covered,
+                                    m_shadowTable.samples,
+                                    m_shadowTable.matched);
+                        }
                         {
                             // Tile resolutions (atlases recreate once on change via
                             // the per-frame Ensure; one-time hitch).
@@ -1623,7 +1641,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             for (int i = 0; i < 4; ++i)
                                 if (resOptions[i] == m_cascadeResolution)
                                     resIdx = i;
-                            if (ImGui::Combo("Cascade resolution", &resIdx, resNames, 4))
+                            if (ImGui::Combo("Directional tile resolution", &resIdx, resNames, 4))
                                 m_cascadeResolution = resOptions[std::clamp(resIdx, 0, 3)];
                             // Local-light tile resolution (the SHARED spot + point
                             // atlas; PCF depth + the EVSM moment twin).
@@ -1635,9 +1653,11 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                     spotIdx = i;
                             if (ImGui::Combo("Spot/point tile resolution", &spotIdx, spotNames, 3))
                                 m_spotShadowResolution = spotOptions[std::clamp(spotIdx, 0, 2)];
+                            ImGui::BeginDisabled(VirtualShadows());
                             ImGui::SliderFloat(
                                 "Split lambda", &m_cascadeLambda, 0.0f, 1.0f, "%.2f");
                             ImGui::Checkbox("SDSM (fit splits to measured depth)", &m_sdsmEnabled);
+                            ImGui::EndDisabled();
                             ImGui::SliderFloat("Shadow distance (m, 0 = automatic)",
                                                &m_cascadeMaxDistance,
                                                0.0f,
@@ -2569,23 +2589,40 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                 ImGui::SeparatorText("Shadows");
                 {
                     const auto& atlas = m_viewportResources.directionalShadows;
-                    ImGui::Text("CSM: %u cascades  tile %ux%u  atlas %ux%u  lambda %.2f  far %.1fm",
-                                NUM_CASCADES,
-                                CascadeTileExtent().width,
-                                CascadeTileExtent().height,
-                                atlas.gridExtent.width,
-                                atlas.gridExtent.height,
-                                (double)m_cascadeLambda,
-                                (double)CascadeFar());
-                    for (uint32_t i = 0; i < NUM_CASCADES; ++i) {
-                        ImGui::Text(" cascade %u: [%.2f .. %.2f] depthBias %.5f normalBias %.4f",
-                                    i,
-                                    (double)m_cascadeSplitsDbg[i],
-                                    (double)m_cascadeSplitsDbg[i + 1],
-                                    (double)m_cascadeBiasDbg[i],
-                                    (double)m_cascadeNormalBiasDbg[i]);
+                    if (VirtualShadows()) {
+                        ImGui::Text("Virtual shadows   %u px per tile   root %.0f m",
+                                    CascadeTileExtent().width,
+                                    CascadeFar());
+                        for (int i = 0; i < shadow_pages::Slots; ++i) {
+                            const auto& entry = m_shadowTable.entries[i];
+                            ImGui::Text(" Page %d   (%d, %d)   %.0f%%   %.1f texels/m",
+                                        i,
+                                        entry.page.x,
+                                        entry.page.y,
+                                        100.f * entry.blend,
+                                        m_cascadeTexelDensity[i]);
+                        }
+                    } else {
+                        ImGui::Text(
+                            "CSM: %u cascades  tile %ux%u  atlas %ux%u  lambda %.2f  far %.1fm",
+                            NUM_CASCADES,
+                            CascadeTileExtent().width,
+                            CascadeTileExtent().height,
+                            atlas.gridExtent.width,
+                            atlas.gridExtent.height,
+                            (double)m_cascadeLambda,
+                            (double)CascadeFar());
+                        for (uint32_t i = 0; i < NUM_CASCADES; ++i) {
+                            ImGui::Text(
+                                " cascade %u: [%.2f .. %.2f] depthBias %.5f normalBias %.4f",
+                                i,
+                                (double)m_cascadeSplitsDbg[i],
+                                (double)m_cascadeSplitsDbg[i + 1],
+                                (double)m_cascadeBiasDbg[i],
+                                (double)m_cascadeNormalBiasDbg[i]);
+                        }
                     }
-                    if (m_sdsmEnabled && m_sdsmStatsValid) {
+                    if (!VirtualShadows() && m_sdsmEnabled && m_sdsmStatsValid) {
                         ImGui::TextDisabled(
                             "SDSM measured %.2f..%.2f m (pct %.2f..%.2f) -> applied %.2f..%.2f m%s",
                             m_sdsmMin,
@@ -3100,6 +3137,12 @@ void WorldRenderer::DrawDebugViewHint() {
             }
             break;
         case ViewMode::Cascades:
+            if (VirtualShadows()) {
+                title = "F4 Virtual shadows";
+                lines[0] = "Red, green and blue mark detail pages. Yellow marks the coarse map.";
+                lines[1] = "Darker means shadowed.";
+                break;
+            }
             title = "F4 Cascades";
             lines[0] = "Red, green, blue and yellow mark the selected cascade.";
             lines[1] = "Darker means shadowed. The last split extends to the horizon.";

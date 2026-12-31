@@ -1628,6 +1628,8 @@ current camera, active tool, selection, terrain and scene render settings.
 | `preview S focus U V RADIUS` | Pick a visible surface in the active Lit viewport. U and V are measured from the top left in [0,1). RADIUS is the maximum blur in render pixels (0 to 64). The preview changes only after the depth sample succeeds. |
 | `preview S focus` | Poll the active session for `pending`, `miss`, `dof`, `focus_m` and `radius_px`. A sky miss preserves the previous settings. |
 | `preview S lit FLAG` | Select Lit and reset the preview masks. Use 0 for Lit without RT GI, 1 for Full lit. |
+| `preview S shadows` | Read the active editor's directional shadow setting and page width in metres. |
+| `preview S shadows MODE WIDTH` | Set `cascades`, `camera` or `feedback` and a page width from 8 to 256 m. This changes viewport settings only. Virtual modes require raster PCF shadows. |
 | `preview S pass KEY FLAG` | Allow (1) or suppress (0) one pass in the live viewport. Keys are `rt_gi`, `motion_blur`, `sun_shadows`, `fog`, `ao`, `ssr`, `bloom`, `dof`, `particles`, `placement`, `terrain_detail`, `sky` `sky_fallback` and `aa`. Anti-aliasing defaults to off for scene and prefab previews. Allowing a pass honors the scene and renderer settings. |
 | `preview S matcap_water FLAG` | Show or hide the water surface in MatCap. |
 | `preview S map_layer KEY` | Select a World Map channel, including `clouds`, `cloud_cover` and `cloud_convection`. |

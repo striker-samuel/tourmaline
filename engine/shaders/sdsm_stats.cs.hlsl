@@ -36,7 +36,7 @@
 // FRAME LATER (own async readback ticket, submitted every frame):
 // current-frame measurement, next-frame fit.
 //
-// C++ mirror: WorldRenderer::SdsmStatsPush (40 bytes) + SdsmGroupStats
+// C++ mirror: WorldRenderer::SdsmStatsPush (96 bytes) + SdsmGroupStats
 // (264 bytes) + kSdsmGroups/kSdsmBins.
 
 #define SDSM_STATS_PASS
@@ -57,6 +57,7 @@ struct SdsmGroupStats
 struct SdsmStatsOut
 {
     SdsmGroupStats stats[SDSM_GROUPS];
+    uint pages[256];
 };
 
 struct SdsmStatsPush
@@ -68,17 +69,44 @@ struct SdsmStatsPush
     uint width;        // render extent
     uint height;
     uint stride;       // per-thread hop in linear texels (decimation)
-    uint pad0;
+    uint feedback;
+    uint pad0, pad1, pad2;
+    float4 pageX, pageY, pageW;
 };
 
 GPU_PUSH(SdsmStatsPush, pcS);
 
+groupshared uint gsPages[256];
 groupshared float2 gsMinMax[256];
 groupshared uint gsBins[SDSM_BINS];
 
 [numthreads(256, 1, 1)]
 void mainCS(uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID)
 {
+    // One additional workgroup in feedback mode only. No global clear or
+    // atomics shared across groups. Count visible receivers, ignoring sky.
+    if (gid.x == SDSM_GROUPS)
+    {
+        gsPages[gtid.x] = 0;
+        GroupMemoryBarrierWithGroupSync();
+        float2 extent = float2(pcS.width, pcS.height);
+        for (uint s = gtid.x; s < 4096; s += 256)
+        {
+            uint2 p = uint2((float2(s & 63, s >> 6) + .5) * (extent / 64.0));
+            float z = textures[pcS.depthIndex].Load(int3(p, 0)).r;
+            float4 clip = float4((float2(p) + .5) * (2.0 / extent) - 1.0, z, 1);
+            float w = dot(clip, pcS.pageW);
+            if (z > 0 && w > 0 && z * pcS.zFar >= pcS.zNear)
+            {
+                int2 cell = int2(floor(float2(dot(clip, pcS.pageX), dot(clip, pcS.pageY)) / w));
+                if (all(cell >= 0) && all(cell < 16))
+                    InterlockedAdd(gsPages[cell.y * 16 + cell.x], 1u);
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        pcS.stats.Get().pages[gtid.x] = gsPages[gtid.x];
+        return;
+    }
     const uint total = pcS.width * pcS.height;
     // Decimation addressing: one GLOBAL lane index over the whole dispatch
     // (lane = group * 256 + thread), so the 256 groups partition the samples

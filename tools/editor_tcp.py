@@ -566,6 +566,9 @@ def main():
             matcap.add_argument("angle", type=float, help="light direction in degrees (-180 to 180)")
             matcap.add_argument("relief", type=float, help="slope exaggeration (0.5 to 4)")
             controls.add_parser("passes")
+            shadows = controls.add_parser("shadows")
+            shadows.add_argument("mapping", nargs="?", choices=("cascades", "camera", "feedback"))
+            shadows.add_argument("page_metres", nargs="?", type=float)
             for key in ("overlay", "matcap_water", "lit"):
                 controls.add_parser(key).add_argument("overlay", type=int, choices=(0, 1))
             controls.add_parser("map_layer").add_argument("channel")
@@ -781,6 +784,9 @@ def main():
             parser.error("use rayscene SCENE inspect VIEW CELL OPENINGS (0..100)")
     if args.command == "pacing" and args.mode and (args.limit is None or not 0 <= args.limit <= 1000):
         parser.error("pacing requires both a mode and FPS limit in 0..1000")
+    if args.command == "preview" and args.mode == "shadows" and args.mapping:
+        if args.page_metres is None or not 8 <= args.page_metres <= 256:
+            parser.error("shadows requires a page width in [8,256] metres")
     if args.command == "preview" and args.mode == "matcap":
         if not (-180 <= args.angle <= 180 and .5 <= args.relief <= 4):
             parser.error("MatCap angle must be in [-180,180] and relief in [0.5,4]")
@@ -958,7 +964,9 @@ def main():
                     fields.append(str(args.value))
                     fields.extend(map(str, args.extra))
                 if args.command == "preview":
-                    if args.mode == "quality":
+                    if args.mode == "shadows" and args.mapping:
+                        fields.extend((args.mapping, str(args.page_metres)))
+                    elif args.mode == "quality":
                         fields.extend((str(args.scale), str(args.detail)))
                     elif args.mode == "matcap":
                         fields.extend((args.finish, str(args.angle), str(args.relief)))

@@ -876,14 +876,27 @@ void EditorApp::DrawViewportQuality() {
             attr::Slider(
                 "RT bias", &q.rayTracedSunShadowBias, .001f, .2f, "%.3f m", "Ray origin offset.");
         }
-        ImGui::SeparatorText("Directional cascades");
+        ImGui::SeparatorText("Directional shadows");
+        int mapping = int(q.shadowMaps);
+        if (attr::Enum("Shadow maps",
+                       &mapping,
+                       "Cascades\0Virtual (camera)\0Virtual (GPU feedback)\0",
+                       "Virtual pages use PCF. Ray tracing and EVSM take priority."))
+            q.shadowMaps = tour::shadow_pages::Mode(mapping);
+        if (mapping)
+            attr::Slider("Page width",
+                         &q.shadowPageMetres,
+                         8.f,
+                         256.f,
+                         "%.1f m",
+                         "Light-space width of each of the three detail pages.");
         {
             const uint32_t resOptions[] = {512, 1024, 2048, 4096};
             int resIdx = 1;
             for (int i = 0; i < 4; ++i)
                 if (resOptions[i] == q.cascadeResolution)
                     resIdx = i;
-            if (attr::Enum("Cascade resolution",
+            if (attr::Enum("Tile resolution",
                            &resIdx,
                            "512\0"
                            "1024\0"
@@ -893,6 +906,7 @@ void EditorApp::DrawViewportQuality() {
                            "recreates on change - one-time hitch)"))
                 q.cascadeResolution = resOptions[std::clamp(resIdx, 0, 3)];
         }
+        ImGui::BeginDisabled(mapping != 0);
         attr::Slider("Split lambda",
                      &q.cascadeLambda,
                      0.0f,
@@ -903,6 +917,7 @@ void EditorApp::DrawViewportQuality() {
                     &q.sdsmEnabled,
                     "Fit the splits to the measured depth "
                     "(sampled distribution shadow maps)");
+        ImGui::EndDisabled();
         attr::Slider("Shadow distance",
                      &q.cascadeMaxDistance,
                      0.0f,

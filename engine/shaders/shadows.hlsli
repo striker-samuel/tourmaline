@@ -76,6 +76,47 @@ int SelectCascadeGpu(
     return selected;
 }
 
+// The PCF atlas uses three tagged detail tiles and a full-frustum root.
+// Signed keys stay fixed when the feedback window moves. A small overlap
+// keeps the PCF footprint inside each tile, even after normal bias.
+int VirtualShadowPage(float3 worldPos, GPU_PTR(DirectionalCascadeBuffer) cb, out float weight)
+{
+    float2 uv = mul(cb.Get().dir.lightVP, float4(worldPos, 1)).xy;
+    // Overlapping pages use the same texel grid. Sum their coverage and
+    // sample the strongest tile once. Two resident neighbours therefore do
+    // not produce a stripe of root-resolution shadow at their shared edge.
+    float guard = cb.Get().dir.lightVP[3][3] * 0.75;
+    weight = 0;
+    float strongest = 0;
+    int tile = 3;
+    [unroll]
+    for (int i = 0; i < 3; ++i)
+    {
+        float2 delta = uv - cb.Get().dir.cascades[i].pad2 - 0.5;
+        float2 edge = smoothstep(-guard, guard, 0.5 - abs(delta));
+        float w = edge.x * edge.y * cb.Get().dir.lightVP[2][i];
+        weight += w;
+        if (w > strongest)
+        {
+            tile = i;
+            strongest = w;
+        }
+    }
+    weight = saturate(weight);
+    return tile;
+}
+
+int SelectReceiverTile(float viewDepth, float3 worldPos,
+                       GPU_PTR(DirectionalCascadeBuffer) cb, uint count)
+{
+    if (count == 4 && (cb.Get().dir.flags & 1) != 0)
+    {
+        float weight;
+        return VirtualShadowPage(worldPos, cb, weight);
+    }
+    return SelectCascadeGpu(viewDepth, cb, count);
+}
+
 float PCFShadow(
     uint samplerId,
 	float2 uv,
@@ -350,6 +391,32 @@ float GetShadowFactorCascaded(
 
     float viewDepth =
         max(-viewPos.z, 0.0f);
+
+    [branch]
+    if (numCascades == 4 && (cb.Get().dir.flags & 1) != 0)
+    {
+        float reach = cb.Get().dir.cascades[3].splitEnd;
+        if (viewDepth >= reach)
+            return 1.0;
+        uint atlas = NonUniformResourceIndex((uint)shadowMapIndex);
+        float weight;
+        int tile = VirtualShadowPage(worldPos, cb, weight);
+        float fine = 1.0;
+        bool valid = false;
+        if (weight > 0)
+            fine = SampleCascadeTile(cb, tile, worldPos, faceNormal, lightDirection,
+                                     comparisonSamplerId, atlas, valid);
+        if (!valid)
+            weight = 0;
+        if (weight < 1)
+        {
+            float coarse = SampleCascadeTile(cb, 3, worldPos, faceNormal, lightDirection,
+                                              comparisonSamplerId, atlas, valid);
+            fine = lerp(valid ? coarse : 1.0, fine, weight);
+        }
+        float fade = cb.Get().dir.finalCascadeFade;
+        return fade > 0 ? lerp(fine, 1.0, smoothstep(reach * (1.0 - fade), reach, viewDepth)) : fine;
+    }
 
     int firstCascade =
         SelectCascadeGpu(

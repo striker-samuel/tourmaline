@@ -628,6 +628,22 @@ RunConfig RunConfig::Parse() {
         c.evsmSoft = ToFloat(v, -1.0f);
     if ((v = Get("TOURMALINE_SDSM")) != nullptr)
         c.sdsm = std::atoi(v) != 0;
+    if ((v = Get("TOURMALINE_SHADOW_MAPS")) != nullptr) {
+        if (std::strcmp(v, "camera") == 0)
+            c.shadowMaps = shadow_pages::Mode::Camera;
+        else if (std::strcmp(v, "feedback") == 0)
+            c.shadowMaps = shadow_pages::Mode::Feedback;
+        else if (std::strcmp(v, "cascades") != 0)
+            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_SHADOW_MAPS: %s\n", v);
+    }
+    if ((v = Get("TOURMALINE_SHADOW_PAGE_METRES")) != nullptr) {
+        const float width = ToFloat(v, 0.f);
+        if (width >= 8.f && width <= 256.f)
+            c.shadowPageMetres = width;
+        else
+            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_SHADOW_PAGE_METRES: %s\n", v);
+    }
+    c.cinematicShadows = ToInt(Get("TOURMALINE_CINEMATIC_SHADOWS"), 0) == 1;
     c.evsmDump = ToInt(Get("TOURMALINE_EVSM_DUMP"), -1);
     c.capture = ToInt(Get("TOURMALINE_CAPTURE"), -1);
     if ((v = Get("TOURMALINE_DECALS")) != nullptr) {
@@ -1071,6 +1087,13 @@ RunConfig RunConfig::Parse() {
 void RunConfig::Log() const {
     // One line: only non-defaults, so clean runs log clean.
     std::fprintf(stderr, "[RunConfig]");
+    if (cinematicShadows)
+        std::fprintf(stderr, " CINEMATIC_SHADOWS=1");
+    if (shadowMaps != shadow_pages::Mode::Cascades)
+        std::fprintf(stderr,
+                     " SHADOW_MAPS=%s SHADOW_PAGE_METRES=%.1f",
+                     shadowMaps == shadow_pages::Mode::Camera ? "camera" : "feedback",
+                     shadowPageMetres);
     auto aaStr = [](AaPin a) {
         switch (a) {
         case AaPin::Off:
@@ -1403,6 +1426,9 @@ void RunConfig::WarnUnknown(std::span<const char* const> hostPins) {
         "TOURMALINE_DECAL_AUTOSPLAT",
         "TOURMALINE_EVSM",
         "TOURMALINE_EVSM_SOFT",
+        "TOURMALINE_SHADOW_MAPS",
+        "TOURMALINE_SHADOW_PAGE_METRES",
+        "TOURMALINE_CINEMATIC_SHADOWS",
         "TOURMALINE_SDSM",
         "TOURMALINE_SDSM_TRACE",
         "TOURMALINE_SHADOW_FADE",

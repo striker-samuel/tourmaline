@@ -1274,7 +1274,19 @@ Request control(Text rest, Text token, bool& authorized) {
             return {{}, a};
         if (n == 3 && args[2] == "passes")
             a.preview = PreviewSetting::Passes;
-        else if (n == 3 && args[2] == "focus")
+        else if (n == 3 && args[2] == "shadows")
+            a.preview = PreviewSetting::Shadows;
+        else if (args[2] == "shadows" && coords(4, 1) && a.points[0] >= 8 && a.points[0] <= 256) {
+            a.preview = PreviewSetting::SetShadows;
+            if (args[3] == "cascades")
+                a.viewSwitch = 0;
+            else if (args[3] == "camera")
+                a.viewSwitch = 1;
+            else if (args[3] == "feedback")
+                a.viewSwitch = 2;
+            else
+                return {bad, {}};
+        } else if (n == 3 && args[2] == "focus")
             a.preview = PreviewSetting::Focus;
         else if (args[2] == "focus" && coords(3, 3) && a.points[0] >= 0 && a.points[0] < 1 &&
                  a.points[1] >= 0 && a.points[1] < 1 && a.points[2] >= 0 && a.points[2] <= 64)
@@ -2365,6 +2377,12 @@ std::string format(const Result& r) {
     if (auto* v = std::get_if<PreviewInfo>(&r.data)) {
         auto line = prefix;
         // Keep each independently queryable group within the wire reply budget.
+        if (v->shadows) {
+            const char* mode = v->shadowMode == 2   ? "feedback"
+                               : v->shadowMode == 1 ? "camera"
+                                                    : "cascades";
+            return line + " shadows=" + mode + " page_m=" + decimal(v->pageMetres) + "\n";
+        }
         if (v->focus)
             return line + " pending=" + std::to_string(v->focusPending) +
                    " miss=" + std::to_string(v->focusMiss) +

@@ -408,6 +408,8 @@ struct RenderQualityConfig {
     tour::TransparentMode transparentMode = tour::TransparentMode::Blended;
     TextureFiltering textureFiltering = TextureFiltering::Trilinear;
     // Directional cascades.
+    shadow_pages::Mode shadowMaps = shadow_pages::Mode::Cascades;
+    float shadowPageMetres = 40.f;
     uint32_t cascadeResolution = 1024; // 512/1024/2048/4096
     float cascadeLambda = 0.8f;
     bool sdsmEnabled = false;        // stable cascade splits by default, including open worlds
@@ -2109,6 +2111,11 @@ class WorldRenderer : public IRenderer {
         m_planarSourceRevision = revision;
     }
 
+    // Set on a shot boundary. Changing the pitch retires previous page keys.
+    void SetShadowPageWidth(float metres) {
+        if (std::isfinite(metres))
+            m_shadowPageMetres = std::clamp(metres, 8.f, 256.f);
+    }
     // Snapshot the lens. Editor worlds can be replaced while the renderer
     // stays attached. Passing an inactive lens resumes the scene's post FX.
     // Per-shot override. Pass frame.lens every tick and nullopt on release.
@@ -2647,6 +2654,8 @@ class WorldRenderer : public IRenderer {
         m_transparentMode = q.transparentMode;
         SetTextureFiltering(q.textureFiltering); // early-outs when same
         // Cascades.
+        m_shadowMaps = q.shadowMaps;
+        SetShadowPageWidth(q.shadowPageMetres);
         m_cascadeResolution = std::clamp(q.cascadeResolution, 512u, 4096u);
         m_cascadeLambda = std::clamp(q.cascadeLambda, 0.0f, 1.0f);
         m_sdsmEnabled = q.sdsmEnabled;
@@ -4638,6 +4647,14 @@ class WorldRenderer : public IRenderer {
     // ---- Directional CSM tuning (UI, Quality tab) ----
     // Tile resolution recreates the depth + EVSM moment atlases on change
     // (one-time hitch via the idempotent per-frame Ensure).
+    shadow_pages::Mode m_shadowMaps = shadow_pages::Mode::Cascades;
+    float m_shadowPageMetres = 40.f;
+    shadow_pages::Table m_shadowTable;
+    shadow_pages::Request m_shadowReadback;
+    bool VirtualShadows() const {
+        return m_shadowMaps != shadow_pages::Mode::Cascades && m_passes.directionalShadows &&
+               !EvsmActive() && !m_rayTracedSunShadowsEnabled;
+    }
     uint32_t m_cascadeResolution = 1024;   // per-cascade tile (512..4096; canon = PS5-quality 1024)
     uint32_t m_spotShadowResolution = 512; // per-spot tile (256..1024; canon = PS5-quality 512)
     // Split blend for ComputeCascadeSplits: 0 = linear, 1 = logarithmic.
@@ -4707,7 +4724,9 @@ class WorldRenderer : public IRenderer {
     static constexpr uint32_t kSdsmGroupBytes =
         2 * sizeof(float) + kSdsmBins * sizeof(uint32_t); // 264: must match HLSL SdsmGroupStats
     static constexpr uint32_t kSdsmStatsBytes = kSdsmGroups * kSdsmGroupBytes;
-    struct SdsmStatsPush {  // must mirror the HLSL SdsmStatsPush (40 bytes)
+    static constexpr uint32_t kShadowFeedbackBytes = shadow_pages::Bins * sizeof(uint32_t);
+    static constexpr uint32_t kSdsmCapacity = kSdsmStatsBytes + kShadowFeedbackBytes;
+    struct SdsmStatsPush {
         uint64_t stats = 0; // BDA of the per-flight SdsmStatsOut buffer
         uint32_t depthIndex = UINT32_MAX;
         float zNear = 0.01f;
@@ -4715,10 +4734,11 @@ class WorldRenderer : public IRenderer {
         uint32_t width = 0;
         uint32_t height = 0;
         uint32_t stride = 1;
-        uint32_t pad0 = 0;
+        uint32_t feedback = 0;
+        uint32_t reserved[3]{};
+        glm::vec4 pageX{}, pageY{}, pageW{};
     };
-    static_assert(sizeof(SdsmStatsPush) == 40,
-                  "SDSM stats push must mirror the HLSL SdsmStatsPush (40 bytes)");
+    static_assert(offsetof(SdsmStatsPush, pageX) == 48 && sizeof(SdsmStatsPush) == 96);
 
     // ---------------------------------------------------------------
     // Static record functions (compiled render graph ABI). Non-capturing
@@ -4998,7 +5018,7 @@ class WorldRenderer : public IRenderer {
     uint64_t m_casterFitBoundsRevision = 0;
     // Per-flight stats buffers + the readback plumbing (own ticket).
     smvk::Holder<smvk::BufferHandle> m_sdsmStatsBuffers[2]{};
-    tour::ArenaFlatArray<uint8_t> m_pendingSdsmStats; // kSdsmStatsBytes; readback destination
+    tour::ArenaFlatArray<uint8_t> m_pendingSdsmStats; // kSdsmCapacity; readback destination
     uint64_t m_sdsmReadbackTicket = 0;                // own 1-in-flight async ticket
     uint32_t m_sdsmReadbackSlot = 0;                  // flight slot the ticket copies
     bool m_sdsmStatsArmed = false;                    // the stats pass ran this frame

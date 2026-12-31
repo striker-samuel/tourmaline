@@ -51,6 +51,81 @@ void UnsetVar(const char* n) {
 
 int main() {
     {
+        using namespace tour::shadow_pages;
+        UnsetVar("TOURMALINE_SHADOW_MAPS");
+        UnsetVar("TOURMALINE_SHADOW_PAGE_METRES");
+        UnsetVar("TOURMALINE_CINEMATIC_SHADOWS");
+        const auto defaults = tour::RunConfig::Parse();
+        Check(defaults.shadowMaps == Mode::Cascades && !defaults.cinematicShadows,
+              "shadows.cascades-default");
+        SetVar("TOURMALINE_SHADOW_MAPS", "camera");
+        SetVar("TOURMALINE_SHADOW_PAGE_METRES", "24");
+        SetVar("TOURMALINE_CINEMATIC_SHADOWS", "1");
+        const auto camera = tour::RunConfig::Parse();
+        Check(camera.shadowMaps == Mode::Camera && camera.cinematicShadows &&
+                  camera.shadowPageMetres == 24.f,
+              "shadows.camera-preset");
+        SetVar("TOURMALINE_SHADOW_MAPS", "feedback");
+        SetVar("TOURMALINE_SHADOW_PAGE_METRES", "nan");
+        const auto gpu = tour::RunConfig::Parse();
+        Check(gpu.shadowMaps == Mode::Feedback && gpu.shadowPageMetres == 40.f,
+              "shadows.feedback-invalid-width");
+        UnsetVar("TOURMALINE_SHADOW_MAPS");
+        UnsetVar("TOURMALINE_SHADOW_PAGE_METRES");
+        UnsetVar("TOURMALINE_CINEMATIC_SHADOWS");
+
+        Table pages;
+        const glm::vec3 sun(0, -1, 0), focus(-3405, 42, 10053);
+        auto select = [&](uint64_t frame, bool cut = false) {
+            pages.Select(Mode::Feedback, sun, focus, 40.f, frame, cut, 1.f / 24.f);
+        };
+        select(1);
+        const auto cold = pages.request;
+        const auto keys = pages.entries;
+        const auto matrix = pages.PageMatrix(0, focus, 360.f, 500.f);
+        const auto local = matrix * glm::vec4(focus, 1);
+        Check(pages.entries[0].page == glm::ivec2(glm::floor(pages.Address(focus))) &&
+                  std::abs(local.x) < 1.f && std::abs(local.y) < 1.f && local.z > 0 && local.z < 1,
+              "shadows.cold-signed-key-and-depth");
+        auto neighbour = pages;
+        ++neighbour.entries[0].page.x;
+        const auto adjacent = neighbour.PageMatrix(0, focus, 360.f, 500.f);
+        const auto step = (matrix - adjacent) * glm::vec4(focus, 1);
+        Check(std::abs(step.x * 1024.f - 1920.f) < .02f && step.y == 0.f,
+              "shadows.adjacent-texel-alignment");
+        select(2);
+        Check(pages.matched == 3 && pages.entries[1].page == keys[1].page &&
+                  matrix == pages.PageMatrix(0, focus + glm::vec3(2, 0, 2), 360.f, 500.f),
+              "shadows.stable-light-grid");
+        std::array<uint32_t, Bins> feedback{};
+        feedback[Side + 4] = 900;
+        pages.Accept(cold, feedback);
+        select(3);
+        Check(pages.feedback && pages.matched == 2 && pages.covered == 0,
+              "shadows.fade-before-eviction");
+        for (auto frame = 4; frame <= 6; ++frame)
+            select(frame);
+        Check(pages.covered == 900 && pages.samples == 900 && pages.entries[0].page == keys[0].page,
+              "shadows.resident-after-fade");
+        const auto newer = pages.request;
+        pages.Accept(newer, feedback);
+        pages.Accept(cold, feedback);
+        Check(pages.completed.frame == newer.frame, "shadows.ignore-out-of-order");
+        select(14);
+        Check(!pages.feedback, "shadows.stale-feedback");
+        select(15, true);
+        pages.Accept(newer, feedback);
+        select(16);
+        Check(!pages.feedback && pages.entries[0].blend == 1 && pages.epoch != cold.epoch,
+              "shadows.ignore-pre-cut-feedback");
+        const auto epoch = pages.epoch;
+        pages.Select(Mode::Feedback, glm::vec3(1, -1, 0), focus, 40.f, 17, false, .01f);
+        Check(pages.epoch != epoch && pages.matched == 0, "shadows.light-change-invalidates");
+        pages.Select(Mode::Camera, sun, focus, 32.f, 18, false, .01f);
+        Check(!pages.request.enabled && !pages.feedback && pages.matched == 0,
+              "shadows.camera-independent-of-readback");
+    }
+    {
         const auto all = tour::VisibilityPolicy{}.Resolve(true, true);
         Check(all.taskTemporal && all.indexedTemporal && !all.taskTerrain && all.placement &&
                   all.terrainPatches && all.mirror,

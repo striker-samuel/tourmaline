@@ -284,6 +284,8 @@ class EditorClientTests(unittest.TestCase):
             ("map 3", "v2 map 3"),
             ("layout 3 light", "v2 layout 3 light"),
             ("preview 3", "v2 preview 3"),
+            ("preview 3 shadows", "v2 preview 3 shadows"),
+            ("preview 3 shadows feedback 64", "v2 preview 3 shadows feedback 64.0"),
             ("preview 3 overlay 0", "v2 preview 3 overlay 0"),
             ("preview 3 matcap silver -90 2", "v2 preview 3 matcap silver -90.0 2.0"),
             ("preview 3 quality .5 1", "v2 preview 3 quality 0.5 1"),
@@ -514,7 +516,8 @@ class EditorClientTests(unittest.TestCase):
             start.assert_not_called()
 
     def test_bad_preview_controls(self):
-        for args in ("quality .8 1", "quality 1 2", "overlay 2", "matcap stone 0 1",
+        for args in ("shadows feedback", "shadows camera nan", "shadows cascades 1",
+                     "quality .8 1", "quality 1 2", "overlay 2", "matcap stone 0 1",
                      "matcap silver 181 1", "matcap clay nan 2", "matcap clay 45 .49"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "preview", "3", *args.split()]), \

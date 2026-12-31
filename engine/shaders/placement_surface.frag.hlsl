@@ -158,7 +158,7 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         if (pc.numCascades > 0u)
         {
             float depth = max(-mul(frame.view, float4(input.worldPos, 1.f)).z, 0.f);
-            color = CascadeDebugColor(SelectCascadeGpu(depth, pc.cascadeBuffer, pc.numCascades))
+            color = CascadeDebugColor(SelectReceiverTile(depth, input.worldPos, pc.cascadeBuffer, pc.numCascades))
                   * (.3f + .7f * visibility);
         }
         return float4(color / max(frame.exposure, 1.e-6f), 1.f);

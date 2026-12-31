@@ -181,7 +181,9 @@ enum class PreviewSetting {
     Pass,
     MatCapWater,
     MapLayer,
-    PlacementLimit
+    PlacementLimit,
+    Shadows,
+    SetShadows
 };
 enum class Finish { Clay, Silver, Terracotta };
 enum class BrushSetting {
@@ -925,6 +927,9 @@ struct PreviewInfo {
     bool passes = false;
     bool focus = false, focusPending = false, focusMiss = false;
     float focusMetres = 0, blurPixels = 0;
+    bool shadows = false;
+    int shadowMode = 0;
+    float pageMetres = 40.f;
 };
 struct PixelInfo {
     View view;
