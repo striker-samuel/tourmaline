@@ -91,6 +91,11 @@ endif()
 
 # Only the reusable tourmaline_apphost is built for external game projects.
 if(TOURMALINE_IS_TOP_LEVEL)
+option(TOURMALINE_DX12_PROBE "Build the experimental D3D12 graph probe" OFF)
+if(TOURMALINE_DX12_PROBE)
+    add_subdirectory(dx12)
+endif()
+
 # ---------------------------------------------------------------------------
 # App.exe: the plain viewer main over the host library.
 # ---------------------------------------------------------------------------
