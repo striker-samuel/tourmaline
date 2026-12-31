@@ -469,7 +469,7 @@ struct Action {
         Close
     } thumbnail{};
     enum class NodeFlag { Inspect, Enabled, Static, Receive, Emit } nodeFlag{};
-    enum class AmbienceOp { Inspect, Point, Bed, Bake, Clear };
+    enum class AmbienceOp { Inspect, Point, Bed };
     AmbienceOp ambience = AmbienceOp::Inspect;
     enum class AudioField { Inspect, Volume, MinDistance, MaxDistance, Spatial, PlayOnLoad };
     AudioField audioField = AudioField::Inspect;

@@ -321,6 +321,8 @@ class SubprocessStageAdapter final : public StageAdapter {
             args.push_back("--tour");
             args.push_back(a.tour);
         }
+        if (a.bakeAudio)
+            args.push_back("--bake-audio");
         for (const auto& file : a.schemaFiles)
             args.insert(args.end(), {"--schema", file});
         for (const auto& world : a.worlds) {
@@ -837,6 +839,7 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
 
     for (const PlanPak& pak : plan.paks) {
         PakStageArgs stage;
+        stage.bakeAudio = pak.bakeAudio;
         stage.contentDir = project.root;
         // STAGED PUBLICATION (the content-addressed design): every pak
         // writes under .staging/ with its authored name; only after the

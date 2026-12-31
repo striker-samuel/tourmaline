@@ -471,7 +471,7 @@ def main():
                 "nav": "open | build | publish | terrain 0|1 | center X Z | include | block | agent HEIGHT RADIUS STEP SLOPE | portal|bridge AX AY AZ BX BY BZ",
                 "gallery": "open | page INDEX | pick INDEX | frame | all | place INDEX | close",
                 "layered": "BASE_MATERIAL_INDEX NEW_NAME",
-                "ambience": "[point|bed GRAPH PROJECT_WAV | bake|clear GRAPH]",
+                "ambience": "[point|bed GRAPH PROJECT_WAV]",
                 "audio-source": "NODE [volume|min_distance|max_distance|play_on_load|spatial VALUE]",
                 "flags": "NODE [enabled|static BIT | receive|emit CHANNEL BIT]",
             }[name])

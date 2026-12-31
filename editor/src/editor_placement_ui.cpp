@@ -243,7 +243,6 @@ void EditorApp::DrawPlacementParams(GraphDoc&, PNode& target) {
             }
             if (!tour::ValidPlacementSoundPath(clip))
                 ImGui::TextWrapped("Select a sound.");
-            ImGui::TextWrapped("Bake audio after changing placements or settings.");
         }
         if (target.kind == NodeKind::RayWorld) {
             if (ReadKnobAs<int>(target, "representation") == int(RayShape::Isosurface)) {
@@ -503,15 +502,6 @@ void EditorApp::DrawPlacementGraph() {
             ImGui::SameLine();
             action("Soundscape", "bed", "Blend regions into one centred loop per clip.");
             ImGui::EndDisabled();
-            ImGui::Separator();
-            action("Bake audio", "bake", "Replace this graph's positions for the next scene cook.");
-            ImGui::SameLine();
-            action("Clear bake", "clear", "Remove only this graph's positions.");
-            const auto count =
-                std::count_if(m_placement.bakedAudio.begin(),
-                              m_placement.bakedAudio.end(),
-                              [&](const auto& s) { return s.graph == m_placement.active; });
-            ImGui::Text("%d baked positions", int(count));
             if (!feedback.empty())
                 ImGui::TextWrapped("%s", feedback.c_str());
             ImGui::EndPopup();

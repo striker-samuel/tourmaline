@@ -13,6 +13,7 @@
 // objects as bytes.
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -201,6 +202,11 @@ struct AudioSoundRef {
 // slots. Node-local like SceneGiVolume (an inline-payload row, no
 // pool): sources are per-node definitions, and the SAME clip can back
 // many sources (the sharing lives in the sound assets, not here).
+struct AudioPlacement {
+    // Program in the source world, immutable evaluated offsets on a loaded page.
+    std::string program;
+    std::vector<glm::vec3> positions;
+};
 struct SceneAudioSource {
     float volume = 1.0f;               // master emitter gain
     bool spatial = true;               // 3D attenuation + pan (else 2D full-mix)
@@ -208,7 +214,8 @@ struct SceneAudioSource {
     float minDistance = 1.0f;          // full-volume radius (m)
     float maxDistance = 30.0f;         // silent radius (m)
     std::vector<AudioSoundRef> sounds; // the sound slots (asset refs)
-    bool proximity = false;            // listener-budgeted loop, spatial=false denotes a soundscape
+    std::shared_ptr<const AudioPlacement> placement;
+    bool proximity = false; // listener-budgeted loop, spatial=false denotes a soundscape
 };
 
 // Authored AUDIO ROOM (the AudioRoom node association — the

@@ -108,6 +108,7 @@
 #include <Engine/GI/ddgi_page.h>
 #include <Engine/GI/lightmap.h>
 #include <Engine/Particles/effect_plan.h>
+#include <Engine/Placement/placement_audio_runtime.h>
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/cubemap_placement.h>
 #include <Engine/Renderer/cubemap_prefilter.h>
@@ -204,6 +205,7 @@ struct Args {
     // one loud warning each); NON-EMPTY with an unresolved
     // referenced path FAILS the cook (never silently omit).
     std::vector<std::pair<std::string, uint64_t>> soundIds;
+    bool bakeAudio = false;
     // The project's NODE SCHEMAS (--schema <file>, repeatable):
     // cooked into the pak's "#schemas" registry blob (the schema
     // LAYOUTS the scene's v19 schema-association rows decode
@@ -652,6 +654,8 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             if (!need(v))
                 return false;
             out.excludeVfsPaths.push_back(v);
+        } else if (a == "--bake-audio") {
+            out.bakeAudio = true;
         } else if (a == "--sound-id") {
             // --sound-id <vfs path> <0xhex id> (repeatable): the
             // recipe build's id table slice for the sounds this
@@ -954,6 +958,7 @@ int Run(const PakArgs& c) {
     args.contentSet = c.contentSet;
     args.excludeVfsPaths = c.excludeVfsPaths;
     args.soundIds = c.soundIds;
+    args.bakeAudio = c.bakeAudio;
     args.schemaFiles = c.schemaFiles;
     args.shaderDir = c.shaderDir;
     args.shaderList = c.shaderList;
@@ -1206,6 +1211,13 @@ int Run(const PakArgs& c) {
             if (!tour::LoadTour(file, tour, terr, &twarn)) {
                 tool::err() << "Tour load failed: " << terr << std::endl;
                 return 1;
+            }
+            for (const auto& [key, message] : tour.editorSettings) {
+                if (key.starts_with("place.audioError.")) {
+                    tool::err() << "Invalid placement audio graph " << key.substr(17) << ": "
+                                << message << std::endl;
+                    return 1;
+                }
             }
             for (auto& w : twarn)
                 tool::err() << "Tour warning: " << w << std::endl;
@@ -2370,8 +2382,33 @@ int Run(const PakArgs& c) {
 
     std::string err;
     std::vector<const tour::WorldPage*> cookPtrs;
-    for (auto& sc : scenePages)
+    for (auto& sc : scenePages) {
+        size_t programs = 0, count = 0;
+        for (auto& row : sc->m_hierarchy.tables.audioSources) {
+            auto& layer = row.source.placement;
+            if (!layer || layer->program.empty())
+                continue;
+            ++programs;
+            if (!args.bakeAudio)
+                continue;
+            auto fixed = std::make_shared<tour::AudioPlacement>();
+            if (!tour::ResolvePlacementAudio(layer->program, fixed->positions)) {
+                tool::err() << "Invalid audio placement at node " << row.node << std::endl;
+                return 1;
+            }
+            count += fixed->positions.size();
+            layer = std::move(fixed);
+        }
+        if (programs) {
+            std::cout << "[PlacementAudio] " << programs << " programs, ";
+            if (args.bakeAudio)
+                std::cout << count << " static positions";
+            else
+                std::cout << "resolve at runtime";
+            std::cout << std::endl;
+        }
         cookPtrs.push_back(sc.get());
+    }
     // The sound-id map as PARALLEL arrays (the SerializeClusters raw-
     // pointer convention — a pair array's stride would break the walk).
     std::vector<std::string> soundIdPaths;
@@ -3113,6 +3150,7 @@ int main(int argc, char** argv) {
     c.contentSet = args.contentSet;
     c.excludeVfsPaths = args.excludeVfsPaths;
     c.soundIds = args.soundIds;
+    c.bakeAudio = args.bakeAudio;
     c.schemaFiles = args.schemaFiles;
     c.shaderDir = args.shaderDir;
     c.shaderList = args.shaderList;

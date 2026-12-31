@@ -615,13 +615,11 @@ Request control(Text rest, Text token, bool& authorized) {
         using Op = Action::AmbienceOp;
         a.verb = Verb::Ambience;
         if (n != 2) {
-            if ((n != 4 && n != 5) || !number(args[3], a.moveGraph) || !a.moveGraph)
+            if (n != 5 || !number(args[3], a.moveGraph) || !a.moveGraph)
                 return {bad, {}};
-            if (n == 5 && (args[2] == "point" || args[2] == "bed") && decodeLabel(args[4], a.tag) &&
+            if ((args[2] == "point" || args[2] == "bed") && decodeLabel(args[4], a.tag) &&
                 tour::ValidPlacementSoundPath(a.tag.data()))
                 a.ambience = args[2] == "point" ? Op::Point : Op::Bed;
-            else if (n == 4 && (args[2] == "bake" || args[2] == "clear"))
-                a.ambience = args[2] == "bake" ? Op::Bake : Op::Clear;
             else
                 return {bad, {}};
         }

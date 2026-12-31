@@ -2460,16 +2460,12 @@ successful brush update, including contributions between contacts.
 
 ### Procedural audio
 
-Use `v2 ambience S` to inspect the active placement graph. Counts distinguish
-output nodes (`emitters`, `soundscapes`) from published positions
-(`points`, `regions`). These actions require an active work unit and the
+Use `v2 ambience S` to inspect the active placement graph. It reports the graph ID and counts of point emitter and soundscape outputs. These actions require an active work unit and the
 current graph ID. Percent-encode spaces in project WAV paths.
 
 ```text
 v2 ambience S point GRAPH content/audio/birds.wav
 v2 ambience S bed GRAPH content/audio/forest.wav
-v2 ambience S bake GRAPH
-v2 ambience S clear GRAPH
 ```
 
 The same placement graph controls apply in the editor. Use the existing

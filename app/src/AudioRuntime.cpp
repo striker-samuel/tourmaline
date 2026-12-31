@@ -186,15 +186,25 @@ class AudioRuntimeElement final : public tour::IAppElement {
                     if (!source.sounds.empty() &&
                         mergedNode < world->m_hierarchy.globalTransform.size()) {
                         const auto& slot = source.sounds.front();
-                        const glm::vec3 pos(world->m_hierarchy.globalTransform[mergedNode][3]);
-                        mix.consider(slot.soundId,
-                                     mergedNode,
-                                     source.spatial,
-                                     pos - listener.position,
-                                     right,
-                                     source.volume * slot.gain,
-                                     source.minDistance,
-                                     source.maxDistance);
+                        const auto& transform = world->m_hierarchy.globalTransform[mergedNode];
+                        auto offer = [&](uint64_t id, glm::vec3 position) {
+                            mix.consider(slot.soundId,
+                                         id,
+                                         source.spatial,
+                                         position - listener.position,
+                                         right,
+                                         source.volume * slot.gain,
+                                         source.minDistance,
+                                         source.maxDistance);
+                        };
+                        if (source.placement) {
+                            uint64_t ordinal = 0;
+                            for (auto v : source.placement->positions)
+                                offer((++ordinal << 32) | mergedNode,
+                                      glm::vec3(transform * glm::vec4(v, 1)));
+                        } else {
+                            offer(mergedNode, glm::vec3(transform[3]));
+                        }
                     }
                     continue;
                 }

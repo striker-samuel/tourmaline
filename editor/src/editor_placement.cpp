@@ -481,7 +481,8 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
                                  bool showRejected,
                                  std::vector<PreviewPoint>& accepted,
                                  std::vector<PreviewPoint>& rejected,
-                                 std::vector<tour::RenderInstance>* offline) {
+                                 std::vector<tour::RenderInstance>* offline,
+                                 bool inputsOnly) {
     accepted.clear();
     rejected.clear();
     rebuilt = 0;
@@ -550,9 +551,9 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
     indexed.insert(indexed.end(), stamps.begin() + indexed.size(), stamps.end());
     // Offline results must be independent of preview focus and point budgets.
     // Refuse oversized jobs before reserving per-tile masks or candidates.
-    if (offline && (bins.size() > 256 || bins.size() * n > (1u << 20)))
+    if ((offline || inputsOnly) && (bins.size() > 256 || bins.size() * n > (1u << 20)))
         return false;
-    limited = !offline && bins.size() > MaxCells;
+    limited = !offline && !inputsOnly && bins.size() > MaxCells;
     std::vector<Key> order;
     order.reserve(bins.size());
     for (const auto& [id, _] : bins)
@@ -620,6 +621,8 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
                 continue;
             work.updated = true;
             cell.field = std::move(work.heights);
+            if (inputsOnly)
+                continue;
             const auto domain = cell.domain();
             auto binding = layer;
             binding.heightfield = &domain;
@@ -638,6 +641,8 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
             }
         }
     });
+    if (inputsOnly)
+        return true;
     size_t total = 0;
     for (const auto& owner : owners) {
         total += owner.cell->points.size();
@@ -1487,7 +1492,7 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.error = "placement graph: " + validated.error;
         return r;
     }
-    // Compile offline sinks separately. The normal placement program never
+    // Compile non-render outputs separately. The normal placement program never
     // sees their density filters, even when both branches share a Layer.
     bool hasRayNode = false;
     for (const auto& [id, n] : doc.nodes) {
@@ -1766,73 +1771,6 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
     return r;
 }
 
-bool BuildPlacedSounds(uint64_t graph,
-                       const CompileResult& compiled,
-                       const std::vector<tour::RenderInstance>& instances,
-                       std::vector<tour::PlacedSound>& scene,
-                       std::string& error) {
-    if (!graph || !compiled.ok || compiled.audioOutputs.empty()) {
-        error = "Connect at least one audio output";
-        return false;
-    }
-    auto next = scene;
-    std::erase_if(next, [&](const auto& s) { return s.graph == graph; });
-    for (const auto& out : compiled.audioOutputs) {
-        if (out.limit < 1 || out.limit > 512 || !(out.density >= 0 && out.density <= 1)) {
-            error = "Invalid audio budget";
-            return false;
-        }
-        // Keep the lowest stable ranks, independent of worker/tile iteration order.
-        using Candidate = std::tuple<uint32_t, float, float, float>;
-        std::vector<Candidate> heap;
-        heap.reserve(size_t(out.limit));
-        for (const auto& p : instances) {
-            if (out.prototype >= 0 && uint32_t(out.prototype) != p.prototypeId)
-                continue;
-            const auto v = p.position + glm::vec3(0, out.offset, 0);
-            if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) {
-                error = "Nonfinite audio placement";
-                return false;
-            }
-            auto rank = tour::HashMix32(out.node, p.stableLow);
-            rank = tour::HashMix32(rank, p.customB);
-            rank = tour::HashMix32(rank, std::bit_cast<uint32_t>(v.x));
-            rank = tour::HashMix32(rank, std::bit_cast<uint32_t>(v.z));
-            if (double(rank) >= double(out.density) * 4294967296.0)
-                continue;
-            Candidate candidate{rank, v.x, v.y, v.z};
-            if (heap.size() == size_t(out.limit)) {
-                if (candidate >= heap.front())
-                    continue;
-                std::pop_heap(heap.begin(), heap.end());
-                heap.pop_back();
-            }
-            heap.push_back(candidate);
-            std::push_heap(heap.begin(), heap.end());
-        }
-        if (next.size() + heap.size() > tour::MaxPlacedSounds) {
-            error = "Scene exceeds 4096 baked sound positions";
-            return false;
-        }
-        std::sort_heap(heap.begin(), heap.end());
-        for (const auto& c : heap) {
-            next.push_back({graph,
-                            out.bed,
-                            out.sound,
-                            {std::get<1>(c), std::get<2>(c), std::get<3>(c)},
-                            out.gain,
-                            out.inner,
-                            out.outer});
-            if (!tour::ValidPlacedSound(next.back())) {
-                error = "Invalid baked audio";
-                return false;
-            }
-        }
-    }
-    scene.swap(next);
-    return true;
-}
-
 bool EditorDoc::attachAudio(bool bed, const std::string& sound) {
     auto* g = current();
     if (!g || painting() || !tour::ValidPlacementSoundPath(sound))
@@ -2002,7 +1940,7 @@ bool EditorDoc::openRayGraph() {
 }
 
 EditorDoc::Snapshot EditorDoc::capture() const {
-    Snapshot snap{graphs, {}, bakedAudio, active, nextGraph};
+    Snapshot snap{graphs, {}, active, nextGraph};
     const Snapshot* old =
         undoPos >= 0 && size_t(undoPos) < undoStack.size() ? &undoStack[undoPos] : nullptr;
     constexpr size_t blockSize = 256;
@@ -2045,7 +1983,6 @@ void EditorDoc::restore(const Snapshot& snap) {
             selected = -1;
     }
     graphs = snap.graphs;
-    bakedAudio = snap.audio;
     paintStamps.clear();
     for (const auto& [id, blocks] : snap.paint) {
         auto& dst = paintStamps[id];

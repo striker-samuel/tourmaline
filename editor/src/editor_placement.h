@@ -274,13 +274,7 @@ struct RayOutput {
     }
 };
 bool ValidRayBundle(std::string_view stem);
-struct AudioOutput {
-    uint32_t node;
-    bool bed;
-    std::string sound;
-    float gain, inner, outer, offset, density;
-    int prototype, limit;
-};
+using AudioOutput = tour::PlacementAudioOutput;
 struct CompileResult {
     std::vector<AudioOutput> audioOutputs;
     bool ok = false;
@@ -433,7 +427,8 @@ struct SceneScatterPreview {
                 bool showRejected,
                 std::vector<PreviewPoint>& accepted,
                 std::vector<PreviewPoint>& rejected,
-                std::vector<tour::RenderInstance>* offline = nullptr);
+                std::vector<tour::RenderInstance>* offline = nullptr,
+                bool inputsOnly = false);
 
   private:
     // Keep references by index, never pointers into the growing live stroke.
@@ -498,14 +493,7 @@ struct PreviewCache {
 enum class PrototypeAction { Add, Remove, Set };
 enum class KnobEdit { Invalid, Unchanged, Changed };
 enum class WireEdit { InvalidPin, InvalidGraph, Unchanged, Changed };
-bool BuildPlacedSounds(uint64_t graph,
-                       const CompileResult& compiled,
-                       const std::vector<tour::RenderInstance>& instances,
-                       std::vector<tour::PlacedSound>& scene,
-                       std::string& error);
-
 struct EditorDoc {
-    std::vector<tour::PlacedSound> bakedAudio;
     bool attachAudio(bool bed, const std::string& sound);
     bool setAudioClip(uint32_t node, const std::string& sound);
     std::map<uint64_t, GraphDoc> graphs;                     // ordered: deterministic files
@@ -539,7 +527,6 @@ struct EditorDoc {
         using Block = std::vector<PaintStamp>;
         std::map<uint64_t, GraphDoc> graphs;
         std::map<uint64_t, std::vector<std::shared_ptr<const Block>>> paint;
-        std::vector<tour::PlacedSound> audio;
         uint64_t active, nextGraph;
         bool operator==(const Snapshot&) const = default;
     };

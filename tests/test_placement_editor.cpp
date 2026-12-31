@@ -17,6 +17,7 @@
 #include "editor_ray_placement.h"
 #include "editor_surface_brush.h"
 #include <Engine/Audio/placement_mix.h>
+#include <Engine/Placement/placement_audio_runtime.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace {
@@ -59,30 +60,85 @@ void TestPlacementAudio() {
     WriteKnob(bed, "offset", 3.f);
     WriteKnob(bed, "limit", 9);
     c = CompileGraph(*ed.current(), graph);
-    std::vector<RenderInstance> points(200);
-    for (uint32_t i = 0; i < points.size(); ++i) {
-        points[i].position = {float(i), 4, 5};
-        points[i].prototypeId = i % 2;
-        points[i].stableLow = i;
-    }
-    std::string err;
-    ed.pushUndo();
-    Check(BuildPlacedSounds(graph, c, points, ed.bakedAudio, err) && ed.bakedAudio.size() == 41 &&
-              std::all_of(ed.bakedAudio.begin(),
-                          ed.bakedAudio.end(),
-                          [](auto& p) {
-                              return !p.bed || (p.position.y == 7 && int(p.position.x) % 2 == 1);
+    PlacementSystem::LayerBinding layer;
+    layer.program = c.program;
+    layer.grid = &c.grid;
+    layer.config = c.config;
+    layer.prototypes = c.prototypes;
+    AudioTileInput tile{};
+    std::vector<PlacedSound> outputs;
+    std::string packed;
+    std::vector<glm::vec3> resolved, repeated;
+    auto testDomain = [&](const char* name, size_t count) {
+        outputs.clear();
+        Check(CompilePlacementAudio(graph, layer, {&tile, 1}, c.audioOutputs, outputs) &&
+                  outputs.size() == 2 && PackPlacementAudio(outputs[0].program, packed) &&
+                  ResolvePlacementAudio(packed, resolved) && resolved.size() == count,
+              name);
+    };
+    testDomain("audio.runtime-grid", 32);
+    if (outputs.size() != 2)
+        return;
+    Check(ResolvePlacementAudio(packed, repeated) && repeated == resolved,
+          "audio.deterministic-runtime");
+    const auto reference = EvaluateTile(layer, {}, nullptr);
+    Check(PackPlacementAudio(outputs[1].program, packed) &&
+              ResolvePlacementAudio(packed, resolved) && resolved.size() == 9 &&
+              std::all_of(resolved.begin(),
+                          resolved.end(),
+                          [&](auto v) {
+                              return std::any_of(reference.begin(), reference.end(), [&](auto& p) {
+                                  return p.prototypeId == 1 && p.position + glm::vec3(0, 3, 0) == v;
+                              });
                           }),
-          "audio.budget-and-filter");
-    const auto first = ed.bakedAudio;
-    std::reverse(points.begin(), points.end());
-    Check(BuildPlacedSounds(graph, c, points, ed.bakedAudio, err) && first == ed.bakedAudio,
-          "audio.deterministic-rebake");
-    Check(ed.undo() && ed.bakedAudio.empty() && ed.redo() && first == ed.bakedAudio,
-          "audio.bake-history");
-    auto full = std::vector<PlacedSound>(MaxPlacedSounds);
-    Check(!BuildPlacedSounds(graph, c, points, full, err) && full.size() == MaxPlacedSounds,
-          "audio.scene-limit-atomic");
+          "audio.layer-prototype-budget-and-offset");
+    const auto before = resolved;
+    if (!packed.empty())
+        packed.pop_back();
+    Check(!ResolvePlacementAudio(packed, resolved) && before == resolved &&
+              !PackPlacementAudio("zzzzzzzzzz", packed),
+          "audio.reject-corrupt-program");
+    std::vector<PlacedSound> full(MaxPlacedSounds);
+    Check(!CompilePlacementAudio(graph, layer, {&tile, 1}, c.audioOutputs, full) &&
+              full.size() == MaxPlacedSounds,
+          "audio.layer-limit-atomic");
+    layer.program.instrs = {OpConst(1)};
+    layer.program.acceptIndex = 0;
+    layer.config = {};
+    PlacementPointCloudData cloud;
+    cloud.positions = {{1, 2, 3}, {4, 5, 6}};
+    layer.domainKind = DomainKind::PointCloud;
+    layer.pointCloud = &cloud;
+    layer.config.candidatesPerTile = 2;
+    testDomain("audio.painted-cloud", 2);
+    PlacementMeshData surface;
+    surface.positions = {{0, 0, 0}, {0, 0, 1}, {1, 0, 1}};
+    surface.indices = {0, 1, 2};
+    layer.mesh = &surface;
+    layer.domainKind = DomainKind::MeshSurface;
+    testDomain("audio.mesh", 2);
+    HeightfieldData field{2, 2, {}, {1, 1}, {1, 2, 3, 4}};
+    tile.terrain = {&field, {0, 0}, {1, 1}};
+    layer.domainKind = DomainKind::Heightfield;
+    EcotopeMaskData mask{2, 2, 1, {}, {1, 1}, {0, 0, 0, 0}};
+    tile.mask = &mask;
+    layer.program.instrs.front().op = FieldOp::EcotopeMask;
+    layer.program.instrs.front().params[0] = 0;
+    testDomain("audio.silent-mask", 0);
+    mask.weights.assign(4, 1);
+    testDomain("audio.painted-terrain", 2);
+    tile.tile.x = 2;
+    AudioTileInput adjacent[] = {tile, tile};
+    adjacent[1].tile.x = 3;
+    layer.config.minSpacing = 10;
+    outputs.clear();
+    Check(CompilePlacementAudio(graph, layer, adjacent, c.audioOutputs, outputs) &&
+              PackPlacementAudio(outputs[0].program, packed) &&
+              ResolvePlacementAudio(packed, resolved) && resolved.size() == 1,
+          "audio.cross-cell-spacing");
+    Check(ed.undo() && CompileGraph(*ed.current(), graph).audioOutputs.size() == 1 && ed.redo() &&
+              CompileGraph(*ed.current(), graph).audioOutputs.size() == 2,
+          "audio.output-history");
     PlacementMix mix;
     auto add = [&](uint32_t id, bool spatial, float x) {
         mix.consider(1, id, spatial, {x, 0, 0}, {1, 0, 0}, .6f, 2, 12);

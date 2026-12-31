@@ -125,6 +125,7 @@ struct RecipePak {
     // geometry-family-wide bake and stays recipe-level only.
     std::optional<bool> bakeGi;
     std::optional<bool> bakeCubemaps;
+    std::optional<bool> bakeAudio;
     size_t line = 0; // the [pak] header's 1-based line
     std::vector<RecipeWorld> worlds;
 
@@ -175,6 +176,7 @@ struct ProjectRecipe {
     std::string entry; // project-relative entry scene tour
     bool bakeGi = false;
     bool bakeCubemaps = false;
+    bool bakeAudio = false;
     bool bakeSdf = true;
     // Geometry-import (derivation) settings for every family the plan
     // packs — the recipe-level expression of the import CLI's LOD knobs.

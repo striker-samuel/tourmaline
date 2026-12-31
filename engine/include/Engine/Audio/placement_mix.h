@@ -11,9 +11,9 @@
 
 namespace tour {
 // One slot per point, one slot per soundscape clip regardless of region count.
-// A fixed-size top-K keeps the mixer load independent of the baked point count.
+// A fixed-size top-K keeps the mixer load independent of the placement count.
 struct PlacementMix {
-    using Key = std::pair<uint64_t, uint32_t>; // sound id, merged node or shared bed
+    using Key = std::pair<uint64_t, uint64_t>; // sound id, merged node or shared bed
     struct Entry {
         Key key;
         float gain, pan;
@@ -23,7 +23,7 @@ struct PlacementMix {
     size_t count = 0;
 
     void consider(uint64_t sound,
-                  uint32_t node,
+                  uint64_t node,
                   bool spatial,
                   glm::vec3 relative,
                   glm::vec3 right,
@@ -31,7 +31,7 @@ struct PlacementMix {
                   float inner,
                   float outer) {
         const float d2 = glm::dot(relative, relative);
-        if (!sound || node == UINT32_MAX ||
+        if (!sound || node == UINT32_MAX || node == UINT64_MAX ||
             !(inner >= 0 && outer > inner && std::isfinite(outer) && d2 < outer * outer &&
               gain > 0 && std::isfinite(gain)))
             return;
@@ -40,7 +40,7 @@ struct PlacementMix {
         const float level = std::min(gain, 1.f) * w * w * (3.f - 2.f * w);
         if (level < 0.0001f)
             return;
-        const Key key{sound, spatial ? node : UINT32_MAX};
+        const Key key{sound, spatial ? node : UINT64_MAX};
         const float norm2 = glm::dot(right, right);
         const float pan =
             spatial && distance > .0001f && norm2 > .000001f

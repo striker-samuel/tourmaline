@@ -537,19 +537,24 @@ Select an output to set gain, inner and outer radii in metres, vertical offset,
 prototype row, keep fraction and point limit. Row -1 accepts all prototypes.
 Each output ranks accepted instances deterministically and keeps at most
 32 by default, configurable up to 512. The layer still renders normally.
-For live terrain, paint a mask first so the bake has a defined extent.
+For scene terrain, paint a mask to define the layer extent.
 
-Choose **Bake audio** then save the scene and rebuild the project package.
-Repeat after changing the graph, painted area or clip. **Clear bake** removes
-the active graph's positions. Graph history covers both operations. Other
-graphs keep their published positions. The scene limit is 4,096 positions.
-The `.tour` stores the graph and its last published `placedSound` rows
-separately. Cooking resolves each path to a sound ID. Missing IDs fail the
-cook. Include the WAVs in the release recipe.
+Save the graph and build the project. Each scene page carries the compiled
+field instructions, source domain, seed, prototype weights and output rules.
+The runtime generates placements once when the page loads. Painted terrain
+uses the full set of painted tiles, including cross-tile spacing. A saved
+draft with invalid inputs stops the cook with the graph ID. Include each WAV
+in the release recipe so the cooker can resolve its sound ID.
+
+For a fixed build add `bake audio on` in the recipe header or in a specific pak.
+The default is `bake audio off`. The standalone Pak tool also accepts
+`--bake-audio`. This runs the same evaluator during the build and
+stores offsets instead of programs. Both builds perform listener selection,
+attenuation and playback at runtime. Changing the build option leaves the
+source scene unchanged.
 
 The interactive app uses the listener pose to evaluate a smooth fade from
 full gain inside the inner radius to silence at the outer radius. It keeps
 up to 24 strongest procedural loops and limits their combined squared gains
 to one. Loops leaving the audible set stop. Returning after a stop starts a
 new loop. Ordinary authored audio sources and gameplay events remain separate.
-The editor publishes positions. Audition them in the cooked app.

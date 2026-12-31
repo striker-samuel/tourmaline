@@ -424,6 +424,8 @@ bool CollectCookInputs(const Project& project,
     };
     const fs::path root(project.root);
     add(pak.scene);
+    if (pak.bakeAudio)
+        add("static-audio-v1");
     add(pak.bakeGi ? "gi" : "");
     add(pak.bakeCubemaps ? "cubemaps" : "");
     if (!pak.map.empty() && !file(root / pak.map))

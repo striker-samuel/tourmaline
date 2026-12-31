@@ -7,8 +7,8 @@
 // (import-deterministic). Translation happens only at the save/load
 // boundary (CmdToTour / TourToCmd).
 
-#include "editor_app.h"
 #include "edit_history.h"
+#include "editor_app.h"
 #include "editor_brush_trace.h"
 #include "editor_hierarchy.h"
 #include "editor_layered_asset.h"
@@ -6064,7 +6064,7 @@ bool EditorApp::BuildTourDoc(tour::Doc& doc, const SceneTerrain* terrainCopy) {
     doc.terrainGuid = terrain.guid;
     doc.terrainWidth = terrain.width;
     doc.terrainHeights = terrain.edited;
-    SavePlacementToDoc(doc); // scatter graphs — editor-only, never cooked
+    SavePlacementToDoc(doc); // graph sources and runtime layer inputs
     SaveImagesToDoc(doc);    // image definitions — editor-only, never cooked
     // (Texture relinks no longer ride the tour: they are INPUT PLUGS on
     // the source assets' .meta sidecars — the importer applies them.)

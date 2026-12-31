@@ -11,12 +11,20 @@
 namespace tour {
 // Editor and cook interchange. Runtime uses resolved sound ids in scene audio rows.
 inline constexpr uint32_t MaxPlacedSounds = 4096;
+struct PlacementAudioOutput {
+    uint32_t node;
+    bool bed;
+    std::string sound;
+    float gain, inner, outer, offset, density;
+    int prototype, limit;
+};
 struct PlacedSound {
     uint64_t graph = 0;
     bool bed = false;
     std::string sound;
     glm::vec3 position{};
     float gain = 0.5f, inner = 2, outer = 30;
+    std::string program{}; // Optional compressed layer input, hex in source documents.
     bool operator==(const PlacedSound&) const = default;
 };
 

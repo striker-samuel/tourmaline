@@ -106,6 +106,7 @@ struct PlanPak {
     // recipe-level flags (a stress-scene pak beside a baked demo pak).
     bool bakeGi = false;
     bool bakeCubemaps = false;
+    bool bakeAudio = false;
     // The scene's cooked geometry dependencies in TOUR order — index 0
     // is the ROOT artifact (the packer's primary VFS input; the same
     // contract BuildProject's refSource feeds Pak.exe). Empty for
@@ -125,8 +126,8 @@ struct PlanPak {
     bool operator==(const PlanPak& o) const {
         return id == o.id && output == o.output && scene == o.scene && map == o.map &&
                transitive == o.transitive && depends == o.depends && bakeGi == o.bakeGi &&
-               bakeCubemaps == o.bakeCubemaps && sceneArtifacts == o.sceneArtifacts &&
-               assets == o.assets && worlds == o.worlds;
+               bakeCubemaps == o.bakeCubemaps && bakeAudio == o.bakeAudio &&
+               sceneArtifacts == o.sceneArtifacts && assets == o.assets && worlds == o.worlds;
     }
 };
 
@@ -137,6 +138,7 @@ struct BuildPlan {
     std::string entryPak;   // the pak owning the entry scene
     bool bakeGi = false;
     bool bakeCubemaps = false;
+    bool bakeAudio = false;
     bool bakeSdf = true;
     // The recipe's geometry-import (derivation) settings, enforced by the
     // build's import-freshness stage: a recipe-pinned no-LOD artifact
@@ -157,7 +159,7 @@ struct BuildPlan {
     bool operator==(const BuildPlan& o) const {
         return materialPacking == o.materialPacking && projectName == o.projectName &&
                entryScene == o.entryScene && entryPak == o.entryPak && bakeGi == o.bakeGi &&
-               bakeCubemaps == o.bakeCubemaps && bakeSdf == o.bakeSdf &&
+               bakeCubemaps == o.bakeCubemaps && bakeAudio == o.bakeAudio && bakeSdf == o.bakeSdf &&
                importLods == o.importLods && importLodRatios == o.importLodRatios &&
                importLodError == o.importLodError && importImpostor == o.importImpostor &&
                importImpostorRes == o.importImpostorRes && importBoxProxy == o.importBoxProxy &&

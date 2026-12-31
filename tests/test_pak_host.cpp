@@ -1685,6 +1685,9 @@ void TestProjectScenes() {
         source.minDistance = 2;
         source.maxDistance = 8;
         source.sounds.push_back(tour::AudioSoundRef{"bed", wavPath, 0x4000, 1, true});
+        auto offsets = std::make_shared<tour::AudioPlacement>();
+        offsets->positions = {{0, 0, 0}, {40, 0, 0}};
+        source.placement = offsets;
         SetAudioSource(scene, 0, source);
         SetAudioSource(scene, 1, source);
         world->ResolveAndFixup_pages();
@@ -1709,6 +1712,8 @@ void TestProjectScenes() {
         Check(measure(9) == 0, "ambience.no-orphaned-loops");
         const auto returned = measure(1);
         Check(returned > full * .95f && returned < full * 1.05f, "ambience.reenter-once");
+        const float other = measure(40);
+        Check(other > full * .95f && other < full * 1.05f, "ambience.resolve-second-offset");
         world->pages.front()->m_hierarchy.tables.audioSources.clear();
         Check(measure(0) == 0, "ambience.retire-sources");
         audio->onDetach();

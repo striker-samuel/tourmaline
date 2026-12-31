@@ -407,15 +407,15 @@ bool ParseText(const std::string& text, ProjectRecipe& out, RecipeDiagnostic& er
             if (toks.empty() || toks.size() > 2)
                 return Fail(lineNo,
                             "bake",
-                            "'bake <gi|cubemaps|sdf> [on|off]' takes one or two"
+                            "'bake <gi|cubemaps|audio|sdf> [on|off]' takes one or two"
                             " words",
                             err);
-            if (toks[0] != "gi" && toks[0] != "cubemaps" && toks[0] != "sdf")
+            if (toks[0] != "gi" && toks[0] != "cubemaps" && toks[0] != "audio" && toks[0] != "sdf")
                 return Fail(lineNo,
                             "bake",
                             "unknown bake target '" + toks[0] +
                                 "' (only gi,"
-                                " cubemaps and sdf exist)",
+                                " cubemaps, audio and sdf exist)",
                             err);
             bool on = true;
             if (toks.size() == 2) {
@@ -444,6 +444,13 @@ bool ParseText(const std::string& text, ProjectRecipe& out, RecipeDiagnostic& er
                         return Fail(
                             lineNo, "bake", "duplicate 'bake gi' in [pak " + current.id + "]", err);
                     current.bakeGi = on;
+                } else if (toks[0] == "audio") {
+                    if (current.bakeAudio.has_value())
+                        return Fail(lineNo,
+                                    "bake",
+                                    "duplicate 'bake audio' in [pak " + current.id + "]",
+                                    err);
+                    current.bakeAudio = on;
                 } else {
                     if (current.bakeCubemaps.has_value())
                         return Fail(lineNo,
@@ -459,6 +466,8 @@ bool ParseText(const std::string& text, ProjectRecipe& out, RecipeDiagnostic& er
                     out.bakeGi = on;
                 else if (toks[0] == "cubemaps")
                     out.bakeCubemaps = on;
+                else if (toks[0] == "audio")
+                    out.bakeAudio = on;
                 else
                     out.bakeSdf = on;
             }

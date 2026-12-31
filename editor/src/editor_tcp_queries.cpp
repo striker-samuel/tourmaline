@@ -1183,25 +1183,18 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                 m_placement.painting())
                 return {"busy"};
             std::string error;
-            const auto op = a.ambience == Op::Point  ? "point"
-                            : a.ambience == Op::Bed  ? "bed"
-                            : a.ambience == Op::Bake ? "bake"
-                                                     : "clear";
+            const auto op = a.ambience == Op::Point ? "point" : "bed";
             if (!ChangePlacementAudio(op, a.tag.data(), error))
                 return {"invalid_placement_audio"};
         }
-        size_t points = 0, beds = 0, emitters = 0, regions = 0;
-        for (const auto& s : m_placement.bakedAudio)
-            if (s.graph == m_placement.active)
-                ++(s.bed ? beds : points);
+        size_t emitters = 0, regions = 0;
         for (const auto& [id, n] : m_placement.current()->nodes) {
             emitters += n.kind == placement::NodeKind::AudioEmitter;
             regions += n.kind == placement::NodeKind::Soundscape;
         }
         result.data.emplace<tcp::StudioInfo>().fields =
             "graph=" + std::to_string(m_placement.active) +
-            " emitters=" + std::to_string(emitters) + " soundscapes=" + std::to_string(regions) +
-            " points=" + std::to_string(points) + " regions=" + std::to_string(beds);
+            " emitters=" + std::to_string(emitters) + " soundscapes=" + std::to_string(regions);
         return result;
     }
     if (a.verb == Verb::AudioSource) {

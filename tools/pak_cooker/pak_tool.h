@@ -32,10 +32,10 @@ struct PakArgs {
     // Supplied only by the isolated editor candidate cook. Never scan
     // adjacent files here: release cooks use the same source tours.
     std::string candidateNotes;
-    std::string mapFile;                // optional world-wide .map placement document
-    std::string registryDir;            // explicit programmatic registry root
-                                        // (editor store); bare CLI packs derive it
-                                        // from the content root
+    std::string mapFile;     // optional world-wide .map placement document
+    std::string registryDir; // explicit programmatic registry root
+                             // (editor store); bare CLI packs derive it
+                             // from the content root
     std::string outPak;
     // Read-only inspection (--dump-pak): print the pak manifest, no
     // cooking, no writes. dumpNodes pins the scene node print.
@@ -110,6 +110,7 @@ struct PakArgs {
     // non-project cook (referenced sounds serialize 0 = unresolved);
     // NON-EMPTY with an unresolved referenced path FAILS the cook.
     std::vector<std::pair<std::string, uint64_t>> soundIds;
+    bool bakeAudio = false;
     // The project's NODE SCHEMAS (--schema <file>, repeatable): cooked
     // into the pak's "#schemas" registry blob (the schema LAYOUTS the
     // scene's v19 schema-association rows decode against —

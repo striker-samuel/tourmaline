@@ -6,9 +6,9 @@
 // fresh import — deterministic source + tour in, pak out).
 
 #include "editor_app.h"
-#include <project_pipeline/review.h>
 #include "editor_bake_log.h"
 #include "editor_bake_progress.h"
+#include <project_pipeline/review.h>
 
 #include <array>
 #include <chrono>
@@ -107,6 +107,7 @@ class EditorStageAdapter final : public smvk::project::StageAdapter {
         args.contentSet = a.contentSet;
         args.excludeVfsPaths = a.excludeVfs;
         args.soundIds = a.soundIds;
+        args.bakeAudio = a.bakeAudio;
         args.schemaFiles = a.schemaFiles;
         return paktool::Run(args);
     }

@@ -226,9 +226,8 @@ void editingProtocol(const auto& action) {
     assert(action("v2 ambience 7").action->ambience == AO::Inspect);
     assert(action("v2 ambience 7 point 1 content/birds.wav").action->ambience == AO::Point);
     assert(action("v2 ambience 7 bed 2 content/Wind%20Hill.wav").action->ambience == AO::Bed);
-    assert(action("v2 ambience 7 clear 1").action->ambience == AO::Clear);
-    assert(action("v2 ambience 7 bake 1").action->ambience == AO::Bake);
-    for (const char* bad : {"v2 ambience 7 bake 0",
+    for (const char* bad : {"v2 ambience 7 bake 1",
+                            "v2 ambience 7 clear 1",
                             "v2 ambience 7 point 1 content/../birds.wav",
                             "v2 ambience 7 bed 1 C:/bird.wav",
                             "v2 ambience 7 bed 2 content/w.ogg",

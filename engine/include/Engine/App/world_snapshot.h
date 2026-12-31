@@ -213,6 +213,12 @@ inline Json WorldState(const tour::World& world,
                                     {"min_distance_f32", Bits(source.minDistance)},
                                     {"max_distance_f32", Bits(source.maxDistance)},
                                     {"sounds", std::move(sounds)}};
+            if (source.placement) {
+                Json positions = Json::array();
+                for (const auto& offset : source.placement->positions)
+                    positions.push_back(Vec3(offset));
+                node["audio_source"]["offsets_f32"] = std::move(positions);
+            }
         }
         if (const auto* row = tour::FindAudioRoom(graph, n)) {
             const auto& room = row->room;

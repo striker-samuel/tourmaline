@@ -28,6 +28,7 @@
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/meshlet.h>
 #include <Engine/Placement/canopy_indices.h>
+#include <Engine/Placement/placement_audio_runtime.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/texture_streamer.h>
@@ -1750,7 +1751,10 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                     PutF32(blob, row->source.volume);
                     PutU32(blob,
                            (row->source.spatial ? 1u : 0u) | (row->source.playOnLoad ? 2u : 0u) |
-                               (row->source.proximity ? 4u : 0u));
+                               (row->source.proximity ? 4u : 0u) |
+                               (row->source.placement
+                                    ? (row->source.placement->program.empty() ? 16u : 8u)
+                                    : 0u));
                     PutF32(blob, row->source.minDistance);
                     PutF32(blob, row->source.maxDistance);
                     PutU32(blob, static_cast<uint32_t>(row->source.sounds.size()));
@@ -1769,6 +1773,19 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                         PutU64(blob, id);
                         PutF32(blob, s.gain);
                         PutU32(blob, s.loop ? 1u : 0u);
+                    }
+                    if (const auto& layer = row->source.placement) {
+                        if (!row->source.proximity || row->source.sounds.size() != 1)
+                            return fail("invalid placement audio binding");
+                        if (!layer->program.empty()) {
+                            PutStr(blob, layer->program);
+                        } else {
+                            if (layer->positions.size() > 512)
+                                return fail("oversized static audio layer");
+                            PutU32(blob, static_cast<uint32_t>(layer->positions.size()));
+                            for (auto v : layer->positions)
+                                PutVec3(blob, v);
+                        }
                     }
                 }
                 if (stats)
@@ -2691,6 +2708,32 @@ bool ParseSceneBlob(
                                     " sounds");
                     s.gain = std::clamp(gain, 0.0f, 16.0f);
                     s.loop = loop != 0u;
+                }
+                // Resolve on page arrival, before publication. A shared immutable
+                // result survives hierarchy merges without copying or re-running the graph.
+                if (flags & ~31u)
+                    return fail("unknown audio source flags");
+                if (flags & 24u) {
+                    if (!src.proximity || soundCount != 1 || (flags & 24u) == 24u)
+                        return fail("invalid placement audio binding");
+                    auto layer = std::make_shared<tour::AudioPlacement>();
+                    if (flags & 8u) {
+                        const auto program = c.str();
+                        if (!c.ok || !tour::ResolvePlacementAudio(program, layer->positions))
+                            return fail("invalid placement audio program");
+                    } else {
+                        const auto n = c.u32();
+                        if (!c.ok || n > 512)
+                            return fail("invalid placement audio count");
+                        for (uint32_t j = 0; j < n; ++j) {
+                            const auto v = c.vec3();
+                            if (!c.ok || !std::isfinite(v.x) || !std::isfinite(v.y) ||
+                                !std::isfinite(v.z))
+                                return fail("invalid static audio position");
+                            layer->positions.push_back(v);
+                        }
+                    }
+                    src.placement = std::move(layer);
                 }
                 scene.tables.audioSources.push_back(::tour::AudioSourceRow{node, std::move(src)});
             }

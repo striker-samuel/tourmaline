@@ -34,6 +34,7 @@
 #include <glm/gtx/matrix_decompose.hpp>
 
 #include <Engine/App/world_page.h>
+#include <Engine/Placement/placement_audio_runtime.h>
 #include <Engine/Placement/placement_terrain.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/Utils/ktx_error_texture.h>
@@ -1257,7 +1258,7 @@ bool SaveTour(const std::string& path,
               const std::string& publishedName) {
     if (doc.placedSounds.size() > MaxPlacedSounds ||
         !std::all_of(doc.placedSounds.begin(), doc.placedSounds.end(), ValidPlacedSound)) {
-        err = "Invalid baked placement audio";
+        err = "Invalid placement audio graph or sound";
         return false;
     }
     // Validate before truncating the destination; invalid authored names
@@ -1368,7 +1369,8 @@ bool SaveTour(const std::string& path,
         for (const auto& s : doc.placedSounds)
             audio << "placedSound " << s.graph << (s.bed ? " bed " : " point ") << Quote(s.sound)
                   << ' ' << s.position.x << ' ' << s.position.y << ' ' << s.position.z << ' '
-                  << s.gain << ' ' << s.inner << ' ' << s.outer << ";\n";
+                  << s.gain << ' ' << s.inner << ' ' << s.outer
+                  << (s.program.empty() ? "" : " " + s.program) << ";\n";
         f << audio.str();
     }
     // File nodes (Maya file/image declarations): cooked records — the
@@ -2197,13 +2199,22 @@ bool LoadTourFromString(const std::string& text,
                 const auto parsed = std::from_chars(t.data(), end, value);
                 return parsed.ec == std::errc{} && parsed.ptr == end;
             };
-            if (toks.size() == 10 && (toks[2] == "point" || toks[2] == "bed") &&
+            if ((toks.size() == 10 || toks.size() == 11) &&
+                (toks[2] == "point" || toks[2] == "bed") &&
                 doc.placedSounds.size() < MaxPlacedSounds && number(1, sound.graph) &&
                 number(4, sound.position.x) && number(5, sound.position.y) &&
                 number(6, sound.position.z) && number(7, sound.gain) && number(8, sound.inner) &&
                 number(9, sound.outer)) {
                 sound.sound = toks[3];
                 sound.bed = toks[2] == "bed";
+                if (toks.size() == 11) {
+                    std::string packed;
+                    if (!PackPlacementAudio(toks[10], packed)) {
+                        err = "Invalid placement program at line " + std::to_string(lineNo);
+                        return false;
+                    }
+                    sound.program = toks[10];
+                }
                 if (ValidPlacedSound(sound)) {
                     doc.placedSounds.push_back(std::move(sound));
                     continue;
@@ -6251,6 +6262,15 @@ bool ApplyTourToCluster(WorldPage& cluster,
         ::tour::setNodeName(
             scene, node, std::string(s.bed ? "Soundscape" : "Emitter") + std::to_string(node));
         SceneAudioSource def;
+        if (!s.program.empty()) {
+            auto layer = std::make_shared<AudioPlacement>();
+            if (!PackPlacementAudio(s.program, layer->program)) {
+                if (err)
+                    *err = "Malformed placement audio program";
+                return false;
+            }
+            def.placement = std::move(layer);
+        }
         def.proximity = true;
         def.spatial = !s.bed;
         def.playOnLoad = true;

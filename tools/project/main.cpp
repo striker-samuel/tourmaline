@@ -38,12 +38,12 @@
 #include <string>
 #include <vector>
 
+#include "review.h"
 #include <project_pipeline/build_pipeline.h>
 #include <project_pipeline/build_plan.h>
 #include <project_pipeline/import_pipeline.h>
 #include <project_pipeline/project.h>
 #include <project_pipeline/project_catalog.h>
-#include "review.h"
 #include <project_pipeline/project_recipe.h>
 #include <project_pipeline/recipe_resolver.h>
 
@@ -107,61 +107,62 @@ struct SelectedRelease {
 };
 
 int Usage(const char* prog) {
-    std::cout << "Usage: " << (prog ? prog : "Project.exe") << " <command> [flags]\n"
-              << "Commands:\n"
-              << "  review --project DIR --scene content/scene.tour --notes content/scene.tour.notes\n"
-              << "         --output review-candidates/name.pak (saved artifacts only)\n"
-              << "  init   --project <dir> [--name <name>] [--from-gltf <glTF|GLB>]\n"
-              << "         create (or adopt) a project; --from-gltf imports the\n"
-              << "         source into it after creation\n"
-              << "  import --project <dir> --source <glTF|GLB>\n"
-              << "         [--no-lods] [--no-meshlets] [--lod-ratios 0.75,0.5,0.3,0.15]\n"
-              << "         [--lod-error 0.01] [--shader-lods] [--force]\n"
-              << "         copy the source into the project + derive the native\n"
-              << "         artifact family (idempotent: unchanged = no-op)\n"
-              << "  validate --project <dir> --recipe <file.tourrecipe>\n"
-              << "         parse + resolve the recipe and print the plan (paks,\n"
-              << "         ownership, mount order) — NO stage runs\n"
-              << "  ids    --project <dir> --recipe <file.tourrecipe>\n"
-              << "         [--header <out>] [--deps <depfile>] [--pak-dir <dir>]\n"
-              << "         [--manifest-name <name>]\n"
-              << "         [--stamp]\n"
-              << "         the content-as-code generation: ensure the content\n"
-              << "         ids in the ASSET DATABASE (assets.db — the one\n"
-              << "         identity store) + regenerate the GENERATION-STAMPED\n"
-              << "         project.h (write-only-on-change; --stamp forces a\n"
-              << "         new generation every run; --pak-dir fingerprints\n"
-              << "         that publish dir's paks, default <root>/build)\n"
-              << "  build  --project <dir> --recipe <file.tourrecipe>\n"
-              << "         [--publish <dir>] [--manifest-name <name>]\n"
-              << "         [--header <out>]\n"
-              << "         the RECIPE build: resolve -> import freshness -> Cook\n"
-              << "         -> GiBaker -> Pak per plan (verified + policed) -> the\n"
-              << "         appmanifest (.tapp) publishes LAST (with --header:\n"
-              << "         project.h re-stamps, its EOF pak records go\n"
-              << "         state=verified)\n"
-              << "         recipe-header 'import' lines set the derivation\n"
-              << "         settings every family is held to: 'import lods\n"
-              << "         off' strips LOD derivations (single-level chains —\n"
-              << "         the GPU-driven raster eligibility shape),\n"
-              << "         'import lods on' (default), 'import lod-ratios\n"
-              << "         <r,...>' and 'import lod-error <f>' shape the chain\n"
-              << "      or --project <dir> --output <pak> [--scene <tour>] (the\n"
-              << "         legacy single-scene build — unchanged)\n"
-              << "  status --project <dir>\n"
-              << "         report every imported source: current, or why not\n"
-              << "  explain --project <dir> --recipe <file.tourrecipe>\n"
-              << "          --id <0xhex id | project-relative path>\n"
-              << "         [--pak-dir <dir>] [--header <project.h>] [--manifest-name <name>]\n"
-              << "         PROVENANCE + stale causes for one asset: identity\n"
-              << "         (id/symbol/kind/guid), ownership (the pak + its\n"
-              << "         declared dependencies), deployment (the published\n"
-              << "         content-addressed file + cook state) and freshness\n"
-              << "         (the verified source hash vs the last generation's\n"
-              << "         EOF record). Recipe cycles/missing dependencies\n"
-              << "         fail loud here (the resolver's own diagnostics).\n"
-              << "         Opens the identity registry read-only. Run ids first\n"
-              << "         for new or moved assets.\n";
+    std::cout
+        << "Usage: " << (prog ? prog : "Project.exe") << " <command> [flags]\n"
+        << "Commands:\n"
+        << "  review --project DIR --scene content/scene.tour --notes content/scene.tour.notes\n"
+        << "         --output review-candidates/name.pak (saved artifacts only)\n"
+        << "  init   --project <dir> [--name <name>] [--from-gltf <glTF|GLB>]\n"
+        << "         create (or adopt) a project; --from-gltf imports the\n"
+        << "         source into it after creation\n"
+        << "  import --project <dir> --source <glTF|GLB>\n"
+        << "         [--no-lods] [--no-meshlets] [--lod-ratios 0.75,0.5,0.3,0.15]\n"
+        << "         [--lod-error 0.01] [--shader-lods] [--force]\n"
+        << "         copy the source into the project + derive the native\n"
+        << "         artifact family (idempotent: unchanged = no-op)\n"
+        << "  validate --project <dir> --recipe <file.tourrecipe>\n"
+        << "         parse + resolve the recipe and print the plan (paks,\n"
+        << "         ownership, mount order) — NO stage runs\n"
+        << "  ids    --project <dir> --recipe <file.tourrecipe>\n"
+        << "         [--header <out>] [--deps <depfile>] [--pak-dir <dir>]\n"
+        << "         [--manifest-name <name>]\n"
+        << "         [--stamp]\n"
+        << "         the content-as-code generation: ensure the content\n"
+        << "         ids in the ASSET DATABASE (assets.db — the one\n"
+        << "         identity store) + regenerate the GENERATION-STAMPED\n"
+        << "         project.h (write-only-on-change; --stamp forces a\n"
+        << "         new generation every run; --pak-dir fingerprints\n"
+        << "         that publish dir's paks, default <root>/build)\n"
+        << "  build  --project <dir> --recipe <file.tourrecipe>\n"
+        << "         [--publish <dir>] [--manifest-name <name>]\n"
+        << "         [--header <out>]\n"
+        << "         the RECIPE build: resolve -> import freshness -> Cook\n"
+        << "         -> GiBaker -> Pak per plan (verified + policed) -> the\n"
+        << "         appmanifest (.tapp) publishes LAST (with --header:\n"
+        << "         project.h re-stamps, its EOF pak records go\n"
+        << "         state=verified)\n"
+        << "         recipe-header 'import' lines set the derivation\n"
+        << "         settings every family is held to: 'import lods\n"
+        << "         off' strips LOD derivations (single-level chains —\n"
+        << "         the GPU-driven raster eligibility shape),\n"
+        << "         'import lods on' (default), 'import lod-ratios\n"
+        << "         <r,...>' and 'import lod-error <f>' shape the chain\n"
+        << "      or --project <dir> --output <pak> [--scene <tour>] (the\n"
+        << "         legacy single-scene build — unchanged)\n"
+        << "  status --project <dir>\n"
+        << "         report every imported source: current, or why not\n"
+        << "  explain --project <dir> --recipe <file.tourrecipe>\n"
+        << "          --id <0xhex id | project-relative path>\n"
+        << "         [--pak-dir <dir>] [--header <project.h>] [--manifest-name <name>]\n"
+        << "         PROVENANCE + stale causes for one asset: identity\n"
+        << "         (id/symbol/kind/guid), ownership (the pak + its\n"
+        << "         declared dependencies), deployment (the published\n"
+        << "         content-addressed file + cook state) and freshness\n"
+        << "         (the verified source hash vs the last generation's\n"
+        << "         EOF record). Recipe cycles/missing dependencies\n"
+        << "         fail loud here (the resolver's own diagnostics).\n"
+        << "         Opens the identity registry read-only. Run ids first\n"
+        << "         for new or moved assets.\n";
     return 2;
 }
 
@@ -446,12 +447,15 @@ int main(int argc, const char* argv[]) {
                   << "\n"
                   << "  entry: " << plan.entryScene << " (pak '" << plan.entryPak << "')\n"
                   << "  bake: gi=" << (plan.bakeGi ? "on" : "off")
-                  << " cubemaps=" << (plan.bakeCubemaps ? "on" : "off") << "\n"
+                  << " cubemaps=" << (plan.bakeCubemaps ? "on" : "off")
+                  << " audio=" << (plan.bakeAudio ? "static" : "runtime") << "\n"
                   << "  paks (mount order):\n";
         for (const smvk::project::PlanPak& pak : plan.paks) {
             std::cout << "    [" << pak.id << "] -> " << pak.output
                       << (pak.scene.empty() ? " (asset-only)" : " scene") << ", "
                       << pak.assets.size() << " owned asset(s)";
+            if (!pak.scene.empty())
+                std::cout << (pak.bakeAudio ? " audio=static" : " audio=runtime");
             if (!pak.depends.empty()) {
                 std::cout << ", depends";
                 for (const std::string& d : pak.depends)

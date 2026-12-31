@@ -1801,17 +1801,18 @@ void TestRecipeResolution() {
         smvk::project::BuildPlan p;
         std::string e;
         const std::string mixed = "recipe 1\nentry content/scenes/world.tour\n"
-                                  "bake gi\nbake cubemaps\n"
+                                  "bake gi\nbake cubemaps\nbake audio on\n"
                                   "[pak a]\noutput a.pak\nscene content/scenes/world.tour\n"
                                   "[pak b]\noutput b.pak\nscene content/scenes/twin.tour\n"
-                                  "depends a\nbake gi off\nbake cubemaps off\n";
+                                  "depends a\nbake gi off\nbake cubemaps off\nbake audio off\n";
         Check(smvk::project::ParseProjectRecipeText(mixed, r, d) &&
                   smvk::project::ResolveRecipe(project, r, p, e) && e.empty(),
               "resolve.per-pak-bake-overrides");
         bool ok = p.paks.size() == 2;
         if (ok) {
             // The inheriting pak keeps the recipe-level switches...
-            ok = p.paks[0].bakeGi && p.paks[0].bakeCubemaps;
+            ok = p.bakeAudio && p.paks[0].bakeAudio && !p.paks[1].bakeAudio && p.paks[0].bakeGi &&
+                 p.paks[0].bakeCubemaps;
             // ...the overriding pak turned both off for its stages.
             ok = ok && !p.paks[1].bakeGi && !p.paks[1].bakeCubemaps;
         }

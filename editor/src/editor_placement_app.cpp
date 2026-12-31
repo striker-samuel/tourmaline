@@ -8,6 +8,7 @@
 #include "editor_brush_trace.h"
 #include "editor_placement.h"
 #include <Engine/Placement/brush_tip_io.h>
+#include <Engine/Placement/placement_audio_runtime.h>
 
 #include <algorithm>
 #include <chrono>
@@ -297,12 +298,19 @@ void EditorApp::StampScatterHit(const glm::vec3& hit,
 
 void EditorApp::RefreshPlacementPreview() {
     brush_trace::Span trace(&brush_trace::Sample::preview);
-    EvaluatePlacement(m_placement.active, m_placement.preview, nullptr);
+    const auto& focus = ActiveCam().pivot();
+    EvaluatePlacement(m_placement.active,
+                      m_placement.preview,
+                      nullptr,
+                      nullptr,
+                      m_placement.scatterCenter({focus.x, focus.z}));
 }
 
 void EditorApp::EvaluatePlacement(uint64_t graph,
                                   placement::PreviewCache& pv,
-                                  std::vector<tour::RenderInstance>* offline) {
+                                  std::vector<tour::RenderInstance>* offline,
+                                  std::vector<tour::PlacedSound>* outputs,
+                                  glm::vec2 previewCenter) const {
     using namespace tour;
     if (offline)
         offline->clear();
@@ -337,8 +345,8 @@ void EditorApp::EvaluatePlacement(uint64_t graph,
         pv.clearTrace();
         return;
     }
-    const bool showRejected = !offline && m_placement.showRejected;
-    const auto cap = offline ? tour::kPlacementMaxTileInstances : m_placement.previewCap;
+    const bool showRejected = !offline && !outputs && m_placement.showRejected;
+    const auto cap = offline || outputs ? tour::kPlacementMaxTileInstances : m_placement.previewCap;
     ::tour::PlacementSystem::LayerBinding lb;
     lb.programId = 1;
     lb.program = cr.program;
@@ -365,15 +373,14 @@ void EditorApp::EvaluatePlacement(uint64_t graph,
         // (a copy — paints mark the preview dirty for a rebuild).
         bool live = false;
         if (cr.terrainBind == kSceneTerrain) {
-            const auto& focus = ActiveCam().pivot();
-            glm::vec2 lo(focus.x, focus.z), hi = lo;
+            glm::vec2 lo = previewCenter, hi = lo;
             const auto iter = m_placement.paintStamps.find(graph);
             static const std::vector<PaintStamp> empty;
             const auto& stamps = iter == m_placement.paintStamps.end() ? empty : iter->second;
             if (m_landscape.loaded() && usesPaintMask && !stamps.empty()) {
                 const auto n = std::min(cr.config.candidatesPerTile, cap);
                 lb.config.candidatesPerTile = n;
-                const auto center = offline ? lo : m_placement.scatterCenter(lo);
+                const auto center = lo;
                 auto& preview = pv.scatter;
                 pv.ok = preview.update(m_world->terrainSource.hfield,
                                        stamps,
@@ -383,13 +390,26 @@ void EditorApp::EvaluatePlacement(uint64_t graph,
                                        showRejected,
                                        pv.accepted,
                                        pv.rejected,
-                                       offline);
+                                       offline,
+                                       outputs != nullptr);
                 pv.dirty = false;
                 if (!pv.ok) {
                     pv.error =
-                        offline
-                            ? "Check terrain data or split the bake into smaller scatter graphs."
+                        offline || outputs
+                            ? "Check terrain data or split the layer into smaller scatter graphs."
                             : "Scatter preview needs valid terrain tiles.";
+                    return;
+                }
+                if (outputs) {
+                    std::vector<tour::AudioTileInput> tiles;
+                    for (const auto& [key, cell] : preview.cells)
+                        if (cell.field.valid())
+                            tiles.push_back(
+                                {{key.first, 0, key.second}, cell.domain(), &cell.paint.mask});
+                    pv.ok =
+                        tour::CompilePlacementAudio(graph, lb, tiles, cr.audioOutputs, *outputs);
+                    if (!pv.ok)
+                        pv.error = "Unable to compile painted audio inputs";
                     return;
                 }
                 if (offline)
@@ -420,7 +440,7 @@ void EditorApp::EvaluatePlacement(uint64_t graph,
             if (offline) {
                 // The unpainted preview is a camera-local patch, never a world definition.
                 pv.ok = false;
-                pv.error = "Scene terrain bakes require a painted ecotope mask.";
+                pv.error = "Scene terrain outputs require a painted ecotope mask.";
                 return;
             }
             if (!m_landscape.loaded() ||
@@ -509,6 +529,13 @@ void EditorApp::EvaluatePlacement(uint64_t graph,
     const uint32_t want = cr.config.candidatesPerTile;
     const uint32_t n = std::min(want, cap);
     lb.config.candidatesPerTile = n;
+    if (outputs) {
+        const tour::AudioTileInput input{};
+        pv.ok = tour::CompilePlacementAudio(graph, lb, {&input, 1}, cr.audioOutputs, *outputs);
+        if (!pv.ok)
+            pv.error = "Unable to compile placement audio inputs";
+        return;
+    }
     pv.system.registerLayer(lb);
     pv.system.generateTile(1, ::tour::TileID{0, 0, 0}, ::tour::DependencyVersions{});
     const ::tour::PlacementTile* tile = pv.system.findTile(1, ::tour::TileID{0, 0, 0});
@@ -585,7 +612,6 @@ bool EditorApp::ChangePlacementAudio(std::string_view op,
                                      const std::string& path,
                                      std::string& error) {
     namespace fs = std::filesystem;
-    const auto graph = m_placement.active;
     if (!m_placement.current() || m_placement.painting() || m_projectRoot.empty()) {
         error = "Open a placement graph in a project and finish painting first";
         return false;
@@ -605,30 +631,7 @@ bool EditorApp::ChangePlacementAudio(std::string_view op,
             return false;
         }
     } else {
-        auto updated = m_placement.bakedAudio;
-        if (op == "clear") {
-            std::erase_if(updated, [&](const auto& s) { return s.graph == graph; });
-        } else if (op == "bake") {
-            auto preview = std::make_unique<PreviewCache>();
-            std::vector<tour::RenderInstance> points;
-            EvaluatePlacement(graph, *preview, &points);
-            if (!preview->ok) {
-                error = preview->error;
-                return false;
-            }
-            for (const auto& out : preview->compiled.audioOutputs)
-                if (!available(out.sound)) {
-                    error = "Missing project WAV: " + out.sound;
-                    return false;
-                }
-            if (!BuildPlacedSounds(graph, preview->compiled, points, updated, error))
-                return false;
-        } else
-            return false;
-        if (updated == m_placement.bakedAudio)
-            return true;
-        m_placement.pushUndo();
-        m_placement.bakedAudio.swap(updated);
+        return false;
     }
     MarkPlacementDirty();
     SetTourDirty(true);
@@ -637,13 +640,24 @@ bool EditorApp::ChangePlacementAudio(std::string_view op,
 }
 
 void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
-    doc.placedSounds = m_placement.bakedAudio;
+    doc.placedSounds.clear();
     auto put = [&](const std::string& key, const std::string& val) {
         doc.editorSettings.emplace_back(key, val);
     };
     for (const auto& [gid, g] : m_placement.graphs) {
         const std::string base = "place.graph." + std::to_string(gid);
         put(base + ".name", g.name);
+        if (std::any_of(g.nodes.begin(), g.nodes.end(), [](const auto& entry) {
+                return entry.second.kind == NodeKind::AudioEmitter ||
+                       entry.second.kind == NodeKind::Soundscape;
+            })) {
+            // Save source graphs even mid-edit. Never publish stale positions or
+            // silently ship an invalid graph. The cook reports the graph error.
+            auto inputs = std::make_unique<PreviewCache>();
+            EvaluatePlacement(gid, *inputs, nullptr, &doc.placedSounds);
+            if (!inputs->ok)
+                put("place.audioError." + std::to_string(gid), inputs->error);
+        }
         for (const auto& [nid, n] : g.nodes) {
             put(base + ".node." + std::to_string(nid), SerializeNode(n));
             char pb[64];
@@ -666,7 +680,6 @@ void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
     m_placement.finishPaint(true);
     m_placement.preview.scatter.anchor.reset();
     m_placement.preview.clearTrace();
-    m_placement.bakedAudio = doc.placedSounds;
     m_placement.graphs.clear();
     m_placement.paintStamps.clear();
     m_placement.undoStack.clear();

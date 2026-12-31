@@ -2703,7 +2703,9 @@ class EditorApp : public tour::App {
     void RefreshPlacementPreview();
     void EvaluatePlacement(uint64_t graph,
                            placement::PreviewCache& preview,
-                           std::vector<tour::RenderInstance>* offline);
+                           std::vector<tour::RenderInstance>* offline,
+                           std::vector<tour::PlacedSound>* outputs = nullptr,
+                           glm::vec2 previewCenter = {}) const;
     bool PlacementSourceAvailable(int source) const;
     // Extracts a world-space mesh (kept glTF primitive) for Mesh-domain
     // nodes. False for pak scenes (no CPU geometry kept) and oversized

@@ -115,6 +115,7 @@ struct PakStageArgs {
     // an EMPTY map (a plan with no sound assets) is the bare-cook
     // semantic (referenced sounds serialize 0 = unresolved).
     std::vector<std::pair<std::string, uint64_t>> soundIds;
+    bool bakeAudio = false;
 };
 
 struct StageAdapter {

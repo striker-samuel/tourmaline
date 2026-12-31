@@ -310,6 +310,7 @@ void ApplyRecipeSettings(const ProjectRecipe& recipe, BuildPlan& out) {
     out.materialPacking = recipe.materialPacking;
     out.bakeGi = recipe.bakeGi;
     out.bakeCubemaps = recipe.bakeCubemaps;
+    out.bakeAudio = recipe.bakeAudio;
     out.bakeSdf = recipe.bakeSdf;
     out.importLods = recipe.importLods;
     out.importLodRatios = recipe.importLodRatios;
@@ -586,6 +587,7 @@ bool ResolveRecipe(const Project& project,
         // pak turns ITS bakes off).
         pp.bakeGi = rp.bakeGi.value_or(recipe.bakeGi);
         pp.bakeCubemaps = rp.bakeCubemaps.value_or(recipe.bakeCubemaps);
+        pp.bakeAudio = rp.bakeAudio.value_or(recipe.bakeAudio);
         pp.line = rp.line;
         if (!pp.scene.empty())
             pp.sceneArtifacts = pakArtifacts.at(pp.id);
