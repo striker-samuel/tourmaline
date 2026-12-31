@@ -2009,6 +2009,9 @@ void EditorApp::DumpStreamerStats() {
 
 void EditorApp::UpdateCamera(float dt) {
     (void)dt;
+    // The empty-selection orbit also uses an unmodified left drag.
+    if (m_focusPick.armed || m_focusPick.dragging)
+        return;
     // Orbit-only cameras (no WASD/QE fly: held movement keys leaked into
     // text fields and fought the editor). Navigate with Alt+LMB/MMB/RMB,
     // the wheel, and F / Shift+F framing. Everything acts on the ACTIVE

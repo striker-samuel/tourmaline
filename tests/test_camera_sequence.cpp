@@ -31,6 +31,55 @@ int main() {
     auto view = std::make_shared<tour::SequenceView>();
     const auto second = std::make_shared<tour::SequenceView>();
     const Player::Bindings bind{1, 2, group, view};
+    // Lens time respects clip offset and playback speed, even when the dolly is stationary.
+    {
+        auto keyed = bank;
+        auto& shot = keyed.shots[1];
+        shot.moveSeconds = 0;
+        shot.lensKeys = {{.5f, 50, {3, 1, 0, -1, 0}}, {2.f, 30, {9, 3, 12, 1, 1}}};
+        Player rack(sequence, keyed);
+        assert(rack.Play(bind, floor));
+        assert(view->frame.lens && view->frame.lens->focusDistance == 3 && view->frame.fovY == 50);
+        rack.Advance(.5, floor);
+        const auto mid = view->frame.lens.value();
+        assert(mid.focusDistance == 6 && mid.focusRange == 2 && mid.blurRadius == 6);
+        assert(mid.exposureStops == 0 && mid.motionBlur == .5f && view->frame.fovY == 40);
+        assert(rack.Seek(1.75, {}, floor) && view->frame.lens->focusDistance == 9);
+        assert(rack.Seek(.5, {}, floor) && view->frame.lens->focusDistance == 6);
+        rack.Advance(1.5, floor);
+        assert(!view->frame.lens); // unkeyed chase restores scene settings at cut
+        rack.Stop();
+        const auto rejects = [&](tour::CinematicLensKey key) {
+            shot.lensKeys[1] = key;
+            try {
+                Player bad(sequence, keyed);
+            } catch (const std::invalid_argument&) {
+                return true;
+            }
+            return false;
+        };
+        auto k = shot.lensKeys.back();
+        assert(rejects(shot.lensKeys.front()));
+        k.lens.blurRadius = -1;
+        assert(rejects(k));
+        k.lens.blurRadius = 1;
+        k.lens.focusDistance = std::numeric_limits<float>::quiet_NaN();
+        assert(rejects(k));
+    }
+    {
+        // Infinite reverse-Z with 10 cm near plane.
+        glm::mat4 inv(1.f);
+        inv[2] = {0, 0, 0, 10};
+        inv[3] = {0, 0, -1, 0};
+        assert(tour::FocusPlaneDistance(inv, {.5f, .5f}, .02f) ==
+               tour::FocusPlaneDistance(inv, {.95f, .2f}, .02f));
+        assert(std::abs(*tour::FocusPlaneDistance(inv, {.9f, .2f}, .02f) - 5) < .001f);
+        assert(tour::FocusPlaneDistance(inv, {}, .000001f));
+        assert(!tour::FocusPlaneDistance(inv, {}, 0));
+        assert(!tour::FocusPlaneDistance(inv, {}, std::numeric_limits<float>::quiet_NaN()));
+        assert(tour::FocusDragRadius(8, .25f) == 24);
+        assert(tour::FocusDragRadius(8, -1) == 0 && tour::FocusDragRadius(8, 1) == 64);
+    }
     Player a(sequence, bank), b(sequence, bank);
     assert(!a.Play({9, 2, group, view}, floor) && !view->Owned());
     assert(!a.Play({1, 2, {}, view}, floor) && !view->Owned());

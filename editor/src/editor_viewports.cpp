@@ -1030,6 +1030,35 @@ void EditorApp::DrawViewportChrome() {
             dl->AddRectFilled(
                 p, {p.x + size.x + 16, p.y + size.y + 8}, IM_COL32(17, 20, 24, 202), 4);
             dl->AddText({p.x + 8, p.y + 4}, IM_COL32_WHITE, label);
+            const auto& pick = m_focusPick;
+            if (pick.armed || pick.dragging || pick.pending ||
+                (pick.miss && ImGui::GetTime() < pick.missUntil)) {
+                char hint[112];
+                if (pick.armed)
+                    std::snprintf(
+                        hint, sizeof(hint), "Click to focus   Drag to adjust blur   Esc cancel");
+                else if (pick.miss)
+                    std::snprintf(hint, sizeof(hint), "No surface here");
+                else if (pick.pending)
+                    std::snprintf(hint, sizeof(hint), "Picking focus...");
+                else
+                    std::snprintf(hint,
+                                  sizeof(hint),
+                                  "Focus %.2f m   Blur %.1f px",
+                                  m_renderQuality.dofFocusDistance,
+                                  pick.radius);
+                const auto sz = ImGui::CalcTextSize(hint);
+                const float y = p.y + size.y + 12;
+                dl->AddRectFilled(
+                    {p.x, y}, {p.x + sz.x + 16, y + sz.y + 8}, IM_COL32(17, 20, 24, 220), 4);
+                dl->AddText({p.x + 8, y + 4}, IM_COL32_WHITE, hint);
+                if (pick.dragging || pick.pending) {
+                    const auto at = OverlayScreenPx(vp.rect.x + pick.uv.x * vp.rect.w,
+                                                    vp.rect.y + pick.uv.y * vp.rect.h);
+                    dl->AddCircle(at, 11, IM_COL32(0, 0, 0, 205), 32, 4);
+                    dl->AddCircle(at, 11, IM_COL32_WHITE, 32, 2);
+                }
+            }
             dl->PopClipRect();
         }
         if (HelperMain(vp) && vp.rect.w >= 165 && vp.rect.h >= 65)

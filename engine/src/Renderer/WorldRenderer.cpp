@@ -4016,6 +4016,7 @@ bool WorldRenderer::onAttach() {
         const smvk::Extent2D uiExtent = ScaledExtent(swapExtent, m_uiScale);
         smvk::DepthDesc depthDesc{};
         depthDesc.format = m_swapchain->GetDepthFormat();
+        depthDesc.transferSrc = true; // One-pixel focus picks from the displayed frame.
         // Target-heap window (design A - see DepthDesc): renderDepth
         // stays at the DEFAULT FULL-FRAME window - the honest declaration.
         // Two undeclared users proved any narrower window wrong: the SDSM
@@ -4183,6 +4184,31 @@ void WorldRenderer::LoadBakedPlacementsFromWorld() {
                   << m_bakedPlacementInstances.size() << "\n";
 }
 
+bool WorldRenderer::RequestFocus(glm::vec2 uv) {
+    const auto& target = m_viewportResources.renderDepth;
+    const auto [width, height] = target.extent;
+    if (!m_context || !m_prevViewProjValid || m_focusPixel.ticket || !target.Valid() || !width ||
+        !height || !(uv.x >= 0 && uv.x < 1 && uv.y >= 0 && uv.y < 1))
+        return false;
+    const auto x = std::min(uint32_t(uv.x * width), width - 1);
+    const auto y = std::min(uint32_t(uv.y * height), height - 1);
+    m_focusPixel.ticket = m_context->SubmitDepthPixelDownload(
+        target.image, smvk::ImageLayout::DepthStencilReadOnlyOptimal, x, y);
+    m_focusPixel.invProj = m_lastDepthInvProj;
+    m_focusPixel.uv = {(x + .5f) / width, (y + .5f) / height};
+    return m_focusPixel.ticket != 0;
+}
+
+bool WorldRenderer::PollFocus(float& metres) {
+    float depth = 0;
+    if (!m_context || !m_focusPixel.ticket ||
+        !m_context->PollDepthPixelDownload(m_focusPixel.ticket, depth))
+        return false;
+    m_focusPixel.ticket = 0;
+    metres = FocusPlaneDistance(m_focusPixel.invProj, m_focusPixel.uv, depth).value_or(0.f);
+    return true;
+}
+
 #if defined(DS_DEBUG_VIZ)
 void WorldRenderer::SetDsTileObserver(DsTileObserver* observer, uint32_t node) {
     if (m_tileObserver && m_tileObserver != observer)
@@ -4257,6 +4283,12 @@ void WorldRenderer::onDetach() {
     m_envCookedHashInitialized = false;
     // Ensure GPU idle before destroying ImGui Vulkan resources/Holders.
     m_host.WaitForDeviceIdle();
+    // The pixel download slot belongs to the shared device. Retire a pick
+    // even when a viewport closes between the click and its next update.
+    if (m_focusPixel.ticket) {
+        float unused;
+        PollFocus(unused);
+    }
 #if defined(DS_DEBUG_VIZ)
     SetDsTileObserver(nullptr);
 #endif
@@ -15952,6 +15984,7 @@ void WorldRenderer::RebuildSwapViews() {
     const smvk::Extent2D uiExtent = ScaledExtent(swapExtent, m_uiScale);
     smvk::DepthDesc rebuildDepthDesc{};
     rebuildDepthDesc.format = m_swapchain->GetDepthFormat();
+    rebuildDepthDesc.transferSrc = true; // One-pixel focus picks from the displayed frame.
     m_viewportResources.renderDepth.Ensure(
         *m_context, *m_rendergraph, renderExtent, rebuildDepthDesc);
     smvk::DepthDesc rebuildHizDepthDesc{};
@@ -18950,6 +18983,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         SMVK_PROFILE_SCOPE("WorldRenderer_ResourceEnsure");
         smvk::DepthDesc frameDepthDesc{};
         frameDepthDesc.format = FrameDepthFormat(fb);
+        frameDepthDesc.transferSrc = true; // One-pixel focus picks from the displayed frame.
         // A second inline viewport can run out of views while targets from a
         // resize are retiring. Never record a depth pass with an empty handle.
         if (!m_viewportResources.renderDepth.Ensure(
@@ -28708,7 +28742,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         smvk::MotionBlurDesc blurDesc = MakeMotionBlurDesc();
         blurDesc.sampleCount = (uint32_t)m_motionBlurSamples;
         blurDesc.maxRadiusPx = m_motionBlurMaxRadius;
-        blurDesc.velocityScale = m_motionBlurStrength;
+        blurDesc.velocityScale =
+            m_cinematicLens ? m_cinematicLens->motionBlur : m_motionBlurStrength;
         blurDesc.tileDilation = m_motionBlurTileDilation;
         // Disabled during any debug visualization (DebugVisualizationActive)
         // — the same discipline as SSR/fog/bloom: the velocity gather smears
@@ -28720,7 +28755,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // A projection change has no previous exposure interval. Skip
         // the gather even when a producer supplies independent velocities.
         const bool blurOn = !m_cameraCutThisFrame && m_prevViewProjValid && m_passes.motionBlur &&
-                            m_motionBlurEnabled && m_viewportResources.motionBlur.Valid() &&
+                            MotionBlurEnabled() && m_viewportResources.motionBlur.Valid() &&
                             m_viewportResources.motionVectors.Valid() &&
                             !m_viewportResources.renderDepth.logicalView.empty() &&
                             m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
@@ -28740,7 +28775,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                              int(m_cameraCutThisFrame),
                              int(m_prevViewProjValid),
                              int(m_passes.motionBlur),
-                             int(m_motionBlurEnabled),
+                             int(MotionBlurEnabled()),
                              int(blurOn));
         }
         if (blurOn) {
@@ -28777,12 +28812,21 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         dofDesc.focusRange = m_dofFocusRange;
         dofDesc.maxRadiusPx = m_dofMaxRadius;
         dofDesc.bokehMaxRadiusPx = m_dofBokehMaxRadius;
+        if (m_cinematicLens) {
+            dofDesc.focusDistance = m_cinematicLens->focusDistance;
+            dofDesc.focusRange = m_cinematicLens->focusRange;
+            dofDesc.maxRadiusPx = dofDesc.bokehMaxRadiusPx = m_cinematicLens->blurRadius;
+        } else if (m_physicalCamera.enabled && m_useLensFocus) {
+            dofDesc.focusDistance = m_physicalCamera.focusMeters();
+            dofDesc.cocRadiusAtInfinity =
+                m_physicalCamera.cocRadiusAtInfinity(float(renderExtent.height));
+        }
         dofDesc.highlightBoost = m_dofHighlightBoost;
         dofDesc.highlightThreshold = m_dofHighlightThreshold;
         // Disabled during any debug visualization (DebugVisualizationActive)
         // — the same readout-contamination discipline as motion blur above:
         // a defocused readout is not a readout.
-        const bool dofOn = m_passes.dof && m_dofEnabled && m_viewportResources.dof.Valid() &&
+        const bool dofOn = m_passes.dof && DofEnabled() && m_viewportResources.dof.Valid() &&
                            !m_viewportResources.renderDepth.logicalView.empty() &&
                            m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
                            !DebugVisualizationActive();
@@ -30696,6 +30740,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // pass recording lambda reads these members during Execute.
     // Camera motion also covers terrain-only worlds without GPU Scene rows.
     m_prevGpuSceneViewData = cameraRaster;
+    m_lastDepthInvProj = frameData.invProj;
     m_prevViewProj = frameData.viewProj;
     m_prevUnjitteredViewProj = m_unjitteredViewProj;
     m_prevViewProjValid = true;

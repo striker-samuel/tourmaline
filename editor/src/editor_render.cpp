@@ -2206,10 +2206,28 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     const size_t contacts = m_brushPath.count;
     const auto mouse = BrushActive() ? MouseDrag{} : m_brushPath.mouseDrag(m_input);
     const bool continuingTransform = m_gizmoDragging || m_transposeDrag;
-    // Three independent drags: width on the horizontal construction
-    // plane, depth on the same plane, then height in screen space.
-    // This branch owns LMB while armed (no pick, box select or gizmo).
-    if (m_tool == Tool::Probe && m_world) {
+    auto& pick = m_focusPick;
+    const bool focusGesture = pick.armed || pick.dragging;
+    if (focusGesture) {
+        const bool pressed = m_input.isMouseButtonPressed(::tour::TOUR_MOUSE_BUTTON_LEFT);
+        const int live = LiveViewViewport();
+        if (live < 0 || m_viewports[live].viewMode != ViewMode::Lit ||
+            m_input.isMouseButtonPressed(::tour::TOUR_MOUSE_BUTTON_RIGHT)) {
+            CancelPreviewFocus();
+        } else if (pick.armed && pressed && inVp && !inInset && !uiEats && !altNav &&
+                   m_activeVp == live) {
+            pick.dragging = RequestPreviewFocus({lmx / vp.w, lmy / vp.h}, PreviewFocusRadius());
+        }
+        if (pick.dragging && vp.w)
+            pick.radius = tour::FocusDragRadius(pick.initial, lmx / vp.w - pick.uv.x);
+    }
+    UpdatePreviewFocus();
+    if (focusGesture) {
+        // Consume the release, including a click that finished before the GPU replied.
+        if (!m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT))
+            pick.dragging = false;
+    } else if (m_tool == Tool::Probe && m_world) {
+        // Three independent drags measure width, depth and height.
         const bool hover = inVp && !inInset && !uiEats && !altNav && !continuingTransform &&
                            m_dragVp < 0 && !m_vpBoxDragging;
         ProbePointer(lmx, lmy, hover, m_input.isMouseButtonPressed(::tour::TOUR_MOUSE_BUTTON_LEFT));
@@ -2798,6 +2816,7 @@ void EditorApp::StopWysiwyg() {
     // DropWysiwygStageTexture frees the UI descriptor before onDetach's wait.
     if (m_wysiwyg)
         WaitForDeviceIdle();
+    m_focusPick = {};
     m_renderedInlineView = {};
     m_wysiwygCanvasSize = ImVec2(0.0f, 0.0f);
     m_wysiwygLiveRectFresh = false;
@@ -3060,7 +3079,12 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     if (!orthographic)
         m_wysiwyg->SetSceneFovY(glm::degrees(2.0f * glm::atan(1.0f / std::abs(proj[1][1]))));
     const auto* shot = bound ? FindNodeCamera(uint32_t(m_viewports[liveVp].boundNode)) : nullptr;
-    m_wysiwyg->SetPhysicalCamera(shot && shot->physical() ? shot->lens : tour::PhysicalCamera{});
+    m_wysiwyg->SetPhysicalCamera(shot && shot->physical() ? shot->lens : tour::PhysicalCamera{},
+                                 !m_focusPick.picked);
+    // Session mask still gates the pass. A successful pick enables it even
+    // on scenes authored without DOF, without changing their render settings.
+    if (m_focusPick.picked)
+        m_wysiwyg->SetDofEnabled(m_litPreview.focus);
     // F8 must use the engine's actual baked SG-GI sources (regular
     // grids / convex volumes / cooked lightmaps), not the retired
     // editor-only lightmap shader, which now unconditionally outputs

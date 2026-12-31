@@ -171,6 +171,8 @@ enum class GizmoSetting { Current, Node, Bounds, Local, World, Move, Rotate, Sca
 enum class PreviewSetting {
     Current,
     Passes,
+    Focus,
+    PickFocus,
     Quality,
     MatCap,
     Overlay,
@@ -921,6 +923,8 @@ struct PreviewInfo {
     bool water = true;
     const char* mapLayer = "ecotope";
     bool passes = false;
+    bool focus = false, focusPending = false, focusMiss = false;
+    float focusMetres = 0, blurPixels = 0;
 };
 struct PixelInfo {
     View view;

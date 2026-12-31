@@ -3,6 +3,7 @@
 #pragma once
 #include <Engine/Asset/state_machine.h>
 #include <Engine/Camera/camera.h>
+#include <Engine/Camera/cinematic_lens.h>
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -32,6 +33,7 @@ struct CinematicShot {
     float speedPullback = .04f; // extra boom length per m/s
     float minHold = 1;          // ignore transient events on entry
     std::optional<ScreenSpaceFollow> screenFollow;
+    std::vector<CinematicLensKey> lensKeys{};
 };
 struct CinematicCameraAsset {
     StateMachineAsset machine;
@@ -55,6 +57,7 @@ struct CinematicFrame {
     glm::vec3 eye{}, target{};
     float fovY = 45;
     bool cut = false;
+    std::optional<CinematicLens> lens{};
 };
 
 // One instance per view. The validated state machine and shot table are
@@ -86,6 +89,8 @@ class CinematicCamera {
             throw std::invalid_argument("incomplete cinematic shot table");
         for (const auto& shot : shots) {
             const float length = glm::length(shot.offset);
+            if (!ValidLensTrack(shot.lensKeys))
+                throw std::invalid_argument("invalid cinematic lens track");
             if (!(length >= .1f && length < 10000 && shot.fovY >= 10 && shot.fovY <= 120 &&
                   shot.response > 0 && shot.response <= 100 && shot.minHold >= 0 &&
                   std::isfinite(shot.minHold) && std::isfinite(shot.lead) &&
@@ -209,6 +214,9 @@ class CinematicCamera {
                            const CinematicMotion& motion,
                            float aspect,
                            Height& height) const {
+        const auto key = SampleLensTrack(shot.lensKeys, age);
+        const float fovY = key ? key->fovY : shot.fovY;
+        const auto optics = key ? std::optional{key->lens} : std::nullopt;
         glm::vec3 center(0);
         for (const auto& s : subjects)
             center += s.center;
@@ -235,12 +243,12 @@ class CinematicCamera {
         if (glm::length(offset) < .1f)
             offset = up;
         const float halfAngle =
-            std::atan(std::tan(glm::radians(.5f * shot.fovY)) * std::min(aspect, 1.f));
+            std::atan(std::tan(glm::radians(.5f * fovY)) * std::min(aspect, 1.f));
         float fit = std::sin(halfAngle * .84f);
         glm::vec2 ray{};
         if (shot.screenFollow) {
             const auto& [anchor, padding] = *shot.screenFollow;
-            const auto lens = glm::vec2(aspect, 1) * std::tan(glm::radians(.5f * shot.fovY));
+            const auto lens = glm::vec2(aspect, 1) * std::tan(glm::radians(.5f * fovY));
             ray = (anchor - .5f) * glm::vec2(2, -2) * lens;
             // Distance to the closest padded frustum plane per metre along
             // the subject ray. A circle in image space underestimates this
@@ -275,13 +283,13 @@ class CinematicCamera {
         }
         eye.y += lastLift;
         if (shot.screenFollow)
-            return {eye, AimAtAnchor(eye, center, ray), shot.fovY, cut};
+            return {eye, AimAtAnchor(eye, center, ray), fovY, cut, optics};
         // Use only spare frame space for lead. Keep the whole bounding
         // sphere visible, including in narrow viewports or on an ascent.
         const float margin = std::max(0.f, glm::distance(center, eye) * fit - radius);
         const auto target =
             center + forward * std::clamp(shot.lead * asset_.distanceScale, -margin, margin);
-        return {eye, target, shot.fovY, cut};
+        return {eye, target, fovY, cut, optics};
     }
 
     const CinematicCameraAsset& asset_;

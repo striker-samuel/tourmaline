@@ -1625,6 +1625,8 @@ current camera, active tool, selection, terrain and scene render settings.
 | Command | Values |
 | --- | --- |
 | `preview S quality SCALE DETAIL` | Linear scale 0.5, 0.75 or 1. Set procedural detail to 0 or 1. Applies to Unlit, MatCap and LODs. |
+| `preview S focus U V RADIUS` | Pick a visible surface in the active Lit viewport. U and V are measured from the top left in [0,1). RADIUS is the maximum blur in render pixels (0 to 64). The preview changes only after the depth sample succeeds. |
+| `preview S focus` | Poll the active session for `pending`, `miss`, `dof`, `focus_m` and `radius_px`. A sky miss preserves the previous settings. |
 | `preview S lit FLAG` | Select Lit and reset the preview masks. Use 0 for Lit without RT GI, 1 for Full lit. |
 | `preview S pass KEY FLAG` | Allow (1) or suppress (0) one pass in the live viewport. Keys are `rt_gi`, `motion_blur`, `sun_shadows`, `fog`, `ao`, `ssr`, `bloom`, `dof`, `particles`, `placement`, `terrain_detail`, `sky` `sky_fallback` and `aa`. Anti-aliasing defaults to off for scene and prefab previews. Allowing a pass honors the scene and renderer settings. |
 | `preview S matcap_water FLAG` | Show or hide the water surface in MatCap. |

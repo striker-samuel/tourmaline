@@ -515,12 +515,20 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         case tcp::PreviewSetting::Current:
         case tcp::PreviewSetting::Passes:
             break;
-        case tcp::PreviewSetting::Lit:
+        case tcp::PreviewSetting::Focus:
+        case tcp::PreviewSetting::PickFocus:
+            if (a.mode != tcp::WorkMode::Active)
+                return {"active_required"};
+            if (a.preview == tcp::PreviewSetting::PickFocus &&
+                !RequestPreviewFocus({p[0], p[1]}, p[2]))
+                return {"focus_unavailable"};
+            break;
         case tcp::PreviewSetting::PlacementLimit:
             if (a.mode != tcp::WorkMode::Active)
                 return {"active_required"};
             m_litPreview.placementLimit = a.channelBit;
             break;
+        case tcp::PreviewSetting::Lit:
         case tcp::PreviewSetting::Pass: {
             if (a.mode != tcp::WorkMode::Active)
                 return {"active_required"};
@@ -568,21 +576,26 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             m_ecotopes.showOverlay = p[0] != 0;
             break;
         }
-        result.data = tcp::PreviewInfo{m_unlitScale,
-                                       m_unlitDetail,
-                                       m_ecotopes.showOverlay,
-                                       tcp::Finish(m_matCap.finish),
-                                       m_matCap.angle,
-                                       m_matCap.relief,
-                                       m_showGrid,
-                                       m_gridSize,
-                                       m_gridExtent,
-                                       m_litPreview,
-                                       m_matCap.water,
-                                       m_ecotopes.layerName(),
-                                       a.preview == tcp::PreviewSetting::Passes ||
-                                           a.preview == tcp::PreviewSetting::Lit ||
-                                           a.preview == tcp::PreviewSetting::Pass};
+        result.data = tcp::PreviewInfo{
+            m_unlitScale,
+            m_unlitDetail,
+            m_ecotopes.showOverlay,
+            tcp::Finish(m_matCap.finish),
+            m_matCap.angle,
+            m_matCap.relief,
+            m_showGrid,
+            m_gridSize,
+            m_gridExtent,
+            m_litPreview,
+            m_matCap.water,
+            m_ecotopes.layerName(),
+            a.preview == tcp::PreviewSetting::Passes || a.preview == tcp::PreviewSetting::Lit ||
+                a.preview == tcp::PreviewSetting::Pass,
+            a.preview == tcp::PreviewSetting::Focus || a.preview == tcp::PreviewSetting::PickFocus,
+            m_focusPick.pending,
+            m_focusPick.miss,
+            m_renderQuality.dofFocusDistance,
+            PreviewFocusRadius()};
         return result;
     }
     // World Map has its own painting mode, independent of the hidden 3D tool.

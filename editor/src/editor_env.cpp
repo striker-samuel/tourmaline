@@ -430,7 +430,11 @@ void EditorApp::DrawEnvPanel() {
         if (clock.enabled) {
             const auto light = daynight::Evaluate(clock);
             ImGui::Text("%04d-%02d-%02d   Azimuth %.1f   Altitude %.1f deg",
-                        clock.year, clock.month, clock.day, light.sun.azimuth, light.sun.elevation);
+                        clock.year,
+                        clock.month,
+                        clock.day,
+                        light.sun.azimuth,
+                        light.sun.elevation);
             ImGui::TextDisabled("North +Z, east +X. Direct sun %.0f lux",
                                 f.daylightLux * light.direct);
         }
@@ -610,6 +614,72 @@ void EditorApp::DrawEnvPanel() {
     ResolveSceneEnv();
 }
 
+float EditorApp::PreviewFocusRadius() const {
+    return m_renderQuality.dofHqBokeh ? m_renderQuality.dofBokehMaxRadius
+                                      : m_renderQuality.dofMaxRadius;
+}
+
+bool EditorApp::RequestPreviewFocus(glm::vec2 uv, float radius) {
+    auto& f = m_focusPick;
+    const int live = LiveViewViewport();
+    if (live < 0 || !m_wysiwygValid || !m_wysiwyg || m_previewUnlit ||
+        m_viewports[live].viewMode != ViewMode::Lit || m_gizmoDragging || m_transposeDrag ||
+        f.pending || f.dragging || !m_wysiwyg->RequestFocus(uv))
+        return false;
+    f.armed = f.cancelled = f.miss = false;
+    f.pending = true;
+    f.uv = uv;
+    f.previousEnabled = m_litPreview.focus;
+    f.previousPick = f.picked;
+    f.previousDistance = m_renderQuality.dofFocusDistance;
+    f.initial = PreviewFocusRadius();
+    f.radius = radius;
+    return true;
+}
+
+void EditorApp::CancelPreviewFocus() {
+    auto& f = m_focusPick;
+    if (f.dragging && !f.pending && !f.miss) {
+        auto& q = m_renderQuality;
+        q.dofFocusDistance = f.previousDistance;
+        (q.dofHqBokeh ? q.dofBokehMaxRadius : q.dofMaxRadius) = f.initial;
+        m_litPreview.focus = f.previousEnabled;
+        f.picked = f.previousPick;
+        if (m_wysiwygValid) {
+            m_wysiwyg->SetDofEnabled(f.picked ? f.previousEnabled
+                                              : m_world->m_hierarchy.renderSettings.dofEnabled);
+            ApplyPreviewQuality();
+        }
+    }
+    f.cancelled = true;
+    f.armed = f.dragging = f.miss = false;
+}
+
+void EditorApp::UpdatePreviewFocus() {
+    auto& f = m_focusPick;
+    float metres = 0;
+    if (f.pending) {
+        if (!m_wysiwyg || !m_wysiwyg->PollFocus(metres))
+            return;
+        f.pending = false;
+        if (f.cancelled)
+            return;
+        if (metres == 0) {
+            f.miss = true;
+            f.missUntil = ImGui::GetTime() + 1.8;
+            return;
+        }
+        m_renderQuality.dofFocusDistance = metres;
+        m_litPreview.focus = true;
+        f.picked = true;
+    } else if (!f.dragging || f.miss) {
+        return;
+    }
+    auto& q = m_renderQuality;
+    (q.dofHqBokeh ? q.dofBokehMaxRadius : q.dofMaxRadius) = f.radius;
+    ApplyPreviewQuality();
+}
+
 void EditorApp::SetLitPreview(const LitPreview& preview, bool activate) {
     m_litPreview = preview;
     if (activate) {
@@ -654,6 +724,20 @@ void EditorApp::DrawViewportQuality() {
         preview.placementLimit = unsigned(range);
     ImGui::SetItemTooltip("0 uses the authored distance. Ctrl-click to enter metres.");
     SetLitPreview(preview, false);
+    auto& pick = m_focusPick;
+    ImGui::BeginDisabled(!m_world || !m_wysiwygValid || pick.pending || pick.dragging);
+    if (ImGui::Button(pick.armed ? "Cancel pick" : "Pick focus")) {
+        pick.armed = !pick.armed;
+        pick.miss = false;
+        if (pick.armed) {
+            SetLitPreview(preview, true);
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Click a surface in Lit view. Drag right for more blur, left for less.");
+    ImGui::SameLine();
+    ImGui::Text("%.2f m   %.1f px", q.dofFocusDistance, PreviewFocusRadius());
     ImGui::PushItemWidth(-187.f);
     if (ImGui::CollapsingHeader("Presets and display")) {
         if (!m_qualityRegistry.quality.empty() && ImGui::BeginCombo("Quality preset", "Apply...")) {

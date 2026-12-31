@@ -2066,6 +2066,19 @@ class EditorApp : public tour::App {
     float m_previewScale = 1.f;
     LitPreview m_litPreview{};
     LitPreview m_appliedPreview{};
+    struct FocusPick {
+        bool armed = false, dragging = false, pending = false, cancelled = false, miss = false;
+        bool picked = false, previousPick = false, previousEnabled = false;
+        float previousDistance = 0;
+        double missUntil = 0;
+        glm::vec2 uv{};
+        float initial = 0, radius = 0;
+    } m_focusPick;
+    bool RequestPreviewFocus(glm::vec2 uv, float radius);
+    void UpdatePreviewFocus();
+    void CancelPreviewFocus();
+    float PreviewFocusRadius() const;
+
     int m_lastLiveViewport = -1;
     bool m_lastLiveOrtho = false;
     void DrawPreviewSettings();

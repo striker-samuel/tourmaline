@@ -3,6 +3,7 @@
 
 #pragma once
 #include <Engine/App/SettingsRegistry.h>
+#include <Engine/Camera/cinematic_lens.h>
 #include <Engine/Camera/physical_camera.h>
 // WorldRenderer: whole-frame renderer over a WORLD. The host (App's
 // main.cpp, the editor's live view) owns all content loading — scenes
@@ -2110,7 +2111,18 @@ class WorldRenderer : public IRenderer {
 
     // Snapshot the lens. Editor worlds can be replaced while the renderer
     // stays attached. Passing an inactive lens resumes the scene's post FX.
-    void SetPhysicalCamera(const PhysicalCamera& lens) {
+    // Per-shot override. Pass frame.lens every tick and nullopt on release.
+    // The scene and quality settings remain untouched during playback.
+    void SetCinematicLens(std::optional<CinematicLens> lens) {
+        m_cinematicLens = lens && lens->Valid() ? lens : std::nullopt;
+    }
+    // Top-left normalized coordinates in the last rendered view. Poll until
+    // complete even on cancellation. Zero metres means no visible surface.
+    bool RequestFocus(glm::vec2 uv);
+    bool PollFocus(float& metres);
+
+    void SetPhysicalCamera(const PhysicalCamera& lens, bool useLensFocus = true) {
+        m_useLensFocus = useLensFocus;
         m_physicalCamera = lens.enabled && lens.valid() ? lens : PhysicalCamera{};
     }
     // Inline scene and asset views can use the same orthographic lens as
@@ -2786,13 +2798,14 @@ class WorldRenderer : public IRenderer {
         m_motionBlurEnabled = v;
     }
     bool MotionBlurEnabled() const {
-        return m_motionBlurEnabled;
+        return m_cinematicLens ? m_cinematicLens->motionBlur > 0 : m_motionBlurEnabled;
     }
     void SetDofEnabled(bool v) {
         m_dofEnabled = v;
     }
     bool DofEnabled() const {
-        return m_dofEnabled || m_physicalCamera.enabled;
+        return m_cinematicLens ? m_cinematicLens->blurRadius > 0
+                               : m_dofEnabled || (m_physicalCamera.enabled && m_useLensFocus);
     }
     void SetSsrEnabled(bool v) {
         m_ssrEnabled = v;
@@ -3641,7 +3654,8 @@ class WorldRenderer : public IRenderer {
     float ActiveFovYDeg() const {
         if (m_camFovDegOverride)
             return std::clamp(*m_camFovDegOverride, 1.f, 179.f);
-        return m_physicalCamera.enabled ? m_physicalCamera.verticalFovDeg() : m_sceneFovYDeg;
+        return m_physicalCamera.enabled && !m_cinematicLens ? m_physicalCamera.verticalFovDeg()
+                                                            : m_sceneFovYDeg;
     }
     void UpdateCameraAspect(smvk::Extent2D extent) {
         if (extent.width == 0 || extent.height == 0)
@@ -4193,6 +4207,14 @@ class WorldRenderer : public IRenderer {
     // DEFAULT CAMERA, its perspective lens replaces the App defaults in
     // UpdateCameraAspect (generic framing leaves these untouched).
     PhysicalCamera m_physicalCamera;
+    bool m_useLensFocus = true;
+    std::optional<CinematicLens> m_cinematicLens;
+    glm::mat4 m_lastDepthInvProj{1.f};
+    struct {
+        uint64_t ticket = 0;
+        glm::mat4 invProj{1.f};
+        glm::vec2 uv{};
+    } m_focusPixel;
     float m_sceneFovYDeg = kCameraFovYDegrees;
     float m_orthoHalfHeight = 0.f;
     float m_sceneNearClip = default_near_clip;
@@ -6654,9 +6676,10 @@ class WorldRenderer : public IRenderer {
                m_viewportResources.exposure.Valid() && m_viewportResources.exposure.ShadersValid();
     }
     float EffectiveExposure() const {
-        if (m_physicalCamera.enabled)
-            return m_physicalCamera.exposure();
-        return AutoExposureAvailable() ? m_exposureAdapted : m_manualExposure;
+        const float base = m_physicalCamera.enabled  ? m_physicalCamera.exposure()
+                           : AutoExposureAvailable() ? m_exposureAdapted
+                                                     : m_manualExposure;
+        return m_cinematicLens ? base * std::exp2(m_cinematicLens->exposureStops) : base;
     }
     // Fixed reference exposure for the debug views (F2..F6). Debug colors
     // are authored in display space (the flat palette pre-scales below and

@@ -296,8 +296,11 @@ class CameraSequencePlayer {
             const double seconds = shot->offset + (at - clip.start) * shot->rate;
             const auto state = states_[index_];
             const auto& table = g.alternate ? bank_.alternateShots : bank_.shots;
+            const auto& keys = table[state].lensKeys;
+            const auto end =
+                std::max(table[state].moveSeconds, keys.empty() ? 0.f : keys.back().seconds);
             frame = rig_.SampleShot(state,
-                                    float(std::min(seconds, double(table[state].moveSeconds))),
+                                    float(std::min(seconds, double(end))),
                                     motion_.Sample(at, g.members),
                                     g.motion,
                                     g.aspect,

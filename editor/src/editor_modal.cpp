@@ -723,6 +723,10 @@ bool EditorApp::AllowWindowClose() {
 }
 
 void EditorApp::ModalEscape() {
+    if (m_focusPick.armed || m_focusPick.dragging || m_focusPick.pending) {
+        CancelPreviewFocus();
+        return;
+    }
     // A modal or in-progress gizmo gesture owns Esc. Never dismiss a
     // blocking task or typed inspector input by quitting the editor.
     if (TaskWindowBlocking() || m_selRadialOpen ||

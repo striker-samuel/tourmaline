@@ -5,6 +5,40 @@ The player supports position and look-at direction alongside camera cuts. A sequ
 them. The application supplies the clock and the objects. The same sequence
 can frame a different group of moving objects on each run.
 
+## Animated camera lenses
+
+A stationary shot can pull focus after the dolly ends. Give a `CinematicShot`
+an optional `lensKeys` track in shot-local seconds. Clip speed and offset
+apply to the whole track. Keys must be finite and strictly ordered. The
+camera holds the endpoints and eases between keys. Each cut starts a new
+track. A shot without keys returns its original field of view and no
+lens override.
+
+```cpp
+shot.lensKeys = {
+    // seconds, vertical FOV, {focus m, sharp half-range m, blur px, EV, shutter scale}
+    {0.f, 33.f, {15.f, 1.f, 7.f, .10f, .35f}},
+    {2.f, 31.f, {8.35f, .72f, 8.f, .18f, .27f}},
+};
+```
+
+After applying the pose, call `renderer.SetSceneFovY(frame.fovY)` and
+`renderer.SetCinematicLens(frame.lens)` every frame. Pass `std::nullopt`
+when the camera is released. Zero radius or shutter scale turns off its
+effect. The pass configuration still gates both effects.
+
+In the editor choose **View > Viewport settings > Pick focus**. Click
+a surface in Lit view and drag horizontally to adjust maximum blur.
+Escape cancels. The ring stays at the original pixel. Sky has no focus
+depth. This is a viewport preview and leaves the scene unchanged.
+The [active TCP session](../editor_tcp.md) can repeat a pick.
+
+For a custom player, submit `RequestFocus(uv)` in normalized top-left
+viewport coordinates and poll `PollFocus(metres)` until it completes.
+Consume the reply even after cancellation. A result of zero indicates
+a miss. Use `FocusDragRadius(initial, dx / viewportWidth)` to adjust
+the radius without resampling the depth.
+
 ## Example: Forest Descent
 
 Start with a six-second camera sequence. The pack keeps rolling under the

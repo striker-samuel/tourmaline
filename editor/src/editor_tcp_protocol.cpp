@@ -1274,6 +1274,11 @@ Request control(Text rest, Text token, bool& authorized) {
             return {{}, a};
         if (n == 3 && args[2] == "passes")
             a.preview = PreviewSetting::Passes;
+        else if (n == 3 && args[2] == "focus")
+            a.preview = PreviewSetting::Focus;
+        else if (args[2] == "focus" && coords(3, 3) && a.points[0] >= 0 && a.points[0] < 1 &&
+                 a.points[1] >= 0 && a.points[1] < 1 && a.points[2] >= 0 && a.points[2] <= 64)
+            a.preview = PreviewSetting::PickFocus;
         else if (args[2] == "lit" && coords(3, 1) && (a.points[0] == 0 || a.points[0] == 1)) {
             a.preview = PreviewSetting::Lit;
         } else if (args[2] == "pass" && coords(4, 1) && (a.points[0] == 0 || a.points[0] == 1)) {
@@ -2360,6 +2365,11 @@ std::string format(const Result& r) {
     if (auto* v = std::get_if<PreviewInfo>(&r.data)) {
         auto line = prefix;
         // Keep each independently queryable group within the wire reply budget.
+        if (v->focus)
+            return line + " pending=" + std::to_string(v->focusPending) +
+                   " miss=" + std::to_string(v->focusMiss) +
+                   " dof=" + std::to_string(v->lit.focus) + " focus_m=" + decimal(v->focusMetres) +
+                   " radius_px=" + decimal(v->blurPixels) + "\n";
         if (v->passes) {
             for (const auto& option : viewSwitches)
                 line += " " + std::string(option.key) + "=" + std::to_string(v->lit.*option.field);

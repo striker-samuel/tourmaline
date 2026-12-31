@@ -268,6 +268,14 @@ void editingProtocol(const auto& action) {
     assert(action("v2 flags 7 8 receive 31 1").action->channelBit == 31);
     assert(!action("v2 flags 7 8 emit 32 1").action);
     assert(!action("v2 flags 7 8 enabled 2").action);
+    assert(action("v2 preview 7 focus").action->preview == PreviewSetting::Focus);
+    const auto pickFocus = action("v2 preview 7 focus .25 .5 12").action;
+    assert(pickFocus && pickFocus->preview == PreviewSetting::PickFocus &&
+           pickFocus->points[0] == .25f && pickFocus->points[2] == 12);
+    assert(!action("v2 preview 7 focus .5 1 4").action);
+    assert(!action("v2 preview 7 focus .5 .5 -1").action);
+    assert(!action("v2 preview 7 focus nan .5 8").action);
+    assert(!action("v2 preview 7 focus .5 .5 65").action);
     assert(action("v2 preview 7 passes").action->preview == PreviewSetting::Passes);
     assert(action("v2 preview 7 lit 0").action->preview == PreviewSetting::Lit);
     assert(action("v2 reference 7 3 import").action->reference == ReferenceOp::Import);
