@@ -390,7 +390,7 @@ administrator. It does not isolate malicious programs running as that user.
 The endpoint never accepts file paths, registry mutations or enrollment.
 Each request and reply is a little-endian 32-bit byte length followed by
 one [local Protobuf message](../tools/world_repository/src/local.proto)
-up to 48 MiB. The service runs two workers.
+up to 48 MiB. The service handles up to 50 simultaneous requests.
 One worker handles each connection from request through reply.
 Transfers and Protobuf processing can overlap. The ledger serializes
 authorization, reads, lease changes and publication. Local changes carry canonical

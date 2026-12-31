@@ -209,18 +209,19 @@ void handle(Channel& c, const Handler& handler) {
 class Workers {
     const Handler& handler;
     std::mutex mutex;
-    std::condition_variable_any changed;
+    std::condition_variable_any ready;
+    std::condition_variable available;
     std::unique_ptr<Channel> pending;
     std::vector<std::jthread> threads;
 
     void run(std::stop_token stop) {
         for (;;) {
             std::unique_lock lock(mutex);
-            if (!changed.wait(lock, stop, [&] { return pending != nullptr; }))
+            if (!ready.wait(lock, stop, [&] { return pending != nullptr; }))
                 return;
             auto peer = std::move(pending);
             lock.unlock();
-            changed.notify_all();
+            available.notify_one();
             handle(*peer, handler);
 #ifdef _WIN32
             DisconnectNamedPipe(peer->value);
@@ -236,16 +237,16 @@ class Workers {
 
     void submit(std::unique_ptr<Channel> peer) {
         std::unique_lock lock(mutex);
-        changed.wait(lock, [&] { return !pending; });
+        available.wait(lock, [&] { return !pending; });
         pending = std::move(peer);
         lock.unlock();
-        changed.notify_all();
+        ready.notify_one();
     }
 };
 } // namespace
 void Listen(const std::string& name, const Handler& handler) {
     auto a = address(name);
-    constexpr unsigned count = 2;
+    constexpr unsigned count = 50;
 #ifdef _WIN32
     auto acl = L"D:P(A;;GA;;;" + owner(GetCurrentProcess()) + L")";
     Allocation descriptor;
@@ -275,7 +276,7 @@ void Listen(const std::string& name, const Handler& handler) {
         check(S_ISSOCK(prior.st_mode) && prior.st_uid == geteuid() && !unlink(a.sun_path),
               "Endpoint already occupied");
     check(!bind(listener.value, reinterpret_cast<sockaddr*>(&a), sizeof(a)) &&
-              !listen(listener.value, 16),
+              !listen(listener.value, count),
           "Cannot listen on Level endpoint");
 #endif
     Workers workers(count, handler);

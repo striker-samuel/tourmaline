@@ -115,11 +115,14 @@ def run(exe, base):
         owner = dict(op="page-owner", scope=a)
         vacant = dict(owner=None, advisory=[])
         if os.name == "posix":
-            # A partial frame must not occupy the entire service for its 10 s timeout.
-            with socket.socket(socket.AF_UNIX) as stalled:
-                stalled.connect(f"/tmp/tourmaline-ledger-{os.geteuid()}/{name}.sock")
-                stalled.sendall(b"\x01")
+            # The 50th editor can query ownership while 49 peers are mid-frame.
+            with contextlib.ExitStack() as peers:
                 started = time.monotonic()
+                for _ in range(49):
+                    stalled = peers.enter_context(socket.socket(socket.AF_UNIX))
+                    stalled.settimeout(5)
+                    stalled.connect(f"/tmp/tourmaline-ledger-{os.geteuid()}/{name}.sock")
+                    stalled.sendall(b"\x01")
                 assert call(11, owner) == [vacant]
                 assert time.monotonic() - started < 8
         advice = grant(12, 1, [a], exclusive=False)
