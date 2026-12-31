@@ -228,6 +228,56 @@ class HarnessTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 mod.main(["compare", "--baseline", str(a), "--candidate", str(b)])
 
+    def test_benchmark_requires_complete_process_including_priming(self):
+        import subprocess
+        from unittest.mock import patch
+
+        # A driver worker can fault after the main loop prints valid timings (#574).
+        for stage, exit_code, frames, shutdown in [
+                ("measured", 0xC0000005, 120, True),
+                ("measured", 0xC0000005, 120, False),
+                ("measured", 0, 120, False),
+                ("measured", 0, 119, True),
+                ("priming", 0, mod.PRIMING_BENCH_FRAMES, False),
+                ("priming", 0, None, True)]:
+            with self.subTest(stage=stage, code=exit_code, frames=frames, shutdown=shutdown), \
+                 tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(mod, "sample_environment", return_value={"status": "clean"}):
+                root = Path(tmp)
+                exe, pak, out = root / "Benchmark.exe", root / "test.pak", root / "out"
+                exe.touch()
+                pak.touch()
+
+                # The reported failure followed priming and two good launches.
+                fail_at = 1 if stage == "priming" else 4
+
+                def run(cmd, **kwargs):
+                    target = int(cmd[cmd.index("--bench") + 1])
+                    fail = child.call_count == fail_at
+                    count = frames if fail else target
+                    log = "[PipelineStats] startup: graphics=0\n"
+                    log += "[Settings] resolved " + json.dumps(SETTINGS) + "\n"
+                    if count is not None:
+                        log += f"[perf] avg frame 5 ms over {count} frames\n"
+                    if not fail or shutdown:
+                        log += "[PipelineStats] shutdown: graphics=30\n"
+                    return subprocess.CompletedProcess(cmd, exit_code if fail else 0, stdout=log)
+
+                with patch.object(mod.subprocess, "run", side_effect=run) as child:
+                    self.assertEqual(mod.main(["bench", "--exe", str(exe), "--pak", str(pak),
+                                               "--frames", "120", "--repeat", "5", "--output", str(out)]), 1)
+                    self.assertEqual(child.call_count, fail_at)
+                result = json.loads((out / "result.json").read_text())
+                self.assertFalse(result["ok"])
+                self.assertNotIn("summary", result)
+                failed = result["priming" if stage == "priming" else "runs"][-1]
+                self.assertEqual(failed["exit_code"], exit_code)
+                self.assertIn("error", failed)
+                if exit_code:
+                    self.assertIn("0xC0000005", failed["error"])
+                self.assertNotIn("avg_frame_ms", failed)
+                self.assertTrue((out / failed["log"]).is_file())
+
     def test_direct_runs_use_only_recorded_pins(self):
         import subprocess
         from unittest.mock import patch

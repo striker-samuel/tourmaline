@@ -71,6 +71,25 @@ GPU = re.compile(r"\[perf\] gpu retired (\d+)/(\d+)(?: ms mean " + _MS + " p50 "
                  _MS + " p95 " + _MS + " p99 " + _MS + " max " + _MS + ")?")
 
 
+def benchmark_metrics(log, exit_code, frames, hardware):
+    """Validate the entire launch before accepting its timing, including priming."""
+    if exit_code:
+        # Windows can report an access violation after the loop prints timings.
+        if (exit_code & 0xFFFFFFFF) == 0xC0000005:
+            raise ValueError("benchmark access violation (0xC0000005)")
+        raise ValueError(f"benchmark exited with status {exit_code}")
+    if not profile_applied(hardware, log):
+        raise ValueError("hardware profile was not applied")
+    matches = PERF.findall(log)
+    if len(matches) != 1 or int(matches[0][1]) != frames:
+        raise ValueError(f"expected one [perf] summary for {frames} frames")
+    # Older hosts omit pipeline statistics. When present, startup must
+    # have a corresponding shutdown even if the launcher returned success.
+    if log.rfind("[PipelineStats] startup:") > log.rfind("[PipelineStats] shutdown:"):
+        raise ValueError("incomplete benchmark log (missing PipelineStats shutdown)")
+    return {"avg_frame_ms": float(matches[0][0]), **frame_metrics(log, frames)}
+
+
 def frame_metrics(log, frames):
     """Keep wall and retired GPU distributions distinct from the HUD's EMA."""
     metrics = {}
@@ -774,16 +793,16 @@ def main(argv=None):
                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                           timeout=args.timeout, errors="replace", check=False)
                     log, rc = proc.stdout, proc.returncode
-                    if rc == 0 and not profile_applied(hardware, log):
-                        rc = 1
                 except subprocess.TimeoutExpired as exc:
                     log = (exc.stdout or b"").decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
                     rc = 124
                 (out / name).write_text(log, encoding="utf-8")
                 entry = {"exit_code": rc, "log": name}
-                if rc != 0:
+                try:
+                    benchmark_metrics(log, rc, PRIMING_BENCH_FRAMES, hardware)
+                except ValueError as exc:
                     failed = True
-                    entry["error"] = "priming run failed (the measured runs never started)"
+                    entry["error"] = f"priming run failed: {exc}"
                 priming.append(entry)
                 print(json.dumps(entry), flush=True)
                 if not failed and exclusive:
@@ -805,8 +824,6 @@ def main(argv=None):
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                       timeout=args.timeout, errors="replace", check=False)
                 log, rc = proc.stdout, proc.returncode
-                if rc == 0 and not profile_applied(hardware, log):
-                    rc = 1
             except subprocess.TimeoutExpired as exc:
                 log = (exc.stdout or b"").decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
                 rc = 124
@@ -814,7 +831,15 @@ def main(argv=None):
             item = {"exit_code": rc, "log": name}
             if item_plan["resolution"]:
                 item["resolution"] = item_plan["resolution"]["label"]
-            if args.mode == "bench" and rc == 0:
+            if args.mode in ("bench", "cull"):
+                try:
+                    metrics = benchmark_metrics(log, rc, args.frames, hardware)
+                except ValueError as exc:
+                    failed = True
+                    item["error"] = str(exc)
+            elif rc != 0:
+                failed = True
+            if args.mode == "bench" and not failed:
                 try:
                     settings = resolved_settings(log)
                     item["settings"] = settings
@@ -830,24 +855,11 @@ def main(argv=None):
                 except ValueError as exc:
                     failed = True
                     item["error"] = str(exc)
-            if args.mode in ("bench", "cull"):
-                matches = PERF.findall(log)
+            if args.mode in ("bench", "cull") and not failed:
+                item.update(metrics)
                 sections = SECTIONS.findall(log)
-                if rc == 0 and len(matches) == 1 and int(matches[0][1]) == args.frames:
-                    item["avg_frame_ms"] = float(matches[0][0])
-                    try:
-                        item.update(frame_metrics(log, args.frames))
-                    except ValueError as exc:
-                        failed = True
-                        item["error"] = str(exc)
-                        item.pop("avg_frame_ms", None)
-                    if sections:
-                        item["sections_ms"] = dict(zip(("poll", "game", "draw"), map(float, sections[-1])))
-                else:
-                    failed = True
-                    item["error"] = "expected one matching [perf] summary and successful exit"
-            elif rc != 0:
-                failed = True
+                if sections:
+                    item["sections_ms"] = dict(zip(("poll", "game", "draw"), map(float, sections[-1])))
             if args.mode == "snapshot" and rc == 0:
                 try:
                     import snapshot_sequence

@@ -153,6 +153,13 @@ cache runs separately.
 
 The first invocation after any shader or pipeline change pays **pipeline compilation** and first-use driver caches inside its measured frames — observed as 6.2 ms vs 1.6 ms medians on otherwise identical content. Bench mode therefore runs one **unmeasured priming invocation per distinct environment** before the measured repeats (a 12-frame run: enough for every pass to execute and compile, cheap enough to discard; see `PRIMING_BENCH_FRAMES`). Priming entries land in `result.json` under `"priming"` with their own logs (`warmup-*.log`) and are **never summarized**; a failed priming run fails the whole bench (the measured runs never start). The disk pipeline-cache save happens at process shutdown, outside the measured window.
 
+Priming and measured launches must exit successfully and print one frame
+average for the requested frame count. A host that logs pipeline statistics
+at startup must also report shutdown. If a driver worker faults after the
+frame average, check the raw exit code and log in `result.json`. A Windows
+access violation (`0xC0000005`) invalidates the batch even when all timing
+lines are present.
+
 ## Diagnosing a visible-window hitch
 
 For a separate diagnostic run, append `--env TOURMALINE_HITCH_LOG=16.66`
