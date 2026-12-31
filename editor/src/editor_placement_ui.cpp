@@ -577,6 +577,57 @@ void EditorApp::DrawPlacementGraph() {
     }
     if (!pv.compiled.warning.empty())
         ImGui::TextWrapped("%s", pv.compiled.warning.c_str());
+    if (pv.ok && pv.compiled.hasLayer) {
+        const auto& ids = pv.compiled.instrToNode;
+        if (std::find(ids.begin(), ids.end(), pv.viewNode) == ids.end())
+            pv.viewNode = -1;
+        auto label = [&](int id) -> std::string {
+            const auto* node = id < 0 ? nullptr : doc->find(uint32_t(id));
+            if (!node)
+                return "Final layer";
+            std::string_view name = DisplayName(node->kind);
+            if (name.starts_with("placement."))
+                name.remove_prefix(10);
+            return std::string(name) + " #" + std::to_string(id);
+        };
+        ImGui::SetNextItemWidth(std::min(225.f, .55f * ImGui::GetContentRegionAvail().x));
+        if (ImGui::BeginCombo("Viewport preview", label(pv.viewNode).c_str())) {
+            if (ImGui::Selectable("Final layer", pv.viewNode < 0))
+                pv.viewNode = -1;
+            for (auto it = ids.begin(); it != ids.end(); ++it) {
+                if (*it < 0 || !doc->find(uint32_t(*it)) ||
+                    std::find(it + 1, ids.end(), *it) != ids.end())
+                    continue;
+                if (ImGui::Selectable(label(*it).c_str(), pv.viewNode == *it)) {
+                    pv.viewNode = *it;
+                    m_placement.showOverlay = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (pv.viewNode >= 0) {
+            const auto& layer = pv.compiled;
+            const std::string source = [&]() -> std::string {
+                switch (layer.domainKind) {
+                case DomainKind::MeshSurface:
+                    return "Mesh #" + std::to_string(layer.meshNode);
+                case DomainKind::Heightfield:
+                    if (layer.terrainBind == kSceneTerrain)
+                        return "Scene terrain";
+                    return layer.terrainBind == UINT32_MAX ? "Analytic hills" :
+                        "Terrain group #" + std::to_string(layer.terrainBind);
+                case DomainKind::PointCloud:
+                    return "Point cloud";
+                default:
+                    return "Grid";
+                }
+            }();
+            ImGui::TextWrapped("%s / %s", source.c_str(),
+                !m_placement.showOverlay ? "Turn on Overlay to see the field." :
+                "Sampled values. Dark blue = 0, bright yellow = 1. "
+                "Enable Rejected to include skipped samples.");
+        }
+    }
 
     // Leave space for graph editing in a short dock or with large UI fonts.
     const auto room = ImGui::GetContentRegionAvail();
@@ -989,6 +1040,13 @@ void EditorApp::DrawPlacementOverlay(ImDrawList* dl) {
         RefreshPlacementPreview();
     if (!pv.ok)
         return;
+    const bool fieldView = pv.prepareFieldView();
+    const auto fieldColor = [](float value) {
+        if (!std::isfinite(value))
+            return IM_COL32(255, 0, 170, 255);
+        const float t = std::clamp(value, 0.f, 1.f);
+        return IM_COL32(int(38 + 217 * t), int(65 + 175 * t), int(170 - 120 * t), 255);
+    };
     const auto origin = StageHost()->Pos;
     const auto protoColor = [](uint32_t proto, int alpha) {
         const float hue = std::fmod(float(proto) * 0.23f + 0.33f, 1.0f);
@@ -1019,7 +1077,8 @@ void EditorApp::DrawPlacementOverlay(ImDrawList* dl) {
                         float radius,
                         auto color) {
             const MarkerSample sample{points.size(), budget};
-            for (const auto& point : points) {
+            for (size_t index = 0; index < points.size(); ++index) {
+                const auto& point = points[index];
                 if (!sample.includes(point.id))
                     continue;
                 ImVec2 s;
@@ -1030,15 +1089,16 @@ void EditorApp::DrawPlacementOverlay(ImDrawList* dl) {
                     continue;
                 dl->AddRectFilled(ImVec2(s.x - radius, s.y - radius),
                                   ImVec2(s.x + radius, s.y + radius),
-                                  color(point));
+                                  color(index));
             }
         };
         if (m_placement.showRejected)
-            dots(pv.rejected, MarkerSample::Rejected, 1.f, [](const PreviewPoint&) {
-                return IM_COL32(255, 70, 60, 140);
+            dots(pv.rejected, MarkerSample::Rejected, fieldView ? 2.f : 1.f, [&](size_t index) {
+                return fieldView ? fieldColor(pv.rejectedField[index]) : IM_COL32(255, 70, 60, 140);
             });
-        dots(pv.accepted, MarkerSample::Accepted, 1.5f, [&](const PreviewPoint& p) {
-            return protoColor(p.proto, 235);
+        dots(pv.accepted, MarkerSample::Accepted, fieldView ? 2.f : 1.5f, [&](size_t index) {
+            return fieldView ? fieldColor(pv.acceptedField[index])
+                             : protoColor(pv.accepted[index].proto, 235);
         });
         // Scene paint follows the landscape. A flat box around one cached
         // preview cell would incorrectly imply a boundary for the brush.

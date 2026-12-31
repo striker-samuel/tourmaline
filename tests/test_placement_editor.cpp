@@ -359,6 +359,33 @@ void TestTypedGrid() {
 }
 
 void TestAcceptScale() {
+    {
+        EditorDoc e;
+        const auto id = e.addGraph("Preview");
+        auto& pv = e.preview;
+        e.editKnob(3, "scale", .5f);
+        const auto saved = *e.current();
+        const auto history = e.undoStack.size();
+        pv.beginRefresh(id);
+        pv.compiled = CompileGraph(saved, id);
+        pv.ok = true;
+        pv.dirty = false;
+        pv.grid = pv.compiled.grid;
+        pv.accepted.resize(1);
+        pv.rejected.resize(1);
+        pv.viewNode = 2;
+        Check(pv.prepareFieldView() && pv.acceptedField.front() == .5f &&
+                  pv.rejectedField.front() == .5f, "pe.field.density");
+        pv.viewNode = 3;
+        Check(pv.prepareFieldView() && pv.acceptedField.front() == .25f,
+              "pe.field.accept-product");
+        pv.viewNode = 999;
+        Check(!pv.prepareFieldView() && pv.viewNode == -1, "pe.field.deleted");
+        pv.viewNode = 2;
+        pv.beginRefresh(id + 1);
+        Check(pv.viewNode == -1 && e.undoStack.size() == history && *e.current() == saved,
+              "pe.field.view-is-transient");
+    }
     GraphDoc doc;
     BuildDefaultGraph(doc);
     for (auto& [id, n] : doc.nodes)
