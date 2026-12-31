@@ -3261,6 +3261,8 @@ class WorldRenderer : public IRenderer {
     uint64_t m_motionSnapshotGlobals = 0;
     uint64_t m_motionSnapshotInstances = 0;
     uint64_t m_motionSnapshotSerial = 0;
+    std::array<tour::gpu_scene::MotionRowRange, smvk::limits::MaxFramesInFlight>
+        m_motionPendingRows{};
     std::array<uint64_t, smvk::limits::MaxFramesInFlight> m_motionUploadedSerial{};
     tour::gpu_scene::RasterViewData m_prevGpuSceneViewData{};
     bool m_prevGpuSceneViewValid = false;

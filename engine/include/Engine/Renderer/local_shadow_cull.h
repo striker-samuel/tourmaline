@@ -3,6 +3,7 @@
 
 #include <Engine/App/world.h>
 #include <Engine/Renderer/renderview.h>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -32,6 +33,19 @@ class LocalShadowCandidates {
     };
     std::vector<Slot> slots_;
     std::vector<glm::vec4> spheres_;
+    // Reverse adjacency. One transform can drive several material draws.
+    static constexpr uint32_t none = UINT32_MAX;
+    std::vector<uint32_t> firstDraw_, nextDraw_;
+
+    static Key keyFor(const World& world) {
+        const auto [first, end] = world.ShadowCasterRange();
+        return {&world,
+                world.gpuSceneTopologyRevision,
+                world.m_hierarchy.globalTransformRevision,
+                world.meshBoundsRevision,
+                first,
+                end};
+    }
 
     static glm::vec4 sphere(const World& world, const World::RenderItem& item) {
         // Unknown bounds pass through. Include deferred levels so streaming
@@ -69,23 +83,68 @@ class LocalShadowCandidates {
     }
 
   public:
+    // Observe the journal before GPU scene synchronization drains it. Only
+    // reuse slots when the journal accounts for every revision since prepare.
+    // Repeated writes to the same node are coalesced, so a mismatch takes
+    // the conservative full rebuild on the next prepare.
+    bool refreshTransforms(const World& world) {
+        const auto& scene = world.m_hierarchy;
+        const auto& dirty = scene.gpuSceneGlobalChanges;
+        if (key_.world != &world || scene.skipGpuSceneChangeJournal || dirty.empty() ||
+            dirty.size() > 64 || scene.globalTransformRevision - key_.transforms != dirty.size())
+            return false;
+        auto next = keyFor(world);
+        next.transforms = key_.transforms;
+        if (key_ != next || firstDraw_.size() != scene.globalTransform.size())
+            return false;
+
+        for (auto node : dirty) {
+            if (node >= firstDraw_.size())
+                continue;
+            for (auto row = firstDraw_[node]; row != none; row = nextDraw_[row - key_.first]) {
+                auto& s = spheres_[row - key_.first];
+                s = sphere(world, world.drawItems[row]);
+                for (auto& slot : slots_) {
+                    if (!slot.valid)
+                        continue;
+                    smvk::RenderView view{};
+                    std::memcpy(view.m_viewPlanes, slot.planes, sizeof(slot.planes));
+                    const bool visible =
+                        s.w < 0 || smvk::RenderViewIntersectsSphere(view, glm::vec3(s), s.w);
+                    auto& draws = slot.draws;
+                    const auto it = std::lower_bound(draws.begin(), draws.end(), row);
+                    const bool present = it != draws.end() && *it == row;
+                    if (visible && !present)
+                        draws.insert(it, row);
+                    else if (!visible && present)
+                        draws.erase(it);
+                }
+            }
+        }
+        key_.transforms = scene.globalTransformRevision;
+        return true;
+    }
+
     void prepare(const World& world, uint32_t index, const smvk::RenderView& view) {
         if (!IsLocalShadowView(&view))
             return;
-        const auto [first, end] = world.ShadowCasterRange();
-        const Key key{&world,
-                      world.gpuSceneTopologyRevision,
-                      world.m_hierarchy.globalTransformRevision,
-                      world.meshBoundsRevision,
-                      first,
-                      end};
+        const auto key = keyFor(world);
+        const auto first = key.first, end = key.end;
         if (key_ != key) {
             for (auto& slot : slots_)
                 slot.valid = false;
             spheres_.clear();
             spheres_.reserve(end - first);
-            for (uint32_t i = first; i < end; ++i)
-                spheres_.push_back(sphere(world, world.drawItems[i]));
+            firstDraw_.assign(world.m_hierarchy.globalTransform.size(), none);
+            nextDraw_.assign(end - first, none);
+            for (uint32_t i = first; i < end; ++i) {
+                const auto& item = world.drawItems[i];
+                spheres_.push_back(sphere(world, item));
+                if (item.node < firstDraw_.size()) {
+                    nextDraw_[i - first] = firstDraw_[item.node];
+                    firstDraw_[item.node] = i;
+                }
+            }
             key_ = key;
         }
         if (index >= slots_.size())

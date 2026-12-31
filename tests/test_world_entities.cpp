@@ -134,6 +134,41 @@ void TestLocalShadowCandidates() {
     view.m_viewPlanes[1].w = 4;
     Check(rows() == Rows{1} && *cache.find(2) == Rows{1, 2, 3, 4},
           "local-shadow.independent-faces");
+
+    // Two material draws on one actor, a second moving actor, and a
+    // transform with no draw. Only the narrow light changes membership.
+    w.drawItems[2].node = 2;
+    w.drawItems[3].node = 2;
+    ++w.gpuSceneTopologyRevision;
+    auto wide = view;
+    wide.m_viewPlanes[1].w = 110.f;
+    cache.prepare(w, 2, wide);
+    Check(rows() == Rows{1}, "local-shadow.before-refit");
+    scene.globalTransform[2][3].x = -99.f;
+    scene.globalTransform[3][3].x = -99.f;
+    scene.gpuSceneGlobalChanges = {2, 3, 5};
+    scene.globalTransformRevision += 3;
+    Check(cache.refreshTransforms(w) && *cache.find(1) == Rows{1, 2, 3, 4} &&
+              *cache.find(2) == Rows{1, 2, 3, 4},
+          "local-shadow.refit-duplicate-draws-in-order");
+    scene.gpuSceneGlobalChanges = {2};
+    for (int step = 0; step < 20; ++step) {
+        scene.globalTransform[2][3].x = -120.f + 8.f * step;
+        ++scene.globalTransformRevision;
+        Check(cache.refreshTransforms(w), "local-shadow.incremental");
+        tour::LocalShadowCandidates reference;
+        reference.prepare(w, 1, view);
+        reference.prepare(w, 2, wide);
+        Check(rows() == *reference.find(1) && *cache.find(2) == *reference.find(2),
+              "local-shadow.refit-matches-full-rebuild");
+    }
+    scene.globalTransform[2][3].x = -99.f;
+    scene.globalTransformRevision += 2;
+    Check(!cache.refreshTransforms(w) && rows() == Rows{1, 2, 3, 4},
+          "local-shadow.incomplete-journal-rebuild");
+    ++scene.globalTransformRevision;
+    w.InvalidateMeshBounds();
+    Check(!cache.refreshTransforms(w), "local-shadow.bounds-change-rebuild");
 }
 
 // A point light + a root node carrying it, both in the CLUSTER's own scene

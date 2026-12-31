@@ -13401,11 +13401,17 @@ void WorldRenderer::PublishGpuScenePrevTransforms(uint32_t flight) {
         m_gpuScenePrevTransformCapacities[flight] >= count &&
         !m_gpuScenePrevTransformBuffers[flight].empty() &&
         !m_gpuScenePrevViewBuffers[flight].empty()) {
+        auto& pending = m_motionPendingRows[flight];
+        const auto range = pending.ForUpload(count, m_motionUploadedSerial[flight] != 0);
+        constexpr size_t stride = sizeof(tour::gpu_scene::GpuScenePrevTransform);
         m_context->UploadDataToBuffer(m_gpuScenePrevTransformBuffers[flight],
-                                      m_prevGpuSceneTransforms,
-                                      count * sizeof(tour::gpu_scene::GpuScenePrevTransform),
+                                      m_prevGpuSceneTransforms + range.first,
+                                      (range.end - range.first) * stride,
                                       consumers,
-                                      smvk::AccessFlags::ShaderRead);
+                                      smvk::AccessFlags::ShaderRead,
+                                      0,
+                                      range.first * stride);
+        pending = {};
         m_motionUploadedSerial[flight] = m_motionSnapshotSerial;
     }
     // Static hierarchy motion needs the previous eye even with an empty prefix.
@@ -20709,6 +20715,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     for (auto& validator : m_gpuSceneCascadeValidators)
         validator.BeginFlight(*m_context, fb.frameIndex);
     m_gpuSceneDatabaseReady = false;
+    // Synchronize and Publish drain the two change lists. Capture their
+    // ranges now, but keep the previous poses intact until recording ends.
+    using MotionRows = tour::gpu_scene::MotionRowRange;
+    MotionRows nodeEdits, instanceEdits;
+    uint64_t nodeRevision = 0, instanceRevision = 0;
     // GPUIR scene mirror: topology reconciliation or dirty transforms,
     // then flight-safe GPU table publication. Draws still use GfxFilter.
     if (m_world) {
@@ -20731,6 +20742,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             RefreshGpuScenePhysicalIndexedRanges(/*nativeOnly=*/!cookedMeshletBackend);
             ++m_gpuSceneGeometryRevision;
         }
+        const auto& scene = m_world->m_hierarchy;
+        nodeRevision = scene.globalTransformRevision;
+        if (!scene.skipGpuSceneChangeJournal && nodeRevision != m_motionSnapshotGlobals &&
+            nodeRevision - m_motionSnapshotGlobals == scene.gpuSceneGlobalChanges.size()) {
+            nodeEdits = MotionRows::Changed(scene.gpuSceneGlobalChanges,
+                                            uint32_t(scene.globalTransform.size()));
+        }
+        if (m_passes.spotShadows)
+            m_localShadowCandidates.refreshTransforms(*m_world);
         const auto gpuSceneSync = m_gpuSceneSync.Synchronize(
             *m_world,
             m_gpuSceneDatabase,
@@ -20760,6 +20780,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (gpuSceneSync.leafPublicationOk) {
             if (m_textureStreamingEnabled && m_textureStreamer)
                 m_textureFootprints.Sync(m_gpuSceneDatabase.instances, fb.frameIndex);
+            const auto& slots = m_gpuSceneDatabase.instances;
+            instanceRevision = slots.Revision();
+            if (instanceRevision != m_motionSnapshotInstances)
+                instanceEdits =
+                    MotionRows::Changed(slots.PendingIndices(fb.frameIndex), slots.Size());
             m_gpuSceneDatabaseReady =
                 m_gpuSceneUploader.Publish(*m_context, m_gpuSceneDatabase, fb.frameIndex);
         }
@@ -30856,7 +30881,16 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                              m_motionSnapshotTopology != m_world->gpuSceneTopologyRevision;
     if (resetMotion || m_motionSnapshotGlobals != m_world->m_hierarchy.globalTransformRevision ||
         m_prevGlobalTransforms.size() != m_world->m_hierarchy.globalTransform.size()) {
-        m_prevGlobalTransforms.Assign(m_world->m_hierarchy.globalTransform);
+        const auto& scene = m_world->m_hierarchy;
+        if (!resetMotion && nodeRevision == scene.globalTransformRevision &&
+            m_prevGlobalTransforms.size() == scene.globalTransform.size() &&
+            nodeEdits.first < nodeEdits.end) {
+            std::copy(scene.globalTransform.data() + nodeEdits.first,
+                      scene.globalTransform.data() + nodeEdits.end,
+                      m_prevGlobalTransforms.data() + nodeEdits.first);
+        } else {
+            m_prevGlobalTransforms.Assign(scene.globalTransform);
+        }
         m_motionSnapshotGlobals = m_world->m_hierarchy.globalTransformRevision;
     }
     m_motionSnapshotWorld = m_world;
@@ -30879,7 +30913,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_prevGpuSceneTransformCapacity = count;
             }
             const auto& rows = m_gpuSceneDatabase.instances.Rows();
-            for (uint32_t s = 0; s < count; ++s) {
+            const auto changed = instanceEdits.ForUpload(
+                count,
+                !resetMotion && m_prevGpuSceneViewValid && count == m_prevGpuSceneTransformCount &&
+                    instanceRevision == instances.Revision());
+            // Each flight may skip motion replay independently. Retain the
+            // union of edits until that flight next receives its history.
+            for (auto& pending : m_motionPendingRows)
+                pending.Include(changed);
+            for (uint32_t s = changed.first; s < changed.end; ++s) {
                 const auto& row = rows[s];
                 if (row.identity.y == 1u) {
                     m_prevGpuSceneTransforms[s].worldPosition = row.value.worldPosition;

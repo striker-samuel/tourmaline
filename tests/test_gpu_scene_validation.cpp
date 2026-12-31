@@ -625,7 +625,28 @@ static void CheckPointFaceBudget() {
     }
 }
 
+static void CheckMotionRowRanges() {
+    using Rows = tour::gpu_scene::MotionRowRange;
+    const uint32_t actors[] = {109, 106, 108, 107, 108};
+    auto changed = Rows::Changed(actors, 200000);
+    CHECK(changed.first == 106 && changed.end == 110);
+    Rows flights[2];
+    for (auto& pending : flights)
+        pending.Include(changed);
+    flights[0] = {};
+    for (auto& pending : flights)
+        pending.Include({7, 9});
+    CHECK(flights[0].ForUpload(200000, true).end == 9);
+    const auto delayed = flights[1].ForUpload(200000, true);
+    CHECK(delayed.first == 7 && delayed.end == 110);
+    CHECK(flights[1].ForUpload(200000, false).end == 200000);
+    CHECK(flights[1].ForUpload(100, true).first == 0);
+    CHECK(Rows::Changed({}, 37).end == 37);
+    CHECK(Rows::Changed(actors, 16).first == 0);
+}
+
 int main() {
+    CheckMotionRowRanges();
     CheckPointFaceBudget();
     CheckDoubleView();
     CheckInstancePlaneReach();

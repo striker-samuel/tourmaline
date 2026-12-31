@@ -324,6 +324,34 @@ static_assert(sizeof(RasterViewData) == 96);
 static_assert(sizeof(RasterVsPush) == 48);
 static_assert(offsetof(RasterVsPush, skinDeformed) == 32);
 
+// A conservative half-open span of motion history rows. Consecutive actors
+// share one copy. Widely separated edits may copy unchanged rows between them.
+// A missing or dense journal on a changed revision needs a full refresh.
+struct MotionRowRange {
+    uint32_t first = UINT32_MAX;
+    uint32_t end = 0;
+
+    static MotionRowRange Changed(std::span<const uint32_t> rows, uint32_t count) {
+        if (rows.empty() || rows.size() >= count)
+            return {0, count};
+        const auto bounds = std::minmax_element(rows.begin(), rows.end());
+        if (*bounds.second >= count)
+            return {0, count};
+        return {*bounds.first, *bounds.second + 1};
+    }
+
+    void Include(MotionRowRange more) {
+        first = std::min(first, more.first);
+        end = std::max(end, more.end);
+    }
+
+    MotionRowRange ForUpload(uint32_t count, bool initialized) const {
+        if (!initialized || first >= end || end > count)
+            return {0, count};
+        return *this;
+    }
+};
+
 // Previous-frame instance transform for the batched motion-vector VS.
 // Indexed by PERSISTENT instance slot; generation matches the instance
 // row's identity.x at snapshot time so a recycled slot never ghosts
