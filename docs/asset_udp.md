@@ -269,11 +269,51 @@ independent grants of at most 8 MiB. Python 3.11 or newer is required for
 multi-grant caching. A client verifies each range, stages it in a temporary
 file and checks the complete digest before writing the stream to SQLite.
 Allow disk space for the staged bytes and the SQLite transaction. Larger
-streams need separate producer outputs. No automatic eviction is implemented.
-Keep cache files private
+streams need separate producer outputs.
+
+### Limit local downloads
+
+Use `join --cache-mib 4096` for a 4 GiB payload budget or set
+`TOURMALINE_CHECKOUT_CACHE_MIB=4096` for the editor and CLI. The explicit
+CLI value takes precedence. Set this on every client that writes the cache.
+The default has no quota. This controls the sum of unique stored payload
+bytes across the cache. SQLite can reuse freed pages without shrinking the
+file. Allow extra space for metadata, the journal and temporary staging.
+
+The cache keeps each workspace's most recent checkout and the incoming
+manifest. Set a budget large enough for both during an update. Unpinned
+payloads are evicted in insertion order. Their version and digest bindings
+remain immutable. A future join fetches missing data again. A real empty
+asset remains available. When no eligible payload can free enough space,
+the write rolls back and the checkout fails. A failed checkout may leave
+verified downloads in the cache. Keep cache files private
 and separate per OS user. Native page state and credentials stay in the
 existing workspace database. The cache contains no keys or lease authority.
 
 Set WORLD_PAGES_EXE to a service-enabled binary before running the tests to
 exercise two real workspaces contending for a page, then editing, publishing,
 releasing and syncing it. Without that binary the native test skips.
+
+### Local transport comparison
+
+A Windows test on Python 3.12.3 fetched a 12 MiB synthetic binary asset in
+twelve sequential 1 MiB ranges on loopback. Each run opened a new connection
+for HTTPS (HTTP/1.1 with TLS) or QUIC (aioquic 1.10.0, one stream per range
+with address validation). UDP used this tool's own local grants and 1 KiB
+stop-and-wait chunks. Each client checked SHA-256 over the assembled bytes.
+This measures the particular implementations including handshakes and
+per-range work. It excludes publishing, asset registry checks and SQLite.
+
+| Client | First, ms | Repeat median, ms | With retries, first, ms | With retries, median, ms |
+| --- | ---: | ---: | ---: | ---: |
+| UDP staging | 1130 | 1140 | 1429 | 1412 |
+| HTTPS ranges | 40 | 37 | 106 | 108 |
+| Python QUIC | 8609 | 8647 | 10026 | 9996 |
+
+Each median uses three further runs in rotating order. The retry case drops
+the first complete reply for ranges four and ten at the application layer
+and reissues both. A repeating delay of 2, 8, 5 and 1 ms per reply added
+62 to 67 ms of measured waiting per run. These figures support testing
+HTTPS ranges first for large assets. They cannot establish transport
+behavior under IP packet loss or predict native QUIC performance. Remote
+access remains out of scope for this loopback service.

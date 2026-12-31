@@ -190,6 +190,92 @@ class EditorCheckoutTests(unittest.TestCase):
         cache.ensure("a", item, lambda: b"mesh")
         self.assertEqual(cache.read("a", self.uid, "v1", "mesh"), b"mesh")
 
+    def test_quota_reclaims_old_bytes_but_retains_bindings(self):
+        path = self.root / "limited.db"
+        cache = self.client.AssetCache(path, budget=8)
+        self.addCleanup(cache.close)
+
+        def item(version, data):
+            return dict(uid=self.uid, version=version, name="mesh", sha256=digest(data).hex())
+
+        first, second, empty = item("a", b"aaaa"), item("b", b"bbbb"), item("0", b"")
+        cache.ensure("p", empty, bytes)
+        cache.ensure("p", first, lambda: b"aaaa")
+        cache.ensure("p", dict(first, version="alias"), self.fail)
+        cache.pin_checkout("p", "west", 1, [first])
+        cache.pin_checkout("p", "east", 1, [first])
+        cache.ensure("p", second, lambda: b"bbbb")
+        cache.pin_checkout("p", "west", 2, [second])
+        third = item("c", b"cccc")
+        with self.assertRaisesRegex(ValueError, "budget"):
+            cache.ensure("p", third, lambda: b"cccc")
+        self.assertIsNone(cache.read("p", self.uid, "c", "mesh"))
+        self.assertEqual(cache.read("p", self.uid, "alias", "mesh"), b"aaaa")
+        cache.pin_checkout("p", "east", 2, [])
+        cache.ensure("p", third, lambda: b"cccc")
+        self.assertIsNone(cache.read("p", self.uid, "a", "mesh"))
+        self.assertEqual({row[1] for row in cache.inventory("p")}, {"0", "b", "c"})
+        self.assertEqual(cache.read("p", self.uid, "0", "mesh"), b"")
+        other = self.client.AssetCache(path, budget=8)
+        self.addCleanup(other.close)
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            other.ensure("p", item("a", b"dddd"), lambda: b"dddd")
+        with self.assertRaisesRegex(ValueError, "older"):
+            other.pin_checkout("p", "west", 1, [first])
+        with self.assertRaisesRegex(ValueError, "missing"):
+            other.pin_checkout("p", "east", 3, [first])
+        other.ensure("p", first, lambda: b"aaaa")
+        self.assertEqual(cache.read("p", self.uid, "alias", "mesh"), b"aaaa")
+        self.assertEqual(cache.read("p", self.uid, "b", "mesh"), b"bbbb")
+        self.assertEqual(cache.db.execute("SELECT sum(length(data)) FROM blobs").fetchone(), (8,))
+
+    def test_migrated_cache_honors_pins_and_repairs_evicted_chunks(self):
+        path = self.root / "prior.db"
+        data = b"12345678"
+        big = dict(uid=self.uid, version="v1", name="large", size=8,
+                   chunks=[digest(data[:4]).hex(), digest(data[4:]).hex()],
+                   sha256=digest(data).hex())
+        other = dict(uid=self.uid, version="v2", name="mesh", sha256=digest(b"mesh").hex())
+        parts = dict(zip(big["chunks"], [data[:4], data[4:]]))
+        with patch.object(udp, "MAX_ASSET", 4):
+            prior = self.client.AssetCache(path)
+            try:
+                prior.ensure_chunks("p", big, parts.__getitem__)
+                prior.pin_checkout("p", "west", 1, [big])
+                prior.db.execute("DROP TABLE checkout_heads")
+            finally:
+                prior.close()
+            cache = self.client.AssetCache(path, budget=8)
+            self.addCleanup(cache.close)
+            with self.assertRaisesRegex(ValueError, "budget"):
+                cache.ensure("p", other, lambda: b"mesh")
+            cache.pin_checkout("p", "west", 2, [])
+            cache.ensure("p", other, lambda: b"mesh")
+            self.assertIsNone(cache.read("p", self.uid, "v1", "large"))
+            cache.ensure_chunks("p", big, parts.__getitem__)
+            self.assertEqual(cache.read("p", self.uid, "v1", "large"), data)
+            self.assertIsNone(cache.read("p", self.uid, "v2", "mesh"))
+
+    def test_quota_protects_incoming_set_before_sync(self):
+        from unittest.mock import Mock
+        cache = self.client.AssetCache(self.root / "small.db", budget=5)
+        self.addCleanup(cache.close)
+        streams = [dict(uid=self.uid, version="v1", name=key, sha256=digest(key.encode()).hex())
+                   for key in ("mesh", "skin")]
+        rpc = Mock(side_effect=[dict(identity=dict(level=self.level)), 1])
+        files = {stream["sha256"]: stream["name"].encode() for stream in streams}
+        with self.assertRaisesRegex(ValueError, "budget"):
+            self.client.checkout(dict(self.manifest, streams=streams), cache, files.__getitem__,
+                                 rpc, [self.page])
+        self.assertEqual(rpc.call_count, 2)
+        self.assertEqual(cache.read(self.level["project"], self.uid, "v1", "mesh"), b"mesh")
+        with patch.object(udp, "MAX_ASSET", 4):
+            stream = dict(streams[0], chunks=["first", "last"], size=6)
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                cache.ensure_chunks("q", stream, self.fail)
+        with self.assertRaisesRegex(ValueError, "positive"):
+            self.client.AssetCache(self.root / "bad.db", budget=0)
+
     def publications(self):
         from tools.shared_asset_repository import SharedArchive
         root = self.root / "source"

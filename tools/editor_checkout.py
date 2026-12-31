@@ -27,12 +27,16 @@ if __name__ == "__main__" and not __package__:
 from tools import asset_udp as udp
 
 MAX_STREAM = 512 * 1024**2
+EMPTY_DIGEST = hashlib.sha256(b"").hexdigest()
 
 
 class AssetCache:
     """One private SQLite file per client, with project-local deduplication."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, budget=None):
+        if budget is not None and budget <= 0:
+            raise ValueError("checkout cache budget must be positive")
+        self.budget = budget
         self.db = sqlite3.connect(path)
         self.db.executescript("""
             PRAGMA foreign_keys = ON;
@@ -48,6 +52,12 @@ class AssetCache:
                 version TEXT, digest TEXT NOT NULL,
                 PRIMARY KEY(project,workspace,at_revision,uid,name),
                 FOREIGN KEY(project,uid,version,name) REFERENCES streams(project,uid,version,name));
+            CREATE TABLE IF NOT EXISTS checkout_heads(
+                project TEXT, workspace TEXT, at_revision INTEGER NOT NULL,
+                PRIMARY KEY(project,workspace));
+            INSERT OR IGNORE INTO checkout_heads
+            SELECT project,workspace,max(at_revision) FROM checkout_streams
+            GROUP BY project,workspace;
         """)
 
     def close(self):
@@ -66,9 +76,25 @@ class AssetCache:
         # The editor may only pick the exact version reviewed at this snapshot.
         # Never use the most recently downloaded stream as an implicit update.
         with self.db:
+            # Include empty snapshots. A prior cache may already have bindings
+            # from before explicit heads, which the schema bootstrap imports.
+            self.db.execute("""
+                INSERT INTO checkout_heads VALUES(?,?,?)
+                ON CONFLICT(project,workspace) DO UPDATE SET at_revision=excluded.at_revision
+                WHERE checkout_heads.at_revision<=excluded.at_revision
+            """, (project, workspace, revision))
+            if self.db.execute("SELECT changes()").fetchone()[0] != 1:
+                raise ValueError("checkout older than cached revision")
             for stream in streams:
                 key = (project, workspace, revision, stream["uid"], stream["name"])
                 value = (stream["version"], stream["sha256"])
+                # A concurrent checkout can evict a just-downloaded range
+                # between ensure() and pinning. Never issue a receipt for it.
+                present = self.db.execute("""
+                    SELECT length(data) FROM blobs WHERE project=? AND digest=?
+                """, (project, value[1])).fetchone()
+                if not present or (not present[0] and value[1] != EMPTY_DIGEST):
+                    raise ValueError("cached stream missing before pin")
                 self.db.execute("INSERT OR IGNORE INTO checkout_streams VALUES(?,?,?,?,?,?,?)",
                                 (*key, *value))
                 found = self.db.execute("""
@@ -77,14 +103,42 @@ class AssetCache:
                 """, key).fetchone()
                 if found != value:
                     raise ValueError("checkout changed at the same revision")
+            self._trim()
+
+    def _trim(self, keep=frozenset()):
+        """Run in the binding transaction. Preserve identity even after eviction."""
+        if self.budget is None:
+            return
+        (used,) = self.db.execute("SELECT coalesce(sum(length(data)),0) FROM blobs").fetchone()
+        if used <= self.budget:
+            return
+        protected = set(keep)
+        protected.update(self.db.execute("""
+            SELECT DISTINCT project,digest FROM checkout_streams
+            JOIN checkout_heads USING(project,workspace,at_revision)
+        """))
+        # Oldest inserts first. Leave an empty payload behind so the immutable
+        # key and its original digest still reject a conflicting publication.
+        candidates = self.db.execute("""
+            SELECT project,digest,length(data) FROM blobs WHERE length(data)>0 ORDER BY rowid
+        """).fetchall()
+        for project, digest, size in candidates:
+            if (project, digest) in protected:
+                continue
+            self.db.execute("UPDATE blobs SET data=X'' WHERE project=? AND digest=?",
+                            (project, digest))
+            used -= size
+            if used <= self.budget:
+                return
+        raise ValueError("checkout cache budget cannot hold pinned and incoming streams")
 
     def inventory(self, project):
         return self.db.execute("""
-            SELECT uid, version, name, digest FROM streams
-            WHERE project=? ORDER BY uid, version, name
-        """, (project,)).fetchall()
+            SELECT uid, version, name, digest FROM streams JOIN blobs USING(project,digest)
+            WHERE project=? AND (length(data)>0 OR digest=?) ORDER BY uid, version, name
+        """, (project, EMPTY_DIGEST)).fetchall()
 
-    def ensure_chunks(self, project, stream, download):
+    def ensure_chunks(self, project, stream, download, *, keep=frozenset()):
         # A stream is one cache entry, even if it takes multiple grants.
         # Spool outside SQLite so the network never blocks a cache writer.
         key = (project, stream["uid"], stream["version"], stream["name"])
@@ -94,6 +148,8 @@ class AssetCache:
         if not (udp.MAX_ASSET < size <= MAX_STREAM and
                 len(chunks) == (size + udp.MAX_ASSET - 1) // udp.MAX_ASSET):
             raise ValueError("invalid stream size or chunk count")
+        if self.budget is not None and size > self.budget:
+            raise ValueError("stream exceeds checkout cache budget")
         row = self.db.execute("SELECT rowid FROM blobs WHERE project=? AND digest=?",
                               (project, digest)).fetchone()
         valid = False
@@ -124,9 +180,9 @@ class AssetCache:
                     with self.db.blobopen("blobs", "data", rowid) as blob:
                         while block := staging.read(udp.MAX_ASSET):
                             blob.write(block)
-                self._bind(key, digest)
+                self._bind(key, digest, keep)
 
-    def ensure(self, project, stream, download):
+    def ensure(self, project, stream, download, *, keep=frozenset()):
         key = (project, stream["uid"], stream["version"], stream["name"])
         if not all(isinstance(item, str) and item for item in key):
             raise ValueError("expected nonempty project, UID, version and stream name")
@@ -144,15 +200,18 @@ class AssetCache:
                 INSERT INTO blobs VALUES(?,?,?) ON CONFLICT(project,digest)
                 DO UPDATE SET data=excluded.data WHERE data != excluded.data
             """, (project, digest, data))
-            self._bind(key, digest)
+            self._bind(key, digest, keep)
 
-    def _bind(self, key, digest):
+    def _bind(self, key, digest, keep):
         self.db.execute("INSERT OR IGNORE INTO streams VALUES(?,?,?,?,?)", (*key, digest))
         actual = self.db.execute("""
             SELECT digest FROM streams WHERE project=? AND uid=? AND version=? AND name=?
         """, key).fetchone()
         if actual != (digest,):
             raise ValueError("immutable stream binding changed")
+        if self.budget is not None:
+            identity = (key[0], digest)
+            self._trim(keep if identity in keep else keep | {identity})
 
 
 def _digest_stream(source):
@@ -410,14 +469,16 @@ def checkout(manifest, cache, download, call, pages, *, recheck=None):
     if not pages or any(page not in manifest["pages"] for page in pages):
         raise ValueError("select pages in this world")
     assets = {}
+    keep = {(identity["project"], s["sha256"]) for s in manifest["streams"]}
     for stream in manifest["streams"]:
         uid, version = stream["uid"], stream["version"]
         if assets.setdefault(uid, version) != version:
             raise ValueError("ambiguous asset version")
         if "chunks" in stream:
-            cache.ensure_chunks(identity["project"], stream, download)
+            cache.ensure_chunks(identity["project"], stream, download, keep=keep)
         else:
-            cache.ensure(identity["project"], stream, lambda: download(stream["sha256"]))
+            cache.ensure(identity["project"], stream, lambda: download(stream["sha256"]),
+                         keep=keep)
 
     if recheck:
         recheck()
@@ -483,6 +544,13 @@ class CheckoutSession:
             self.close()
 
 
+def _cache_budget(args):
+    mib = getattr(args, "cache_mib", None)
+    if mib is None:
+        mib = os.environ.get("TOURMALINE_CHECKOUT_CACHE_MIB")
+    return None if mib is None else int(mib) * 1024**2
+
+
 def join_editor(args, token):
     """The editor supplies an enrolled workspace and the revision on display."""
     port = int(os.environ.get("TOURMALINE_CHECKOUT_PORT", "0"))
@@ -511,7 +579,7 @@ def join_editor(args, token):
             raise RuntimeError("checkout permission or revision changed")
 
     page = dict(x=args.lock[0], z=args.lock[1])
-    with closing(AssetCache(cache_path)) as cache:
+    with closing(AssetCache(cache_path, budget=_cache_budget(args))) as cache:
         return checkout(manifest, cache, lambda sha: request(port, token, sha), call,
                         [page], recheck=recheck)
 
@@ -540,6 +608,8 @@ def main():
     client.add_argument("--world-pages", default="WorldPages")
     client.add_argument("--workspace", required=True)
     client.add_argument("--cache", required=True)
+    client.add_argument("--cache-mib", type=int,
+                        help="Bound stored payloads, keeping the latest revision per workspace")
     client.add_argument("--hold", action="store_true",
                         help="Renew the checkout until interrupted, then release it")
     client.add_argument("--lock", nargs=2, type=int, action="append", required=True)
@@ -566,7 +636,7 @@ def main():
     else:
         manifest = request(args.server, token)
         call = world_pages(args.world_pages, args.workspace, manifest["pipe"])
-        with closing(AssetCache(args.cache)) as cache:
+        with closing(AssetCache(args.cache, budget=_cache_budget(args))) as cache:
             receipt = checkout(manifest, cache, lambda sha: request(args.server, token, sha),
                                call, [dict(x=x, z=z) for x, z in args.lock])
         print(json.dumps(receipt), flush=True)
