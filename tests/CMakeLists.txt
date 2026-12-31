@@ -471,6 +471,7 @@ add_test(NAME camera_tests COMMAND CameraTests)
 add_executable(CameraSequenceTests test_camera_sequence.cpp)
 target_compile_features(CameraSequenceTests PRIVATE cxx_std_20)
 target_include_directories(CameraSequenceTests PRIVATE ../engine/include ../external/glm)
+target_link_libraries(CameraSequenceTests PRIVATE imgui_core)
 add_test(NAME camera_sequence_tests COMMAND CameraSequenceTests)
 
 add_executable(SmaaJitterTests test_smaajitter.cpp)

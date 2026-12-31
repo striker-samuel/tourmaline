@@ -3,6 +3,7 @@
 #pragma once
 #include <Engine/Camera/cinematic_camera.h>
 #include <Engine/Camera/sequence_motion.h>
+#include <algorithm>
 #include <memory>
 #include <set>
 #include <string>
@@ -33,6 +34,13 @@ struct CameraSequence {
         uint32_t id = 0;
         bool onSkip = false;
     };
+    // Absolute sequence seconds, inclusive start and exclusive end. The
+    // optional speaker is a display name, independent of any actor binding.
+    struct Subtitle {
+        double start = 0, end = 0;
+        std::string text;
+        std::string speaker{};
+    };
     enum class Exit { Restore, Release };
     double duration = 0;
     Role subjects, view;
@@ -40,6 +48,7 @@ struct CameraSequence {
     std::vector<Marker> markers;
     Exit exit = Exit::Release;
     SequenceMotion motion{};
+    std::vector<Subtitle> subtitles{};
 };
 
 // Expiration cancels the player. A new object allocated at the same address
@@ -97,6 +106,21 @@ class CameraSequencePlayer {
     }
     double Time() const {
         return time_;
+    }
+    // Sample the clock directly. A seek or replay never has to dispatch
+    // intermediate dialogue, and a paused player keeps its current cue.
+    const CameraSequence::Subtitle* CurrentSubtitle() const {
+        const auto& cues = asset_.subtitles;
+        if (!active_ || cues.empty())
+            return nullptr;
+        const auto next =
+            std::upper_bound(cues.begin(), cues.end(), time_, [](double t, const auto& cue) {
+                return t < cue.start;
+            });
+        if (next == cues.begin())
+            return nullptr;
+        const auto& cue = *(next - 1);
+        return time_ < cue.end ? &cue : nullptr;
     }
     std::string_view Shot() const {
         const auto* shot = std::get_if<CameraSequence::Shot>(&asset_.clips[index_].source);
@@ -278,6 +302,15 @@ class CameraSequencePlayer {
         std::stable_sort(markers.begin(), markers.end(), [](const auto& a, const auto& b) {
             return a.seconds < b.seconds;
         });
+        double available = 0;
+        for (const auto& cue : asset_.subtitles) {
+            if (!(available <= cue.start && cue.start < cue.end && cue.end <= asset_.duration) ||
+                cue.text.find_first_not_of(" \t\r\n") == std::string::npos ||
+                cue.text.find('\0') != std::string::npos ||
+                cue.speaker.find_first_of("\r\n\0", 0, 3) != std::string::npos)
+                throw std::invalid_argument("invalid or overlapping sequence subtitle");
+            available = cue.end;
+        }
     }
 
     bool Valid(const SequenceSubjects& g) const {

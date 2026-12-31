@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include <Engine/Camera/camera_sequence.h>
+#include <Engine/ImGui/subtitles.h>
 #include <cassert>
 #include <limits>
 
@@ -31,6 +32,92 @@ int main() {
     auto view = std::make_shared<tour::SequenceView>();
     const auto second = std::make_shared<tour::SequenceView>();
     const Player::Bindings bind{1, 2, group, view};
+    {
+        auto story = sequence;
+        story.subtitles = {{0, 1, "First line", "Pier"},
+                           {1, 2.5, "Through the cut"},
+                           {4, 5, "We found them.\nBoth of them.", "Tower"}};
+        Player reel(story, bank);
+        assert(!reel.CurrentSubtitle());
+        assert(reel.Play(bind, floor));
+        assert(reel.CurrentSubtitle()->speaker == "Pier");
+        reel.Advance(1, floor);
+        assert(reel.CurrentSubtitle()->text == "Through the cut");
+        reel.Pause(true);
+        reel.Advance(3, floor);
+        assert(reel.CurrentSubtitle()->text == "Through the cut");
+        reel.Pause(false);
+        reel.Advance(1, floor);
+        assert(reel.Shot() == "chase" && reel.CurrentSubtitle()->text == "Through the cut");
+        reel.Advance(.5, floor);
+        assert(!reel.CurrentSubtitle());
+        reel.Advance(1.5, floor);
+        assert(reel.CurrentSubtitle()->speaker == "Tower");
+
+        ImGui::CreateContext();
+        auto& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = {1280, 720};
+        unsigned char* pixels;
+        int w, h;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+        ImGui::NewFrame();
+        auto& dl = *ImGui::GetForegroundDrawList();
+        const ImVec2 origin{100, 40}, extent{380, 210};
+        tour::DrawSubtitle(dl, origin, extent, nullptr);
+        assert(dl.VtxBuffer.empty());
+        tour::DrawSubtitle(dl, origin, extent, reel.CurrentSubtitle());
+        assert(dl.VtxBuffer.Size > 4);
+        const auto outline = dl.VtxBuffer.Size;
+        const auto drawBox = [&](const Asset::Subtitle* cue) {
+            tour::DrawSubtitle(
+                dl, origin, extent, cue, IM_COL32_WHITE, tour::SubtitleBackdrop::DarkBox);
+        };
+        drawBox(nullptr);
+        assert(dl.VtxBuffer.Size == outline);
+        drawBox(reel.CurrentSubtitle());
+        assert(dl.VtxBuffer.Size > outline);
+        assert(dl.VtxBuffer[outline].col == IM_COL32(0, 0, 0, 184));
+        for (auto v : dl.VtxBuffer) {
+            assert(v.pos.x > origin.x && v.pos.x < origin.x + extent.x);
+            assert(v.pos.y > origin.y + extent.y * .5f && v.pos.y < origin.y + extent.y);
+        }
+        const auto first = dl.VtxBuffer.Size;
+        const Asset::Subtitle longLine{
+            0, 1, "The hydrophone picked up a whistle under the boards. Can you hear it too?"};
+        drawBox(&longLine);
+        float minY = extent.y + origin.y, maxY = origin.y;
+        for (int i = first; i < dl.VtxBuffer.Size; ++i) {
+            const auto v = dl.VtxBuffer[i].pos;
+            assert(v.x > origin.x && v.x < origin.x + extent.x);
+            minY = std::min(minY, v.y);
+            maxY = std::max(maxY, v.y);
+        }
+        assert(maxY - minY > 24); // Wrapped naturally, no explicit newline.
+        ImGui::Render();
+        ImGui::DestroyContext();
+
+        assert(reel.Seek(.25, {}, floor) && reel.CurrentSubtitle()->speaker == "Pier");
+        reel.Skip(floor);
+        assert(!reel.CurrentSubtitle());
+        assert(reel.Play(bind, floor) && reel.CurrentSubtitle());
+        reel.Stop();
+        assert(!reel.CurrentSubtitle());
+        for (auto bad :
+             std::vector<Asset::Subtitle>{{.9, 2, "Overlap"},
+                                          {1, 1, "Empty"},
+                                          {1, 7, "Past end"},
+                                          {1, 2, "   "},
+                                          {1, 2, "Hello", "Bad\nname"},
+                                          {1, std::numeric_limits<double>::quiet_NaN(), "Nan"}}) {
+            story.subtitles[1] = bad;
+            try {
+                Player invalid(story, bank);
+                assert(false);
+            } catch (const std::invalid_argument&) {
+            }
+        }
+    }
     // Lens time respects clip offset and playback speed, even when the dolly is stationary.
     {
         auto keyed = bank;
