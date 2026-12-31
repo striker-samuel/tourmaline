@@ -1089,6 +1089,7 @@ class EditorApp : public tour::App {
     void ExecCmd(EditCmd& c, bool forward);
     // Do: execute + push (truncates redo) + save tour.
     void Do(EditCmd c);
+    void CommitNodeName(uint32_t node, const std::string& value);
     // Push an already-executed edit (gizmo/inspector live drags).
     void PushDone(EditCmd c);
     bool Undo();

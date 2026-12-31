@@ -18,6 +18,18 @@
 
 namespace editor {
 
+void EditorApp::CommitNodeName(uint32_t node, const std::string& value) {
+    if (!m_world || !tour::IsLiveSlot(m_world->m_hierarchy, node))
+        return;
+    EditCmd command{};
+    command.verb = EditVerb::Rename;
+    command.node = node;
+    command.beforeText = tour::getNodeName(m_world->m_hierarchy, int(node));
+    command.afterText = value;
+    if (command.beforeText != command.afterText)
+        Do(command);
+}
+
 void EditorApp::RenameNode(uint32_t node, const std::string& name) {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;

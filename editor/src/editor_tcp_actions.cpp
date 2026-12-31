@@ -591,6 +591,13 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
                        a.verb == Verb::AddMarquee);
         break;
     }
+    case Verb::Rename:
+        if (m_tool != Tool::Select || m_selMode != SelMode::Mesh)
+            return {"not_selecting"};
+        if (m_selection.size() != 1 || m_selected != a.node)
+            return {"selection_changed"};
+        CommitNodeName(a.node, a.tag.data());
+        break;
     case Verb::Group:
     case Verb::Parent:
     case Verb::Unparent: {

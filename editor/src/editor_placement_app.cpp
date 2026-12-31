@@ -647,6 +647,9 @@ bool EditorApp::ChangePlacementAudio(std::string_view op,
 
 void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
     doc.placedSounds.clear();
+    doc.editorSettings.insert(doc.editorSettings.end(),
+                              m_placement.extraSettings.begin(),
+                              m_placement.extraSettings.end());
     auto put = [&](const std::string& key, const std::string& val) {
         doc.editorSettings.emplace_back(key, val);
     };
@@ -688,6 +691,7 @@ void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
     m_placement.preview.clearTrace();
     m_placement.preview.viewNode = -1;
     m_placement.graphs.clear();
+    m_placement.extraSettings.clear();
     m_placement.paintStamps.clear();
     m_placement.undoStack.clear();
     m_placement.undoPos = -1;
@@ -755,6 +759,8 @@ void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
             m_placement.active = detail::StrU64(val, 0);
         } else if (key == "place.ui.open") {
             m_placement.showGraph = (val == "1");
+        } else if (key.starts_with("place.") && !key.starts_with("place.audioError.")) {
+            m_placement.extraSettings.emplace_back(key, val);
         }
     }
     for (auto& [gid, a] : acc) {

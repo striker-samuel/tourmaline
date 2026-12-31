@@ -810,6 +810,9 @@ Request control(Text rest, Text token, bool& authorized) {
         if (!coords(2, 1) || a.points[0] < .05f || a.points[0] > 50.f)
             return {bad, {}};
         a.verb = Verb::Resize;
+    } else if (cmd == "rename" && n == 4 && number(args[2], a.node) && a.node != UINT32_MAX &&
+               decodeLabel(args[3], a.tag)) {
+        a.verb = Verb::Rename;
     } else if (n == 2 && (cmd == "group" || cmd == "parent" || cmd == "unparent")) {
         a.verb = cmd == "group" ? Verb::Group : cmd == "parent" ? Verb::Parent : Verb::Unparent;
     } else if (n == 2 && cmd == "clear") {

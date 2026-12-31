@@ -143,6 +143,7 @@ enum class Verb {
     Group,
     Parent,
     Unparent,
+    Rename,
     Children
 };
 enum class PrefabOp { Inspect, Row, Layer, Revert, Apply, Variant };

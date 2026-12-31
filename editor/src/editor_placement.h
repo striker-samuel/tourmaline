@@ -549,6 +549,9 @@ struct EditorDoc {
     int linkFrom = -1;       // link-drag source node (or -1)
     std::string linkFromPin; // link-drag source pin
     float pan[2] = {0, 0};
+    // Third-party placement settings have no graph representation. Retain
+    // them unchanged on ordinary scene edits and never copy between worlds.
+    std::vector<std::pair<std::string, std::string>> extraSettings;
     char addNodeSearch[96]{}; // transient palette filter
     // History stays typed. Only persistence needs text. Neighboring
     // snapshots share unchanged blocks of stamps and immutable brush alphas.

@@ -151,6 +151,11 @@ void editingProtocol(const auto& action) {
     assert(action("v2 stroke 1 .1 .1 .8 .9").action->verb == Verb::Stroke);
     assert(action("v2 tool 1 channels").action->tool == Tool::Channels);
     assert(action("v2 select 1 0").action->node == 0);
+    const auto renameNode = action("v2 rename 4 2 Stone%20arch").action;
+    assert(renameNode && renameNode->verb == Verb::Rename && renameNode->node == 2 &&
+           std::string_view(renameNode->tag.data()) == "Stone arch");
+    assert(!action("v2 rename 4 2 prefix%0Anew").action);
+    assert(!action("v2 rename 4 4294967295 test").action);
     assert(action("v2 select 1 world").action->verb == Verb::SelectWorld);
     assert(!action("v2 toggle 1 world").action);
     assert(!action("v2 select 1 world 0").action);

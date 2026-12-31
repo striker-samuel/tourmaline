@@ -905,6 +905,7 @@ void EditorApp::CloseScene() {
     m_placement.forgetRayInputs();
     m_placement.paintStamps.clear();
     m_placement.graphs.clear();
+    m_placement.extraSettings.clear();
     m_placement.active = 0;
     m_placement.nextGraph = 1;
     m_placement.selected = -1;

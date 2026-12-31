@@ -1038,6 +1038,7 @@ stays the same.
 | `select S export` | Select the active non-spatial export profile. The Inspector reports `export` with no transform selection. |
 | `selection S CURSOR` | Read up to 12 selected node IDs in selection order, the primary node, total count, next offset and an order checksum on page zero. |
 | `children S N CURSOR` | Read up to 12 immediate children in scene order. Use zero to start and pass back `next` until it is zero. |
+| `rename S NODE NAME` | Commit a percent-encoded UTF-8 name to the sole selected node. The server rejects a changed selection. Undo uses scene history. |
 | `group S`, `parent S`, `unparent S` | Apply Ctrl+G, P or Shift+P to the current object selection. |
 | `node S N` | Read the Outliner name, Inspector type, parent, mesh presence, hierarchy visibility, selection and enclosing reference. |
 | `textures S N` | Inspect the node's material and current texture streaming levels. |

@@ -503,12 +503,7 @@ void EditorApp::DrawInspector() {
                        sizeof(buf),
                        "The node's display name (Enter commits the "
                        "undoable rename)")) {
-            EditCmd c{};
-            c.verb = EditVerb::Rename;
-            c.node = node;
-            c.afterText = buf;
-            c.beforeText = cur;
-            Do(c);
+            CommitNodeName(node, buf);
         }
     }
 
