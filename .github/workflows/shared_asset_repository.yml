@@ -3,6 +3,10 @@ name: Shared asset repository
 on:
   push:
     paths:
+      - 'docs/asset_udp.proto'
+      - 'tools/asset_udp.py'
+      - 'tools/editor_checkout.py'
+      - 'tools/tests/test_asset_udp.py'
       - 'tools/offline_asset_service.py'
       - 'tools/tests/test_offline_asset_service.py'
       - 'tools/shared_asset_repository.py'
@@ -29,6 +33,10 @@ on:
       - '.github/workflows/shared_asset_repository.yml'
   pull_request:
     paths:
+      - 'docs/asset_udp.proto'
+      - 'tools/asset_udp.py'
+      - 'tools/editor_checkout.py'
+      - 'tools/tests/test_asset_udp.py'
       - 'tools/asset_permissions.py'
       - 'tools/tests/test_asset_permissions.py'
       - 'tools/offline_asset_service.py'
@@ -48,6 +56,20 @@ on:
       - 'tools/tests/test_maya_asset_versions.py'
       - '.github/workflows/shared_asset_repository.yml'
 jobs:
+  asset-udp:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install grpcio-tools==1.86.1
+      - run: python -m grpc_tools.protoc -I docs --python_out=. docs/asset_udp.proto
+      - run: python -c "from tools import asset_udp"
+      - run: python -m unittest discover -s tools/tests -p "test_asset_udp.py" -v
   test:
     strategy:
       fail-fast: false

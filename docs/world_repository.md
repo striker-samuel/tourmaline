@@ -379,6 +379,9 @@ and upload quotas per principal.
   versions resolve through the project asset service. An event is an invalidation,
   never a command to execute or an unsolicited payload download.
 
+The [UDP asset transfer prototype](asset_udp.md) exercises the separate asset
+byte path on loopback. It grants no ledger or publication rights.
+
 ## 10. Delivery and acceptance gates
 
 1. Build the headless local workspace and ledger first. Demonstrate two independent

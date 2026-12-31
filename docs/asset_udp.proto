@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+syntax = "proto3";
+package tourmaline.assets.udp.v1;
+
+// Exactly one per UDP datagram. Authenticate the original encoded frame
+// before parsing it. See asset_udp.md for key distribution and limits.
+message Datagram {
+  bytes transfer_id = 1; // 16 random bytes, unique per grant
+  bytes frame = 2;       // serialized Frame
+  bytes mac = 3;         // HMAC-SHA256
+}
+
+message Frame {
+  uint32 index = 1; // zero based, 1024 bytes per chunk except the last
+  oneof operation {
+    bytes put = 2;
+    bool get = 3; // true
+    bool ack = 4; // true, final ACK implies verified staging
+    bytes data = 5;
+    bool corrupt = 6; // true, upload failed digest verification
+  }
+}
