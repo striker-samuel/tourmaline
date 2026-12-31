@@ -9,6 +9,9 @@ import json
 import os
 from pathlib import Path
 import secrets
+import select
+import time
+import uuid
 import socket
 import socketserver
 import sqlite3
@@ -113,6 +116,24 @@ class _Host(socketserver.ThreadingTCPServer):
             self.slots.release()
 
 
+def _principal(host, token):
+    if host.registry is None:
+        return "local" if hmac.compare_digest(host.token, token.encode()) else None
+    data = host.registry.load()
+    user = host.registry.identity(token, snapshot=data)
+    if not user:
+        return None
+    # The client needs the entire immutable world. Do not leak restricted
+    # stream names or grant access by a digest shared across two sources.
+    permission = "product.checkout." + host.project + ".read"
+    if not host.registry.allows(user, permission, snapshot=data):
+        return None
+    if not all(host.registry.allows(user, "product.read", uid, snapshot=data)
+               for uid in host.sources):
+        return None
+    return user
+
+
 class _Control(socketserver.StreamRequestHandler):
     timeout = 65
 
@@ -122,7 +143,8 @@ class _Control(socketserver.StreamRequestHandler):
             request = _receive(self.rfile)
             if not isinstance(request, dict) or not isinstance(request.get("token"), str):
                 return
-            if not hmac.compare_digest(host.token, request["token"].encode()):
+            principal = _principal(host, request["token"])
+            if not principal:
                 return
             if "digest" not in request:
                 _send(self.wfile, host.manifest)
@@ -136,14 +158,23 @@ class _Control(socketserver.StreamRequestHandler):
             try:
                 _send(self.wfile, dict(port=host.port, key=grant.key.hex(),
                                        id=grant.transfer_id.hex(), size=grant.size))
-                self.rfile.read(1)  # Closing the control connection revokes the grant.
+                # This connection owns exactly one immutable, read-only grant.
+                # Stop on disconnect, expiry, token rotation or ACL change.
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline:
+                    if select.select([self.connection], [], [], 0.25)[0]:
+                        break
+                    if host.registry and _principal(host, request["token"]) != principal:
+                        break
             finally:
                 host.staging.revoke(grant)
         except (KeyError, ValueError, BufferError, OSError, TypeError):
             return
 
 
-def serve(path, port, token):
+def serve(path, port, token, *, registry=None):
+    if registry is None and len(token) < 32:
+        raise ValueError("private checkout token required")
     manifest = json.loads(path.read_text(encoding="utf-8"))
     files = {}
     for stream in manifest["streams"]:
@@ -160,6 +191,10 @@ def serve(path, port, token):
             _Host(("127.0.0.1", port), _Control) as host:
         sock.bind(("127.0.0.1", 0))
         host.manifest, host.files, host.token = manifest, files, token.encode()
+        host.registry = registry
+        if registry:
+            host.project = uuid.UUID(manifest["level"]["project"]).hex
+            host.sources = {str(uuid.UUID(s["uid"])) for s in manifest["streams"]}
         host.port = sock.getsockname()[1]
         host.staging = udp.StagingServer()
         stop = threading.Event()
@@ -231,20 +266,62 @@ def checkout(manifest, cache, download, call, pages):
     return dict(at=manifest["at"], leases=result["leases"], fences=fences, assets=assets)
 
 
+class CheckoutSession:
+    """Maintain exactly the leases granted by checkout. Never silently reacquire."""
+
+    def __init__(self, receipt, call, authorize):
+        self.fences = receipt["fences"]
+        self.call = call
+        self.authorize = authorize
+        self.closed = False
+
+    def renew(self):
+        if self.closed:
+            raise RuntimeError("checkout ended")
+        try:
+            self.authorize()
+            leases = self.call("renew", fences=self.fences, ttl=120)
+            actual = [dict(scope=item["scope"], fence=item["fence"]) for item in leases]
+            if len(actual) != len(self.fences) or any(f not in actual for f in self.fences):
+                raise RuntimeError("checkout fences changed")
+        except Exception:
+            self.close()
+            raise
+
+    def close(self):
+        if not self.closed:
+            self.closed = True
+            self.call("release", fences=self.fences)
+
+    def hold(self, stop):
+        try:
+            while not stop.wait(40):
+                self.renew()
+        finally:
+            self.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     host = commands.add_parser("serve")
     host.add_argument("manifest", type=Path)
     host.add_argument("--port", type=int, default=8766)
+    host.add_argument("--registry", type=Path, help="Local asset permission registry")
     client = commands.add_parser("join")
     client.add_argument("--server", type=int, required=True)
     client.add_argument("--world-pages", default="WorldPages")
     client.add_argument("--workspace", required=True)
     client.add_argument("--cache", required=True)
+    client.add_argument("--hold", action="store_true",
+                        help="Renew the checkout until interrupted, then release it")
     client.add_argument("--lock", nargs=2, type=int, action="append", required=True)
     args = parser.parse_args()
     token = os.environ.get("TOURMALINE_CHECKOUT_TOKEN", "")
+    if args.command == "serve" and args.registry:
+        from tools.asset_permissions import PermissionRegistry
+        serve(args.manifest, args.port, "", registry=PermissionRegistry(args.registry))
+        return
     if len(token) < 32:
         parser.error("set TOURMALINE_CHECKOUT_TOKEN to a private random secret")
     if args.command == "serve":
@@ -253,9 +330,17 @@ def main():
         manifest = request(args.server, token)
         call = world_pages(args.world_pages, args.workspace, manifest["pipe"])
         with closing(AssetCache(args.cache)) as cache:
-            print(json.dumps(checkout(manifest, cache,
-                                      lambda sha: request(args.server, token, sha), call,
-                                      [dict(x=x, z=z) for x, z in args.lock])))
+            receipt = checkout(manifest, cache, lambda sha: request(args.server, token, sha),
+                               call, [dict(x=x, z=z) for x, z in args.lock])
+        print(json.dumps(receipt), flush=True)
+        if args.hold:
+            def authorize():
+                if request(args.server, token) != manifest:
+                    raise RuntimeError("checkout manifest changed")
+            try:
+                CheckoutSession(receipt, call, authorize).hold(threading.Event())
+            except KeyboardInterrupt:
+                pass
 
 
 if __name__ == "__main__":

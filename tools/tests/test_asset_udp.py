@@ -237,6 +237,59 @@ class EditorCheckoutTests(unittest.TestCase):
                 host.terminate()
                 host.wait(10)
 
+    def test_registry_controls_manifest_and_each_grant(self):
+        import json
+        import subprocess
+        import sys
+        import uuid
+        from tools.asset_permissions import PermissionRegistry
+        path = self.root / "world.json"
+        path.write_text(json.dumps(self.manifest), encoding="utf-8")
+        for name in ("mesh", "texture"):
+            (self.root / name).write_bytes(name.encode() * 500)
+        users = self.root / "users.json"
+        PermissionRegistry.initialize(users)
+        registry = PermissionRegistry(users)
+        permission = "product.checkout." + self.level["project"] + ".read"
+        token = registry.user_set("editor", [], ["product.read"])
+        with subprocess.Popen([sys.executable, "-m", "tools.editor_checkout", "serve",
+                               path, "--port", "0", "--registry", users],
+                              stdout=subprocess.PIPE, text=True) as host:
+            try:
+                port = int(host.stdout.readline().split()[1])
+                with self.assertRaises(ValueError):
+                    self.client.request(port, token)
+                registry.user_set("editor", [], [permission, "product.read"])
+                digest = self.client.request(port, token)["streams"][0]["sha256"]
+                self.assertEqual(self.client.request(port, token, digest), b"mesh" * 500)
+                uid = str(uuid.UUID(self.uid))
+                registry.asset_set(uid, "users", "editor", [])
+                for sha in (None, digest):
+                    with self.assertRaises(ValueError):
+                        self.client.request(port, token, sha)
+                registry.asset_clear(uid)
+                registry.rotate_token("editor")
+                with self.assertRaises(ValueError):
+                    self.client.request(port, token, digest)
+            finally:
+                host.terminate()
+                host.wait(10)
+
+    def test_hold_releases_on_authority_loss(self):
+        from unittest.mock import Mock, call
+        fences = [dict(scope=self.page, fence=17)]
+        rpc = Mock(return_value=fences)
+        check = Mock(side_effect=[None, PermissionError("lost checkout")])
+        session = self.client.CheckoutSession(dict(fences=fences), rpc, check)
+        stop = Mock()
+        stop.wait.side_effect = [False, False, True]
+        with self.assertRaises(PermissionError):
+            session.hold(stop)
+        self.assertEqual(rpc.call_args_list, [call("renew", fences=fences, ttl=120),
+                                              call("release", fences=fences)])
+        with self.assertRaises(RuntimeError):
+            session.renew()
+
     def test_denial_and_revision_race(self):
         from unittest.mock import Mock, call
         manifest = dict(self.manifest, streams=[])
@@ -278,13 +331,15 @@ class EditorCheckoutTests(unittest.TestCase):
                 receipt = self.client.checkout(manifest, self.cache, self.fail, first, [self.page])
                 with self.assertRaisesRegex(RuntimeError, "denied"):
                     self.client.checkout(manifest, self.cache, self.fail, second, [self.page])
+                session = self.client.CheckoutSession(receipt, first, lambda: None)
+                session.renew()
                 node = dict(id=secrets.token_hex(16), name="Oak", position=[-0.25, 0, 0])
                 first("edit", edits=[dict(scope=self.page, nodes=[node])])
                 attempt = secrets.token_hex(16)
                 first("commit", attempt=attempt, description="Place oak",
                       pages=[self.page], fences=receipt["fences"])
                 first("submit", attempt=attempt)
-                first("release", fences=receipt["fences"])
+                session.close()
                 manifest["at"] = 1
                 self.client.checkout(manifest, self.cache, self.fail, second, [self.page])
                 self.assertEqual(second("read", scope=self.page)["working"][0]["name"], "Oak")

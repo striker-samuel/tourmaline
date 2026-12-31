@@ -99,6 +99,22 @@ a single transfer would achieve at most about 50 KiB/s before loss.
    congestion control. Stream large objects into bounded temporary storage
    with cancellation and cleanup. Keep HTTP available when UDP is blocked.
 
+## Local read authorization
+
+For a project with an existing user registry, pass `serve --registry USERS.json`.
+This replaces shared-token authentication on the host. A client supplies
+its user token through `TOURMALINE_CHECKOUT_TOKEN`. Use a separate registry
+for local testing. Grant `product.checkout.PROJECT.read` with the lowercase
+32-hex project GUID in place of PROJECT, plus `product.read` on every
+source UUID in the pinned manifest. The manifest is all-or-nothing.
+The host checks access before serving it and before each download.
+Open grants are checked every quarter second and close with their control
+connection. Already downloaded files stay in the local cache.
+
+This is still a loopback-only experiment. The grant authorizes reading
+the immutable stream. The workspace and the ledger separately authorize
+page edits. Serving a manifest never grants publication rights.
+
 ## Join a world and start editing
 
 The optional **editor_checkout** CLI runs the same-user checkout sequence.
@@ -148,7 +164,11 @@ entries. Only a successful receipt supplies the fences for editing.
 4. Continue in `WorldPages west.leveldb --pipe grove` using the JSON Lines
    [editing and reservation commands](world_pages_cli.md). Use the exact
    returned fences for renew, commit and release. Renew before the 120 second
-   expiry. Join exits without a background renewer. Submit explicitly and
+   expiry. By default Join exits with the receipt. Pass `join --hold` to
+   print the receipt and renew that exact group in the foreground every
+   40 seconds. Ctrl+C releases the group. A lost permission, changed manifest
+   or failed renewal stops the session and attempts release. An unreachable
+   ledger can leave leases active until their expiry. Submit explicitly and
    release when finished. Local edits remain possible after expiry, while
    publication with a stale fence fails. Refresh the host manifest after a
    publication. The GUI does not yet consume this checkout or renew leases.
