@@ -1207,6 +1207,17 @@ target_compile_features(RayHullTests PRIVATE cxx_std_20)
 target_include_directories(RayHullTests PRIVATE ../engine/include)
 add_test(NAME ray_hull_tests COMMAND RayHullTests)
 
+add_executable(PakHullCheck check_pak_hulls.cpp)
+target_link_libraries(PakHullCheck PRIVATE engine source_import)
+set_target_properties(PakHullCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+tourmaline_stage_sdl3(PakHullCheck)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME pak_saved_hulls COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_pak_hulls.py" "$<TARGET_FILE:Import>"
+        "$<TARGET_FILE:Cook>" "$<TARGET_FILE:Pak>" "$<TARGET_FILE:PakHullCheck>")
+endif()
+
 # Frame-renderer contracts (overlay-scratch discipline, mesh eligibility,
 # GPU-driven defaults). GPU-less; headless goldens via tools/golden_capture.py.
 add_executable(RendergraphContractTests test_rendergraph_contract.cpp)
