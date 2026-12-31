@@ -811,32 +811,69 @@ void EditorApp::DrawPlacementGraph() {
             if (!onNode)
                 ImGui::OpenPopup("##pcanvasctx");
         }
+        const auto& io = ImGui::GetIO();
+        if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemActive() && !io.WantTextInput &&
+            !io.KeyMods && m_placement.linkFrom < 0 && !m_placement.painting() &&
+            ImGui::IsKeyPressed(ImGuiKey_Tab, false))
+            ImGui::OpenPopup("##pcanvasctx");
+        ImGui::SetNextWindowSizeConstraints({245, 0}, {420, 390});
         if (ImGui::BeginPopup("##pcanvasctx")) {
-            const char* lastCat = "";
-            for (int k = 0; k < (int)NodeKind::Count; ++k) {
-                const NodeKind kind = (NodeKind)k;
+            auto& filter = m_placement.addNodeSearch;
+            if (ImGui::IsWindowAppearing()) {
+                filter[0] = 0;
+                ImGui::SetKeyboardFocusHere();
+            }
+            ImGui::SetNextItemWidth(-1);
+            const bool enter = ImGui::InputTextWithHint(
+                "##findNode", "Search nodes or categories", filter, sizeof filter,
+                ImGuiInputTextFlags_EnterReturnsTrue);
+            const char* lastCat = nullptr;
+            for (int k = 0; k < int(NodeKind::Count); ++k) {
+                const auto kind = NodeKind(k);
+                std::string label = DisplayName(kind);
+                if (label.starts_with("placement.")) {
+                    label.erase(0, 10);
+                    if (!label.empty() && label[0] >= 'a' && label[0] <= 'z')
+                        label[0] = char(label[0] - 'a' + 'A');
+                }
+                if (kind == NodeKind::Mul)
+                    label = "Multiply";
+                else if (kind == NodeKind::EcotopeMask)
+                    label = "Painted ecotope mask";
+                else if (kind == NodeKind::PointCloud)
+                    label = "Point cloud";
+                if (!MatchesNodeSearch(kind, label, filter))
+                    continue;
+                const bool first = !lastCat;
                 const char* cat = NodeKindCategory(kind);
-                if (cat != lastCat) {
-                    if (k > 0)
+                if (first || std::string_view(cat) != lastCat) {
+                    if (!first)
                         ImGui::Separator();
                     ImGui::TextDisabled("%s", cat);
                     lastCat = cat;
                 }
-                char addLabel[64];
-                // ## suffix: the visible name stays clean while the ID can
-                // never collide even if two kinds ever share a name.
-                std::snprintf(addLabel, sizeof(addLabel), "%s##addnode%d", DisplayName(kind), k);
-                if (ImGui::MenuItem(addLabel)) {
+                ImGui::PushID(k);
+                const bool add = ImGui::Selectable(label.c_str(), first && filter[0]);
+                ImGui::PopID();
+                if (add || (enter && first)) {
+                    // The pointer can travel across the menu or scroll before selection.
+                    const ImVec2 at = ImGui::GetMousePosOnOpeningCurrentPopup();
                     m_placement.pushUndo();
-                    const uint32_t nid =
-                        doc->addNode(kind,
-                                     mouse.x - origin.x - m_placement.pan[0] - kNodeW * 0.5f,
-                                     mouse.y - origin.y - m_placement.pan[1] - 20.0f);
-                    m_placement.selected = (int)nid;
+                    const auto nid = doc->addNode(kind,
+                        at.x - origin.x - m_placement.pan[0] - kNodeW * 0.5f,
+                        at.y - origin.y - m_placement.pan[1] - 20.f);
+                    m_placement.selected = int(nid);
+                    m_placement.selectedLink = -1;
                     MarkPlacementDirty();
                     AutosaveTour();
+                    ImGui::CloseCurrentPopup();
+                    break;
                 }
             }
+            if (!lastCat)
+                ImGui::TextDisabled("No matching nodes");
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+                ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
         // Delete key. Focus may sit anywhere in this window hierarchy:
@@ -862,7 +899,7 @@ void EditorApp::DrawPlacementGraph() {
             }
         }
         ImGui::SetCursorScreenPos(ImVec2(origin.x + 8.0f, origin.y + 8.0f));
-        ImGui::TextDisabled("drag pins to link - MMB/wheel: pan - RMB: add - Del: remove");
+        ImGui::TextDisabled("drag pins to link - MMB/wheel: pan - Tab/RMB: add - Del: remove");
     }
     ImGui::EndChild();
     ImGui::SameLine();

@@ -167,6 +167,12 @@ void TestPlacementAudio() {
 }
 
 void TestScaffoldCompiles() {
+    Check(MatchesNodeSearch(NodeKind::Slope, "Slope", "sLoPe field") &&
+              MatchesNodeSearch(NodeKind::RayWorld, "RT world", "RT wOr") &&
+              MatchesNodeSearch(NodeKind::Mul, "mul", "multiply") &&
+              MatchesNodeSearch(NodeKind::Density, "Density", "") &&
+              !MatchesNodeSearch(NodeKind::Noise, "Noise", "noise terrain"),
+          "pe.palette.label-category-alias");
     GraphDoc doc;
     BuildDefaultGraph(doc);
     Check(doc.nodes.size() == 7, "pe.scaffold.node-count");

@@ -689,6 +689,35 @@ const char* NodeKindName(NodeKind k) {
     const dg::NodeType* t = PlacementType(k);
     return t ? t->name.c_str() : "?";
 }
+bool MatchesNodeSearch(NodeKind kind, std::string_view label, std::string_view query) {
+    if (query.empty())
+        return true;
+    auto fold = [](std::string_view input) {
+        std::string result(input);
+        for (auto& ch : result)
+            if (ch >= 'A' && ch <= 'Z')
+                ch = char(ch - 'A' + 'a');
+        return result;
+    };
+    std::string terms = std::string(label) + " " + NodeKindName(kind) + " " + NodeKindCategory(kind);
+    if (kind == NodeKind::Mul)
+        terms += " multiply";
+    if (kind == NodeKind::Prototypes)
+        terms += " prototype collection";
+    if (kind == NodeKind::EcotopeMask)
+        terms += " paint mask";
+    terms = fold(terms);
+    while (!query.empty()) {
+        const auto end = query.find_first_of(" \t");
+        if (terms.find(fold(query.substr(0, end))) == std::string::npos)
+            return false;
+        if (end == query.npos)
+            break;
+        query.remove_prefix(end + 1);
+    }
+    return true;
+}
+
 const char* NodeKindCategory(NodeKind k) {
     const dg::NodeType* t = PlacementType(k);
     return t ? t->category.c_str() : "?";
