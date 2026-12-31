@@ -14,20 +14,54 @@ file(GLOB_RECURSE EDITOR_SOURCES CONFIGURE_DEPENDS
     src/*.h
 )
 
+# Batch and interactive hosts share authoring code. Keep the CPU library
+# explicitly enumerated so a new panel cannot enter a headless build via glob.
+add_library(EditorCore STATIC core/session.cpp src/editor_dg.cpp)
+target_include_directories(EditorCore PUBLIC core src)
+target_link_libraries(EditorCore PUBLIC engine source_import project_pipeline)
+
+add_library(EditorCookieGpu STATIC core/fixture_capture.cpp)
+target_include_directories(EditorCookieGpu PUBLIC core)
+target_link_libraries(EditorCookieGpu PUBLIC engine)
+
+add_executable(EditorHeadless headless/main.cpp headless/cookie.cpp)
+target_link_libraries(EditorHeadless PRIVATE EditorCore EditorCookieGpu artifact_cache volk)
+set_target_properties(EditorHeadless PROPERTIES OUTPUT_NAME editorheadless
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+tourmaline_stage_sdl3(EditorHeadless)
+tourmaline_assert_no_vulkan_import(EditorHeadless)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_target_properties(EditorHeadless PROPERTIES BUILD_RPATH "\$ORIGIN" INSTALL_RPATH "\$ORIGIN")
+endif()
+add_custom_command(TARGET EditorHeadless POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:KTX::ktx>" "$<TARGET_FILE:OptickCore>" "$<TARGET_FILE_DIR:EditorHeadless>")
+if(TARGET EngineScene_shaders)
+    # The only shader the optional fixture pass needs. No editor UI asset staging.
+    add_custom_target(EditorCookieShader
+        DEPENDS "${CMAKE_BINARY_DIR}/content/shaders/fixture_cookie.vert.hlsl.spv")
+    add_dependencies(EditorHeadless EditorCookieShader)
+endif()
+if(TARGET vulkan_headers_iface)
+    target_link_libraries(EditorHeadless PRIVATE vulkan_headers_iface)
+endif()
+
+list(REMOVE_ITEM EDITOR_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/editor_dg.cpp")
+
 # The CPU persistence fixture exercises the same command, replay and save
 # code as the real editor, without compiling the editor twice.
 list(REMOVE_ITEM EDITOR_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
-add_library(EditorCore OBJECT ${EDITOR_SOURCES})
-target_link_libraries(EditorCore PUBLIC tourmaline_thumbnails)
+add_library(EditorGui OBJECT ${EDITOR_SOURCES})
+target_link_libraries(EditorGui PUBLIC EditorCore EditorCookieGpu tourmaline_thumbnails)
 add_executable(Editor src/main.cpp)
-target_link_libraries(Editor PRIVATE EditorCore)
+target_link_libraries(Editor PRIVATE EditorGui)
 # Only this panel accesses an opt-in authoring workspace. No game host or
 # normal project save depends on a running service or its wire bindings.
 if(TARGET world_repository)
-    target_link_libraries(EditorCore PUBLIC world_repository)
+    target_link_libraries(EditorGui PUBLIC world_repository)
     set_property(SOURCE src/editor_level_pages.cpp APPEND PROPERTY COMPILE_DEFINITIONS TOURMALINE_LEVEL_PAGES=1)
     if(TARGET world_repository_ipc)
-        target_link_libraries(EditorCore PUBLIC world_repository_ipc)
+        target_link_libraries(EditorGui PUBLIC world_repository_ipc)
         set_property(SOURCE src/editor_level_pages.cpp APPEND PROPERTY COMPILE_DEFINITIONS TOURMALINE_WORLD_SERVICE=1)
     endif()
 endif()
@@ -44,15 +78,15 @@ add_library(tourmaline_editor_entry INTERFACE)
 add_library(tourmaline::editor_entry ALIAS tourmaline_editor_entry)
 target_include_directories(tourmaline_editor_entry INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(EditorCore PUBLIC tourmaline_editor_entry)
+target_link_libraries(EditorGui PUBLIC tourmaline_editor_entry)
 
 include(GameEntry.cmake)
 
-target_compile_definitions(EditorCore PUBLIC ENGINE_VULKAN)
+target_compile_definitions(EditorGui PUBLIC ENGINE_VULKAN)
 
 # The engine exports DS_DEBUG_VIZ with its public WorldRenderer layout.
 # Do not maintain a second definition here.
-target_include_directories(EditorCore
+target_include_directories(EditorGui
     PUBLIC
         ${CMAKE_SOURCE_DIR}/external/clay
         ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -81,11 +115,11 @@ option(TOURMALINE_EDITOR_CGAL_INTERSECTIONS
     "Enable CGAL GPL/commercial mesh intersection tools in Editor" OFF)
 if(TOURMALINE_EDITOR_CGAL_INTERSECTIONS)
     find_package(CGAL 6.2 REQUIRED)
-    target_link_libraries(EditorCore PUBLIC CGAL::CGAL)
-    target_compile_definitions(EditorCore PUBLIC TOURMALINE_EDITOR_WITH_CGAL=1)
+    target_link_libraries(EditorGui PUBLIC CGAL::CGAL)
+    target_compile_definitions(EditorGui PUBLIC TOURMALINE_EDITOR_WITH_CGAL=1)
 endif()
 
-target_link_libraries(EditorCore
+target_link_libraries(EditorGui
     PUBLIC
         engine
         source_import
@@ -112,9 +146,9 @@ target_link_libraries(EditorCore
 # on this link line - every other target (App, the tests, the tools) already
 # links it that way.
 if(TARGET Vulkan::Headers) # CMake 3.24+, header-only interface target
-    target_link_libraries(EditorCore PUBLIC Vulkan::Headers)
+    target_link_libraries(EditorGui PUBLIC Vulkan::Headers)
 elseif(Vulkan_INCLUDE_DIRS)
-    target_include_directories(EditorCore PUBLIC ${Vulkan_INCLUDE_DIRS})
+    target_include_directories(EditorGui PUBLIC ${Vulkan_INCLUDE_DIRS})
 endif()
 # The gate at the exact site that broke (cmake/VulkanLinkGuard.cmake): fails
 # the CONFIGURE if anything - here, transitively through the engine's volk -
@@ -126,7 +160,7 @@ if(WIN32)
     # main.cpp crash stack writer (SymFromAddr/SymGetLineFromAddr64);
     # the Linux counterpart uses glibc's execinfo backtrace (in libc).
     target_link_libraries(Editor PRIVATE Dbghelp)
-    target_link_libraries(EditorCore PUBLIC ole32 uuid ws2_32)
+    target_link_libraries(EditorGui PUBLIC ole32 uuid ws2_32)
 endif()
 
 set_target_properties(Editor PROPERTIES

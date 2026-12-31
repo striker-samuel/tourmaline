@@ -8,6 +8,7 @@
 // boundary (CmdToTour / TourToCmd).
 
 #include "editor_app.h"
+#include "edit_history.h"
 #include "editor_brush_trace.h"
 #include "editor_hierarchy.h"
 #include "editor_layered_asset.h"
@@ -3824,9 +3825,7 @@ void EditorApp::AppendHistory(EditCmd&& c) {
     // commands. Once discarded, that checkpoint is no longer reachable.
     if (m_tourSavedCursor && *m_tourSavedCursor > m_historyCursor)
         m_tourSavedCursor.reset();
-    m_history.erase(m_history.begin() + m_historyCursor, m_history.end());
-    m_history.push_back(std::move(c));
-    m_historyCursor = m_history.size();
+    AppendEdit(m_history, m_historyCursor, std::move(c));
     ExpireUndo(m_history.data(), m_historyCursor);
 }
 

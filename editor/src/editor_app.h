@@ -119,6 +119,7 @@
 #include "ui/panel_windows.h"
 
 namespace editor {
+struct FixtureCapture;
 namespace ui {
 struct Rect;
 enum class PaletteAction : int;
@@ -3144,7 +3145,6 @@ class EditorApp : public tour::App {
     // during tour replay (the tour's records replay there).
     bool ImportCookieTexture(const std::string& cookieRef, bool refresh = false);
     void DrawFixtureCookie(uint32_t node);
-    struct FixtureCapture;
     std::shared_ptr<FixtureCapture> m_fixtureCapture;
     void RecordFixtureCookie();
     void FinishFixtureCookie();
