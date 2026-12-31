@@ -156,6 +156,17 @@ class TerrainBridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "terrain.meta"):
             bridge.import_maps(self.root, self.folder)
 
+    def test_transient_directory_lock_retries_only_for_fresh_output(self):
+        locked = PermissionError("locked")
+        locked.winerror = 5
+        with patch.object(Path, "rename", side_effect=[locked, None]) as rename:
+            bridge.publish_directory(self.root, self.folder)
+            self.assertEqual(rename.call_count, 2)
+        with patch.object(Path, "rename", side_effect=locked) as rename:
+            with self.assertRaises(PermissionError):
+                bridge.publish_directory(self.folder, self.root)
+            self.assertEqual(rename.call_count, 1)
+
     def test_failed_publication_rolls_back(self):
         bridge.export_maps(self.root, self.folder, ["coverage"])
         before = self.snapshot()

@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import time
 
 import numpy as np
 from PIL import Image
@@ -21,6 +22,19 @@ from PIL import Image
 MASKS = ("blend", "attribute_g", "attribute_b", "coverage")
 LAYERS = ("height", *MASKS)
 MANIFEST = "terrain-bridge.json"
+
+
+def publish_directory(stage, destination):
+    """Retry transient Windows directory locks without replacing an existing target."""
+    for attempt in range(6):
+        try:
+            stage.rename(destination)
+            return
+        except PermissionError as exc:
+            if (getattr(exc, "winerror", None) not in (5, 32) or
+                    destination.exists() or attempt == 5):
+                raise
+            time.sleep(.02 * (attempt + 1))
 
 
 def digest(data):
@@ -154,7 +168,7 @@ def export_maps(source, folder, layers=LAYERS, region=None, flip_z=False, metres
                                             min_x=world["originX"] + tx * pitch,
                                             min_z=world["originZ"] + tz * pitch)
         save_manifest(stage / MANIFEST, data)
-        stage.rename(folder)
+        publish_directory(stage, folder)
     return data["layers"]
 
 
@@ -281,7 +295,7 @@ def import_maps(source, folder, layers=None, dry_run=False, *, patch_out=None, r
                 raise ValueError("Exchange or terrain changed since review. Review again")
             if not changed:
                 raise ValueError("The exchange has no changed tiles")
-            stage.rename(patch_out)
+            publish_directory(stage, patch_out)
         elif changed and not dry_run:
             backup = publish(source, folder, stage, changed, data, original)
     return dict(dry_run=dry_run, changed_pixels=counts, tiles=list(changed), backup=backup,
