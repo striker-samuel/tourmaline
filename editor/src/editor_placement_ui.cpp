@@ -648,6 +648,9 @@ void EditorApp::DrawPlacementGraph() {
                 }
             }
         }
+        std::optional<WireTargets> targets;
+        if (m_placement.linkFrom >= 0)
+            targets.emplace(*doc, uint32_t(m_placement.linkFrom), m_placement.linkFromPin);
         // Link-drag temp wire.
         if (m_placement.linkFrom >= 0) {
             const PNode* a = doc->find((uint32_t)m_placement.linkFrom);
@@ -730,25 +733,57 @@ void EditorApp::DrawPlacementGraph() {
                 ImGui::InvisibleButton(
                     ("##pin" + std::to_string(nid) + "i" + std::to_string(k)).c_str(),
                     ImVec2(16, 16));
-                // The source owns the active ImGui ID until release. Test a
-                // clipped drop target independently of that ID and draw order.
-                if (m_placement.linkFrom >= 0 &&
-                    ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
-                    ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax())) {
+                if (!targets || m_placement.linkFrom < 0)
+                    continue;
+                using Hint = WireTargets::Hint;
+                const auto hint = targets->hint(nid, ins[k]);
+                const bool valid = hint == Hint::Connect || hint == Hint::Replace;
+                if (valid)
                     dl->AddCircle(pc, 8.f, IM_COL32_WHITE, 12, 1.5f);
-                    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-                        const auto result = m_placement.wire(nid,
-                                                             ins[k].name,
+                // The source owns the active ID until release. Hit-test independently.
+                if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) ||
+                    !ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()))
+                    continue;
+                if (!valid && hint != Hint::Same) {
+                    const auto red = IM_COL32(255, 135, 125, 255);
+                    dl->AddLine({pc.x - 6, pc.y - 6}, {pc.x + 6, pc.y + 6}, red, 2.f);
+                    dl->AddLine({pc.x + 6, pc.y - 6}, {pc.x - 6, pc.y + 6}, red, 2.f);
+                }
+                switch (hint) {
+                case Hint::Connect:
+                    ImGui::SetTooltip("Connect to %s", ins[k].name);
+                    break;
+                case Hint::Replace:
+                    ImGui::SetTooltip("Replace the current %s wire", ins[k].name);
+                    break;
+                case Hint::Same:
+                    ImGui::SetTooltip("Already connected");
+                    break;
+                case Hint::Cycle:
+                    ImGui::SetTooltip("This connection would feed back into itself.");
+                    break;
+                case Hint::Terminal:
+                    ImGui::SetTooltip("%s", ins[k].type == PinType::Instances
+                        ? "Audio needs instances from a Layer."
+                        : "Connect Accept directly to Layer density.");
+                    break;
+                case Hint::WrongType:
+                    ImGui::SetTooltip("%s needs %s. This output supplies %s.", ins[k].name,
+                                      PinTypeName(ins[k].type),
+                                      targets->type ? PinTypeName(*targets->type) : "no value");
+                    break;
+                }
+                if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                    if (valid && !ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                        const auto result = m_placement.wire(nid, ins[k].name,
                                                              uint32_t(m_placement.linkFrom),
                                                              m_placement.linkFromPin);
                         if (result == WireEdit::Changed)
                             AutosaveTour();
-                        else if (result == WireEdit::InvalidPin)
-                            Log("Placement pins are incompatible.");
-                        else if (result == WireEdit::InvalidGraph)
-                            Log("Placement connection would create a cycle or invalid graph.");
-                        m_placement.linkFrom = -1;
+                        else
+                            Log("Placement wiring unchanged. Check the graph and try again.");
                     }
+                    m_placement.linkFrom = -1;
                 }
             }
             for (size_t k = 0; k < outs.size(); ++k) {

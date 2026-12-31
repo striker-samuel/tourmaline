@@ -919,6 +919,46 @@ uint32_t GraphDoc::addLink(uint32_t from,
     links[l.id] = l;
     return l.id;
 }
+WireTargets::WireTargets(const GraphDoc& doc, uint32_t from, const std::string& pin)
+    : graph(doc), source(from), output(pin) {
+    const auto* node = graph.find(source);
+    if (!node)
+        return;
+    for (const auto& p : NodeOutputs(node->kind))
+        if (p.name == output)
+            type = p.type;
+    std::unordered_map<uint32_t, std::vector<uint32_t>> inputs;
+    for (const auto& [id, link] : graph.links)
+        inputs[link.to].push_back(link.from);
+    std::vector<uint32_t> todo{source};
+    while (!todo.empty()) {
+        const auto id = todo.back();
+        todo.pop_back();
+        if (!upstream.insert(id).second)
+            continue;
+        if (const auto it = inputs.find(id); it != inputs.end())
+            todo.insert(todo.end(), it->second.begin(), it->second.end());
+    }
+}
+
+WireTargets::Hint WireTargets::hint(uint32_t target, const PinDef& input) const {
+    const auto* node = graph.find(target);
+    if (!node || !type || *type != input.type)
+        return Hint::WrongType;
+    if (upstream.contains(target))
+        return Hint::Cycle;
+    const auto kind = graph.find(source)->kind;
+    if (kind == NodeKind::Accept && node->kind != NodeKind::Layer)
+        return Hint::Terminal;
+    if ((node->kind == NodeKind::Soundscape || node->kind == NodeKind::AudioEmitter) &&
+        kind != NodeKind::Layer)
+        return Hint::Terminal;
+    const auto* old = graph.inputLink(target, input.name);
+    if (!old)
+        return Hint::Connect;
+    return old->from == source && old->fromPin == output ? Hint::Same : Hint::Replace;
+}
+
 bool GraphDoc::removeLink(uint32_t id) {
     return links.erase(id) > 0;
 }

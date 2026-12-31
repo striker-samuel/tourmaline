@@ -531,6 +531,23 @@ void TestRewire() {
     g->addLink(src, "out", a, "a");
     const auto before = *g;
     e.preview.dirty = false;
+    using Hint = WireTargets::Hint;
+    const PinDef field{"a", PinType::Field};
+    Check(WireTargets(*g, b, "out").hint(a, field) == Hint::Cycle &&
+              WireTargets(*g, domain, "domain").hint(a, field) == Hint::WrongType &&
+              WireTargets(*g, src, "out").hint(a, field) == Hint::Same &&
+              WireTargets(*g, src, "out").hint(b, field) == Hint::Replace &&
+              WireTargets(*g, src, "out").hint(b, {"b", PinType::Field}) == Hint::Connect &&
+              WireTargets(*g, 3, "out").hint(b, field) == Hint::Terminal,
+          "pe.wire.predict-drop");
+    {
+        GraphDoc audio;
+        const auto clouds = audio.addNode(NodeKind::Clouds, 0, 0);
+        const auto emitter = audio.addNode(NodeKind::AudioEmitter, 0, 0);
+        Check(WireTargets(audio, clouds, "instances").hint(
+                  emitter, {"source", PinType::Instances}) == Hint::Terminal,
+              "pe.wire.audio-requires-layer");
+    }
     Check(e.wire(a, "a", src, "out") == WireEdit::Unchanged &&
               e.wire(a, "a", domain, "domain") == WireEdit::InvalidPin &&
               e.wire(a, "missing", src, "out") == WireEdit::InvalidPin &&
