@@ -512,6 +512,18 @@ set_target_properties(GiTests PROPERTIES
 
 add_test(NAME gi_tests COMMAND GiTests)
 
+add_executable(CookAtlasCheck check_cook_atlas.cpp)
+target_link_libraries(CookAtlasCheck PRIVATE CookLib engine source_import)
+set_target_properties(CookAtlasCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+tourmaline_stage_sdl3(CookAtlasCheck)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME cook_lighting_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_cook_lighting.py"
+        "$<TARGET_FILE:Import>" "$<TARGET_FILE:Cook>" "$<TARGET_FILE:CookAtlasCheck>")
+    set_tests_properties(cook_lighting_cli PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
 add_executable(ReferenceSceneTests test_reference_scene.cpp)
 target_link_libraries(ReferenceSceneTests PRIVATE engine)
 set_target_properties(ReferenceSceneTests PROPERTIES
