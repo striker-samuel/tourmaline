@@ -11,6 +11,7 @@
 // double bookkeeping.
 
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -92,6 +93,35 @@ static_assert(sizeof(ClusterConstants) == 80);
 // The static registration surface: plain data, one instance owned by the
 // app renderer. Frozen after UploadStaticData, safe to share across frames.
 struct StaticGeometry {
+    struct StreamKey {
+        uint64_t page;
+        uint32_t index, generation, vertex;
+        bool operator==(const StreamKey&) const = default;
+        struct Hash {
+            size_t operator()(const StreamKey& k) const {
+                return size_t(k.page * 16777619u + k.generation * 31u + k.index) ^ k.vertex;
+            }
+        };
+    };
+    struct Counts {
+        size_t indices = 0, clusters = 0, vertices = 0, triangles = 0, meshes = 0;
+        bool fits(const Counts& cap) const {
+            return indices <= cap.indices && clusters <= cap.clusters && vertices <= cap.vertices &&
+                   triangles <= cap.triangles && meshes <= cap.meshes;
+        }
+    };
+    Counts counts() const {
+        return {filterIndices.size(),
+                clusters.size(),
+                meshletVertices.size(),
+                meshletTriangles.size(),
+                meshes.size()};
+    }
+    // A page departure changes only the live world mappings. Old table
+    // entries are immutable until the next full, flight-safe compaction.
+    std::unordered_map<StreamKey, uint32_t, StreamKey::Hash> registrations;
+    Counts capacity{};
+    bool streaming = false;
     std::vector<uint32_t> filterIndices;    // cluster-ordered global vertex ids
     std::vector<uint32_t> meshletVertices;  // unique vertex windows (global ids)
     std::vector<uint32_t> meshletTriangles; // 3 packed u8 local ids per uint
@@ -151,6 +181,10 @@ void ResetStaticRegistrations(StaticGeometry& s);
 // draw). This is the static-geometry OWNER's registration walk — it no longer
 // lives on the legacy GfxRenderer.
 void RegisterWorldMeshes(StaticGeometry& s, const tour::World& world);
+void RefreshStreamedMeshes(StaticGeometry& s,
+                           const tour::World& world,
+                           smvk::ResourceManager& ctx,
+                           smvk::RenderGraph& rg);
 
 // ---- world-mesh -> gfx-mesh identity (the canonical lookup surface) ----
 [[nodiscard]] inline uint32_t GfxMeshForWorldMesh(const StaticGeometry& s, uint32_t worldMesh) {

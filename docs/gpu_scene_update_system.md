@@ -107,6 +107,30 @@ camera radius, with a bias against loading behind the viewer. It leaves
 the scene beyond 1.25 times that radius, regardless of view direction.
 The render thread removes its nodes and draw records immediately.
 
+### Streaming cooked districts
+
+A district reads its directly referenced mesh primitives and their
+cooked LOD siblings from the shared pool. Import-local group numbers can
+repeat across sources. The primitive URI identifies a chain. The pinned
+entry owns the shared lighting registry. A published entry strips the
+terminal content digest when matching its baked lighting prefix.
+
+For a partitioned pak, set a positive `TOURMALINE_MAP_STREAMING_RADIUS`
+in metres to override the scene provider's interest radius. Without a
+positive override the provider keeps its own radius. Map streaming has
+a separate 512 m default. With `TOURMALINE_HITCH_LOG` enabled, look for
+`[Districts]` rows with frame, radius, loaded counts and staged bytes.
+Replay both directions and check the worst frame as well as p95. A
+short burst of page arrivals can be invisible in the percentile.
+
+Static instances within a page can share the same mesh location. Their
+transforms, materials and culling decisions remain independent. The
+GPU scene leaves one eighth of each populated table as append space
+where possible. A new page lifetime cannot alias an earlier occupant's
+meshlet ranges. A warm return can use the existing registration. When
+a table fills, the renderer registers the active set again and retires
+the old allocation through the frame fences.
+
 ### Returning to a district
 
 The streamer keeps up to eight inactive pages in order of retirement.
@@ -385,7 +409,7 @@ setting. These environment settings also apply to the editor.
 | `TOURMALINE_MEM_STATIC_INDEX_MB` | MiB | static index arena allocation (4 B/index). |
 | `TOURMALINE_MEM_STATIC_LIGHTMAP_MB` | MiB | optional lightmap stream arena (deprecated; usually 0). |
 | `TOURMALINE_GEOMETRY_BUDGET_MB` | MiB | **resident geometry budget** (vertices) for the streamer; `0` = auto (85% of the vertex arena). Converted `MiB × 1024² / 16` → vertices. |
-| `TOURMALINE_MAP_STREAMING_RADIUS` | metres | page-streamer interest radius (default 512). |
+| `TOURMALINE_MAP_STREAMING_RADIUS` | metres | Map interest radius (default 512). Positive values also override the district radius. |
 | `TOURMALINE_COARSE_ONLY` | flag | load only the entry scene's coarse LOD; no fine pages stream in. |
 
 The memory arenas are read **at allocation time** from

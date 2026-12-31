@@ -329,7 +329,7 @@ struct World {
     }
 
     // In-place draw/cull refresh, never the destructive cluster fold.
-    void RefreshRuntimeSceneCaches();
+    void RefreshRuntimeSceneCaches(bool streamedBatch = false);
     // Legacy ResolveAndFixup currently invalidates game nodes; this
     // pending 6c migration is an explicit limitation of this slice.
     std::unordered_set<::tour::NodeHandle> gameNodes_;

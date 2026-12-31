@@ -4,6 +4,7 @@
 #pragma once
 
 #include <Engine/Memory/linear_vector.h>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <span>
@@ -85,6 +86,12 @@ struct WorldPage {
     // ctx may be nullptr for GPU-less offline clusters (see SetOfflineMode);
     // any GPU upload with a null context is a programming error.
     explicit WorldPage(smvk::ResourceManager* ctx);
+    // A parked page keeps its identity. A worker can construct a new page
+    // at a retired page's address with identical handle generations.
+    const uint64_t lifetimeId = [] {
+        static std::atomic<uint64_t> next{1};
+        return next.fetch_add(1, std::memory_order_relaxed);
+    }();
     ~WorldPage();
     WorldPage(const WorldPage&) = delete;
     WorldPage& operator=(const WorldPage&) = delete;

@@ -22,6 +22,7 @@
 #include <imgui.h>
 
 #include <Engine/Asset/appmanifest.h>
+#include <Engine/Asset/asset_plan.h>
 #include <Engine/Asset/candidate_notes.h>
 #include <Engine/Asset/cluster_serializer.h> // ListPakScenes (the discovery lane's entry pick)
 #include <Engine/Asset/pak_pager.h>
@@ -503,6 +504,10 @@ int RunPakApp(PakAppConfig cfg) {
         element->SetSettingsRegistry(LoadSessionSettings(session->Registry(), cfg.cli.noVfs));
         tour::WorldRenderer& renderer = element->Renderer();
         renderer.SetSceneId(sceneId);
+        if (!cfg.cli.project.empty())
+            renderer.SetPageBakeStem(tour::PakBakeStem(launchPaks[entryPakIndex]));
+        else if (cfg.cli.sceneId.empty())
+            renderer.SetPageBakeStem(tour::PakBakeStem(cfg.cli.pakPath));
         auto notes = std::make_shared<tour::notes::List>();
         renderer.SetSettingsUi(
             [notes, reading = tour::notes::Reading{}](

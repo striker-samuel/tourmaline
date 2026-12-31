@@ -65,6 +65,9 @@ struct MeshPlanRef {
 // Plain names return an empty string.
 [[nodiscard]] std::string PakContentDigest(const std::string& fileName);
 
+// The cooker names shared lighting before publishing the immutable package.
+[[nodiscard]] std::string PakBakeStem(const std::string& fileName);
+
 // The generator and runtime fold manifest filenames in mount order,
 // excluding only the content digest so payload-only updates stay compatible.
 [[nodiscard]] std::string FoldPakLayouts(const std::string* pakNames,

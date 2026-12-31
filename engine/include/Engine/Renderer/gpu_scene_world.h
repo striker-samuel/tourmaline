@@ -144,7 +144,7 @@ class SceneRegistry {
     using InstanceId = Handle<Instance>;
     [[nodiscard]] InstanceId Find(SourceKey key) const {
         auto it = instances_.find(key);
-        return it == instances_.end() ? InstanceId{} : it->second;
+        return it == instances_.end() ? InstanceId{} : it->second.id;
     }
     [[nodiscard]] uint32_t LiveCount() const {
         return static_cast<uint32_t>(instances_.size());
@@ -163,8 +163,8 @@ class SceneRegistry {
     }
     void Clear(RenderDatabase& db) {
         for (const auto& kv : instances_) {
-            retired_.push_back(kv.second);
-            (void)db.instances.Erase(kv.second);
+            retired_.push_back(kv.second.id);
+            (void)db.instances.Erase(kv.second.id);
         }
         for (auto& kv : meshes_)
             EraseMesh(kv.second, db);
@@ -316,7 +316,7 @@ class SceneRegistry {
         auto it = instances_.find(key);
         if (it == instances_.end())
             return false;
-        return UpdateBound(it->second, model, db);
+        return UpdateBound(it->second.id, model, db);
     }
 
     [[nodiscard]] bool UpdateBound(InstanceId id, const glm::dmat4& model, RenderDatabase& db) {
@@ -353,13 +353,15 @@ class SceneRegistry {
                         std::span<InstanceId> bindings = {}) {
         std::fill(bindings.begin(), bindings.end(), InstanceId{});
         SyncStats stats{};
-        std::unordered_set<SourceKey, SourceKeyHash> seen, usedMeshes;
-        seen.reserve(sources.size());
-        usedMeshes.reserve(sources.size());
+        // A district change can leave hundreds of thousands of instances
+        // untouched. Mark their existing records instead of building two
+        // temporary hash sets and allocating a node per instance.
         for (const SourceRecord& r : sources) {
-            if (!r.instance.registration || !r.mesh.registration || !seen.insert(r.instance).second)
-                continue; // stale or duplicate source mapping
-            usedMeshes.insert(r.mesh);
+            if (!r.instance.registration || !r.mesh.registration)
+                continue;
+            auto it = instances_.find(r.instance);
+            if (it != instances_.end() && it->second.seen)
+                continue;
             auto mesh = meshes_.find(r.mesh);
             if (mesh == meshes_.end()) {
                 // Placeholder deliberately advertises NO resident LOD.
@@ -370,60 +372,70 @@ class SceneRegistry {
                 mesh = meshes_.emplace(r.mesh, MeshState{handle, {}, {}, 0}).first;
                 ++stats.meshesCreated;
             }
+            mesh->second.seen = true;
             Instance data{};
             SetTransform(data, r.globalModel);
             data.localSphere = r.localSphere; // LOD0 sphere only
             data.refs =
                 glm::uvec4(mesh->second.id.slot, mesh->second.id.generation, r.material, r.flags);
             data.userData = r.userData;
-            auto it = instances_.find(r.instance);
             if (it == instances_.end()) {
                 auto handle = db.instances.Insert(data);
                 if (handle) {
                     if (r.worldNode < bindings.size())
                         bindings[r.worldNode] = handle;
-                    instances_.emplace(r.instance, handle);
+                    instances_.emplace(r.instance, InstanceState{handle, true});
                     changed_.push_back(handle);
                     ++stats.created;
                 }
             } else {
                 if (r.worldNode < bindings.size())
-                    bindings[r.worldNode] = it->second;
-                const Instance* old = db.instances.Get(it->second);
+                    bindings[r.worldNode] = it->second.id;
+                it->second.seen = true;
+                const Instance* old = db.instances.Get(it->second.id);
                 if (old && std::memcmp(old, &data, sizeof(data)) != 0 &&
-                    db.instances.Update(it->second, data)) {
-                    changed_.push_back(it->second);
+                    db.instances.Update(it->second.id, data)) {
+                    changed_.push_back(it->second.id);
                     ++stats.updated;
                 }
             }
         }
         for (auto it = instances_.begin(); it != instances_.end();) {
-            if (!seen.contains(it->first)) {
-                retired_.push_back(it->second);
-                (void)db.instances.Erase(it->second);
+            if (!it->second.seen) {
+                retired_.push_back(it->second.id);
+                (void)db.instances.Erase(it->second.id);
                 it = instances_.erase(it);
                 ++stats.retired;
-            } else
+            } else {
+                it->second.seen = false;
                 ++it;
+            }
         }
         for (auto it = meshes_.begin(); it != meshes_.end();) {
-            if (!usedMeshes.contains(it->first)) {
+            if (!it->second.seen) {
                 EraseMesh(it->second, db);
                 it = meshes_.erase(it);
                 ++stats.meshesRetired;
-            } else
+            } else {
+                it->second.seen = false;
                 ++it;
+            }
         }
         return stats;
     }
 
   private:
+    struct InstanceState {
+        InstanceId id;
+        bool seen = false;
+    };
     struct MeshState {
         Handle<Mesh> id{};
         std::array<Handle<Lod>, 16> lods{};
         std::array<std::array<Handle<Submesh>, kMaxSubmeshesPerLod>, 16> submeshes{};
         std::array<uint32_t, 16> surfaceCounts{}; // authored surface count per LOD
         uint32_t count = 0;
+        bool seen = false;
     };
     static void EraseMesh(MeshState& state, RenderDatabase& db) {
         for (uint32_t i = 0; i < state.count; ++i) {
@@ -436,7 +448,7 @@ class SceneRegistry {
     }
     std::vector<InstanceId> changed_;
     std::vector<InstanceId> retired_;
-    std::unordered_map<SourceKey, InstanceId, SourceKeyHash> instances_;
+    std::unordered_map<SourceKey, InstanceState, SourceKeyHash> instances_;
     std::unordered_map<SourceKey, MeshState, SourceKeyHash> meshes_;
 };
 
@@ -556,10 +568,14 @@ class WorldSynchronizer {
                         isCellNode[nodes[rec.hierarchyStart + k]] = 1;
                 }
             }
+            // The same mesh often appears in thousands of draw items.
+            // Collect once per live world slot before sorting by source.
+            const size_t maxMeshes = std::min<size_t>(world.meshLocations.size(), maxRecords);
+            std::vector<uint8_t> collected(world.meshLocations.size());
             auto* scratchMeshes =
-                maxRecords ? static_cast<MeshSourceEntry*>(smvk::FrameArena().Allocate(
-                                 maxRecords * sizeof(MeshSourceEntry), alignof(MeshSourceEntry)))
-                           : nullptr;
+                maxMeshes ? static_cast<MeshSourceEntry*>(smvk::FrameArena().Allocate(
+                                maxMeshes * sizeof(MeshSourceEntry), alignof(MeshSourceEntry)))
+                          : nullptr;
             size_t recordCount = 0;
             userDataBindings_.clear();
             hasVegetation_ = false;
@@ -604,8 +620,11 @@ class WorldSynchronizer {
                     record.blockOrder = blockNodes_[item.node].order;
                 record.instance = key;
                 record.mesh = {owner->second, loc.handle.index(), loc.handle.gen()};
-                std::construct_at(scratchMeshes + meshCount++,
-                                  MeshSourceEntry{record.mesh, item.mesh});
+                if (!collected[item.mesh]) {
+                    collected[item.mesh] = 1;
+                    std::construct_at(scratchMeshes + meshCount++,
+                                      MeshSourceEntry{record.mesh, item.mesh});
+                }
                 record.globalModel = tour::GlobalTransformDouble(world.m_hierarchy, item.node);
                 record.material = item.material; // interim World index
                 record.userData = world.ResolvedItemUserData(item);

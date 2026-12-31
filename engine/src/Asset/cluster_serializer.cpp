@@ -3293,7 +3293,10 @@ static std::unique_ptr<::tour::WorldPage> ReadCluster(
     // those payloads stay pinned on the cluster below.
     const auto texEntries = reader.BlobsOfKind(::tour::PakAssetKind::Texture);
     std::string bakeError;
-    if (!LoadPageBakes(*cluster, reader, sceneIndex, bakeError, imagePin))
+    // The pinned entry owns shared lighting. A streamed district has no
+    // independent bake registry. Re-harvesting the entry here would copy
+    // every compressed DDGI tile into every incoming geometry page.
+    if (!district && !LoadPageBakes(*cluster, reader, sceneIndex, bakeError, imagePin))
         return fail(bakeError);
     const auto& stem = cluster->independentWorldStem;
 
@@ -3593,57 +3596,27 @@ static std::unique_ptr<::tour::WorldPage> ReadCluster(
     // A directly referenced LOD must be resident. Avoid a synchronous
     // self-heal promotion (and therefore an upload) on a CPU worker.
     const auto directRefs = district ? meshReferenced : std::vector<uint8_t>{};
-    // A flat `source -p` mesh-asset reference lists only the LOD-0 base in the
-    // node->mesh table, so the LOD siblings are never marked referenced and
-    // their LodInfo + payload are dropped at load — RebuildLodChains then builds
-    // single-level chains and every instance draws full detail. Walk each mesh
-    // header once to recover (groupId, lodIndex) and mark a referenced base's
-    // siblings referenced too. (Meshes owned by OTHER scenes in the shared blob
-    // pool stay unreferenced: their base lodIndex is 0 but unreferenced, so this
-    // loop never promotes them.)
+    const auto primitiveKey = [](const std::string& path) {
+        const auto key = BaseMeshUriForLod(path);
+        return std::string_view(key.data(), key.size());
+    };
+    // A flat mesh reference lists only the base. groupId is local to
+    // an import, so two unrelated primitives can both be group zero.
+    // Use the same primitive identity as World::RebuildLodChains. The
+    // dense mesh table already holds those keys, including /lodN, without
+    // touching the payloads or triggering CRC reads for other districts.
     {
-        struct LodHeader {
-            uint32_t groupId = 0;
-            uint32_t lodIndex = 0;
-            bool valid = false;
-        };
-        std::vector<LodHeader> headers(meshEntries.size());
+        std::unordered_set<std::string_view> bases;
         for (size_t mi = 0; mi < meshEntries.size(); ++mi) {
-            Cursor c{reader.Payload(*meshEntries[mi]), 0};
-            c.str(); // uri
-            const uint32_t vc = c.u32();
-            const uint32_t ic = c.u32();
-            const uint32_t sc = c.u32();
-            if (!c.ok || vc > 16 * 1024 * 1024 || ic > 64 * 1024 * 1024 || sc > 4096)
-                continue;
-            for (uint32_t s = 0; s < sc; ++s) {
-                c.u32(); // firstIndex
-                c.u32(); // indexCount
-                c.i32(); // baseVertex
-            }
-            c.vec3(); // aabbMin
-            c.vec3(); // aabbMax
-            c.f32();  // sphere
-            c.u32();  // topology
-            headers[mi].groupId = c.u32();
-            headers[mi].lodIndex = c.u32();
-            headers[mi].valid = c.ok;
-        }
-        std::unordered_map<uint32_t, std::vector<uint32_t>> siblingsOf;
-        for (size_t mi = 0; mi < meshEntries.size(); ++mi) {
-            if (!headers[mi].valid || headers[mi].lodIndex == 0u)
-                continue;
-            siblingsOf[headers[mi].groupId].push_back(uint32_t(mi));
+            if (meshReferenced[mi])
+                bases.insert(meshEntries[mi]->path);
         }
         for (size_t mi = 0; mi < meshEntries.size(); ++mi) {
-            if (!meshReferenced[mi] || !headers[mi].valid || headers[mi].lodIndex != 0u)
-                continue;
-            const auto it = siblingsOf.find(headers[mi].groupId);
-            if (it != siblingsOf.end())
-                for (uint32_t sj : it->second)
-                    meshReferenced[sj] = 1u;
+            if (!meshReferenced[mi] && bases.contains(primitiveKey(meshEntries[mi]->path)))
+                meshReferenced[mi] = 1u;
         }
     }
+
     struct MeshMeta {
         std::string uri;
         // The owning TOC entry's file-absolute offset (Stage 6: the
@@ -3915,20 +3888,22 @@ static std::unique_ptr<::tour::WorldPage> ReadCluster(
         const bool geoStream = tour::GeometryStreamingEnabled();
         std::vector<bool> defer(meshMetas.size(), false);
         if (geoStream) {
-            std::unordered_map<uint32_t, uint32_t> coarsestOfGroup;
+            std::unordered_map<std::string_view, uint32_t> coarsestOfGroup;
             for (size_t i = 0; i < meshMetas.size(); ++i) {
                 const LodInfo& li = meshMetas[i].lod;
                 if (li.lodIndex == 0 || !meshMetas[i].skin.empty())
                     continue;
-                auto it = coarsestOfGroup.find(li.groupId);
+                const auto base = primitiveKey(meshMetas[i].uri);
+                auto it = coarsestOfGroup.find(base);
                 if (it == coarsestOfGroup.end() || li.lodIndex > it->second)
-                    coarsestOfGroup[li.groupId] = li.lodIndex;
+                    coarsestOfGroup[base] = li.lodIndex;
             }
             for (size_t i = 0; i < meshMetas.size(); ++i) {
                 const LodInfo& li = meshMetas[i].lod;
                 if (li.lodIndex == 0 || !meshMetas[i].skin.empty())
                     continue;
-                auto it = coarsestOfGroup.find(li.groupId);
+                const auto base = primitiveKey(meshMetas[i].uri);
+                auto it = coarsestOfGroup.find(base);
                 const bool isPinnedCoarsest =
                     it != coarsestOfGroup.end() && li.lodIndex >= it->second;
                 if (!isPinnedCoarsest && (!district || !directRefs[i]))

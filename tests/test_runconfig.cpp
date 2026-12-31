@@ -233,6 +233,18 @@ int main() {
         }
         UnsetVar("TOURMALINE_DDGI_BAKE_PLAN");
         UnsetVar("TOURMALINE_DDGI_STREAM_RADIUS");
+        SetVar("TOURMALINE_MAP_STREAMING_RADIUS", " 1200.5 ");
+        Check(tour::RunConfig::Parse().mapStreamingRadius == 1200.5f, "settings.district-radius");
+        SetVar("TOURMALINE_MAP_STREAMING_RADIUS", "0");
+        Check(tour::RunConfig::Parse().mapStreamingRadius == 0.f, "settings.map-zero-radius");
+        for (auto bad : {"-1", "nan", "inf", "42m", "1e90", ""}) {
+            SetVar("TOURMALINE_MAP_STREAMING_RADIUS", bad);
+            Check(tour::RunConfig::Parse().mapStreamingRadius < 0.f,
+                  "settings.bad-district-radius");
+        }
+        UnsetVar("TOURMALINE_MAP_STREAMING_RADIUS");
+        Check(tour::RunConfig::Parse().mapStreamingRadius < 0.f,
+              "settings.default-district-radius");
         auto& water = settings.Water();
         const tour::RiverPoint channel[] = {{0, 35, 0, 4}, {12, 33, 2, 6}, {25, 29, 8, 9}};
         const tour::RiverPoint flat[] = {{0, 10, 0, 2}, {0, 10, 12, 4}};

@@ -3299,15 +3299,8 @@ bool WorldRenderer::onAttach() {
         if (std::atoi(streamEnv) == 0)
             m_textureStreamingEnabled = false;
     }
-    // Map streaming radius override (the camera-driven page streamer's
-    // Scene-layer interest radius, default 512m). A larger radius admits
-    // more district tiles and is the lever used to drive the static-vertex
-    // heap toward its capacity gate end-to-end.
-    if (const char* rEnv = std::getenv("TOURMALINE_MAP_STREAMING_RADIUS")) {
-        const double metres = std::atof(rEnv);
-        if (std::isfinite(metres) && metres >= 0.0)
-            m_mapStreamingRadius = metres;
-    }
+    if (m_headlessPins.mapStreamingRadius >= 0)
+        m_mapStreamingRadius = m_headlessPins.mapStreamingRadius;
     //   TOURMALINE_DDGI_BAKE      <dir> = auto-bake the world on load:
     //                                 register pages over the scene bounds,
     //                                 enable the bake, and persist converged
@@ -3801,6 +3794,7 @@ bool WorldRenderer::onAttach() {
         // when the retired filter has no valid program or initial clusters.
         const bool cookedMeshletBackend = GpuSceneCookedMeshletsWanted();
         if (cookedMeshletBackend || PlacementCookedMeshletsWanted()) {
+            m_gfxRenderer.State().streaming = m_world->PageStreamer() != nullptr;
             tour::RegisterWorldMeshes(m_gfxRenderer.State(), *m_world);
             tour::UploadStaticData(m_gfxRenderer.State(), *m_context, *m_rendergraph);
         }
@@ -5338,7 +5332,10 @@ static bool PageRegion(std::shared_ptr<DdgiBakeFingerprintCache>& cache,
             const auto& page = worldData->pages[index];
             if (!page)
                 continue;
-            lights += BakeLightsHash(*page, true);
+            // Streaming a geometry-only district cannot change the light
+            // set. Keep the entry sentinel for single-scene bakes.
+            if (index == 0 || !page->m_hierarchy.tables.lights.empty())
+                lights += BakeLightsHash(*page, true);
             for (const auto& [uri, handle] : page->ListTextureUris())
                 cache->textures.try_emplace(
                     uint32_t(handle.index()),
@@ -5390,7 +5387,7 @@ static bool PageRegion(std::shared_ptr<DdgiBakeFingerprintCache>& cache,
         if (!(glm::dot(delta, delta) <= reach * reach))
             continue;
 
-        // meshLocations is per instance. Hash only relevant source assets,
+        // Each candidate is an instance. Hash only relevant source assets,
         // once per distinct physical mesh in this revision. Preserve leaf
         // order and the full source bytes used by the package validator.
         if (!item.hash[0]) {
@@ -9947,6 +9944,7 @@ void WorldRenderer::UpdateGeometryStreaming() {
         if (cookedMeshletBackend || PlacementCookedMeshletsWanted()) {
             SMVK_PROFILE_STREAM("GeoStreaming_RegisterMeshes");
             tour::ResetStaticRegistrations(m_gfxRenderer.State());
+            m_gfxRenderer.State().streaming = m_world->PageStreamer() != nullptr;
             tour::RegisterWorldMeshes(m_gfxRenderer.State(), *m_world);
             SMVK_PROFILE_STREAM("GeoStreaming_UploadStaticData");
             tour::UploadStaticData(m_gfxRenderer.State(), *m_context, *m_rendergraph);
@@ -19466,12 +19464,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             interests[interestCount].desired = tour::worldpartition::DesiredResidency::Active;
             ++interestCount;
         } else if (m_world && m_world->PageStreamer()) {
-            // Partitioned-family island: the district page streamer is a Scene
-            // provider keyed by the camera interest (no Map identity). Radius
-            // is district-granularity (256 m) — a district whose AABB touches
-            // the radius loads whole.
+            // Non-map paks stream whole scene AABBs. Keep the provider's
+            // radius unless explicitly overridden, independent of world fields.
             interests[interestCount] = interest;
-            interests[interestCount].radiusMeters = 256.0;
+            interests[interestCount].radiusMeters = m_headlessPins.mapStreamingRadius > 0
+                                                        ? m_headlessPins.mapStreamingRadius
+                                                        : m_world->PageStreamer()->RadiusMeters();
             interests[interestCount].layerMask =
                 tour::worldpartition::StreamLayerBit(tour::worldpartition::StreamLayer::Scene);
             interests[interestCount].desired = tour::worldpartition::DesiredResidency::GpuReady;
@@ -19522,8 +19520,20 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_worldPartition.SetInterests(interests, interestCount);
         // Residency/LRU clocks require a monotonic simulation frame, not the
         // swapchain's cycling frames-in-flight slot (fb.frameIndex).
+        auto* districts = hitchBudgetMs > 0 && m_world ? m_world->PageStreamer() : nullptr;
+        const auto countBefore = districts ? districts->LoadedCount() : 0;
         m_worldPartition.UpdateFrame(m_frameCounter);
         hitchPartition = hitchTick();
+        if (districts &&
+            (districts->LastUploadBytes() || countBefore != districts->LoadedCount())) {
+            std::fprintf(stderr,
+                         "[Districts] frame=%llu radius=%.1f loaded=%zu->%zu staged=%zu bytes\n",
+                         static_cast<unsigned long long>(m_frameCounter),
+                         districts->RadiusMeters(),
+                         countBefore,
+                         districts->LoadedCount(),
+                         districts->LastUploadBytes());
+        }
         // A varying candidate count used to retire a buffer nearly every
         // frame. Retiring a resource while uploads are pending drains the
         // upload queues. Keep a grow-only snapshot per fenced flight instead.
@@ -20743,9 +20753,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // fell back to indexed/direct after the first streamed page.
             const bool cookedMeshletBackend = GpuSceneCookedMeshletsWanted();
             if (cookedMeshletBackend || PlacementCookedMeshletsWanted()) {
-                tour::ResetStaticRegistrations(m_gfxRenderer.State());
-                tour::RegisterWorldMeshes(m_gfxRenderer.State(), *m_world);
-                tour::UploadStaticData(m_gfxRenderer.State(), *m_context, *m_rendergraph);
+                auto& state = m_gfxRenderer.State();
+                if (m_world->PageStreamer() && m_gpuScenePhysicalWorld == m_world) {
+                    tour::RefreshStreamedMeshes(state, *m_world, *m_context, *m_rendergraph);
+                } else {
+                    tour::ResetStaticRegistrations(state);
+                    state.streaming = m_world->PageStreamer() != nullptr;
+                    tour::RegisterWorldMeshes(state, *m_world);
+                    tour::UploadStaticData(state, *m_context, *m_rendergraph);
+                }
             }
             RefreshGpuScenePhysicalIndexedRanges(/*nativeOnly=*/!cookedMeshletBackend);
             ++m_gpuSceneGeometryRevision;

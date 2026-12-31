@@ -2006,20 +2006,33 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
             }
         }
 
-        // Remap the mesh table: cluster-local handle index -> world
-        // mesh index (one location slot per row — mesh slots stay
-        // per-node, CPU-side only). Rows of retired slots cannot
-        // exist through the mutators; the map guard is the backstop.
+        // A static mesh location is identified by its page and pool
+        // handle. Instances retain individual node, material, transform,
+        // culling and LOD choices. Repeating the geometry slot per node
+        // made every streamed tile rebuild the same LOD chain thousands
+        // of times. Never share across page lifetimes or skinned poses.
+        std::unordered_map<uint32_t, uint32_t> staticLocations;
         for (const ::tour::MeshRow& row : cs.tables.meshes) {
             if (row.node >= nodeMap.size() || nodeMap[row.node] == UINT32_MAX)
                 continue;
             const uint32_t worldNode = nodeMap[row.node];
             WorldPageStaticMeshHandle handle = cluster.staticMeshes.getHandle(row.mesh);
 
+            const auto* mesh = cluster.staticMeshes.get(handle);
+            const bool shared = !cluster.isDynamic && mesh && !mesh->skinned;
+            if (shared) {
+                if (auto existing = staticLocations.find(row.mesh);
+                    existing != staticLocations.end()) {
+                    SetMesh(m_hierarchy, worldNode, existing->second);
+                    continue;
+                }
+            }
             const uint32_t worldMeshIdx =
                 PlaceLocation(meshLocations,
                               streamSlots_.meshes,
                               MeshLocation{.cluster = &cluster, .handle = handle});
+            if (shared)
+                staticLocations.emplace(row.mesh, worldMeshIdx);
             // Cook-time LOD marker (LOD0; siblings resolve via SelectLodIndex).
             LodInfo lod;
             lod.groupId = row.mesh;
@@ -2513,7 +2526,7 @@ void World::RebuildDerivedCaches(bool incremental) {
         ::tour::recalculateGlobalTransforms(m_hierarchy);
     }
 
-    RefreshRuntimeSceneCaches();
+    RefreshRuntimeSceneCaches(incremental);
 
     // (The mesh entities' mirrors were re-established EARLIER in
     // this resolve — before the flags/drawItems build, so their
@@ -2661,7 +2674,7 @@ bool World::RemoveNode(::tour::NodeHandle handle) {
 
 // Rebuild runtime draw/cull caches after in-place node or component
 // edits without invoking the destructive cluster resolve.
-void World::RefreshRuntimeSceneCaches() {
+void World::RefreshRuntimeSceneCaches(bool streamedBatch) {
     std::unordered_map<::tour::NodeId, uint64_t> entityInstanceByNode;
     for (const MeshEntity& entity : meshEntities)
         if (entity.alive && entity.mergedNode != UINT32_MAX && entity.materialInstance)
@@ -2677,9 +2690,21 @@ void World::RefreshRuntimeSceneCaches() {
         return e && std::atoi(e) != 0;
     }();
     flags.assign(m_hierarchy.hierarchy.size(), IteratorFlagBit_None);
+    // Stable slots in surviving cooked pages retain their classifications.
+    // Reuse the same cached draw chunks used below, never the flags at an
+    // old node index (a detached page can donate that slot in this batch).
+    if (streamedBatch) {
+        for (size_t i = 0; i < std::min(pages.size(), pageDrawChunks_.size()); ++i) {
+            const auto& chunk = pageDrawChunks_[i];
+            if (pages[i] && !pages[i]->isDynamic && chunk.built)
+                for (const auto& item : chunk.items)
+                    if (item.node < flags.size())
+                        flags[item.node] = item.flags;
+        }
+    }
     for (const ::tour::MeshRow& row : m_hierarchy.tables.meshes) {
         const ::tour::NodeId node = row.node;
-        if (node >= flags.size())
+        if (node >= flags.size() || flags[node] != IteratorFlagBit_None)
             continue;
         if (!::tour::IsVisibleNode(m_hierarchy, int(node)))
             continue;
@@ -2795,16 +2820,16 @@ void World::RefreshRuntimeSceneCaches() {
         item.psoClass = PsoClassFor(item);
         drawItems.push_back(item);
     }
-    // Global sort by (psoClass, material) so each pipeline class is one
-    // CONTIGUOUS range (the per-frame iterator walks a range, never a
-    // flag-scan index list). The chunks are already (psoClass, material)-
-    // sorted within a page; this merge reorders the pages by class.
-    std::stable_sort(
-        drawItems.begin(), drawItems.end(), [](const RenderItem& a, const RenderItem& b) {
-            if (a.psoClass != b.psoClass)
-                return a.psoClass < b.psoClass;
-            return a.material < b.material;
-        });
+    // Each cached page is already ordered. A small arriving district
+    // should not trigger another stable sort of the entire pinned scene.
+    const auto byPso = [](const RenderItem& a, const RenderItem& b) {
+        return a.psoClass == b.psoClass ? a.material < b.material : a.psoClass < b.psoClass;
+    };
+    const auto suffix = std::is_sorted_until(drawItems.begin(), drawItems.end(), byPso);
+    if (suffix != drawItems.end()) {
+        std::stable_sort(suffix, drawItems.end(), byPso);
+        std::inplace_merge(drawItems.begin(), suffix, drawItems.end(), byPso);
+    }
     // Per-bin contiguous offsets: psoBinOffset_[c]..psoBinOffset_[c+1] is
     // class c's range (sentinel psoBinOffset_[17] == drawItems.size()).
     RebuildPsoBinOffsets();

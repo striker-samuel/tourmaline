@@ -381,6 +381,16 @@ RunConfig RunConfig::Parse() {
         c.ddgiBakePlan = Trimmed(v);
     if ((v = Get("TOURMALINE_DDGI_FINE_ONLY")) != nullptr && !IsOnOff(Trimmed(v), c.ddgiFineOnly))
         std::fprintf(stderr, "[RunConfig] bad TOURMALINE_DDGI_FINE_ONLY (want on or off)\n");
+    if ((v = Get("TOURMALINE_MAP_STREAMING_RADIUS")) != nullptr) {
+        const auto text = Trimmed(v);
+        float radius = 0;
+        const auto end = text.data() + text.size();
+        const auto result = std::from_chars(text.data(), end, radius);
+        if (result.ec == std::errc{} && result.ptr == end && std::isfinite(radius) && radius >= 0)
+            c.mapStreamingRadius = radius;
+        else
+            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_MAP_STREAMING_RADIUS (metres >= 0)\n");
+    }
     if ((v = Get("TOURMALINE_DDGI_STREAM_RADIUS")) != nullptr) {
         const auto text = Trimmed(v);
         float radius = 0;
@@ -1370,6 +1380,7 @@ void RunConfig::WarnUnknown(std::span<const char* const> hostPins) {
         "TOURMALINE_DDGI_BAKE_SOLAR",
         "TOURMALINE_DDGI_BAKE_PLAN",
         "TOURMALINE_DDGI_FINE_ONLY",
+        "TOURMALINE_MAP_STREAMING_RADIUS",
         "TOURMALINE_DDGI_STREAM_RADIUS",
         "TOURMALINE_BLOOM_THRESHOLD",
         "TOURMALINE_BLOOM_INTENSITY",

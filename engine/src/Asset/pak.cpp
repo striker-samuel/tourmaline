@@ -2099,6 +2099,16 @@ std::string PakContentDigest(const std::string& fileName) {
     return digest;
 }
 
+std::string PakBakeStem(const std::string& fileName) {
+    const auto slash = fileName.find_last_of("/\\");
+    const auto file = fileName.substr(slash == std::string::npos ? 0 : slash + 1);
+    const auto digest = PakContentDigest(file);
+    if (!digest.empty())
+        return file.substr(0, file.size() - digest.size() - 5); // '-' and '.pak'
+    const auto dot = file.find_last_of('.');
+    return dot == 0 ? file : file.substr(0, dot);
+}
+
 std::string FoldPakLayouts(const std::string* pakNames,
                            const std::string* pakFingerprints,
                            size_t pakCount) {

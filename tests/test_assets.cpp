@@ -25,6 +25,7 @@
 #include <crtdbg.h>
 #endif
 
+#include <Engine/App/district_load.h>
 #include <Engine/App/static_merge.h>
 #include <Engine/App/world.h>
 #include <Engine/App/world_page.h>
@@ -40,6 +41,7 @@
 #include <Engine/Asset/pak_pager.h>
 #include <Engine/Asset/shape_asset.h>
 #include <Engine/Asset/tour.h>
+#include <Engine/Renderer/gpu_scene_static.h>
 #include <Engine/Renderer/spirv_reflection.h>
 #include <Engine/Renderer/vertex_pack.h>
 #include <Engine/Scene/node_schema.h>
@@ -1965,6 +1967,11 @@ void TestPakLayoutFingerprint() {
     {
         const std::string names[2] = {"one.pak", "two.pak"};
         const std::string fps[2] = {fpA, fpA};
+        Check(tour::PakBakeStem("content/sea-rock-abcdef0123456789.pak") == "sea-rock" &&
+                  tour::PakBakeStem("C:\\paks\\a-b.pak") == "a-b" &&
+                  tour::PakBakeStem("a-1234567Z01234567.pak") == "a-1234567Z01234567" &&
+                  tour::PakBakeStem("bare") == "bare",
+              "planfp.bake-stem");
         const std::string listA = tour::FoldPakLayouts(names, fps, 2);
         Check(tour::FoldPakLayouts(names, fps, 2) == listA, "planfp.list-deterministic");
         // The order matters (mount order is an assumption).
@@ -4015,6 +4022,107 @@ void TestMultiSceneSerialize() {
         ::tour::setNodeName(cluster->m_hierarchy, n, nodeName);
         return cluster;
     };
+    {
+        auto first = makeScene("tree", "green", "First");
+        auto second = makeScene("stone", "grey", "Second");
+        Check(first->lifetimeId != second->lifetimeId, "stream.distinct-page-identities");
+        tour::StaticGeometry data;
+        data.streaming = true;
+        tour::World world;
+        world.meshLocations.push_back({first.get(), *first->FindMeshByUri("tree")});
+        tour::RegisterWorldMeshes(data, world);
+        const auto initial = data.counts();
+        const auto prefix = data.filterIndices;
+        Check(initial.meshes == 1 && initial.indices > 0, "stream.register-first");
+        world.meshLocations.push_back({second.get(), *second->FindMeshByUri("stone")});
+        tour::RegisterWorldMeshes(data, world);
+        Check(data.meshes.size() == 2 && !data.counts().fits(initial) &&
+                  data.filterIndices.size() >= prefix.size() &&
+                  std::equal(prefix.begin(), prefix.end(), data.filterIndices.begin()),
+              "stream.immutable-prefix");
+        world.meshLocations.erase(world.meshLocations.begin());
+        tour::RegisterWorldMeshes(data, world);
+        Check(data.worldMeshMap.size() == 1 && data.worldMeshMap[0] == 1 && data.meshes.size() == 2,
+              "stream.drop-does-not-overwrite");
+        world.meshLocations.push_back({first.get(), *first->FindMeshByUri("tree")});
+        tour::RegisterWorldMeshes(data, world);
+        Check(data.meshes.size() == 2 && data.worldMeshMap[1] == 0, "stream.parked-page-reuse");
+        tour::ResetStaticRegistrations(data);
+        Check(data.registrations.empty() && !data.streaming, "stream.reset");
+    }
+    // Two instances share one geometry slot, even across streamed page
+    // activation and retirement. Their node and material ids remain distinct.
+    {
+        auto cluster = makeScene("fern", "fern#a", "First");
+        const auto extra = addNode(cluster->m_hierarchy, 0, 1);
+        auto mesh = *cluster->FindMeshByUri("fern");
+        auto material = cluster->CreateMaterial(tour::MaterialCreateInfo{});
+        SetMesh(cluster->m_hierarchy, extra, mesh.index());
+        SetMaterial(cluster->m_hierarchy, extra, material.index());
+        tour::World world;
+        world.RegisterPage(std::move(cluster));
+        world.ResolveAndFixup_pages();
+        auto sharedPair = [&]() {
+            return world.drawItems.size() == 2 &&
+                   world.drawItems[0].mesh == world.drawItems[1].mesh &&
+                   world.drawItems[0].node != world.drawItems[1].node &&
+                   world.drawItems[0].material != world.drawItems[1].material;
+        };
+        Check(world.meshLocations.size() == 1 && sharedPair(), "stream.shared-geometry");
+        auto other = makeScene("rock", "rock#a", "Stone");
+        auto* raw = other.get();
+        raw->streamedDistrict = true;
+        world.RegisterPage(std::move(other));
+        world.MergePage(*raw, 1, false);
+        world.RebuildDerivedCaches(true);
+        Check(world.drawItems.size() == 3 && world.meshLocations.size() == 2,
+              "stream.distinct-page-geometry");
+        auto parked = world.DetachStreamedPage(*raw);
+        world.RebuildDerivedCaches(true);
+        Check(parked && sharedPair(), "stream.shared-geometry-survives-drop");
+    }
+    // Distinct imports often both start at LOD group zero. Loading the
+    // first district must read its sibling and leave the other one alone.
+    {
+        auto first = makeScene("a#mesh", "a#mat", "First");
+        auto second = makeScene("b#mesh", "b#mat", "Second");
+        auto addSibling = [](tour::WorldPage& page, const std::string& base) {
+            LodInfo lod{};
+            lod.candidateCount = 2;
+            page.RegisterMeshLod(base, lod);
+            auto mesh = MakeQuad();
+            auto sibling = page.UploadMesh(mesh);
+            page.RegisterMeshUri(base + "/lod1", sibling);
+            lod.lodIndex = 1;
+            page.RegisterMeshLod(base + "/lod1", lod);
+        };
+        addSibling(*first, "a#mesh");
+        addSibling(*second, "b#mesh");
+        tour::PakWriter w;
+        std::string error;
+        Check(
+            SerializeClusters({first.get(), second.get()}, {"First", "Second"}, w, nullptr, &error),
+            "multiscene.lod.serialize");
+        auto bytes = std::make_shared<std::vector<uint8_t>>(w.Finalize());
+        auto pak = tour::PakReader::Open(std::span<const uint8_t>(*bytes), error);
+        const auto* foreign = pak ? pak->Find(tour::PakAssetKind::Mesh, "b#mesh/lod1") : nullptr;
+        Check(foreign && foreign->size, "multiscene.lod.sibling");
+        if (foreign && foreign->size) {
+            (*bytes)[foreign->offset] ^= 1;
+            auto backend = tour::PakBackend::Open(bytes, "district", error);
+            auto decode = [&](uint32_t scene) {
+                try {
+                    return backend &&
+                           bool(tour::DecodeDistrict(*backend, scene, false, false, {}, {}));
+                } catch (const std::exception&) {
+                    return false;
+                }
+            };
+            Check(decode(0), "multiscene.lod.skip-unrelated");
+            Check(!decode(1), "multiscene.lod.validate-own");
+            Check(backend && !backend->Reader().VerifyAll(error), "multiscene.lod.bad-crc");
+        }
+    }
     auto a = makeScene("m#shared", "m#matA", "NodeA");
     auto b = makeScene("m#shared", "m#matB", "NodeB");
     ::tour::PakWriter writer;
@@ -4025,12 +4133,31 @@ void TestMultiSceneSerialize() {
           "multiscene.serialize.ok");
     Check(stats.meshes == 1 && stats.materials == 2, "multiscene.stats.shared");
     Check(stats.nodes == 4, "multiscene.stats.nodes");
+    // A worker must never fetch the entry world's bake. Corrupt just that
+    // payload and exercise a real district decode with lazy CRCs.
+    const std::string sharedBake = "gi/island.ddgipage";
+    Check(writer.AddBlob(tour::PakAssetKind::Texture, sharedBake, std::vector<uint8_t>{1, 2, 3}),
+          "multiscene.shared-bake");
     std::vector<uint8_t> img = writer.Finalize();
     std::string openErr;
     auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), openErr);
     Check(reader.has_value(), "multiscene.pak.open");
     if (!reader)
         return;
+    const auto* bake = reader->Find(tour::PakAssetKind::Texture, sharedBake);
+    Check(bake && bake->size, "multiscene.bake-entry");
+    if (bake && bake->size) {
+        auto bytes = std::make_shared<std::vector<uint8_t>>(img);
+        (*bytes)[bake->offset] ^= 1;
+        auto backend = tour::PakBackend::Open(bytes, "district", openErr);
+        bool decoded = false;
+        try {
+            decoded = backend && bool(tour::DecodeDistrict(*backend, 1, false, false, {}, {}));
+        } catch (const std::exception&) {
+        }
+        Check(decoded, "multiscene.district-skips-entry-bake");
+        Check(backend && !backend->Reader().VerifyAll(openErr), "multiscene.bake-still-invalid");
+    }
     Check(reader->BlobsOfKind(::tour::PakAssetKind::Mesh).size() == 1, "multiscene.mesh.dedup");
     Check(reader->BlobsOfKind(::tour::PakAssetKind::Scene).size() == 2, "multiscene.scene2");
     std::string lerr;

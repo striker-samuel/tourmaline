@@ -339,6 +339,9 @@ uint32_t RegisterMeshFromCooked(StaticGeometry& s,
 }
 
 void ResetStaticRegistrations(StaticGeometry& s) {
+    s.registrations.clear();
+    s.capacity = {};
+    s.streaming = false;
     s.filterIndices.clear();
     s.meshletVertices.clear();
     s.meshletTriangles.clear();
@@ -351,6 +354,23 @@ void ResetStaticRegistrations(StaticGeometry& s) {
     // clusterIndexBase/AllocBits + the table buffers stay — they are
     // UploadStaticData's to retire/replace (alloc-new-first, the old region
     // frees deferred).
+}
+
+static std::vector<ClusterConstants> ClusterTable(const StaticGeometry& s, size_t first) {
+    std::vector<ClusterConstants> table(s.clusters.size() - first);
+    for (size_t i = first; i < s.clusters.size(); ++i) {
+        table[i - first].indexOffset = s.clusters[i].indexOffset;
+        table[i - first].triCount = s.clusters[i].triCount;
+        table[i - first].vertexOffset = s.clusters[i].vertexOffset;
+        table[i - first].vertexCount = s.clusters[i].vertexCount;
+        table[i - first].triangleOffset = s.clusters[i].triangleOffset;
+        table[i - first].boundCenter = s.clusters[i].boundCenter;
+        table[i - first].boundRadius = s.clusters[i].boundRadius;
+        table[i - first].coneApex = s.clusters[i].coneApex;
+        table[i - first].coneAxis = s.clusters[i].coneAxis;
+        table[i - first].coneCutoff = s.clusters[i].coneCutoff;
+    }
+    return table;
 }
 
 void UploadStaticData(StaticGeometry& s, ResourceManager& ctx, RenderGraph& rg) {
@@ -368,10 +388,28 @@ void UploadStaticData(StaticGeometry& s, ResourceManager& ctx, RenderGraph& rg) 
     if (s.indexHeapLogical.empty())
         s.indexHeapLogical =
             rg.AddExternalBuffer(staticVertexFmtHeap.m_staticIndexBuffer, "static index monoblock");
+    s.capacity = s.counts();
+    if (s.streaming) {
+        // Append a bounded delta without allocating another copy of the
+        // island. The exact-sized allocation remains a fallback on pressure.
+        auto reserve = [](size_t count) { return count + count / 8; };
+        auto& cap = s.capacity;
+        cap.indices = std::min<size_t>(UINT32_MAX, reserve(cap.indices));
+        cap.clusters = reserve(cap.clusters);
+        cap.vertices = reserve(cap.vertices);
+        cap.triangles = reserve(cap.triangles);
+        cap.meshes = std::min<size_t>(kMaxMeshes, reserve(cap.meshes) + 32);
+    }
     uint32_t newIndexBase = 0;
     uint64_t newIndexBits = 0;
-    if (!s.filterIndices.empty() && !s.clusters.empty() &&
-        AllocIndexRegion((uint32_t)s.filterIndices.size(), newIndexBase, newIndexBits)) {
+    const bool populated = !s.filterIndices.empty() && !s.clusters.empty();
+    bool allocated =
+        populated && AllocIndexRegion(uint32_t(s.capacity.indices), newIndexBase, newIndexBits);
+    if (!allocated && populated && s.capacity.indices != s.filterIndices.size()) {
+        s.capacity = s.counts();
+        allocated = AllocIndexRegion(uint32_t(s.capacity.indices), newIndexBase, newIndexBits);
+    }
+    if (allocated) {
         DeferFreeIndexRegion(ctx, s.clusterIndexAllocBits);
         s.clusterIndexBase = newIndexBase;
         s.clusterIndexAllocBits = newIndexBits;
@@ -387,21 +425,9 @@ void UploadStaticData(StaticGeometry& s, ResourceManager& ctx, RenderGraph& rg) 
     }
     if (s.filterIndices.empty() || s.clusters.empty())
         return;
-    std::vector<ClusterConstants> table(s.clusters.size());
-    for (size_t i = 0; i < s.clusters.size(); ++i) {
-        table[i].indexOffset = s.clusters[i].indexOffset;
-        table[i].triCount = s.clusters[i].triCount;
-        table[i].vertexOffset = s.clusters[i].vertexOffset;
-        table[i].vertexCount = s.clusters[i].vertexCount;
-        table[i].triangleOffset = s.clusters[i].triangleOffset;
-        table[i].boundCenter = s.clusters[i].boundCenter;
-        table[i].boundRadius = s.clusters[i].boundRadius;
-        table[i].coneApex = s.clusters[i].coneApex;
-        table[i].coneAxis = s.clusters[i].coneAxis;
-        table[i].coneCutoff = s.clusters[i].coneCutoff;
-    }
+    const auto table = ClusterTable(s, 0);
     s.clusterBuffer = ctx.CreateBuffer(
-        table.size() * sizeof(ClusterConstants), BufferType_Storage, "gpu-scene clusters");
+        s.capacity.clusters * sizeof(ClusterConstants), BufferType_Storage, "gpu-scene clusters");
     if (s.clusterBuffer.empty())
         return;
     ctx.UploadDataToBuffer(staticVertexFmtHeap.m_staticIndexBuffer,
@@ -429,10 +455,10 @@ void UploadStaticData(StaticGeometry& s, ResourceManager& ctx, RenderGraph& rg) 
     s.meshletTriangleLogical = {};
     s.meshletTriangleBuffer = {};
     if (!s.meshletVertices.empty() && !s.meshletTriangles.empty()) {
-        s.meshletVertexBuffer = ctx.CreateBuffer(s.meshletVertices.size() * sizeof(uint32_t),
+        s.meshletVertexBuffer = ctx.CreateBuffer(s.capacity.vertices * sizeof(uint32_t),
                                                  BufferType_Storage,
                                                  "gpu-scene meshlet vertices");
-        s.meshletTriangleBuffer = ctx.CreateBuffer(s.meshletTriangles.size() * sizeof(uint32_t),
+        s.meshletTriangleBuffer = ctx.CreateBuffer(s.capacity.triangles * sizeof(uint32_t),
                                                    BufferType_Storage,
                                                    "gpu-scene meshlet triangles");
         if (!s.meshletVertexBuffer.empty()) {
@@ -456,7 +482,7 @@ void UploadStaticData(StaticGeometry& s, ResourceManager& ctx, RenderGraph& rg) 
     }
     if (!s.meshBounds.empty()) {
         s.meshBoundsBuffer = ctx.CreateBuffer(
-            s.meshBounds.size() * sizeof(glm::vec4), BufferType_Storage, "gpu-scene mesh bounds");
+            s.capacity.meshes * sizeof(glm::vec4), BufferType_Storage, "gpu-scene mesh bounds");
         if (!s.meshBoundsBuffer.empty()) {
             ctx.UploadDataToBuffer(s.meshBoundsBuffer,
                                    s.meshBounds.data(),
@@ -472,7 +498,7 @@ void UploadStaticData(StaticGeometry& s, ResourceManager& ctx, RenderGraph& rg) 
     s.meshesBuffer = {};
     if (!s.meshes.empty()) {
         s.meshesBuffer = ctx.CreateBuffer(
-            s.meshes.size() * 2 * sizeof(uint32_t), BufferType_Storage, "gpu-scene mesh ranges");
+            s.capacity.meshes * 2 * sizeof(uint32_t), BufferType_Storage, "gpu-scene mesh ranges");
         if (!s.meshesBuffer.empty()) {
             std::vector<uint32_t> meshRanges(s.meshes.size() * 2);
             for (size_t i = 0; i < s.meshes.size(); ++i) {
@@ -487,6 +513,75 @@ void UploadStaticData(StaticGeometry& s, ResourceManager& ctx, RenderGraph& rg) 
             s.meshesLogical = rg.AddExternalBuffer(s.meshesBuffer, "gpu-scene mesh ranges");
         }
     }
+}
+
+void RefreshStreamedMeshes(StaticGeometry& s,
+                           const tour::World& world,
+                           ResourceManager& ctx,
+                           RenderGraph& rg) {
+    if (s.streaming && s.indexedRangesResident && !s.meshletVertexLogical.empty() &&
+        !s.meshletTriangleLogical.empty() && !s.meshBoundsLogical.empty() &&
+        !s.meshesLogical.empty() && s.meshes.size() < kMaxMeshes) {
+        const auto first = s.counts();
+        RegisterWorldMeshes(s, world);
+        if (s.counts().fits(s.capacity) && s.meshes.size() < kMaxMeshes) {
+            // Previous flights can only read the published prefix. Never
+            // overwrite retired slots until the entire allocation rotates.
+            if (first.meshes == s.meshes.size())
+                return;
+            auto append = [&](BufferHandle buffer,
+                              const auto& data,
+                              size_t from,
+                              auto stage,
+                              AccessFlags access = AccessFlags::ShaderRead,
+                              size_t base = 0) {
+                if (data.size() > from) {
+                    const size_t stride = sizeof(data[0]);
+                    ctx.UploadDataToBuffer(buffer,
+                                           data.data() + from,
+                                           (data.size() - from) * stride,
+                                           PipelineStage(stage),
+                                           access,
+                                           0,
+                                           (base + from) * stride);
+                }
+            };
+            append(staticVertexFmtHeap.m_staticIndexBuffer,
+                   s.filterIndices,
+                   first.indices,
+                   PipelineStageBit_Vertex,
+                   AccessFlags::IndexRead,
+                   s.clusterIndexBase);
+            append(s.clusterBuffer,
+                   ClusterTable(s, first.clusters),
+                   0,
+                   PipelineStageBit_Compute,
+                   AccessFlags::ShaderRead,
+                   first.clusters);
+            append(s.meshletVertexBuffer, s.meshletVertices, first.vertices, PipelineStageBit_Mesh);
+            append(s.meshletTriangleBuffer,
+                   s.meshletTriangles,
+                   first.triangles,
+                   PipelineStageBit_Mesh);
+            append(s.meshBoundsBuffer, s.meshBounds, first.meshes, PipelineStageBit_Compute);
+            std::vector<uint32_t> ranges;
+            for (size_t j = first.meshes; j < s.meshes.size(); ++j) {
+                ranges.push_back(s.meshes[j].clusterStart);
+                ranges.push_back(s.meshes[j].clusterCount);
+            }
+            append(s.meshesBuffer,
+                   ranges,
+                   0,
+                   PipelineStageBit_Compute,
+                   AccessFlags::ShaderRead,
+                   2 * first.meshes);
+            return;
+        }
+    }
+    ResetStaticRegistrations(s);
+    s.streaming = true;
+    RegisterWorldMeshes(s, world);
+    UploadStaticData(s, ctx, rg);
 }
 
 void RegisterWorldMeshes(StaticGeometry& s, const tour::World& world) {
@@ -522,6 +617,12 @@ void RegisterWorldMeshes(StaticGeometry& s, const tour::World& world) {
             return UINT32_MAX;
         const uint32_t baseVertex =
             (uint32_t)std::max<int32_t>(mesh->geometry.surfaces[0].baseVertex, 0);
+        const StaticGeometry::StreamKey id{
+            loc.cluster->lifetimeId, loc.handle.index(), loc.handle.gen(), baseVertex};
+        if (s.streaming) {
+            if (const auto it = s.registrations.find(id); it != s.registrations.end())
+                return it->second;
+        }
         uint32_t gfxMesh = UINT32_MAX;
         if (mesh->meshlets && !mesh->meshlets->empty()) {
             gfxMesh = RegisterMeshFromCooked(s, *mesh->meshlets, baseVertex);
@@ -534,6 +635,8 @@ void RegisterWorldMeshes(StaticGeometry& s, const tour::World& world) {
         }
         if (gfxMesh == UINT32_MAX)
             skippedTris += mesh->geometry.indexCount / 3;
+        if (s.streaming && gfxMesh != UINT32_MAX)
+            s.registrations.emplace(id, gfxMesh);
         done.emplace(key, gfxMesh);
         return gfxMesh;
     };
