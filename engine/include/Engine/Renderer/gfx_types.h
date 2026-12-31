@@ -497,6 +497,10 @@ struct TemporalView : tour::HizViewResources {
 };
 
 struct State : StaticGeometry {
+    // Keep value initialization while avoiding GCC 14's aggregate lowering
+    // crash on the inherited streaming registration map.
+    State() = default;
+
     // The STATIC registration half (filterIndices/meshletVertices/
     // meshletTriangles/clusters/meshes/clusterIndexBase/the cluster &
     // meshlet & mesh GPU buffers) is inherited from StaticGeometry
