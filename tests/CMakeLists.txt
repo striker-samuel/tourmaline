@@ -518,6 +518,18 @@ set_target_properties(CookAtlasCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAK
 tourmaline_stage_sdl3(CookAtlasCheck)
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME import_shape_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_import_shape.py" "$<TARGET_FILE:Import>")
+    add_test(NAME seam_baker_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_seam_baker.py" "$<TARGET_FILE:SeamBaker>" "$<TARGET_FILE:Import>")
+    add_test(NAME terrain_resample_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_terrain_resample.py" "$<TARGET_FILE:TerrainResample>")
+    add_test(NAME gi_layout_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_gi_layout_cli.py" "$<TARGET_FILE:Import>" "$<TARGET_FILE:GiBaker>")
+    if(TARGET ClipCues)
+        add_test(NAME clip_cues_cli COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_clip_cues_cli.py" "$<TARGET_FILE:ClipCues>")
+    endif()
     add_test(NAME cook_lighting_cli COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/test_cook_lighting.py"
         "$<TARGET_FILE:Import>" "$<TARGET_FILE:Cook>" "$<TARGET_FILE:CookAtlasCheck>")
