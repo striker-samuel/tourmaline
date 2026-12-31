@@ -24,6 +24,19 @@ add_library(tourmaline_thumbnails STATIC src/ThumbnailGenerator.cpp)
 target_include_directories(tourmaline_thumbnails PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(tourmaline_thumbnails PUBLIC engine)
 
+add_executable(ThumbnailBaker src/thumbnail_baker.cpp)
+target_link_libraries(ThumbnailBaker PRIVATE tourmaline_thumbnails source_import artifact_cache volk)
+target_include_directories(ThumbnailBaker PRIVATE ${TOURMALINE_SOURCE_DIR}/external/stb)
+set_target_properties(ThumbnailBaker PROPERTIES OUTPUT_NAME thumbnailbaker
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+tourmaline_stage_sdl3(ThumbnailBaker)
+if(TARGET EngineScene_shaders)
+    add_dependencies(ThumbnailBaker EngineScene_shaders)
+endif()
+if(TARGET vulkan_headers_iface)
+    target_link_libraries(ThumbnailBaker PRIVATE vulkan_headers_iface)
+endif()
+
 add_library(tourmaline_apphost STATIC
     src/PakApp.cpp
     src/Viewer.cpp
