@@ -3,16 +3,19 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "../../external/stb/stb_image.h"
 #include <Engine/Asset/candidate_notes.h>
+#include <iostream>
 #include <pak_tool.h>
 #include <project_pipeline/project.h>
 #include <project_pipeline/review.h>
-#include <iostream>
 
-int BuildReview(const std::string& directory, const std::string& scene,
-                const std::string& notes, const std::string& output) try {
+int BuildReview(const std::string& directory,
+                const std::string& scene,
+                const std::string& notes,
+                const std::string& output) try {
     namespace fs = std::filesystem;
     std::string error;
-    auto project = smvk::project::Project::Open(directory, error);
+    // Match the canonical scene and notes even for an 8.3 or symlinked root.
+    auto project = smvk::project::Project::Open(fs::canonical(directory).generic_string(), error);
     if (!project.Valid())
         throw std::runtime_error(error);
     const fs::path root(project.root);
@@ -25,15 +28,15 @@ int BuildReview(const std::string& directory, const std::string& scene,
     // A fixed sibling of build/ prevents accidentally publishing a review over a release.
     const auto folder = root / "review-candidates";
     const auto target = (root / output).lexically_normal();
-    if (target.parent_path() != folder || target.extension() != ".pak" ||
-        fs::exists(target) || fs::is_symlink(folder))
+    if (target.parent_path() != folder || target.extension() != ".pak" || fs::exists(target) ||
+        fs::is_symlink(folder))
         throw std::runtime_error("Choose a new review-candidates/<name>.pak outside the release");
     tour::notes::List expected;
     paktool::PakArgs args;
     if (!smvk::project::ReadReviewNotes(noteFile, expected, args.candidateNotes))
         throw std::runtime_error("Empty or invalid review notes");
     fs::create_directories(folder);
-    if (fs::canonical(folder).parent_path() != fs::canonical(root) ||
+    if (fs::canonical(folder).parent_path() != root ||
         (fs::exists(root / "build") && fs::equivalent(folder, root / "build")))
         throw std::runtime_error("Review directory must be isolated from the release");
     const auto staging = folder / (target.filename().string() + ".staging");

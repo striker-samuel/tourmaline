@@ -32,6 +32,8 @@ def floor(root):
 
 
 def run(root):
+    from project_alias import project_alias
+
     host, project, importer, cook = map(lambda name: Path(name).resolve(), sys.argv[1:5])
     subprocess.run([project, "init", "--project", root], check=True)
     content = root / "content"
@@ -46,8 +48,10 @@ def run(root):
     original = scene.read_bytes()
     cpu = dict(os.environ, SDL_VIDEO_DRIVER="dummy", VK_DRIVER_FILES=str(root / "absent.json"))
 
-    def invoke(*args, name=scene.name, expect="", gpu=False):
-        result = subprocess.run([host, root, "content/" + name, *args], cwd=host.parent,
+    alias = project_alias(root)
+
+    def invoke(*args, name=scene.name, expect="", gpu=False, directory=root):
+        result = subprocess.run([host, directory, "content/" + name, *args], cwd=host.parent,
                                 env=None if gpu else cpu, capture_output=True, text=True)
         log = result.stdout + result.stderr
         assert bool(result.returncode) == bool(expect) and expect in log, log
@@ -57,6 +61,10 @@ def run(root):
 
     initial = invoke("--inspect")
     assert f'node 2 parent 1 uuid {a}' in initial, initial
+    assert f'node 2 parent 1 uuid {a}' in invoke("--inspect", directory=alias)
+    (root.parent / "outside.tour").write_bytes(original)
+    invoke("--inspect", directory=alias, name="../../outside.tour",
+           expect="Expected a source .tour inside the project")
     # A prefab can move after authoring. Its ID is the binding, and
     # headless must not mint a replacement or rewrite a duplicate sidecar.
     prefab_id = "05" * 16
@@ -157,4 +165,4 @@ def run(root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        run(Path(tmp))
+        run(Path(tmp) / "Project Fixture")

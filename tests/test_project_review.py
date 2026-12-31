@@ -7,6 +7,8 @@ import tempfile
 
 
 def run(root):
+    from project_alias import project_alias
+
     project, importer, cook, pak = sys.argv[1:]
     subprocess.run([project, "init", "--project", root], check=True)
     content = root / "content"
@@ -37,7 +39,20 @@ def run(root):
     assert b"#candidate-notes" not in (release / "game.pak").read_bytes()
     before = {p: p.read_bytes() for d in (release, lighting) for p in d.iterdir() if p.is_file()}
     assert subprocess.run([*args, "build/other.pak"]).returncode != 0
+    alias = project_alias(root)
+    outside = root.parent / "outside.tour"
+    outside.write_bytes(scene.read_bytes())
+    outside.with_suffix(".tour.notes").write_bytes(notes.read_bytes())
+    rejected = subprocess.run([project, "review", "--project", alias,
+                               "--scene", "../outside.tour", "--notes", "../outside.tour.notes",
+                               "--output", out], capture_output=True)
+    assert rejected.returncode and b"Expected a project scene" in rejected.stderr
+    assert not (root / out).exists()
     subprocess.run([*args, out], check=True)
+    subprocess.run([project, "review", "--project", alias, "--scene", "content/room.tour",
+                    "--notes", "content/room.tour.notes", "--output",
+                    "review-candidates/alias.pak"], check=True)
+    assert b"#candidate-notes" in (root / "review-candidates/alias.pak").read_bytes()
     assert b"#candidate-notes" in (root / out).read_bytes()
     assert subprocess.run([*args, out]).returncode != 0
     assert {p: p.read_bytes() for d in (release, lighting) for p in d.iterdir() if p.is_file()} == before
@@ -45,4 +60,4 @@ def run(root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        run(Path(tmp))
+        run(Path(tmp) / "Project Fixture")

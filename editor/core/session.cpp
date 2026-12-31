@@ -62,7 +62,9 @@ class SavedAssetResolver final : public SourceGuidResolver {
 
 Session::Session(const fs::path& project, const fs::path& input) {
     std::string error;
-    auto opened = smvk::project::Project::Open(project.generic_string(), error);
+    // RelativeTo compares paths lexically. Resolve aliases (including 8.3
+    // names) on both sides of the scene containment check.
+    auto opened = smvk::project::Project::Open(fs::canonical(project).generic_string(), error);
     if (!opened.Valid())
         throw std::runtime_error(error);
     root_ = opened.root;
