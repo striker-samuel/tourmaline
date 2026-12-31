@@ -908,13 +908,37 @@ void EditorApp::DrawPlacementGraph() {
                 else
                     pv.pin(traceIdx);
             }
+            if (!pv.rejected.empty()) {
+                int skipped = pv.rejectedIndex();
+                ImGui::SetNextItemWidth(120);
+                if (ImGui::InputInt("Rejected #", &skipped, 1, 10)) {
+                    if (skipped < 0)
+                        pv.clearTrace();
+                    else
+                        pv.pinRejected(skipped);
+                }
+                ImGui::SetItemTooltip("Only sampled density rejections are listed here.");
+            }
             if (pv.traceId) {
-                ImGui::SameLine();
+                if (ImGui::GetContentRegionAvail().x > 110)
+                    ImGui::SameLine();
                 if (ImGui::SmallButton("Clear trace"))
                     pv.clearTrace();
             }
-            if (const auto* point = pv.traced()) {
+            const int rejected = pv.rejectedIndex();
+            const auto* point = rejected >= 0 ? &pv.rejected[size_t(rejected)] : pv.traced();
+            if (point) {
                 const auto& pp = *point;
+                const char* domain = "Grid";
+                switch (pv.compiled.domainKind) {
+                case DomainKind::MeshSurface: domain = "Mesh surface"; break;
+                case DomainKind::Heightfield: domain = "Terrain"; break;
+                case DomainKind::PointCloud: domain = "Point cloud"; break;
+                default: break;
+                }
+                ImGui::TextWrapped("%s / %s / tile (%d, %d, %d) / seed %llu / candidate %u",
+                    doc->name.c_str(), domain, pp.tile.x, pp.tile.y, pp.tile.z,
+                    static_cast<unsigned long long>(pv.compiled.seed), pp.candidate);
                 char idb[96];
                 std::snprintf(idb,
                               sizeof(idb),
@@ -923,15 +947,20 @@ void EditorApp::DrawPlacementGraph() {
                               pp.id.w[1],
                               pp.id.w[2],
                               pp.id.w[3]);
-                ImGui::TextWrapped("pos (%.2f, %.2f, %.2f)  proto %u  stable %s",
-                                   pp.p.x,
-                                   pp.p.y,
-                                   pp.p.z,
-                                   pp.proto,
-                                   idb);
-                // Re-evaluate the field program at this point: per-node values.
+                ImGui::TextWrapped("Position (%.2f, %.2f, %.2f) / ID %s",
+                                   pp.p.x, pp.p.y, pp.p.z, idb);
                 const auto values = pv.traceValues();
-                if (ImGui::BeginTable("##ptracevals",
+                const auto accept = pv.compiled.program.acceptIndex;
+                if (rejected >= 0 || accept < values.size()) {
+                    const float density = rejected >= 0 ? pp.rejectedDensity :
+                        QuantizeDensity(values[accept] * pv.compiled.config.densityScale);
+                    ImGui::TextWrapped("%s / density %.6f / fixed threshold %.6f",
+                        rejected >= 0 ? "Rejected by density" : "Accepted",
+                        density, Random01(pp.id, RandomChannel::Density));
+                }
+                if (rejected < 0)
+                    ImGui::Text("Prototype %u", pp.proto);
+                if (!values.empty() && ImGui::BeginTable("##ptracevals",
                                       2,
                                       ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
                     ImGui::TableSetupColumn("Node");
@@ -964,7 +993,8 @@ void EditorApp::DrawPlacementGraph() {
                 }
             } else {
                 ImGui::TextDisabled(pv.traceId
-                                        ? "Pinned placement is unavailable in this preview."
+                                        ? "Pinned ID is outside the current samples. Enable Rejected "
+                                          "or return to the original tile to check again."
                                         : "Shift-click a Scatter dot or enter a Trace index.");
             }
         }
@@ -1082,8 +1112,9 @@ void EditorApp::DrawPlacementOverlay(ImDrawList* dl) {
                     ImVec2(s[0].x + 4.0f, s[0].y - 10.0f), IM_COL32(240, 220, 90, 255), label);
             }
         }
-        // Picked point cross.
-        if (const auto* point = pv.traced()) {
+        // Preserve the cross on a pinned point that now fails the density test.
+        const int skipped = pv.rejectedIndex();
+        if (const auto* point = skipped >= 0 ? &pv.rejected[size_t(skipped)] : pv.traced()) {
             ImVec2 s;
             if (project(point->p, s)) {
                 dl->AddLine(

@@ -277,6 +277,25 @@ int PreviewCache::indexOf(const tour::StableID& id) const {
     return -1;
 }
 
+bool PreviewCache::pinRejected(int index) {
+    if (!ok || dirty || index < 0 || size_t(index) >= rejected.size())
+        return false;
+    traceId = rejected[index].id;
+    picked = -1;
+    return true;
+}
+
+int PreviewCache::rejectedIndex() const {
+    // Rejected points are a capped sample. Absence says nothing about spacing
+    // or density, and a previous index may now name an unrelated candidate.
+    if (!ok || dirty || !traceId || picked >= 0)
+        return -1;
+    for (size_t i = 0; i < rejected.size(); ++i)
+        if (rejected[i].id == *traceId)
+            return int(i);
+    return -1;
+}
+
 void PreviewCache::restoreTrace() {
     picked = traceId ? indexOf(*traceId) : -1;
 }
@@ -637,7 +656,9 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
                 const auto values = tour::EvaluateProgram(program, s, binding.ecotope);
                 if (!tour::AcceptCandidate(
                         values[program.acceptIndex], stable, binding.config.densityScale))
-                    cell.rejected.push_back({s.p, 0, i, stable, work.tile});
+                    cell.rejected.push_back({s.p, 0, i, stable, work.tile,
+                        tour::QuantizeDensity(values[program.acceptIndex] *
+                                              binding.config.densityScale)});
             }
         }
     });

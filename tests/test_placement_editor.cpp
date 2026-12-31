@@ -1236,6 +1236,14 @@ void TestPlacementMarkers() {
     pv.accepted.pop_back();
     pv.restoreTrace();
     Check(!pv.traced() && pv.picked == -1 && pv.traceId == last, "pe.pin.evicted");
+    pv.rejected = {saved, pv.accepted.front()};
+    Check(pv.rejectedIndex() == 0 && !pv.pinRejected(9) && pv.traceId == last,
+          "pe.trace.kept-to-rejected");
+    std::swap(pv.rejected[0], pv.rejected[1]);
+    Check(pv.rejectedIndex() == 1 && pv.pinRejected(1) && !pv.traced(),
+          "pe.trace.rejected-reorder");
+    pv.rejected.clear();
+    Check(pv.rejectedIndex() < 0 && pv.traceId == last, "pe.trace.unknown-outside-sample");
     pv.beginRefresh(42);
     pv.accepted.push_back(saved);
     pv.restoreTrace();
