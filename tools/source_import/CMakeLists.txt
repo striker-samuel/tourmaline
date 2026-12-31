@@ -95,3 +95,10 @@ if(TOURMALINE_WITH_USD)
     target_compile_definitions(usd_import PRIVATE TBB_USE_DEBUG=0 TBB_USE_ASSERT=0
                                               __TBB_NO_IMPLICIT_LINKAGE=1)
 endif()
+
+if(TOURMALINE_IS_TOP_LEVEL)
+    add_executable(ClipCues clip_cues.cpp)
+    target_link_libraries(ClipCues PRIVATE engine source_import)
+    set_target_properties(ClipCues PROPERTIES OUTPUT_NAME clipcues RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    tourmaline_stage_sdl3(ClipCues)
+endif()
