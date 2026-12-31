@@ -97,6 +97,10 @@ class EditorTests(unittest.TestCase):
         validator = os.getenv("EDITOR_VALIDATE_TEST")
         if not validator:
             self.skipTest("set EDITOR_VALIDATE_TEST to the EditorValidate executable")
+        for bad in (b'unknownCommand;\n', b'rename -n 0 "";\n'):
+            result = subprocess.run([validator], input=bad, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(result.stderr)
         session = cli.Session(self.scene, True, validator)
         session.run(RENAME)
         session.run(MOVE)
