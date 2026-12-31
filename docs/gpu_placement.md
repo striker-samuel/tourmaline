@@ -167,7 +167,7 @@ with detail at 75% scale changed from 5.79 to 5.65 ms. These are
 medians of two repeats per build, after one initial launch each.
 
 Full canopy uses a separate coverage pass by default at internal pixel
-counts of 2560 × 1440 or more. Set `TOURMALINE_CANOPY_DEPTH_PREPASS=1`
+counts of 1920 × 1080 or more. Set `TOURMALINE_CANOPY_DEPTH_PREPASS=1`
 to request this at any resolution, or `0` for one pass. This applies to
 both indexed and task/mesh draws. On terrain with G-buffer receivers,
 textured batched trees then use
@@ -182,6 +182,13 @@ percentiles. Counting only `PlacementDepth` understates the cost. The
 extra raster work paid off above the forest in the Highlands test and
 cost more at walking height. Views without G-buffer receivers and
 unbatched placements retain one depth pass.
+
+At 1920 × 1080 on an RTX 4060 (driver 621.47), the Forest Descent
+island High view took 1.82 ms for single-pass placement and 1.41 ms
+for coverage plus receiver replay. These are means over the final 180
+retired frames of two 240-frame Release runs per mode with a warm
+pipeline cache. Frame 130 matched pixel for pixel in a separate capture
+at the same camera. Recheck both modes for sparse or close-up views.
 
 In the 1147 × 860 Highlands editor view on an RTX 5070 Ti, first-run
 GPU p95 was 7.25 ms with one pass and 7.54 ms with two. The median

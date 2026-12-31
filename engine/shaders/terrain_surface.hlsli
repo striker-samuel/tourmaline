@@ -172,12 +172,10 @@ TerrainSurface TerrainScatterSurface(VSOut IN)
     return blade;
 }
 
-// Main and the camera prepass evaluate the same LOD blend, soil grain,
-// ecotopes and damp shoreline. Compute derivatives before discarding holes.
-TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
+// The camera prepass supplies derivatives taken before its receiver LOD branch.
+TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv, float3 dxWorld, float3 dyWorld)
 {
     float2 xz = IN.worldPos.xz;
-    float3 dxWorld = ddx(IN.worldPos), dyWorld = ddy(IN.worldPos);
     float footprint = max(length(dxWorld.xz), length(dyWorld.xz));
     ClipTerrain(IN.color);
     float pitch = pcT.invAtlasRes / pcT.invWorldSize;
@@ -995,4 +993,9 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     surface.wet = max(surface.wet, .86f * swashWet);
     surface.roughness = lerp(surface.roughness, min(.145f-.082f*surface.film, surface.roughness), surface.wet);
     return surface;
+}
+
+TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
+{
+    return TerrainGroundSurface(IN, uv, ddx(IN.worldPos), ddy(IN.worldPos));
 }
