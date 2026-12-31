@@ -17,8 +17,11 @@ import socketserver
 import sqlite3
 import subprocess
 import threading
+import tempfile
 
 from tools import asset_udp as udp
+
+MAX_STREAM = 512 * 1024**2
 
 
 class AssetCache:
@@ -55,6 +58,48 @@ class AssetCache:
             WHERE project=? ORDER BY uid, version, name
         """, (project,)).fetchall()
 
+    def ensure_chunks(self, project, stream, download):
+        # A stream is one cache entry, even if it takes multiple grants.
+        # Spool outside SQLite so the network never blocks a cache writer.
+        key = (project, stream["uid"], stream["version"], stream["name"])
+        if not all(isinstance(item, str) and item for item in key):
+            raise ValueError("invalid stream key")
+        size, chunks, digest = stream["size"], stream["chunks"], stream["sha256"]
+        if not (udp.MAX_ASSET < size <= MAX_STREAM and
+                len(chunks) == (size + udp.MAX_ASSET - 1) // udp.MAX_ASSET):
+            raise ValueError("invalid stream size or chunk count")
+        row = self.db.execute("SELECT rowid FROM blobs WHERE project=? AND digest=?",
+                              (project, digest)).fetchone()
+        valid = False
+        if row:
+            with self.db.blobopen("blobs", "data", row[0], readonly=True) as blob:
+                valid = len(blob) == size and _digest_stream(blob) == digest
+        with tempfile.TemporaryFile() as staging:
+            if not valid:
+                for sha in chunks:
+                    data = download(sha)
+                    if (len(data) != min(udp.MAX_ASSET, size - staging.tell()) or
+                            hashlib.sha256(data).hexdigest() != sha):
+                        raise ValueError("corrupt checkout chunk")
+                    staging.write(data)
+                staging.seek(0)
+                if _digest_stream(staging) != digest:
+                    raise ValueError("manifest digest mismatch")
+                staging.seek(0)
+            with self.db:
+                if not valid:
+                    self.db.execute("""
+                        INSERT INTO blobs VALUES(?,?,zeroblob(?)) ON CONFLICT(project,digest)
+                        DO UPDATE SET data=excluded.data
+                    """, (project, digest, size))
+                    rowid = self.db.execute(
+                        "SELECT rowid FROM blobs WHERE project=? AND digest=?",
+                        (project, digest)).fetchone()[0]
+                    with self.db.blobopen("blobs", "data", rowid) as blob:
+                        while block := staging.read(udp.MAX_ASSET):
+                            blob.write(block)
+                self._bind(key, digest)
+
     def ensure(self, project, stream, download):
         key = (project, stream["uid"], stream["version"], stream["name"])
         if not all(isinstance(item, str) and item for item in key):
@@ -73,12 +118,22 @@ class AssetCache:
                 INSERT INTO blobs VALUES(?,?,?) ON CONFLICT(project,digest)
                 DO UPDATE SET data=excluded.data WHERE data != excluded.data
             """, (project, digest, data))
-            self.db.execute("INSERT OR IGNORE INTO streams VALUES(?,?,?,?,?)", (*key, digest))
-            actual = self.db.execute("""
-                SELECT digest FROM streams WHERE project=? AND uid=? AND version=? AND name=?
-            """, key).fetchone()
-            if actual != (digest,):
-                raise ValueError("immutable stream binding changed")
+            self._bind(key, digest)
+
+    def _bind(self, key, digest):
+        self.db.execute("INSERT OR IGNORE INTO streams VALUES(?,?,?,?,?)", (*key, digest))
+        actual = self.db.execute("""
+            SELECT digest FROM streams WHERE project=? AND uid=? AND version=? AND name=?
+        """, key).fetchone()
+        if actual != (digest,):
+            raise ValueError("immutable stream binding changed")
+
+
+def _digest_stream(source):
+    digest = hashlib.sha256()
+    while block := source.read(udp.MAX_ASSET):
+        digest.update(block)
+    return digest.hexdigest()
 
 
 def _send(file, message):
@@ -150,8 +205,10 @@ class _Control(socketserver.StreamRequestHandler):
                 _send(self.wfile, host.manifest)
                 return
             # Only serve streams explicitly listed by the host.
-            with host.files[request["digest"]].open("rb") as source:
-                data = source.read(udp.MAX_ASSET + 1)
+            path, offset, size = host.files[request["digest"]]
+            with path.open("rb") as source:
+                source.seek(offset)
+                data = source.read(size)
             if hashlib.sha256(data).hexdigest() != request["digest"]:
                 return
             grant = host.staging.allow_download(data)
@@ -172,20 +229,108 @@ class _Control(socketserver.StreamRequestHandler):
             return
 
 
+def pin_manifest(spec, archive, call):
+    """Resolve the selected ledger snapshot and its declared product dependencies."""
+    level, pages, at = spec["level"], spec["pages"], spec["at"]
+    if not pages or len(pages) > 1024:
+        raise ValueError("expected 1 to 1024 pages")
+    if call("status")["identity"]["level"] != level or call("head") != at:
+        raise ValueError("wrong workspace or stale revision")
+    records = call("batch", pages=pages, at=at)
+    if [r["version"]["scope"] for r in records] != pages:
+        raise ValueError("incomplete page snapshot")
+    pending = {node["asset"] for row in records for node in row["nodes"] if node["asset"]}
+    pins, visited, streams = spec["products"], set(), []
+    # Read a single consistent catalog without opening a writable archive or
+    # walking the source tree. Exact publication IDs survive newer publishes.
+    uri = (archive / "history.sqlite3").resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        db.execute("BEGIN")
+        while pending:
+            uid = pending.pop()
+            if uid in visited:
+                continue
+            visited.add(uid)
+            pin = pins.get(uid)
+            if not pin or not pin.get("streams"):
+                raise ValueError("missing product dependency " + uid)
+            pending.update(pin.get("requires", []))
+            revision = None
+            for name, publish_id in pin["streams"].items():
+                row = db.execute("""
+                    SELECT p.source_asset_id, v.source_revision, v.artifact_sha256, v.size
+                    FROM published_versions v JOIN published_products p USING(product_id)
+                    WHERE v.publish_id=?
+                """, (publish_id,)).fetchone()
+                if not row or uuid.UUID(row[0]).hex != uid:
+                    raise ValueError("publication does not belong to " + uid)
+                if revision is not None and revision != row[1]:
+                    raise ValueError("mixed source revisions for " + uid)
+                revision = row[1]
+                sha, size = row[2:]
+                if len(sha) != 64 or bytes.fromhex(sha).hex() != sha or not name:
+                    raise ValueError("invalid publication stream")
+                blob = archive / "blobs" / sha[:2] / sha
+                if blob.stat().st_size != size:
+                    raise ValueError("archive size mismatch")
+                streams.append(dict(uid=uid, name=name, file=str(blob.resolve()),
+                                    version=str(revision), sha256=sha, publish=publish_id))
+    # Two distinct publishes of the same source revision are different
+    # immutable bundles. Pin the entire stream set in each cache key.
+    streams.sort(key=lambda s: (s["uid"], s["name"]))
+    bundles = {}
+    for stream in streams:
+        bundles.setdefault(stream["uid"], []).append([stream["name"], stream["publish"]])
+    versions = {uid: hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+                for uid, rows in bundles.items()}
+    for stream in streams:
+        stream["version"] += "-" + versions[stream["uid"]]
+    if call("head") != at:
+        raise ValueError("world changed during manifest generation")
+    return dict(level=level, at=at, pages=pages, pipe=spec["pipe"], streams=streams)
+
+
+def bind_files(manifest, base):
+    """Bind immutable byte ranges. Only their digests leave the host."""
+    files, keys = {}, set()
+    for stream in manifest["streams"]:
+        key = (stream["uid"], stream["version"], stream["name"])
+        if key in keys:
+            raise ValueError("duplicate stream")
+        keys.add(key)
+        source = base / stream.pop("file")
+        digest = hashlib.sha256()
+        chunks = []
+        with source.open("rb") as f:
+            while True:
+                offset = f.tell()
+                data = f.read(udp.MAX_ASSET)
+                if not data and chunks:
+                    break
+                if f.tell() > MAX_STREAM:
+                    raise ValueError("checkout stream exceeds 512 MiB")
+                sha = hashlib.sha256(data).hexdigest()
+                digest.update(data)
+                files[sha] = (source, offset, len(data))
+                chunks.append(sha)
+                if len(data) < udp.MAX_ASSET:
+                    break
+        if stream.setdefault("sha256", digest.hexdigest()) != digest.hexdigest():
+            raise ValueError("published stream digest mismatch")
+        if "chunks" in stream:
+            raise ValueError("chunk digests are computed by the host")
+        if len(chunks) > 1:
+            stream.update(chunks=chunks, size=offset + len(data))
+    if len(json.dumps(manifest).encode()) >= 1 << 20:
+        raise ValueError("checkout manifest exceeds control message limit")
+    return files
+
+
 def serve(path, port, token, *, registry=None):
     if registry is None and len(token) < 32:
         raise ValueError("private checkout token required")
     manifest = json.loads(path.read_text(encoding="utf-8"))
-    files = {}
-    for stream in manifest["streams"]:
-        source = path.parent / stream.pop("file")
-        with source.open("rb") as f:
-            data = f.read(udp.MAX_ASSET + 1)
-        if len(data) > udp.MAX_ASSET:
-            raise ValueError("split large streams into smaller named parts")
-        digest = hashlib.sha256(data).hexdigest()
-        stream["sha256"] = digest
-        files[digest] = source
+    files = bind_files(manifest, path.parent)
 
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock, \
             _Host(("127.0.0.1", port), _Control) as host:
@@ -242,7 +387,10 @@ def checkout(manifest, cache, download, call, pages):
         uid, version = stream["uid"], stream["version"]
         if assets.setdefault(uid, version) != version:
             raise ValueError("ambiguous asset version")
-        cache.ensure(identity["project"], stream, lambda: download(stream["sha256"]))
+        if "chunks" in stream:
+            cache.ensure_chunks(identity["project"], stream, download)
+        else:
+            cache.ensure(identity["project"], stream, lambda: download(stream["sha256"]))
 
     call("sync", at=manifest["at"], pages=manifest["pages"])
     for scope in manifest["pages"]:
@@ -304,6 +452,12 @@ class CheckoutSession:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    pin = commands.add_parser("pin", help="Resolve a ledger snapshot against published products")
+    pin.add_argument("spec", type=Path)
+    pin.add_argument("--archive", required=True, type=Path)
+    pin.add_argument("--world-pages", default="WorldPages")
+    pin.add_argument("--workspace", required=True)
+    pin.add_argument("--out", required=True, type=Path)
     host = commands.add_parser("serve")
     host.add_argument("manifest", type=Path)
     host.add_argument("--port", type=int, default=8766)
@@ -317,6 +471,13 @@ def main():
                         help="Renew the checkout until interrupted, then release it")
     client.add_argument("--lock", nargs=2, type=int, action="append", required=True)
     args = parser.parse_args()
+    if args.command == "pin":
+        spec = json.loads(args.spec.read_text(encoding="utf-8"))
+        call = world_pages(args.world_pages, args.workspace, spec["pipe"])
+        manifest = pin_manifest(spec, args.archive, call)
+        with args.out.open("x", encoding="utf-8") as output:
+            json.dump(manifest, output, indent=2)
+        return
     token = os.environ.get("TOURMALINE_CHECKOUT_TOKEN", "")
     if args.command == "serve" and args.registry:
         from tools.asset_permissions import PermissionRegistry

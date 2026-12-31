@@ -190,6 +190,77 @@ class EditorCheckoutTests(unittest.TestCase):
         cache.ensure("a", item, lambda: b"mesh")
         self.assertEqual(cache.read("a", self.uid, "v1", "mesh"), b"mesh")
 
+    def publications(self):
+        from tools.shared_asset_repository import SharedArchive
+        root = self.root / "source"
+        root.mkdir()
+        (root / "tree.ma").write_bytes(b"input mesh")
+        (root / "leaves.tga").write_bytes(b"input texture")
+        archive = self.root / "archive"
+        store = SharedArchive(root, archive, self.root / "staging", settle=0)
+        store.scan()
+        pins = {}
+        for item in store.sources():
+            source_id = item["asset_id"]
+            content = item["current_path"].encode()
+            result = store.publish(source_id, 1, "mesh", "", "product.blob",
+                                   io.BytesIO(content), len(content))
+            pins[source_id.replace("-", "")] = dict(streams=dict(main=result["publish_id"]))
+        mesh, texture = sorted(pins)
+        pins[mesh]["requires"] = [texture]
+        pins[texture]["requires"] = [mesh]
+        return mesh, pins, archive
+
+    def test_registry_closure_is_pinned_before_serving(self):
+        from unittest.mock import Mock
+        uid, pins, archive = self.publications()
+        spec = dict(level=self.level, pipe="test", pages=[self.page], at=5, products=pins)
+        status = dict(identity=dict(level=self.level))
+        records = [dict(version=dict(scope=self.page), nodes=[dict(asset=uid)])]
+        def pin(end=5):
+            call = Mock(side_effect=[status, 5, records, end])
+            result = self.client.pin_manifest(spec, archive, call)
+            self.assertEqual(call.call_args_list[2].kwargs, dict(pages=[self.page], at=5))
+            return result
+        with self.assertRaisesRegex(ValueError, "changed"):
+            pin(6)
+        dep = pins[uid]["requires"][0]
+        other = pins.pop(dep)
+        with self.assertRaisesRegex(ValueError, "missing product"):
+            pin()
+        pins[dep] = pins[uid]
+        with self.assertRaisesRegex(ValueError, "does not belong"):
+            pin()
+        pins[dep] = other
+        manifest = pin()
+        self.assertEqual([row["uid"] for row in manifest["streams"]], sorted(pins))
+        self.assertEqual(manifest, pin())
+        first = Path(manifest["streams"][0]["file"])
+        first.write_bytes(b"corrupt")
+        with self.assertRaisesRegex(ValueError, "published stream digest"):
+            self.client.bind_files(manifest, self.root)
+
+    def test_many_grants_one_stream_without_partial_cache_writes(self):
+        for size in (19, 20):
+            with self.subTest(size=size), patch.object(udp, "MAX_ASSET", 5):
+                data = bytes(range(size))
+                (self.root / "big").write_bytes(data)
+                stream = dict(uid=self.uid, version=str(size), name="large", file="big")
+                files = self.client.bind_files(dict(streams=[stream]), self.root)
+                def download(sha):
+                    path, offset, length = files[sha]
+                    return path.read_bytes()[offset:offset + length]
+                self.assertEqual(len(files), 4)
+                self.assertNotIn("file", stream)
+                with self.assertRaisesRegex(ValueError, "corrupt checkout"):
+                    self.cache.ensure_chunks("a", stream, lambda _: b"bad")
+                self.assertIsNone(self.cache.read("a", self.uid, str(size), "large"))
+                with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    self.cache.ensure_chunks("a", dict(stream, sha256="0" * 64), download)
+                self.cache.ensure_chunks("a", stream, download)
+                self.cache.ensure_chunks("a", stream, self.fail)
+                self.assertEqual(self.cache.read("a", self.uid, str(size), "large"), data)
+
     def test_control_and_udp_checkout(self):
         import json
         import os
@@ -198,11 +269,13 @@ class EditorCheckoutTests(unittest.TestCase):
 
         path = self.root / "world.json"
         path.write_text(json.dumps(self.manifest), encoding="utf-8")
-        for name in ("mesh", "texture"):
-            (self.root / name).write_bytes(name.encode() * 500)
+        payloads = {"mesh": b"mesh" * 500, "texture": b"t" * udp.MAX_ASSET + b"tail"}
+        for name, data in payloads.items():
+            (self.root / name).write_bytes(data)
         token = "a" * 32
         with subprocess.Popen([sys.executable, "-m", "tools.editor_checkout", "serve",
-                               path, "--port", "0"], stdout=subprocess.PIPE, text=True,
+                               path, "--port", "0"], cwd=Path(__file__).resolve().parents[2],
+                              stdout=subprocess.PIPE, text=True,
                               env=dict(os.environ, TOURMALINE_CHECKOUT_TOKEN=token)) as host:
             try:
                 port = int(host.stdout.readline().split()[1])
@@ -230,9 +303,8 @@ class EditorCheckoutTests(unittest.TestCase):
                                                call, [self.page])
                 self.assertEqual(receipt["fences"], [dict(scope=self.page, fence=17)])
                 self.assertEqual(calls, ["status", "head", "sync", "read", "reserve", "head"])
-                for name in ("mesh", "texture"):
-                    self.assertEqual(self.cache.read("1" * 32, self.uid, "v1", name),
-                                     name.encode() * 500)
+                for name, data in payloads.items():
+                    self.assertEqual(self.cache.read("1" * 32, self.uid, "v1", name), data)
             finally:
                 host.terminate()
                 host.wait(10)
@@ -254,6 +326,7 @@ class EditorCheckoutTests(unittest.TestCase):
         token = registry.user_set("editor", [], ["product.read"])
         with subprocess.Popen([sys.executable, "-m", "tools.editor_checkout", "serve",
                                path, "--port", "0", "--registry", users],
+                              cwd=Path(__file__).resolve().parents[2],
                               stdout=subprocess.PIPE, text=True) as host:
             try:
                 port = int(host.stdout.readline().split()[1])
@@ -333,15 +406,20 @@ class EditorCheckoutTests(unittest.TestCase):
                     self.client.checkout(manifest, self.cache, self.fail, second, [self.page])
                 session = self.client.CheckoutSession(receipt, first, lambda: None)
                 session.renew()
-                node = dict(id=secrets.token_hex(16), name="Oak", position=[-0.25, 0, 0])
+                uid, pins, archive = self.publications()
+                node = dict(id=secrets.token_hex(16), name="Oak", asset=uid, position=[-0.25, 0, 0])
                 first("edit", edits=[dict(scope=self.page, nodes=[node])])
                 attempt = secrets.token_hex(16)
                 first("commit", attempt=attempt, description="Place oak",
                       pages=[self.page], fences=receipt["fences"])
                 first("submit", attempt=attempt)
                 session.close()
-                manifest["at"] = 1
-                self.client.checkout(manifest, self.cache, self.fail, second, [self.page])
+                manifest = self.client.pin_manifest(
+                    dict(manifest, at=1, products=pins), archive, first)
+                streams = self.client.bind_files(manifest, self.root)
+                self.client.checkout(manifest, self.cache, lambda sha: streams[sha][0].read_bytes(),
+                                     second, [self.page])
+                self.assertEqual(len(self.cache.inventory(self.level["project"])), 2)
                 self.assertEqual(second("read", scope=self.page)["working"][0]["name"], "Oak")
             finally:
                 server.terminate()

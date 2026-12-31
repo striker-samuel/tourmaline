@@ -146,6 +146,40 @@ Do not expose it on a network or use it for mixed-permission projects.
 }
 ```
 
+Alternatively, generate the host manifest directly from the ledger and
+SharedArchive. On the host, create a spec with the same pipe, level, at
+and pages fields as above. Replace streams with the following products
+table. Use actual source UUIDs in compact lowercase form as keys and exact
+publication IDs as values. Declare any additional dependencies in requires.
+
+```json
+{
+  "products": {
+    "33333333333333333333333333333333": {
+      "streams": {"mesh": "44444444-4444-4444-8444-444444444444"},
+      "requires": ["55555555555555555555555555555555"]
+    },
+    "55555555555555555555555555555555": {
+      "streams": {"albedo": "66666666-6666-4666-8666-666666666666"}
+    }
+  }
+}
+```
+
+```sh
+python -m tools.editor_checkout pin world-spec.json --workspace host.leveldb --archive history --out world.json
+```
+
+Pin uses a read-only registry transaction and one batch of pages at the
+requested head. It follows declared dependencies from the asset IDs actually
+used on those pages. Cycles are allowed. Missing publications, references to
+another asset, mixed source revisions within an asset, and head changes fail.
+A republished product changes the bundle version even at the same source
+revision. Pin writes a new host-only file containing absolute archive paths.
+Serve verifies each published digest before opening a listener. Clients see
+only stream metadata and hashes. The tool does not infer dependencies from
+arbitrary asset formats.
+
 3. After generating the Python bindings, start the host and then join
    from a second shell using its own workspace and cache.
 
@@ -178,8 +212,13 @@ stream name, SHA-256 and complete mesh, texture or other bytes. Use
 `AssetCache.inventory(project)` and `read(project, uid, version, name)`
 offline. A cache miss or corrupt payload returns None. Rejoining repairs
 corrupt bytes, reuses verified data by digest within a project and refuses
-to rebind an immutable key. Split streams above 8 MiB into named parts at
-the producer. No automatic eviction is implemented. Keep cache files private
+to rebind an immutable key. The host splits streams up to 512 MiB into
+independent grants of at most 8 MiB. Python 3.11 or newer is required for
+multi-grant caching. A client verifies each range, stages it in a temporary
+file and checks the complete digest before writing the stream to SQLite.
+Allow disk space for the staged bytes and the SQLite transaction. Larger
+streams need separate producer outputs. No automatic eviction is implemented.
+Keep cache files private
 and separate per OS user. Native page state and credentials stay in the
 existing workspace database. The cache contains no keys or lease authority.
 
