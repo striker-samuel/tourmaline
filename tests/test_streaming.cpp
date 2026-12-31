@@ -585,6 +585,11 @@ void TestDemandBlocks() {
     };
     publish(0);
     publish(1);
+    Check(MaterialDistance::BaseColourDistance(8.f, false, false) == 8.f &&
+              MaterialDistance::BaseColourDistance(8.f, false, true) == 8.f &&
+              MaterialDistance::BaseColourDistance(8.f, true, false) == 2.f &&
+              MaterialDistance::BaseColourDistance(8.f, true, true) == 1.f,
+          "demand: protect cutout coverage while preserving opaque materials");
     std::array<MaterialDistance, 2> dist{};
     footprints.Resolve(eye, forward, dist);
     Check(dist[0].pivot2 == 144 && dist[0].radii2 == 36 && std::isinf(dist[1].pivot2),

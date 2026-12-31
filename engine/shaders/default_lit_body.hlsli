@@ -258,16 +258,6 @@ void EvaluateForwardPlusLight(ForwardPlusLight pl, float3 worldPos,
         return;
     float NdotLp = max(facing, 0.0f);
 
-    // Keep existing unshadowed thin transmission. Wrapped diffuse is
-    // evaluated separately with the ordinary light visibility.
-    if (NdotLp <= 0.0f)
-    {
-        direct += (baseColor * (1.0f - metallic) / PI) * radiance
-            * (translucency * saturate(-facing));
-        if (facing <= -0.6f * translucency || metallic >= 1.0f)
-            return;
-    }
-
     // Shadow factor: inline local-light atlas sample (legacy path) or the
     // deferred-shadow pipeline's precomputed per-pixel visibility.
     // Spots: EVSM (frame.evsmMode) addresses the blurred moments via
@@ -311,6 +301,15 @@ void EvaluateForwardPlusLight(ForwardPlusLight pl, float3 worldPos,
     }
     if (shadowFactor <= 0.0f)
         return;
+
+    // Transmission crosses a leaf only where the light reaches it.
+    if (NdotLp <= 0.0f)
+    {
+        direct += (baseColor * (1.0f - metallic) / PI) * radiance
+            * (translucency * saturate(-facing) * shadowFactor);
+        if (facing <= -0.6f * translucency || metallic >= 1.0f)
+            return;
+    }
 
     // Per-light diffuse Fresnel: the complement uses THIS light's
     // half-vector, mirroring the sun lobe's kD = (1 - F) * (1 -
@@ -662,6 +661,14 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // the coverage remap at the output below; the dithered-Blend leg is
     // never bound to this PSO (bindForMaterial selects it for Masked
     // materials only), so its discard is compiled out here.
+    // Keep the 1x prepass silhouette. Only soften the first pixel
+    // inside it. Scaling the entire surviving alpha interval into [0,1]
+    // turns filtered leaf interiors into holes, especially on coarse mips.
+    // Evaluate derivatives here, before any divergent shading returns.
+    const float edgeWidth = clamp(fwidth(baseAlpha), 1.0f / 255.0f, 0.5f);
+    const float maskCoverage = (baseAlpha >= alphaCutoff)
+        ? saturate(0.5f + (baseAlpha - alphaCutoff) / edgeWidth) : 0.0f;
+    const float coverageA2C = maskCoverage * closeupKeepA2C;
     const float alphaModeF = mat.params2.w;
     const bool ditheredTransp = (pc.pad_pc == 0);
     const bool isBlendMat = (alphaModeF == 2.0f);
@@ -1031,13 +1038,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
         OUT.outAoTerm = float4(0.0f, 0.0f, 0.0f, 0.0f);
         OUT.outEnvSpec = float4(0.0f, 0.0f, 0.0f, 0.0f);
 #if defined(ALPHA_TO_COVERAGE)
-    // Coverage remap (2x MSAA): below-cutoff texels drop to 0 covered
-    // samples (matches the discard cutout plane of the 1x depth passes);
-    // above-cutoff scales into partial coverage for AA'd silhouettes.
-    // Dither-on-closeup folds its keep factor into the coverage (the A2C
-    // variant never discards — OpKill kills the early-Z it exists for).
-    OUT.outColor = float4(SanitizeHdr(color),
-        saturate((baseAlpha - alphaCutoff) / max(1.0f - alphaCutoff, 1e-4f)) * closeupKeepA2C);
+        OUT.outColor = float4(SanitizeHdr(color), coverageA2C);
 #else
         OUT.outColor = float4(SanitizeHdr(color), (isBlendMat && ditheredTransp) ? 1.0f : baseAlpha);
 #endif
@@ -1110,6 +1111,12 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     }
 
     float3 V = normalize(hot.cameraPos - IN.worldPos);
+    // Foliage cards use artist-authored crown normals. A triangle can
+    // face the camera while its interpolated normal faces away, which
+    // would otherwise saturate Fresnel across the whole card.
+    const bool thinLeaf = vegetation || (alphaModeF == 1.f && mat.ambient.w > 0.f);
+    if (thinLeaf && dot(N, V) < 0.f)
+        N = -N;
 
     // ---------------------------------------------------------------
     // JHFAA-style shading-normal validity correction (experimental —
@@ -1302,21 +1309,20 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // Thin-surface backlighting for fully opaque materials. The existing
     // material-buffer ambient.w lane defaults to 0, so legacy materials
     // keep their rendering and the existing opaque GPU-driven PSO/batches.
-    // Vegetation keeps a diffuse transmission floor to avoid treating
-    // self-shadow on the front of a leaf as complete rear occlusion.
+    // Canopy occlusion blocks the beam on both sides. The indirect
+    // response of shaded foliage comes from the local irradiance field.
     if (translucency > 0.0f)
     {
         float back = saturate(-dot(N, L));
         float3 transmitted = baseColor * (1.0f - metallic);
         if (vegetation) {
             // Transmitted sunlight warms when looking through the leaf.
-            // Retain a small diffuse term under self-shadow, attenuate by AO.
             float through = saturate(dot(-V, L));
             through *= through;
             transmitted *= float3(1.24f, 1.12f, 0.75f) * (1.1f + 1.4f * through * through)
-                         * (0.48f + 0.52f * shadow) * leafSurface.r;
+                         * leafSurface.r;
         }
-        direct += (transmitted / PI) * lightColor * (translucency * back);
+        direct += (transmitted / PI) * lightColor * (translucency * back * shadow);
     }
 
     // ---------------------------------------------------------------
@@ -1471,7 +1477,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
             OUT.outAoTerm = 0.f;
             OUT.outEnvSpec = 0.f;
 #if defined(ALPHA_TO_COVERAGE)
-            float alpha = saturate((baseAlpha - alphaCutoff) / max(1.f - alphaCutoff, 1.e-4f)) * closeupKeepA2C;
+            float alpha = coverageA2C;
 #else
             float alpha = (isBlendMat && ditheredTransp) ? 1.f : baseAlpha;
 #endif
@@ -2312,15 +2318,7 @@ float envVis = 1.0f;
         OUT.outEnvSpec = float4(
             SanitizeHdr(ambientSpec * occlusion), 0.0f); // stage D: SSR export
 #if defined(ALPHA_TO_COVERAGE)
-    // Coverage remap (2x MSAA): below-cutoff texels drop to 0 covered
-    // samples (matches the discard cutout plane of the 1x depth passes);
-    // above-cutoff scales into partial coverage for AA'd silhouettes.
-    // Coverage masks BOTH attachments' samples identically, so the
-    // resolved aoTerm stays the exact companion of the resolved color.
-    // Dither-on-closeup folds its keep factor into the coverage (the A2C
-    // variant never discards — OpKill kills the early-Z it exists for).
-    OUT.outColor = float4(SanitizeHdr(color),
-        saturate((baseAlpha - alphaCutoff) / max(1.0f - alphaCutoff, 1e-4f)) * closeupKeepA2C);
+    OUT.outColor = float4(SanitizeHdr(color), coverageA2C);
 #else
     OUT.outColor = float4(SanitizeHdr(color), (isBlendMat && ditheredTransp) ? 1.0f : baseAlpha);
 #endif

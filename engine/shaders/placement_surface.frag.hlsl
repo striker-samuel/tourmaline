@@ -164,14 +164,11 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         return float4(color / max(frame.exposure, 1.e-6f), 1.f);
     }
 #endif
-    // A front layer can shadow several cards representing the same crown.
-    // Approximate light scattered through intervening leaves, weighted by
-    // both the local leaf thickness and the illuminated side of the crown.
+    // Coverage by the canopy blocks both reflected and transmitted
+    // sunlight. The shadow-side canopy bounce belongs in the sky term.
     float wrapped = saturate((nl + .35f) / 1.35f);
-    float diffuse = lerp(saturate(nl), wrapped, transmission) * visibility;
-    float through = saturate(-nl) * (.48f + .52f * visibility);
-    float scatter = .38f * saturate(dot(crown, l)) * (1.f - visibility);
-    diffuse += transmission * occlusion * (through + scatter);
+    float diffuse = visibility * (lerp(saturate(nl), wrapped, transmission)
+        + transmission * occlusion * saturate(-nl));
     float3 beam = env.sunColor.rgb * max(env.sunColor.w, 0.0f);
     [branch] if (frame.clouds.cloudUvScale > 0.f && env.sunColor.w > 0.f && (canopy || diffuse > 0.f))
         beam *= CloudSunVisibility(input.worldPos, l, frame.time, frame.clouds);

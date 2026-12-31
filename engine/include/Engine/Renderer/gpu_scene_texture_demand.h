@@ -15,6 +15,14 @@ struct MaterialDistance {
     float pivot2 = std::numeric_limits<float>::infinity();
     float radii2 = std::numeric_limits<float>::infinity();
 
+    // A masked leaf uses a fraction of the material atlas. Its base
+    // texture defines geometry coverage, so protect the silhouette ahead
+    // of the other channels. Keep the streamer's budget and distance
+    // falloff: request two finer levels for masks, three for twig sheets.
+    static float BaseColourDistance(float metres, bool masked, bool vegetation) {
+        return masked ? metres * (vegetation ? .125f : .25f) : metres;
+    }
+
     [[nodiscard]] float Metres() const {
         // Match the streamer's 2 m reference object. Measure from the near
         // face of the scaled sphere, retaining close-up demand at the pivot.

@@ -9784,9 +9784,17 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
                 const auto hit = m_materialCachedBindless.find(static_cast<uint32_t>(pool));
                 if (hit == m_materialCachedBindless.end())
                     continue;
-                const auto [it, inserted] = minDistMap.try_emplace(hit->second, distance);
+                const float demand =
+                    pool == slots.x ? Distance::BaseColourDistance(
+                                          distance,
+                                          mat->values.params2.w == float(AlphaMode::Mask) ||
+                                              mat->values.params.w == float(ShadingModel::Masked),
+                                          (MaterialFlagsFromWord(mat->values.emissiveFactor.w) &
+                                           kMaterialFlagVegetation) != 0u)
+                                    : distance;
+                const auto [it, inserted] = minDistMap.try_emplace(hit->second, demand);
                 if (!inserted)
-                    it->second = std::min(it->second, distance);
+                    it->second = std::min(it->second, demand);
             }
         }
         SMVK_PROFILE_TAG("slots", minDistMap.size());
