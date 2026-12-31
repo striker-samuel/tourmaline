@@ -1,0 +1,293 @@
+# Copyright (c) 2026 Samuel Martin
+# SPDX-License-Identifier: MIT
+import concurrent.futures
+import dataclasses
+import hashlib
+import io
+from pathlib import Path
+import socket
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+try:
+    from tools import asset_udp as udp
+except ModuleNotFoundError as error:
+    if error.name not in ("google", "google.protobuf", "asset_udp_pb2"):
+        raise
+    raise unittest.SkipTest("Generate optional Protobuf bindings per docs/asset_udp.md")
+
+from tools.shared_asset_repository import SharedArchive
+
+
+def digest(data):
+    return hashlib.sha256(data).digest()
+
+
+class AssetTransferTests(unittest.TestCase):
+    def setUp(self):
+        self.server = udp.StagingServer()
+
+    def listen(self):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(sock.close)
+        sock.bind(("127.0.0.1", 0))
+        stop = threading.Event()
+        thread = threading.Thread(target=self.server.serve, args=(sock, stop))
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(stop.set)
+        return sock.getsockname()[1]
+
+    def test_editor_upload_explicit_publish_and_pinned_download(self):
+        port = self.listen()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            source.mkdir()
+            (source / "hero.ma").write_bytes(b"source")
+            store = SharedArchive(source, root / "archive", root / "cache", settle=0)
+            store.scan()
+            asset = store.sources()[0]["asset_id"]
+            data = bytes(range(256)) * 16 + b"tail"
+            grant = self.server.allow_upload(digest(data), len(data))
+            udp.transfer(port, grant, data)
+            self.assertFalse(store.products())
+            staged = self.server.staged(grant)
+            product = store.publish(asset, 1, "mesh", "", "hero.bin",
+                                    io.BytesIO(staged), len(staged))
+            blob = store.blob(store.archive, product["artifact_sha256"])
+            reader = self.server.allow_download(blob.read_bytes())
+            store.publish(asset, 1, "mesh", "", "hero.bin", io.BytesIO(b"new"), 3)
+            self.assertEqual(udp.transfer(port, reader), data)
+
+    def test_concurrent_editors_and_boundaries(self):
+        port = self.listen()
+
+        def roundtrip(data):
+            writer = self.server.allow_upload(digest(data), len(data))
+            udp.transfer(port, writer, data)
+            reader = self.server.allow_download(self.server.staged(writer))
+            return udp.transfer(port, reader)
+
+        assets = [b"", b"x" * 1024, b"y" * 1025, b"z" * 2048]
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            self.assertEqual(list(pool.map(roundtrip, assets)), assets)
+
+    def test_lost_final_ack_and_data(self):
+        original = self.server.handle
+        dropped = set()
+
+        def lose_once(raw):
+            reply = original(raw)
+            key = udp.Datagram.FromString(raw).transfer_id
+            if key not in dropped:
+                dropped.add(key)
+                return None
+            return reply
+
+        self.server.handle = lose_once
+        port = self.listen()
+        writer = self.server.allow_upload(digest(b"a"), 1)
+        udp.transfer(port, writer, b"a")
+        reader = self.server.allow_download(self.server.staged(writer))
+        self.assertEqual(udp.transfer(port, reader), b"a")
+        self.assertEqual(len(dropped), 2)
+
+    def test_reorder_duplicates_and_bad_digest(self):
+        grant = self.server.allow_upload(digest(b"a" * 1025), 1025)
+
+        def put(index, data):
+            raw = udp._encode(grant, udp.REQUEST, udp.Frame(index=index, put=data))
+            self.assertLessEqual(len(raw), udp.MAX_PACKET)
+            return self.server.handle(raw)
+
+        self.assertIsNone(put(1, b"a"))
+        self.assertIsNone(put(0, b"a"))
+        reply = put(0, b"a" * 1024)
+        self.assertIsNotNone(reply)
+        self.assertEqual(put(0, b"a" * 1024), reply)
+        self.assertIsNone(put(0, b"b" * 1024))
+        self.assertIsNone(self.server.staged(grant))
+        bad = put(1, b"b")
+        self.assertTrue(udp._verify(grant, udp.REPLY, udp._parse(bad)).corrupt)
+        self.assertEqual(put(1, b"a"), bad)
+        self.assertIsNone(self.server.staged(grant))
+
+    def test_invalid_packets_and_revocation(self):
+        grant = self.server.allow_download(b"abc")
+        get = udp.Frame(get=True)
+        valid = udp._encode(grant, udp.REQUEST, get)
+        other = self.server.allow_download(b"other")
+        forged = dataclasses.replace(grant, key=other.key)
+        for raw in (b"\xff", valid + bytes(1200), udp._encode(forged, udp.REQUEST, get),
+                    udp._encode(grant, udp.REPLY, get),
+                    udp._encode(grant, udp.REQUEST, udp.Frame(index=1, get=True)),
+                    udp._encode(grant, udp.REQUEST, udp.Frame(put=b"abc"))):
+            self.assertIsNone(self.server.handle(raw))
+        self.assertTrue(self.server.handle(valid))
+        self.server.revoke(grant)
+        self.assertIsNone(self.server.handle(valid))
+
+    def test_download_digest_and_retry_limit(self):
+        port = self.listen()
+        grant = self.server.allow_download(b"abc")
+        with self.assertRaises(ValueError):
+            udp.transfer(port, dataclasses.replace(grant, digest=digest(b"def")))
+        self.server.revoke(grant)
+        with self.assertRaises(TimeoutError):
+            udp.transfer(port, grant)
+
+    def test_expiry_and_limits(self):
+        with self.assertRaises(ValueError):
+            self.server.allow_upload(bytes(32), udp.MAX_ASSET + 1)
+        with patch.object(udp.time, "monotonic", return_value=1) as clock:
+            for _ in range(udp.MAX_ACTIVE):
+                grant = self.server.allow_download(b"", ttl=1)
+            with self.assertRaises(BufferError):
+                self.server.allow_download(b"")
+            clock.return_value = 2
+            raw = udp._encode(grant, udp.REQUEST, udp.Frame(get=True))
+            self.assertIsNone(self.server.handle(raw))
+            self.server.allow_download(b"")
+
+
+class EditorCheckoutTests(unittest.TestCase):
+    def setUp(self):
+        from tools import editor_checkout
+        self.client = editor_checkout
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+        self.cache = editor_checkout.AssetCache(self.root / "editor.db")
+        self.addCleanup(self.cache.close)
+        self.page = {"x": -1, "z": 0}
+        self.level = dict(project="1" * 32, level="2" * 32, world=7)
+        self.uid = "3" * 32
+        self.manifest = dict(pipe="grove", level=self.level, at=1, pages=[self.page],
+                             streams=[dict(uid=self.uid, version="v1", name=name, file=name)
+                                      for name in ("mesh", "texture")])
+
+    def test_cache_survives_reopen_and_rejects_rebinding(self):
+        item = dict(self.manifest["streams"][0], sha256=digest(b"mesh").hex())
+        self.cache.ensure("a", item, lambda: b"mesh")
+        self.cache.ensure("a", dict(item, version="v2"), self.fail)
+        self.assertEqual(self.cache.db.execute("SELECT COUNT(*) FROM blobs").fetchone()[0], 1)
+        other = dict(item, sha256=digest(b"other").hex())
+        with self.assertRaises(ValueError):
+            self.cache.ensure("a", other, lambda: b"other")
+        self.cache.ensure("b", other, lambda: b"other")
+        self.cache.close()
+        cache = self.client.AssetCache(self.root / "editor.db")
+        self.addCleanup(cache.close)
+        self.assertEqual(len(cache.inventory("a")), 2)
+        self.assertEqual(cache.read("a", self.uid, "v1", "mesh"), b"mesh")
+        self.assertEqual(cache.read("b", self.uid, "v1", "mesh"), b"other")
+        with cache.db:
+            cache.db.execute("UPDATE blobs SET data=X'00' WHERE project='a'")
+        self.assertIsNone(cache.read("a", self.uid, "v1", "mesh"))
+        cache.ensure("a", item, lambda: b"mesh")
+        self.assertEqual(cache.read("a", self.uid, "v1", "mesh"), b"mesh")
+
+    def test_control_and_udp_checkout(self):
+        import json
+        import os
+        import subprocess
+        import sys
+
+        path = self.root / "world.json"
+        path.write_text(json.dumps(self.manifest), encoding="utf-8")
+        for name in ("mesh", "texture"):
+            (self.root / name).write_bytes(name.encode() * 500)
+        token = "a" * 32
+        with subprocess.Popen([sys.executable, "-m", "tools.editor_checkout", "serve",
+                               path, "--port", "0"], stdout=subprocess.PIPE, text=True,
+                              env=dict(os.environ, TOURMALINE_CHECKOUT_TOKEN=token)) as host:
+            try:
+                port = int(host.stdout.readline().split()[1])
+                with self.assertRaises(ValueError):
+                    self.client.request(port, "bad")
+                manifest = self.client.request(port, token)
+                self.assertNotIn("file", manifest["streams"][0])
+                calls = []
+
+                def call(op, **fields):
+                    calls.append(op)
+                    if op == "status":
+                        return dict(identity=dict(level=self.level))
+                    if op == "head":
+                        return 1
+                    if op == "read":
+                        return dict(dirty=False, working=[dict(asset=self.uid)])
+                    if op == "reserve":
+                        self.assertTrue(fields["exclusive"])
+                        self.assertEqual(fields["pages"], [self.page])
+                        return dict(granted=True, leases=[dict(scope=self.page, fence=17)])
+
+                receipt = self.client.checkout(manifest, self.cache,
+                                               lambda sha: self.client.request(port, token, sha),
+                                               call, [self.page])
+                self.assertEqual(receipt["fences"], [dict(scope=self.page, fence=17)])
+                self.assertEqual(calls, ["status", "head", "sync", "read", "reserve", "head"])
+                for name in ("mesh", "texture"):
+                    self.assertEqual(self.cache.read("1" * 32, self.uid, "v1", name),
+                                     name.encode() * 500)
+            finally:
+                host.terminate()
+                host.wait(10)
+
+    def test_denial_and_revision_race(self):
+        from unittest.mock import Mock, call
+        manifest = dict(self.manifest, streams=[])
+        initial = [dict(identity=dict(level=self.level)), 1, True, dict(dirty=False, working=[])]
+        denied = Mock(side_effect=initial + [dict(granted=False)])
+        with self.assertRaisesRegex(RuntimeError, "denied"):
+            self.client.checkout(manifest, self.cache, self.fail, denied, [self.page])
+        fences = [dict(scope=self.page, fence=9)]
+        race = Mock(side_effect=initial + [dict(granted=True, leases=fences), 2, True])
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.client.checkout(manifest, self.cache, self.fail, race, [self.page])
+        self.assertEqual(race.call_args_list[-1], call("release", fences=fences))
+
+    def test_native_two_workspaces(self):
+        import json
+        import os
+        import secrets
+        import subprocess
+
+        exe = os.environ.get("WORLD_PAGES_EXE")
+        if not exe:
+            self.skipTest("set WORLD_PAGES_EXE to the service-enabled WorldPages binary")
+        ledger = self.root / "ledger.db"
+        pipe = "udp_" + secrets.token_hex(8)
+        files = [self.root / f"{n}.leveldb" for n in (1, 2)]
+        for index, path in enumerate(files):
+            ops = [dict(op="init", **self.level, workspace=secrets.token_hex(16))]
+            if index == 0:
+                ops.append(dict(op="create-ledger"))
+            ops.append(dict(op="authorize"))
+            subprocess.run([exe, path, ledger], text=True, check=True, timeout=15,
+                           input="".join(json.dumps(op) + "\n" for op in ops))
+        with subprocess.Popen([exe, "--serve", pipe, ledger], text=True,
+                              stdout=subprocess.PIPE) as server:
+            try:
+                self.assertEqual(server.stdout.readline().strip(), "ready")
+                first, second = [self.client.world_pages(exe, path, pipe) for path in files]
+                manifest = dict(self.manifest, at=0, streams=[], pipe=pipe)
+                receipt = self.client.checkout(manifest, self.cache, self.fail, first, [self.page])
+                with self.assertRaisesRegex(RuntimeError, "denied"):
+                    self.client.checkout(manifest, self.cache, self.fail, second, [self.page])
+                node = dict(id=secrets.token_hex(16), name="Oak", position=[-0.25, 0, 0])
+                first("edit", edits=[dict(scope=self.page, nodes=[node])])
+                attempt = secrets.token_hex(16)
+                first("commit", attempt=attempt, description="Place oak",
+                      pages=[self.page], fences=receipt["fences"])
+                first("submit", attempt=attempt)
+                first("release", fences=receipt["fences"])
+                manifest["at"] = 1
+                self.client.checkout(manifest, self.cache, self.fail, second, [self.page])
+                self.assertEqual(second("read", scope=self.page)["working"][0]["name"], "Oak")
+            finally:
+                server.terminate()
+                server.wait(10)

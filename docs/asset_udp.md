@@ -1,0 +1,166 @@
+# UDP asset transfers for a shared editor world
+
+This is a loopback reference implementation for a future editor server.
+It starts no service by default. The [world ledger](world_repository.md)
+owns page generations and leases. The [asset repository](asset_repository_manual.md)
+owns source revisions, immutable product versions and permissions. This
+transport moves one authorized byte sequence between a host and an editor.
+It knows no filesystem paths and cannot edit a world or publish a product.
+
+## Try it
+
+From the repository root in an isolated Python 3.12 environment, run
+
+```sh
+python -m pip install grpcio-tools==1.86.1
+python -m grpc_tools.protoc -I docs --python_out=. docs/asset_udp.proto
+python -m unittest discover -s tools/tests -p "test_asset_udp.py" -v
+```
+
+The generated asset_udp_pb2.py is disposable. Remove it after testing.
+Only the optional reference and tests require these dependencies.
+The integration test uses real UDP sockets, a temporary SharedArchive and a
+second publication between granting and downloading the first version.
+
+## Control plane and trust
+
+The test host calls StagingServer.allow_upload(sha256_bytes, size) or
+allow_download(immutable_bytes). It hands the resulting Grant to the client
+in process. Bind a dedicated IPv4 datagram socket to 127.0.0.1 and port 0,
+run server.serve(socket, stop_event) on a worker, and call
+transfer(bound_port, grant, source_bytes) or transfer(bound_port, grant).
+A download returns verified bytes. An upload returns None on final ACK.
+The host can read server.staged(grant) after verification. None means no
+verified upload is available. Empty bytes are a valid asset.
+
+Each grant gets an independent random 16-byte ID and 32-byte secret. The host
+pins the direction, raw SHA-256 digest and byte length for the grant lifetime.
+One server allows eight active grants, each up to 8 MiB, including completed
+grants held for retries. Deadlines use server monotonic time, default to 60
+seconds and cannot exceed 300 seconds. Traffic never extends a deadline.
+Revoke on disconnect or cancellation. A restart loses all slots.
+
+UDP carries plaintext. The MAC authenticates possession of a grant. It cannot
+identify a user, hide bytes, prevent replay within a grant or validate a
+network return address. Keep the prototype on trusted loopback. Never send
+the key over UDP, log it or reuse the shared repository bearer token.
+
+## Wire contract
+
+One [Datagram](asset_udp.proto) per packet, at most 1200 bytes including the
+Protobuf envelope. A 1024-byte payload leaves room for framing and the MAC.
+Authenticate HMAC-SHA256 over the concatenation of the ASCII domain, a single
+zero byte, the fixed-width transfer ID and the original Frame bytes. Domains
+are `tourmaline/assets/v1/request` and `tourmaline/assets/v1/reply`.
+Verify before decoding Frame. Re-encoding a parsed message can change its bytes.
+
+| Client frame | Server response | Effect |
+| --- | --- | --- |
+| PUT(i, bytes) | ACK(i) | Append the next exact chunk once. Verify the entire digest before the final ACK. |
+| Duplicate identical PUT | ACK(i) | Recover a lost reply without appending again. |
+| Final PUT with wrong digest | CORRUPT(i) | Discard staging and fail the grant. Start again with a fresh grant. |
+| GET(i) | DATA(i, bytes) | Return a slice of the pinned immutable version. |
+
+Indices start at zero. Use max(1, ceil(size / 1024)) chunks. Every chunk
+except the last is full. For zero bytes set the oneof bytes field to empty
+at index zero. Ignore unknown IDs, invalid MACs, malformed frames, wrong
+directions, conflicting retries and future PUTs. GET can be repeated in any
+order. The client checks the index, response kind and length, then verifies
+the entire download before returning it.
+
+One request is outstanding per client transfer. Retry the identical request
+with waits of 50, 100, 200, 400 and 800 ms, then raise TimeoutError. A lost
+final ACK can leave a verified upload on the host. A timeout alone cannot
+establish failure or success of publication. No packet triggers publication.
+Stop-and-wait simplifies recovery and bounds buffering, but at 20 ms RTT
+a single transfer would achieve at most about 50 KiB/s before loss.
+
+## Proposed work before connecting multiple editors
+
+1. **Authorize exact operations.** Add a private, authenticated control channel.
+   Map each grant to a server-side principal, editor session, project, world,
+   source ID, revision, representation, variant and operation. Check repository
+   permissions before issuance and again at commit. A display name, TCP short
+   tag, watch interest or page lease is insufficient. Revoke on permission loss.
+2. **Make publication retryable.** SharedArchive.publish currently creates a
+   fresh publish ID and allocates a version per call. Add a durable operation
+   ID and expected product head to the same transaction. Return the original
+   result on identical retries and reject changed inputs or stale heads.
+   Test two editors publishing against one head and a crash after commit.
+3. **Notify after commit.** Emit a durable registry event with the exact version
+   and digest. Each editor can ignore, prompt or fetch. Verify the manifest
+   before swapping preview bindings. Preserve local transforms, undo and dirty
+   state. Resolve page conflicts through the ledger independently.
+4. **Gate remote use.** Compare against existing HTTP transfers and QUIC under
+   loss and realistic RTT before adopting custom UDP. Require confidentiality,
+   address validation, replay protection, rate limits, per-user quotas and
+   congestion control. Stream large objects into bounded temporary storage
+   with cancellation and cleanup. Keep HTTP available when UDP is blocked.
+
+## Join a world and start editing
+
+The optional **editor_checkout** CLI runs the same-user checkout sequence.
+The host supplies a snapshot manifest and a private random secret of at
+least 32 characters in TOURMALINE_CHECKOUT_TOKEN to both processes.
+Use an isolated test project. The small TCP control channel is plaintext
+and shares one trust domain. Every holder can read every listed stream.
+Do not expose it on a network or use it for mixed-permission projects.
+
+1. Build the [WorldPages service](world_pages_cli.md#same-user-service).
+   Initialize and authorize a separate workspace for each editor. Start
+   `WorldPages --serve grove history.db`. Keep that process running.
+2. Pin the current revision, project, Level, WorldId, all desired pages
+   (up to 1024) and all their dependencies in a host-side world.json.
+   Paths are relative to that file. The host computes hashes and sends
+   only the stream descriptors. Use a new version when any bytes change.
+
+```json
+{
+  "pipe": "grove",
+  "level": {"project":"11111111111111111111111111111111",
+            "level":"22222222222222222222222222222222","world":7},
+  "at": 1,
+  "pages": [{"x":-1,"z":0},{"x":0,"z":0}],
+  "streams": [
+    {"uid":"33333333333333333333333333333333","version":"v1","name":"mesh","file":"oak.mesh"},
+    {"uid":"33333333333333333333333333333333","version":"v1","name":"texture/0","file":"oak.tex"}
+  ]
+}
+```
+
+3. After generating the Python bindings, start the host and then join
+   from a second shell using its own workspace and cache.
+
+```sh
+python -m tools.editor_checkout serve world.json --port 8766
+python -m tools.editor_checkout join --server 8766 --workspace west.leveldb --cache west.sqlite --lock -1 0
+```
+
+Repeat --lock for additional pages. Join checks the workspace identity and
+head, fills the cache, syncs the listed pages at the pinned revision and
+checks direct asset references. Dirty or pending pages prevent reservation.
+It requests one exclusive group, checks head again and releases the group
+on a revision race. A denied checkout can leave downloaded pages and cache
+entries. Only a successful receipt supplies the fences for editing.
+
+4. Continue in `WorldPages west.leveldb --pipe grove` using the JSON Lines
+   [editing and reservation commands](world_pages_cli.md). Use the exact
+   returned fences for renew, commit and release. Renew before the 120 second
+   expiry. Join exits without a background renewer. Submit explicitly and
+   release when finished. Local edits remain possible after expiry, while
+   publication with a stale fence fails. Refresh the host manifest after a
+   publication. The GUI does not yet consume this checkout or renew leases.
+
+The private SQLite cache holds the project GUID, asset UID, opaque version,
+stream name, SHA-256 and complete mesh, texture or other bytes. Use
+`AssetCache.inventory(project)` and `read(project, uid, version, name)`
+offline. A cache miss or corrupt payload returns None. Rejoining repairs
+corrupt bytes, reuses verified data by digest within a project and refuses
+to rebind an immutable key. Split streams above 8 MiB into named parts at
+the producer. No automatic eviction is implemented. Keep cache files private
+and separate per OS user. Native page state and credentials stay in the
+existing workspace database. The cache contains no keys or lease authority.
+
+Set WORLD_PAGES_EXE to a service-enabled binary before running the tests to
+exercise two real workspaces contending for a page, then editing, publishing,
+releasing and syncing it. Without that binary the native test skips.
