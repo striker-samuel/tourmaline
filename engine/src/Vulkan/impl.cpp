@@ -8528,7 +8528,9 @@ bool NextKtxWindow(KtxStreamPlan& plan,
 
 // VkImageCreateInfo shared by the streaming create + retarget paths.
 // Matches the fixed-function choices of CreateTexture(ktx...).
-VkImageCreateInfo KtxStreamVkImageCI(const KtxStreamPlan& plan, bool hostTransfer) {
+VkImageCreateInfo KtxStreamVkImageCI(const KtxStreamPlan& plan,
+                                    bool hostTransfer,
+                                    const VkPhysicalDeviceHostImageCopyPropertiesEXT& hostProps) {
     VkImageCreateInfo imageCI{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
 
     imageCI.flags = plan.isCubemap ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
@@ -8545,7 +8547,11 @@ VkImageCreateInfo KtxStreamVkImageCI(const KtxStreamPlan& plan, bool hostTransfe
     imageCI.samples = VK_SAMPLE_COUNT_1_BIT;
     imageCI.tiling = VK_IMAGE_TILING_OPTIMAL;
     imageCI.usage = toVkImageUsageFlags(plan.usage);
-    if (hostTransfer) {
+    // Initial uploads and mip replacements share one fixed VMA memory type.
+    // HOST_TRANSFER can restrict an otherwise ordinary sampled image to a
+    // small host-visible heap. Keep the staging path when the driver cannot
+    // guarantee the same memory types with and without this optional usage.
+    if (hostTransfer && hostProps.identicalMemoryTypeRequirements) {
         imageCI.usage |= VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT;
     }
     imageCI.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -8608,7 +8614,7 @@ VmaPool smvk::VulkanResourceManager::StreamingImagePool(const VkImageCreateInfo&
     const bool hostTransfer = imageCreateInfo.hostTransfer && m_hostImageCopySupported &&
                               IsHostTransferSupported(plan.vkFormat);
 
-    VkImageCreateInfo imageCI = KtxStreamVkImageCI(plan, hostTransfer);
+    VkImageCreateInfo imageCI = KtxStreamVkImageCI(plan, hostTransfer, m_hostCopyProps);
 
     VmaAllocationCreateInfo allocCI{};
     allocCI.pool = StreamingImagePool(imageCI);
@@ -8744,13 +8750,10 @@ bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
     if (plan.regions.empty())
         return false;
 
-    // Streaming textures always come through the KTX path with host
-    // transfer enabled (see texture_loader.cpp); keep the usage bit when
-    // the device/format supports it so the fast host-copy upload stays
-    // available after the retarget.
+    // Apply the same pool compatibility check as the initial upload.
     const bool hostTransfer = m_hostImageCopySupported && IsHostTransferSupported(plan.vkFormat);
 
-    VkImageCreateInfo imageCI = KtxStreamVkImageCI(plan, hostTransfer);
+    VkImageCreateInfo imageCI = KtxStreamVkImageCI(plan, hostTransfer, m_hostCopyProps);
 
     VmaAllocationCreateInfo allocCI{};
     allocCI.pool = StreamingImagePool(imageCI);

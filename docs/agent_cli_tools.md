@@ -444,7 +444,9 @@ jq '.comparison.difference_fraction' out/captures/candidate/capture.json
 ```
 
 Output: `capture.png`, `capture.json`, `app.log`, and optional
-`diff.png`. A strict `--baseline` requires matching frame budget,
+`diff.png`. If the renderer logs a streamed texture pool allocation failure,
+the tool keeps the screenshot for diagnosis and returns 1 with `app_failed`.
+That run cannot serve as a baseline. A strict `--baseline` requires matching frame budget,
 capture frame, scene selection, renderer environment pins, extra App
 flags and explicit GPU+driver tag. Releasing updated content remains
 valid; unpinned GPU/driver baselines are refused. Alternatively
