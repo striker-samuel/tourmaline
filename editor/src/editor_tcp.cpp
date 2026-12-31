@@ -87,7 +87,7 @@ struct Endpoint::Server {
     Socket listener = invalid;
     std::array<Peer, 4> peers{};
     uint16_t port = 0;
-    uint64_t nextSession = 0;
+    uint64_t nextSession = uint64_t(Clock::now().time_since_epoch().count()) % givenNames.size();
     std::thread worker;
 #ifdef _WIN32
     bool winsock = false;
@@ -168,6 +168,19 @@ struct Endpoint::Server {
         return true;
     }
 
+    uint64_t allocateSession(const Peer* slot, std::optional<uint64_t> hint = {}) {
+        std::array<uint64_t, std::tuple_size_v<decltype(peers)>> connected{};
+        for (size_t j = 0; j < peers.size(); ++j)
+            if (&peers[j] != slot)
+                connected[j] = peers[j].io.session;
+        if (hint) {
+            const auto count = givenNames.size();
+            nextSession += (*hint % count + count - nextSession % count) % count;
+        }
+        nextSession = nextNamedSession(nextSession, connected);
+        return nextSession;
+    }
+
     void acceptPeers() {
         for (int i = 0; i < 4; ++i) {
             Socket s = accept(listener, nullptr, nullptr);
@@ -194,11 +207,10 @@ struct Endpoint::Server {
                 continue;
             }
             slot->socket = s;
-            std::array<uint64_t, std::tuple_size_v<decltype(peers)>> connected{};
-            for (size_t j = 0; j < peers.size(); ++j)
-                connected[j] = peers[j].io.session;
-            nextSession = nextNamedSession(nextSession, connected);
-            slot->io.session = nextSession;
+            slot->io.session = allocateSession(slot);
+            slot->io.preferName = [this, slot](uint64_t hint) {
+                return allocateSession(slot, hint);
+            };
             slot->io.activity = Clock::now();
         }
     }

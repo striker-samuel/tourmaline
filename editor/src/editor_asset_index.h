@@ -20,6 +20,7 @@ struct AssetBrowserIndex {
         std::string path, kind;
     };
     std::unordered_map<std::string, std::string> guidByAbs;
+    std::unordered_map<std::string, std::string> nameByGuid;
     std::vector<Texture> textures;
     std::vector<CollectionItem> collections;
 
@@ -49,6 +50,7 @@ struct AssetBrowserIndex {
                     {std::filesystem::path(abs).filename().generic_string(), abs, row.guid});
             else if (row.kind == "gi" || row.kind == "lmcook" || row.kind == "givolume")
                 next.collections.push_back({abs, row.kind});
+            next.nameByGuid.emplace(row.guid, std::filesystem::path(abs).stem().generic_string());
             next.guidByAbs[std::move(abs)] = row.guid;
         }
         std::sort(next.textures.begin(), next.textures.end(), [](const auto& a, const auto& b) {

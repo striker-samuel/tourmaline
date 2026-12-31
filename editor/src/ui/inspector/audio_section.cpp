@@ -170,19 +170,20 @@ void EditorApp::DrawAudioSection(uint32_t node) {
             ImGui::PopID();
             break; // the row vector just mutated
         }
-        // The asset path (an addAudioSound UPSERT on commit — the
-        // same stable slot name, the new path).
-        char path[256] = {};
-        std::snprintf(path, sizeof(path), "%s", slot.assetPath.c_str());
-        if (ImGui::InputText("path", path, sizeof(path), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        attr::LabelCell("Clip", "Sound asset");
+        ImGui::SetNextItemWidth(-1.f);
+        if (const auto sound = PickAsset("##sound", picker::Type::Sound, slot.assetPath);
+            sound && sound->value != slot.assetPath) {
             EditCmd c{};
             c.verb = EditVerb::AddAudioSound;
             c.node = node;
             c.afterText = slot.name;
-            c.audioPath = path;
+            c.audioPath = sound->value;
             c.number = double(slot.gain);
             c.afterFlag = slot.loop;
             Do(c);
+            ImGui::PopID();
+            break;
         }
         float gain = slot.gain;
         if (attr::Float("gain", &gain, 0.01f, 0.0f, 16.0f, "%.2f", "Per-slot gain")) {
@@ -212,7 +213,9 @@ void EditorApp::DrawAudioSection(uint32_t node) {
         }
         ImGui::PopID();
     }
-    if (ImGui::Button("+ Add slot")) {
+    attr::LabelCell("Add slot", "Select a sound to add a new slot");
+    ImGui::SetNextItemWidth(-1.f);
+    if (const auto sound = PickAsset("##newSound", picker::Type::Sound, {})) {
         // A unique slot name over this source's live slots.
         std::string name = "Sound";
         for (int n = 2;; ++n) {
@@ -230,7 +233,7 @@ void EditorApp::DrawAudioSection(uint32_t node) {
         c.verb = EditVerb::AddAudioSound;
         c.node = node;
         c.afterText = name;
-        c.audioPath = "content/audio/new.wav";
+        c.audioPath = sound->value;
         c.number = 1.0;
         c.afterFlag = false;
         Do(c);

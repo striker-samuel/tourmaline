@@ -210,7 +210,7 @@ void EditorApp::DrawAssetGenericPage() {
         ui::PendingChange mark(dirty);
         ImGui::TextWrapped("%s", mark.label(path.filename().string()).c_str());
     }
-    ImGui::TextDisabled("%s", m_assetsSel.c_str());
+    ImGui::TextDisabled("%s", picker::nameOf(m_assetsSel).c_str());
     ImGui::Separator();
     const auto type = preview.isDirectory        ? "Directory"
                       : animation                ? "Animation Clip"
@@ -603,7 +603,10 @@ void EditorApp::DrawAssetGenericPage() {
         if (!::tour::ParseSpriteSetText(preview.text, sheet, parseError)) {
             ImGui::TextWrapped("SpriteSet error: %s", parseError.c_str());
         } else {
-            ImGui::Text("Texture: %s (%u x %u)", sheet.texture.c_str(), sheet.width, sheet.height);
+            ImGui::Text("Texture: %s (%u x %u)",
+                        picker::nameOf(sheet.texture).c_str(),
+                        sheet.width,
+                        sheet.height);
             ImGui::Text(
                 "%zu sprites / %zu animations", sheet.sprites.size(), sheet.animations.size());
             const float width = std::min(360.0f, ImGui::GetContentRegionAvail().x);
@@ -900,7 +903,8 @@ void EditorApp::DrawAssetReadonlyPage() {
         ImGui::Separator();
         ImGui::Text("Textures");
         auto tex = [&](const char* slot, const smvk::assets::MaterialAsset::TexRef& t) {
-            ImGui::TextDisabled("%-18s %s", slot, t.path.empty() ? "-" : t.path.c_str());
+            ImGui::TextDisabled(
+                "%-18s %s", slot, t.path.empty() ? "-" : picker::nameOf(t.path).c_str());
         };
         tex("baseColor", m.baseColor);
         tex("metallicRoughness", m.metallicRoughness);
@@ -1047,7 +1051,7 @@ void EditorApp::DrawImportableTexturePage() {
     // beside the source, adopted into the assetdb).
     namespace fs = std::filesystem;
     ImGui::Text("Texture source: '%s'", fs::path(m_assetsSel).filename().string().c_str());
-    ImGui::TextDisabled("%s", m_assetsSel.c_str());
+    ImGui::TextDisabled("%s", picker::nameOf(m_assetsSel).c_str());
     ImGui::Separator();
     // Probe on selection change (cached like the asset pages).
     if (m_assetInspectPath != m_assetsSel) {

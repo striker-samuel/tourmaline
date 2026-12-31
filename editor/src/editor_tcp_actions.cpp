@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
 #include "editor_brush_trace.h"
+#include "editor_tcp_names.h"
 #include "ui/commands.h"
 #include <algorithm>
 #include <span>
@@ -55,8 +56,12 @@ void EditorApp::PumpTcp() {
                 SetFrameBudget(int(deadline));
         }
         try {
-            if (auto* sample = brush_trace::current)
+            if (auto* sample = brush_trace::current) {
                 sample->command = action->traceVerb;
+                const auto label = tcp::sessionName(action->session);
+                std::snprintf(sample->actor.data(), sample->actor.size(), "%s", label.c_str());
+                std::replace(sample->actor.begin(), sample->actor.end(), ' ', '_');
+            }
             brush_trace::Span command(&brush_trace::Sample::tcp);
             result = RunTcpAction(*action);
             // Hold the action slot through the final ownership and revision check.

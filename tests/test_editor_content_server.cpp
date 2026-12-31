@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // CPU-only content-server routing and live watcher regression tests.
 #include "editor_asset_index.h"
+#include "editor_asset_picker.h"
 #include "editor_content_server.h"
 #include "editor_hot_reload_targets.h"
 #include <chrono>
@@ -83,6 +84,20 @@ void TestBindingTargets(const fs::path& root) {
 }
 
 void TestRegistryView(const fs::path& root) {
+    using namespace editor::picker;
+    Check(nameOf("content/audio/Bells.wav") == "Bells" && nameOf("Oak.003") == "Oak.003" &&
+              nameOf("content/props/Steel.003.texture") == "Steel.003",
+          "picker captions hide source addresses without damaging numbered names");
+    std::vector<Item> choices{{"Bells", "content/tower/Bells.wav", {}},
+                              {"Oak", "content/forest/Oak.wav", {}},
+                              {"Bells", "content/door/Bells.wav", {}}};
+    sortItems(choices);
+    Check(choices[0].context.starts_with("door") && choices[1].context.starts_with("tower") &&
+              choices[0].value != choices[1].value && choices[2].context.empty(),
+          "same display name keeps separate picks and short distinguishing labels");
+    Check(matches(choices[0], "BeLL") && matches(choices[1], "Tower") &&
+              !matches(choices[1], "content/") && !matches(choices[0], ".wav"),
+          "search matches captions and disambiguators only");
     smvk::cache::AssetDatabase first, second;
     editor::AssetBrowserIndex index;
     std::string err;
@@ -97,7 +112,7 @@ void TestRegistryView(const fs::path& root) {
     Check(index.refresh(first) && !index.refresh(first), "idle frames reuse browser index");
     Check(first.AdoptFile(path, guid, "texture", err) && index.refresh(first) &&
               index.textures.size() == 1 && index.textures[0].name == "stone.texture" &&
-              index.guidByAbs.contains(path),
+              index.guidByAbs.contains(path) && index.nameByGuid.at(guid) == "stone",
           "local adoption reaches browser and material picker");
     Check(first.AdoptFile(path, guid, "texture", err) && !index.refresh(first),
           "unchanged adoption keeps snapshot");

@@ -9,7 +9,7 @@
 
 namespace editor::tcp {
 // Human-readable display labels only. No account data, keys or project
-// names contribute to this pool. A shuffled index picks without replacement.
+// names contribute to this pool. Connected clients reserve distinct slots.
 // clang-format off
 inline constexpr std::array<std::string_view,1056> givenNames{
     "Aaliyah", "Abdul", "Abel", "Abelardo", "Abraham", "Abram", "Adam", "Adela",

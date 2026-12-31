@@ -11,7 +11,6 @@
 
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
 
 #include <imgui.h>
 
@@ -232,20 +231,18 @@ void EditorApp::DrawPlacementParams(GraphDoc&, PNode& target) {
             });
         }
         if (target.kind == NodeKind::AudioEmitter || target.kind == NodeKind::Soundscape) {
-            char clip[256];
-            std::snprintf(clip, sizeof clip, "%s", GetAttrS(target, "sound").c_str());
-            attr::LabelCell("Loop", "Project WAV under content");
+            const auto clip = GetAttrS(target, "sound");
+            attr::LabelCell("Loop", "Sound asset");
             ImGui::SetNextItemWidth(-1.f);
-            const bool apply =
-                ImGui::InputText("##loop", clip, sizeof clip, ImGuiInputTextFlags_EnterReturnsTrue);
-            if ((apply || ImGui::IsItemDeactivatedAfterEdit()) &&
-                m_placement.setAudioClip(target.id, clip)) {
+            if (const auto picked = PickAsset("##loop", picker::Type::Sound, clip);
+                picked && picked->value != clip &&
+                m_placement.setAudioClip(target.id, picked->value)) {
                 MarkPlacementDirty();
                 SetTourDirty(true);
                 AutosaveTour();
             }
             if (!tour::ValidPlacementSoundPath(clip))
-                ImGui::TextWrapped("Use content/audio/clip.wav");
+                ImGui::TextWrapped("Select a sound.");
             ImGui::TextWrapped("Bake audio after changing placements or settings.");
         }
         if (target.kind == NodeKind::RayWorld) {
@@ -481,37 +478,17 @@ void EditorApp::DrawPlacementGraph() {
         if (ImGui::Button("Audio..."))
             ImGui::OpenPopup("Layer audio");
         if (ImGui::BeginPopup("Layer audio")) {
-            namespace fs = std::filesystem;
-            static char clip[256]{};
-            static std::vector<std::string> clips;
             static std::string feedback;
+            auto& clip = m_assetPicker.clip;
             if (ImGui::IsWindowAppearing()) {
                 feedback.clear();
-                clips.clear();
-                std::error_code ec;
-                const fs::path root(m_projectRoot);
-                if (!root.empty()) {
-                    for (fs::directory_iterator it(root / "content/audio", ec), end;
-                         !ec && it != end;
-                         it.increment(ec))
-                        if (it->path().extension() == ".wav" && it->is_regular_file(ec))
-                            clips.push_back(it->path().lexically_relative(root).generic_string());
-                }
-                std::sort(clips.begin(), clips.end());
-                std::snprintf(clip, sizeof clip, "%s", clips.empty() ? "" : clips.front().c_str());
+                clip.clear();
             }
             ImGui::TextUnformatted("Layer instances");
-            ImGui::SetNextItemWidth(290);
-            ImGui::InputTextWithHint("##clip", "content/audio/clip.wav", clip, sizeof clip);
-            if (!clips.empty()) {
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(32);
-                if (ImGui::BeginCombo("##wav", nullptr, ImGuiComboFlags_NoPreview)) {
-                    for (const auto& file : clips)
-                        if (ImGui::Selectable(file.c_str(), file == clip))
-                            std::snprintf(clip, sizeof clip, "%s", file.c_str());
-                    ImGui::EndCombo();
-                }
+            ImGui::SetNextItemWidth(316 + ImGui::GetStyle().ItemSpacing.x);
+            if (const auto picked = PickAsset("##clip", picker::Type::Sound, clip)) {
+                clip = picked->value;
+                feedback.clear();
             }
             auto action = [&](const char* label, const char* op, const char* hint) {
                 if (ImGui::Button(label, ImVec2(158, 0))) {
@@ -521,9 +498,11 @@ void EditorApp::DrawPlacementGraph() {
                 }
                 ImGui::SetItemTooltip("%s", hint);
             };
+            ImGui::BeginDisabled(clip.empty());
             action("Point emitter", "point", "Pan each loop from its placement.");
             ImGui::SameLine();
             action("Soundscape", "bed", "Blend regions into one centred loop per clip.");
+            ImGui::EndDisabled();
             ImGui::Separator();
             action("Bake audio", "bake", "Replace this graph's positions for the next scene cook.");
             ImGui::SameLine();

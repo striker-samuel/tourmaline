@@ -12,7 +12,6 @@
 #include <cstdio>
 #include <cstring>
 #include <numeric>
-#include <random>
 
 namespace editor::tcp {
 using namespace std::chrono_literals;
@@ -31,30 +30,25 @@ uint64_t nextNamedSession(uint64_t last, std::span<const uint64_t> connected) {
 std::string sessionName(uint64_t session) {
     if (!session)
         return "none";
-    // Shuffle once per editor process. The socket owns a monotonic session
-    // number, so work blocks on the same connection always show the same name.
-    static const auto order = [] {
-        std::array<uint16_t, givenNames.size()> ids{};
-        std::iota(ids.begin(), ids.end(), uint16_t{});
-        std::mt19937 random(static_cast<uint32_t>(Clock::now().time_since_epoch().count()));
-        std::shuffle(ids.begin(), ids.end(), random);
-        return ids;
-    }();
+    // A stable permutation lets a client hint survive an editor restart.
+    // 7919 and 1056 are coprime. The socket allocator skips occupied slots.
+    const auto index = session - 1;
+    const auto slot = (index % givenNames.size()) * 7919 % givenNames.size();
     // A readable tag, independent of the authentication token. A per-process
-    // offset and a stride coprime to 36^4 permute the first 1,679,616 IDs.
+    // offset and a stride coprime to 36^4 permute 1,679,616 tags per name.
     // Keep the high digits on longer runs instead of wrapping a label.
     static const uint64_t salt = uint64_t(Clock::now().time_since_epoch().count());
     constexpr uint64_t period = 36 * 36 * 36 * 36;
-    const auto index = session - 1;
-    auto code = ((index % period) * 7919 + salt % period) % period;
-    std::string name(givenNames[order[index % order.size()]]);
+    const auto cycle = index / givenNames.size();
+    auto code = ((cycle % period) * 7919 + slot * 1013 + salt % period) % period;
+    std::string name(givenNames[slot]);
     name += '_';
     for (int i = 0; i < 4; ++i) {
         name += "0123456789abcdefghijklmnopqrstuvwxyz"[code % 36];
         code /= 36;
     }
-    if (index >= period)
-        name += std::to_string(index / period);
+    if (cycle >= period)
+        name += std::to_string(cycle / period);
     return name + " Bot";
 }
 
@@ -492,8 +486,20 @@ bool noteAction(const auto& args, size_t n, Action& a) {
 Request control(Text rest, Text token, bool& authorized) {
     constexpr auto bad = "v2 error bad_request\n";
     if (rest.starts_with("auth ")) {
-        authorized = matchesToken(rest.substr(5), token);
-        return {authorized ? "v2 ok authenticated\n" : "v2 error denied\n", {}};
+        const auto args = rest.substr(5);
+        const auto delimiter = args.find(' ');
+        authorized = matchesToken(args.substr(0, delimiter), token);
+        std::optional<uint64_t> affinity;
+        if (authorized && delimiter != Text::npos) {
+            const auto hint = args.substr(delimiter + 1);
+            uint64_t value{};
+            const auto end = hint.data() + hint.size();
+            const auto [ptr, error] = std::from_chars(hint.data(), end, value, 16);
+            authorized = hint.size() == 16 && ptr == end && error == std::errc{};
+            if (authorized)
+                affinity = value;
+        }
+        return {authorized ? "v2 ok authenticated\n" : "v2 error denied\n", {}, affinity};
     }
     if (!authorized)
         return {"v2 error denied\n", {}};
@@ -1765,7 +1771,8 @@ std::string format(const Result& r) {
         return prefix + " next=" + decimal(c->next) + " latest=" + decimal(c->latest) +
                " reset=" + std::to_string(c->reset) +
                " guid=" + (c->guid[0] ? c->guid.data() : "none") + " kind=" + c->kind +
-               " source=" + c->source + " version=" + decimal(c->version) + "\n";
+               " source=" + c->source + " version=" + decimal(c->version) +
+               " name=" + displayName(c->session) + "\n";
     if (auto* n = std::get_if<NotesInfo>(&r.data)) {
         auto line = prefix + " rev=" + decimal(n->revision);
         if (n->index < 0)
@@ -2910,6 +2917,11 @@ bool Client::parse(Bridge& bridge, Text token, Time now, unsigned& lines) {
         partial.reset();
         const auto sample = line.starts_with("v1 editor.status") ? bridge.read() : Sample{};
         auto request = decode(line, sample, now, token, authorized);
+        if (authorized && preferName) {
+            if (request.affinity)
+                session = preferName(*request.affinity);
+            preferName = {};
+        }
         if (!authorized && mode != WorkMode::None)
             return false;
         if (request.action) {

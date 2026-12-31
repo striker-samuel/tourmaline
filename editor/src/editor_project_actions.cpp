@@ -10,7 +10,8 @@ namespace editor {
 void EditorApp::NotifyAssetChanged(const std::string& path,
                                    AssetUpdates::Kind kind,
                                    AssetUpdates::Source source,
-                                   uint64_t version) {
+                                   uint64_t version,
+                                   uint64_t session) {
     std::string guid;
     if (!m_assetDb.IsOpen() || !m_assetDb.GuidForPath(path, guid))
         return;
@@ -31,7 +32,9 @@ void EditorApp::NotifyAssetChanged(const std::string& path,
                 ++m_tcpScene;
         }
     }
-    if (!m_assetChanges.publish(guid, kind, source, version))
+    if (source == AssetUpdates::Source::Editor)
+        session = m_tcpOwner;
+    if (!m_assetChanges.publish(guid, kind, source, version, session))
         return;
     if (kind == AssetUpdates::Kind::Effect) {
         std::string error;
@@ -217,7 +220,8 @@ tcp::Result EditorApp::FinishProjectClip() {
             NotifyAssetChanged(path,
                                AssetUpdates::Kind::Animation,
                                AssetUpdates::Source::Background,
-                               info->version);
+                               info->version,
+                               job->request.session);
         }
         info->cursor = m_assetChanges.cursor();
     }

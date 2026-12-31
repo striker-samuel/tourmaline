@@ -443,27 +443,9 @@ void EditorApp::DrawCreateTerrainDialog() {
         const uint32_t def = EnsureDefaultMaterial();
         if (m_terrainMat == UINT32_MAX || m_terrainMat >= m_world->materialLocations.size())
             m_terrainMat = def != UINT32_MAX ? def : 0;
-        std::string preview = "mat." + std::to_string(m_terrainMat);
-        if (auto* M = m_world->GetMaterial(m_terrainMat)) {
-            const auto& loc = m_world->materialLocations[m_terrainMat];
-            const std::string uri =
-                loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str()) : "";
-            preview += " " + uri;
-            (void)M;
-        }
-        if (ImGui::BeginCombo("Material", preview.c_str())) {
-            for (uint32_t i = 0; i < m_world->materialLocations.size(); ++i) {
-                const auto& loc = m_world->materialLocations[i];
-                std::string uri =
-                    loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str()) : "";
-                char item[320];
-                std::snprintf(
-                    item, sizeof(item), "%u: %s", i, uri.empty() ? "(unnamed)" : uri.c_str());
-                if (ImGui::Selectable(item, m_terrainMat == i))
-                    m_terrainMat = i;
-            }
-            ImGui::EndCombo();
-        }
+        if (const auto picked =
+                PickAsset("Material", picker::Type::Material, {}, false, m_terrainMat))
+            m_terrainMat = picked->slot;
     } else {
         ImGui::TextDisabled("Material: (scene has no materials)");
         m_terrainMat = UINT32_MAX;

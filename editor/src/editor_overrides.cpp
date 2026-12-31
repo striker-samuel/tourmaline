@@ -996,24 +996,9 @@ void EditorApp::DrawOverridesPanel() {
         // Material value picker (world slots, like the Inspector combo).
         ImGui::SameLine();
         ImGui::SetNextItemWidth(160.0f);
-        std::string preview = "mat." + std::to_string(m_overrideMatSel);
-        if (ImGui::BeginCombo("##mat", preview.c_str())) {
-            const uint32_t count = uint32_t(m_world->materialLocations.size());
-            for (uint32_t i = 0; i < count; ++i) {
-                const auto& loc = m_world->materialLocations[i];
-                std::string uri =
-                    loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str()) : "";
-                char item[320];
-                std::snprintf(
-                    item, sizeof(item), "%u: %s", i, uri.empty() ? "(unnamed)" : uri.c_str());
-                const bool sel = (int(i) == m_overrideMatSel);
-                if (ImGui::Selectable(item, sel))
-                    m_overrideMatSel = int(i);
-                if (sel)
-                    ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
-        }
+        if (const auto picked =
+                PickAsset("##mat", picker::Type::Material, {}, false, uint32_t(m_overrideMatSel)))
+            m_overrideMatSel = int(picked->slot);
     } else if (attr == OverrideAttr::Plug) {
         using namespace tour::plugs;
         m_overridePlugSel = std::clamp(m_overridePlugSel, 0, int(std::size(kDescriptors)) - 1);

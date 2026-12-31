@@ -15,6 +15,19 @@ import editor_tcp
 
 
 class EditorClientTests(unittest.TestCase):
+    def test_name_preference(self):
+        hint = editor_tcp.name_affinity("Paint", "myhost", "editor")
+        self.assertRegex(hint, r"^[a-f0-9]{16}$")
+        self.assertEqual(hint, editor_tcp.name_affinity("PAINT", "MyHost ", "Editor"))
+        self.assertNotEqual(hint, editor_tcp.name_affinity("paint", "myhost", "preview"))
+        self.assertNotEqual(hint, editor_tcp.name_affinity("paint", "other", "editor"))
+        self.assertNotEqual(hint, editor_tcp.name_affinity("pa", "intmyhost", "editor"))
+        client = Mock()
+        client.request.return_value = "v2 ok authenticated"
+        editor_tcp.Client.authenticate(client, "b" * 64, client="paint", host="myhost", session="editor")
+        client.request.assert_called_once_with("v2 auth " + "b" * 64 + " " + hint)
+
+
     def invoke(self, args, expected):
         with patch.object(editor_tcp, "Client") as start, \
                 patch.object(sys, "argv", ["editor_tcp.py", "1234", *(args.split() if isinstance(args, str) else args)]), \

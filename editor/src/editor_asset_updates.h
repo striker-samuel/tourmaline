@@ -15,6 +15,7 @@ struct AssetChange {
     const char* kind = "none";
     const char* source = "none";
     bool reset{};
+    uint64_t session{};
 };
 class AssetUpdates {
   public:
@@ -36,7 +37,11 @@ class AssetUpdates {
     AssetChange newest(size_t index) const {
         return after(index < size() ? last - 1 - index : last);
     }
-    bool publish(std::string_view guid, Kind kind, Source source, uint64_t version = 0) {
+    bool publish(std::string_view guid,
+                 Kind kind,
+                 Source source,
+                 uint64_t version = 0,
+                 uint64_t session = 0) {
         if (guid.size() != 32)
             return false;
         // A self-save can return via the settled watcher much later. Compare
@@ -60,6 +65,7 @@ class AssetUpdates {
                      : kind == Kind::Texture ? "texture"
                                              : "asset";
         event.version = version;
+        event.session = session;
         event.source = source == Source::Background ? "background"
                        : source == Source::Watcher  ? "watcher"
                                                     : "editor";

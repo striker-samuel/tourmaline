@@ -2096,7 +2096,14 @@ void workSessions() {
         updates.publish(guid, Kind::Animation, Source::Background);
     auto first = updates.after(0);
     assert(first.next == 1 && first.latest == 128 && std::string_view(first.kind) == "graph");
-    updates.publish(guid, Kind::Animation, Source::Background, 8);
+    updates.publish(guid, Kind::Animation, Source::Background, 8, 41);
+    assert(updates.newest(0).session == 41 && updates.newest(1).session == 0);
+    Result change{};
+    change.data = updates.newest(0);
+    auto name = sessionName(41);
+    name.replace(name.find(' '), 1, "%20");
+    assert(format(change).find(" name=" + name) != std::string::npos);
+    assert(format(change).size() <= maxReply);
     assert(updates.after(0).reset && updates.after(0).next == 129 && updates.after(130).reset);
     assert(updates.after(1).next == 2 && !updates.after(1).reset);
     assert(!updates.publish(guid, Kind::Animation, Source::Watcher, 8) && updates.cursor() == 129);

@@ -576,6 +576,11 @@ target_include_directories(ShadowWorkBatchTests PRIVATE ${CMAKE_SOURCE_DIR}/engi
 add_test(NAME shadow_work_batch_tests COMMAND ShadowWorkBatchTests)
 
 add_executable(DeferredShadowTests test_deferredshadow.cpp)
+if(MSVC)
+    # VS 2022's stable_sort temporary buffer must respect alignas(16) on
+    # ForwardPlusLight in the reference implementation.
+    target_compile_definitions(DeferredShadowTests PRIVATE _ENABLE_EXTENDED_ALIGNED_STORAGE)
+endif()
 
 target_link_libraries(DeferredShadowTests
     PRIVATE

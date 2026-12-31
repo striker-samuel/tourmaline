@@ -55,11 +55,12 @@ def exercise(server, stack):
         assert stream.readline() == b"v1 ok pong\n"
 
     auth = b"v2 auth " + b"a" * 64 + b"\n"
-    sock.sendall(b"v2 state\nv2 auth wrong\n" + auth + b"v2 select 7 11\nv1 ping\n")
+    affinity = auth.rstrip() + b" 0123456789abcdef\n"
+    sock.sendall(b"v2 state\nv2 auth wrong\n" + affinity + b"v2 select 7 11\nv1 ping\n")
     assert stream.readline() == stream.readline() == b"v2 error denied\n"
     assert stream.readline() == b"v2 ok authenticated\n"
     other, reader = peer()
-    other.sendall(b"v2 clear 7\n" + auth + b"v2 state\n")
+    other.sendall(b"v2 clear 7\n" + affinity + b"v2 state\n")
     assert reader.readline() == b"v2 error denied\n"
     assert reader.readline() == b"v2 ok authenticated\n"
     assert reader.readline() == b"v2 error busy\n"
@@ -105,6 +106,11 @@ def exercise(server, stack):
     assert b"mode=active" in action(sock, stream, b"start 7")
     assert b"mode=none" in action(sock, stream, b"end")
 
+    # Reauthentication cannot rename the live connection.
+    sock.sendall(auth.rstrip() + b" 0123456789abcdee\n")
+    assert stream.readline() == b"v2 ok authenticated\n"
+    assert b"name=" + label in action(sock, stream, b"work")
+
     partial, _ = peer()
     partial.sendall(b"v1 pi")
     slow, lines = peer()
@@ -115,6 +121,11 @@ def exercise(server, stack):
     other.sendall(b"x" * 129)
     closed(other)
     replacement, repl = peer()
+    replacement.sendall(auth.rstrip() + b" bad\n" + affinity)
+    assert repl.readline() == b"v2 error denied\n"
+    assert repl.readline() == b"v2 ok authenticated\n"
+    next_label = re.search(rb" name=([A-Z][a-z]+_[a-z0-9]{4}%20Bot)", action(replacement, repl, b"work"))[1]
+    assert next_label != guest and next_label.split(b"_")[0] == guest.split(b"_")[0]
     replacement.sendall(b"v1 ping\n")
     assert repl.readline() == b"v1 ok pong\n"
 

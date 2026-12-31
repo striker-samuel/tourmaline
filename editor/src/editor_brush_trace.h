@@ -20,6 +20,7 @@ struct Sample {
     double fence{}, readback{}, image{}, tcp{};
     double recreate{}, capture{}, png{}, pixels{};
     std::array<char, 16> command{};
+    std::array<char, 48> actor{};
     double retiredGpu = -1; // Most recently completed flight, not the current CPU frame.
     size_t tiles{}, samples{};
 };
@@ -77,7 +78,7 @@ struct Frame {
                      "heights=%.3f tiles=%zu samples=%zu update=%.3f draw=%.3f demand=%.3f "
                      "stream=%.3f ui=%.3f live=%.3f retiredGpu=%.3f "
                      "fence=%.3f readback=%.3f image=%.3f recreate=%.3f capture=%.3f png=%.3f "
-                     "pixels=%.3f cmd=%s tcp=%.3f\n",
+                     "pixels=%.3f cmd=%s tcp=%.3f actor=%s\n",
                      static_cast<unsigned long long>(index),
                      sample.tool,
                      sample.action,
@@ -108,7 +109,8 @@ struct Frame {
                      sample.png,
                      sample.pixels,
                      sample.command[0] ? sample.command.data() : "none",
-                     sample.tcp);
+                     sample.tcp,
+                     sample.actor[0] ? sample.actor.data() : "none");
         update = {};
         updateMs = 0;
     }

@@ -181,7 +181,7 @@ void EditorApp::DrawReferencePanel() {
             const float w = std::max(1.0f, ImGui::GetContentRegionAvail().x);
             ImGui::Image(texture, ImVec2(w, w));
         }
-        ImGui::TextWrapped("%s", m_referencePath.c_str());
+        ImGui::TextWrapped("%s", picker::nameOf(m_referencePath).c_str());
     }
     ImGui::Separator();
     ImGui::TextDisabled("Reference limits: static geometry, no normal maps, "

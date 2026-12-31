@@ -15,6 +15,7 @@
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
 #include "editor_change_ui.h"
+#include "editor_tcp_names.h"
 #include "modal_bindings.h"
 #include "ui/dialogs/system_modal.h"
 
@@ -136,7 +137,7 @@ std::string DrawAssetChanges(const AssetUpdates& updates, smvk::cache::AssetData
                                      ImGuiTableFlags_NoSavedSettings,
                                  {0, line * float(std::min(count, 10) + 2)})) {
         ImGui::TableSetupColumn("Event", ImGuiTableColumnFlags_WidthFixed, line * 3);
-        ImGui::TableSetupColumn("From", ImGuiTableColumnFlags_WidthFixed, line * 5);
+        ImGui::TableSetupColumn("From", ImGuiTableColumnFlags_WidthFixed, line * 8);
         ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, line * 4);
         ImGui::TableSetupColumn("Asset", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupScrollFreeze(0, 1);
@@ -159,7 +160,11 @@ std::string DrawAssetChanges(const AssetUpdates& updates, smvk::cache::AssetData
                     ImGui::SetTooltip(
                         "Open latest saved asset\n%s\n%s", path.c_str(), event.guid.data());
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(event.source);
+                if (event.session) {
+                    ImGui::TextUnformatted(tcp::sessionName(event.session).c_str());
+                    ImGui::SetItemTooltip("%s", event.source);
+                } else
+                    ImGui::TextUnformatted(event.source);
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(event.kind);
                 ImGui::TableNextColumn();
@@ -1225,18 +1230,24 @@ void EditorApp::DrawAssetsPanel() {
         // Drag-and-drop sources (mesh -> viewport adds a scene
         // reference; material -> the selection assigns it).
         // (The canon VIRTUAL FOLDERS never drag — chrome.)
-        if ((e.dragMesh || e.dragMaterial) && e.vfilter < 0) {
+        const bool dragSound = !e.dir && e.abs.ends_with(".wav");
+        const bool dragTexture = !e.dir && e.abs.ends_with(".texture");
+        if ((e.dragMesh || e.dragMaterial || dragSound || dragTexture) && e.vfilter < 0) {
             if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
-                const char* payloadType = e.dragMesh ? "VT_ASSET_MESH" : "VT_ASSET_MAT";
-
+                const char* payloadType = dragSound     ? "VT_ASSET_SOUND"
+                                          : dragTexture ? "VT_ASSET_TEXTURE"
+                                          : e.dragMesh  ? "VT_ASSET_MESH"
+                                                        : "VT_ASSET_MAT";
                 ImGui::SetDragDropPayload(
                     payloadType, e.abs.data(), e.abs.size() + 1, ImGuiCond_Once);
 
                 ImGui::TextUnformatted(e.name.data());
                 ImGui::Separator();
 
-                ImGui::TextDisabled(e.dragMesh ? "Drop on viewport to add scene reference"
-                                               : "Drop on viewport to assign material");
+                ImGui::TextDisabled(dragSound     ? "Drop on a sound field"
+                                    : dragTexture ? "Drop on a texture field"
+                                    : e.dragMesh  ? "Drop on viewport to add scene reference"
+                                                  : "Drop on viewport to assign material");
 
                 ImGui::EndDragDropSource();
             }

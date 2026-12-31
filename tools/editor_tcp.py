@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Query or control a running, explicitly enabled Tourmaline Editor over loopback."""
 import argparse
+import hashlib
 from contextlib import contextmanager
 import json
 import math
@@ -15,6 +16,17 @@ from urllib.parse import quote, unquote
 MAX_CONTACTS = 64
 MAX_BRUSH_LINE = 4096
 FOOTPRINT_TYPES = ("dab", "erase", "raise", "lower", "flatten", "smooth", "rake")
+
+
+def name_affinity(client=None, host=None, session=None):
+    """Stable display preference only. Send no hostname, secret or raw client label."""
+    parts = (
+        client if client is not None else os.environ.get("TOURMALINE_EDITOR_CLIENT", "editor_tcp"),
+        host if host is not None else socket.gethostname(),
+        session if session is not None else os.environ.get("TOURMALINE_EDITOR_SESSION", ""),
+    )
+    key = "\0".join(part.strip().casefold() for part in parts).encode("utf-8")
+    return hashlib.blake2s(key, digest_size=8).hexdigest()
 
 
 class Client:
@@ -88,10 +100,11 @@ class Client:
             self.__exit__()
             raise
 
-    def authenticate(self, token):
+    def authenticate(self, token, *, client=None, host=None, session=None):
         if not token or not re.fullmatch(r"[a-f0-9]{64}", token):
             raise ValueError("set TOURMALINE_EDITOR_TCP_TOKEN to the session key")
-        if self.request("v2 auth " + token) != "v2 ok authenticated":
+        hint = name_affinity(client, host, session)
+        if self.request(f"v2 auth {token} {hint}") != "v2 ok authenticated":
             raise PermissionError("actions disabled or authentication failed")
 
 

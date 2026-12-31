@@ -141,7 +141,17 @@ assert 'attr::LabelCell(s.label, nullptr)' in material_ui
 remove = sections[material:picker].split('} else {', 1)[0]
 assert 'EditVerb::AssignMaterial' in remove and 'c.material = UINT32_MAX;' in remove
 assert 'if (!FindMaterial(scene, node)' in sections[picker:]
-assert 'ImGui::BeginMenu("Material")' in sections[picker:]
+assert 'PickAsset("Material", picker::Type::Material' in sections[picker:]
+assert 'EditVerb::AssignMaterial' in sections[picker:]
+assert 'picker::Type::Texture' in sections and 'picker::Type::Texture' in material_ui
+assert 'picker::Type::Layer' in material_ui
+placement_ui = (src / "editor_placement_ui.cpp").read_text(encoding="utf-8")
+audio_ui = (src / "ui" / "inspector" / "audio_section.cpp").read_text(encoding="utf-8")
+for ui in (placement_ui, audio_ui):
+    assert ui.count("picker::Type::Sound") == 2
+    assert "content/audio/" not in ui
+assert 'InputText("path"' not in audio_ui
+assert 'InputText("##lightcookie"' not in sections
 
 # Live gizmos use the renderer debug primitive source; legacy previews
 # retain their own pass for non-live viewport modes.

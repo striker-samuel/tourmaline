@@ -652,11 +652,11 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
     };
     for (const SlotDef& s : slots) {
         ImGui::PushID(s.attr);
-        std::string preview =
-            *s.slot >= 0 ? ("tex." + std::to_string(*s.slot)) : std::string("(none)");
         const auto texture = findTexture(*s.slot);
-        if (texture != texList.end())
-            preview = std::filesystem::path(texture->first.Str()).filename().generic_string();
+        const std::string current =
+            texture == texList.end()
+                ? (*s.slot >= 0 ? "Texture " + std::to_string(*s.slot) : std::string{})
+                : std::string(texture->first.Str());
         // Texture slots follow the same name/value columns as all
         // other inspector properties. Keep the thumbnail in the
         // value cell, not to the left of the label.
@@ -669,45 +669,26 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             }
         }
         ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::BeginCombo("##value", preview.c_str())) {
-            m_assetIndex.refresh(m_assetDb);
-            const auto& texAssets = m_assetIndex.textures;
-            if (ImGui::Selectable("(none)", *s.slot < 0)) {
+        if (const auto picked = PickAsset("##value", picker::Type::Texture, current, true)) {
+            int pool = -1;
+            if (!picked->value.empty()) {
+                for (const auto& [uri, th] : texList)
+                    if (uri.Str() == picked->value) {
+                        pool = int(th.index());
+                        break;
+                    }
+                if (pool < 0)
+                    pool = AddTextureFromFile(picked->value);
+            }
+            if ((picked->value.empty() || pool >= 0) && pool != *s.slot) {
                 EditCmd c{};
                 c.verb = EditVerb::SetMatAttr;
                 c.matWorld = mat;
                 c.attr = s.attr;
-                c.number = -1.0;
+                c.number = double(pool);
                 ReadSharedMatAttr(mat, s.attr, c.beforeVec4, c.beforeNum);
                 Do(c);
             }
-            if (texAssets.empty())
-                ImGui::TextDisabled("(no texture assets in the project"
-                                    " — import or create them in the asset browser)");
-            for (const auto& ta : texAssets) {
-                if (ImGui::Selectable(ta.name.c_str(), preview == ta.name)) {
-                    int poolIdx = -1;
-                    for (const auto& [uri, th] : texList)
-                        if (uri.Str() == ta.abs) {
-                            poolIdx = int(th.index());
-                            break;
-                        }
-                    if (poolIdx < 0)
-                        poolIdx = AddTextureFromFile(ta.abs);
-                    if (poolIdx < 0)
-                        continue;
-                    EditCmd c{};
-                    c.verb = EditVerb::SetMatAttr;
-                    c.matWorld = mat;
-                    c.attr = s.attr;
-                    c.number = double(poolIdx);
-                    ReadSharedMatAttr(mat, s.attr, c.beforeVec4, c.beforeNum);
-                    Do(c);
-                }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s\n%s", ta.abs.c_str(), ta.guid.c_str());
-            }
-            ImGui::EndCombo();
         }
         ImGui::PopID();
     }
@@ -775,34 +756,18 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
         ImGui::TextDisabled("Vertex-color layer weights");
 
         glm::ivec4 lm = m->values.layerMaterials;
-        const uint32_t count = uint32_t(m_world->materialLocations.size());
         for (int slot = 0; slot < 3; ++slot) {
             ImGui::PushID(slot);
             int cur = lm[slot];
-            std::string preview = (cur >= 0 && uint32_t(cur) < count)
-                                      ? ("mat." + std::to_string(cur))
-                                      : std::string("(none)");
             char comboLabel[32];
             std::snprintf(comboLabel, sizeof(comboLabel), "Layer %d", slot + 1);
-            if (ImGui::BeginCombo(comboLabel, preview.c_str())) {
-                if (ImGui::Selectable("(none)", cur < 0))
-                    cur = -1;
-                for (uint32_t i = 0; i < count; ++i) {
-                    if (i == mat || !world->GetMaterial(i) ||
-                        world->GetMaterial(i)->values.layerMaterials.w > 0)
-                        continue;
-                    const auto& loc = m_world->materialLocations[i];
-                    std::string uri =
-                        loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str())
-                                    : "";
-                    char item[320];
-                    std::snprintf(
-                        item, sizeof(item), "%u: %s", i, uri.empty() ? "(unnamed)" : uri.c_str());
-                    if (ImGui::Selectable(item, cur == int(i)))
-                        cur = int(i);
-                }
-                ImGui::EndCombo();
-            }
+            if (const auto picked = PickAsset(comboLabel,
+                                              picker::Type::Layer,
+                                              {},
+                                              true,
+                                              cur < 0 ? UINT32_MAX : uint32_t(cur),
+                                              mat))
+                cur = picked->slot == UINT32_MAX ? -1 : int(picked->slot);
             ImGui::PopID();
             if (cur != lm[slot]) {
                 glm::ivec4 nl = lm;
@@ -887,30 +852,13 @@ void EditorApp::DrawMaterialEditor() {
     if (m_matEditorSel == UINT32_MAX || m_matEditorSel >= m_world->materialLocations.size())
         m_matEditorSel = m_defaultMatWorld != UINT32_MAX ? m_defaultMatWorld : 0;
     {
-        const auto& loc = m_world->materialLocations[m_matEditorSel];
-        std::string preview = "mat." + std::to_string(m_matEditorSel);
-        if (loc.cluster) {
-            const std::string uri = std::string(loc.cluster->GetMaterialUri(loc.handle).Str());
-            if (!uri.empty())
-                preview += " " + uri;
-        }
         const float focusWidth =
             ImGui::CalcTextSize("Focus >>").x + 2 * ImGui::GetStyle().FramePadding.x;
         const bool inlineFocus = ImGui::GetContentRegionAvail().x > focusWidth + 120;
         ImGui::SetNextItemWidth(inlineFocus ? -focusWidth - ImGui::GetStyle().ItemSpacing.x : -1.f);
-        if (ImGui::BeginCombo("##Material", preview.c_str())) {
-            for (uint32_t i = 0; i < m_world->materialLocations.size(); ++i) {
-                const auto& l2 = m_world->materialLocations[i];
-                std::string uri =
-                    l2.cluster ? std::string(l2.cluster->GetMaterialUri(l2.handle).Str()) : "";
-                char item[320];
-                std::snprintf(
-                    item, sizeof(item), "%u: %s", i, uri.empty() ? "(unnamed)" : uri.c_str());
-                if (ImGui::Selectable(item, m_matEditorSel == i))
-                    m_matEditorSel = i;
-            }
-            ImGui::EndCombo();
-        }
+        if (const auto picked =
+                PickAsset("##Material", picker::Type::Material, {}, false, m_matEditorSel))
+            m_matEditorSel = picked->slot;
         if (inlineFocus)
             ImGui::SameLine();
         if (ImGui::SmallButton("Focus >>")) {

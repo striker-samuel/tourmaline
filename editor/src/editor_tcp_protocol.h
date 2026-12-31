@@ -3,6 +3,7 @@
 #pragma once
 #include "editor_tcp.h"
 #include <atomic>
+#include <functional>
 #include <mutex>
 
 namespace editor::tcp {
@@ -15,6 +16,7 @@ struct Sample {
 struct Request {
     std::string reply;
     std::optional<Action> action;
+    std::optional<uint64_t> affinity{};
 };
 Request decode(std::string_view line,
                const Sample& sample,
@@ -72,6 +74,8 @@ struct Client {
     std::array<char, 4096> output{};
     size_t used = 0, offset = 0, end = 0;
     bool authorized = false;
+    // Once only, on the first successful login and before any work can start.
+    std::function<uint64_t(uint64_t)> preferName;
     uint64_t session{}, project{};
     WorkMode mode{};
     const char* prepare(Action& a, uint64_t owner) const;

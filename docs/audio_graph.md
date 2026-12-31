@@ -523,7 +523,10 @@ and a null trace. The history records gameplay decisions, not mixer voices.
 ## Procedural point emitters and soundscapes
 
 Open **Placement Graph → Audio** on a graph with one Layer. Pick a project
-WAV from the list in `content/audio` or enter its path under `content/`.
+sound by name in the searchable **Sound** field. The editor lists project
+WAVs inside the content tree, including nested folders. Duplicate names show
+their containing folder and a selection number. Press Enter to take the first
+match. The **Loop** field changes an existing output using the same picker.
 **Point emitter** spatializes each accepted placement. **Soundscape** creates
 regions of a centred ambient loop. Overlapping regions with the same sound
 ID share the loudest coverage and play once. A walk between overlapping

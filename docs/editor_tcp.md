@@ -96,11 +96,22 @@ The editor also assigns a display name to each connection. The `work`
 reply includes `name` and `owner_name` (or `none`). Start and end replies
 include `name`. The wire uses percent encoding, such as `Joel_5fh4%20Bot`.
 The Python work context decodes the same name shown on the editor pointer
-and work lock. The server shuffles 1,056 first names and skips names still
+and work lock. The server chooses from 1,056 first names and skips names still
 held by connected clients. The suffix stays fixed for one connection and
 changes when a name is reused. Keep the whole label in work logs. Labels
 are display hints and can recur across server launches. They have no role
 in authentication or ownership checks.
+
+The client can append a 16-digit hex preference to `v2 auth TOKEN`.
+The Python helper hashes the case-folded client name, hostname and optional
+stable session label with BLAKE2s (8 bytes). Set `TOURMALINE_EDITOR_CLIENT`
+and `TOURMALINE_EDITOR_SESSION` to distinguish tools on one host. No raw
+hostname or login token contributes to the visible suffix. The first valid
+login fixes the name. A returning client gets its preferred first name when
+free, even after an editor restart. Unlabelled clients rotate through the pool.
+Asset changes carry `name` (or `none`) and show it under **From** in the
+editor. Brush frame traces include `actor` with spaces replaced by underscores.
+The editor keeps display attribution out of cooked scene data.
 
 In the 3D view, a colored, named pointer shows the most recent selection,
 hierarchy change, transform, snap, note edit or brush endpoint for up to eight
@@ -573,7 +584,7 @@ Status reads the last completed frame publication. It can return
 dialog stalls frames. Compare the sample sequence within a single process.
 The dirty bit covers the tour, and the count covers node selections.
 
-Send `v2 auth <64 lowercase hex digits>` once per connection and require
+Send `v2 auth <64 lowercase hex digits> [16-digit hex preference]` once per connection and require
 `v2 ok authenticated`. A failed attempt clears authorization. Prefix each
 command below with `v2 `. Get the current generation from `state` before
 editing. In the tables, `S` is this generation and `N` is a node ID.

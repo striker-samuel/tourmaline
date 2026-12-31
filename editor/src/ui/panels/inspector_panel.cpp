@@ -743,55 +743,35 @@ void EditorApp::DrawInspector() {
                 // Browse imports the picked image as a .texture beside the
                 // asset tree in one click (see CreateTextureAsset).
                 ImGui::SeparatorText("Cookie (spot gobo)");
-                char cookieBuf[512] = {};
-                std::snprintf(cookieBuf, sizeof(cookieBuf), "%s", li->cookieUri.c_str());
-                attr::LabelCell("Cookie",
-                                "The .texture (or image) projected through the cone "
-                                "as a gobo. Empty = none. Unresolvable refs warn at "
-                                "the light build and drop (the light renders "
-                                "unmodified).");
-                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 92.0f);
-                if (ImGui::InputText("##lightcookie",
-                                     cookieBuf,
-                                     sizeof(cookieBuf),
-                                     ImGuiInputTextFlags_EnterReturnsTrue)) {
+                attr::LabelCell("Cookie", "Project a texture through the spot cone");
+                auto assignCookie = [&](const std::string& texture) {
+                    const auto key = texture.empty() ? std::string{} : ProjectRelativePath(texture);
+                    if (key == li->cookieUri || (!texture.empty() && key.empty()))
+                        return;
                     EditCmd c{};
                     c.verb = EditVerb::SetLightAttr;
                     c.node = node;
                     c.lightAttr = "cookie";
-                    c.afterText = cookieBuf;
+                    c.afterText = key;
                     ReadNodeLightAttr(
                         node, "cookie", c.beforeVec4, c.beforeNum, c.beforeFlag, c.beforeText);
-                    ImportCookieTexture(cookieBuf);
+                    if (!key.empty())
+                        ImportCookieTexture(key);
                     Do(c);
-                }
+                };
+                ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Import...").x -
+                                        2 * ImGui::GetStyle().FramePadding.x -
+                                        ImGui::GetStyle().ItemSpacing.x);
+                if (const auto cookie =
+                        PickAsset("##lightcookie", picker::Type::Texture, li->cookieUri, true))
+                    assignCookie(cookie->value);
                 ImGui::SameLine();
-                if (ImGui::Button("Browse...")) {
-                    std::string picked;
-                    if (NativeOpenFile(picked, true) && !picked.empty()) {
-                        // Full asset flow in one click: the picked image
-                        // becomes a .texture (import settings wrap it from
-                        // here on) and the cookie ref points at it.
-                        const std::string tex = CreateTextureAsset(picked, m_assetsDir);
-                        if (!tex.empty()) {
-                            std::string rel = ProjectRelativePath(tex);
-                            for (char& ch : rel)
-                                if (ch == '\\')
-                                    ch = '/';
-                            EditCmd c{};
-                            c.verb = EditVerb::SetLightAttr;
-                            c.node = node;
-                            c.lightAttr = "cookie";
-                            c.afterText = rel.empty() ? tex : rel;
-                            ReadNodeLightAttr(node,
-                                              "cookie",
-                                              c.beforeVec4,
-                                              c.beforeNum,
-                                              c.beforeFlag,
-                                              c.beforeText);
-                            ImportCookieTexture(c.afterText);
-                            Do(c);
-                        }
+                if (ImGui::Button("Import...")) {
+                    std::string image;
+                    if (NativeOpenFile(image, true) && !image.empty()) {
+                        const auto asset = CreateTextureAsset(image, m_assetsDir);
+                        if (!asset.empty())
+                            assignCookie(asset);
                     }
                 }
                 DrawFixtureCookie(node);
@@ -949,34 +929,17 @@ void EditorApp::DrawInspector() {
             c.material = UINT32_MAX; // no binding; editor default
             Do(c);
         } else {
-            std::string preview = "mat." + std::to_string(curMat);
-            if (ImGui::BeginCombo("##mat", preview.c_str())) {
-                const uint32_t count = uint32_t(m_world->materialLocations.size());
-                for (uint32_t i = 0; i < count; ++i) {
-                    const auto& loc = m_world->materialLocations[i];
-                    std::string uri =
-                        loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str())
-                                    : "";
-                    if (auto* candidate = m_world->GetMaterial(i);
-                        candidate && candidate->values.layerMaterials.w > 0)
-                        uri = "Layered  " + uri;
-                    char item[320];
-                    std::snprintf(
-                        item, sizeof(item), "%u: %s", i, uri.empty() ? "(unnamed)" : uri.c_str());
-                    const bool sel = (i == curMat);
-                    if (ImGui::Selectable(item, sel) && i != curMat) {
-                        EditCmd c{};
-                        c.verb = EditVerb::AssignMaterial;
-                        c.node = node;
-                        c.material = i;
-                        c.beforeMaterial = curMat;
-                        Do(c);
-                        Log("Node " + std::to_string(node) + " -> material " + std::to_string(i));
-                    }
-                    if (sel)
-                        ImGui::SetItemDefaultFocus();
-                }
-                ImGui::EndCombo();
+            ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Edit material >>").x -
+                                    2 * ImGui::GetStyle().FramePadding.x -
+                                    ImGui::GetStyle().ItemSpacing.x);
+            if (const auto picked = PickAsset("##mat", picker::Type::Material, {}, false, curMat);
+                picked && picked->slot != curMat) {
+                EditCmd c{};
+                c.verb = EditVerb::AssignMaterial;
+                c.node = node;
+                c.beforeMaterial = curMat;
+                c.material = picked->slot;
+                Do(c);
             }
             // Travel: open this material in the material editor page.
             ImGui::SameLine();
@@ -1039,25 +1002,14 @@ void EditorApp::DrawInspector() {
         if (!FindMaterial(scene, node) && !m_world->materialLocations.empty() &&
             componentFilter.PassFilter("Material")) {
             any = true;
-            if (ImGui::BeginMenu("Material")) {
-                for (uint32_t mat = 0; mat < m_world->materialLocations.size(); ++mat) {
-                    const auto& loc = m_world->materialLocations[mat];
-                    const std::string uri =
-                        loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str())
-                                    : "";
-                    const std::string label = "mat." + std::to_string(mat) + " " + uri;
-                    if (ImGui::MenuItem(label.c_str())) {
-                        EditCmd c{};
-                        c.verb = EditVerb::AssignMaterial;
-                        c.node = node;
-                        c.material = mat;
-                        c.beforeMaterial = UINT32_MAX;
-                        Do(c);
-                        ImGui::CloseCurrentPopup();
-                        break;
-                    }
-                }
-                ImGui::EndMenu();
+            if (const auto picked = PickAsset("Material", picker::Type::Material, {})) {
+                EditCmd c{};
+                c.verb = EditVerb::AssignMaterial;
+                c.node = node;
+                c.material = picked->slot;
+                c.beforeMaterial = UINT32_MAX;
+                Do(c);
+                ImGui::CloseCurrentPopup();
             }
         }
         if (!any)

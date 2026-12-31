@@ -57,6 +57,7 @@
 #include "editor_asset_index.h"
 #include "editor_asset_inspect.h"
 #include "editor_asset_ops.h" // browser delete planning (pending plan member)
+#include "editor_asset_picker.h"
 #include "editor_content_server.h"
 #include "editor_fibers.h" // EDITOR-ONLY job pool (see editor_fibers.cpp)
 #include "editor_live_preview_policy.h"
@@ -2934,7 +2935,8 @@ class EditorApp : public tour::App {
     void NotifyAssetChanged(const std::string& path,
                             AssetUpdates::Kind kind,
                             AssetUpdates::Source source,
-                            uint64_t version);
+                            uint64_t version,
+                            uint64_t session = 0);
     tcp::Result TcpProject(const tcp::Action& a);
     struct ClipWork;
     std::future<std::shared_ptr<ClipWork>> m_tcpClip;
@@ -3344,6 +3346,14 @@ class EditorApp : public tour::App {
     // cache online; closed otherwise (global runs stay path-based).
     smvk::cache::AssetDatabase m_assetDb;
     AssetBrowserIndex m_assetIndex;
+    picker::Browser m_assetPicker;
+    std::optional<picker::Item> PickAsset(const char* label,
+                                          picker::Type type,
+                                          std::string_view current,
+                                          bool clear = false,
+                                          uint32_t selected = UINT32_MAX,
+                                          uint32_t exclude = UINT32_MAX);
+    std::string MaterialLabel(uint32_t slot) const;
     // ---- the project-scoped WATCHER (item 10's editor leg) -------
     // One FileWatcher over the project root (the ProjectDefault
     // policy + the editor's own output trees ignored: artifacts/,
