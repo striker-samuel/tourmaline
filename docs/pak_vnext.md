@@ -7,6 +7,8 @@ and [compiled mesh plans](../engine/include/Engine/Asset/asset_plan.h).
 Read the [compiled-plan compatibility warning](#compiled-mesh-plans)
 before relying on the generated layout hash for deployment.
 
+See the [terrain page compression study](terrain_lz4_study.md) for an external experiment with byte shuffling, LZ4 and independent page reads.
+
 ## The format
 
 SMPA/KPMA (the magic IS the version — no version field, no compat
