@@ -12,6 +12,7 @@
 // then its tour commands replay with id offsets).
 
 #include "editor_app.h"
+#include "ui/row_fit.h"
 #include <Engine/Asset/prefab_reference.h>
 
 #include <algorithm>
@@ -1097,30 +1098,26 @@ void EditorApp::DrawReferencesPanel() {
             ImGui::Text("%d", (bound && m_world) ? RefSubtreeSize(m_world->m_hierarchy, ph) : 0);
             ImGui::TableSetColumnIndex(5);
             if (!isRoot) {
-                if (m_referenceLayout.prefab(i)) {
-                    if (ImGui::SmallButton("Overrides..."))
-                        ShowPrefabOverrides(i);
-                    ImGui::SameLine();
-                }
-                if (isTour && fileOk && ImGui::SmallButton("Edit prefab")) {
+                bool first = true;
+                const auto action = [&first](const char* label) {
+                    if (!first)
+                        ui::SameLineForButton(label);
+                    first = false;
+                    return ImGui::SmallButton(label);
+                };
+                if (m_referenceLayout.prefab(i) && action("Overrides..."))
+                    ShowPrefabOverrides(i);
+                if (isTour && fileOk && action("Edit prefab"))
                     RequestOpenPrefab(PrefabSource(i));
-                }
-                if (isTour && fileOk)
-                    ImGui::SameLine();
-                if (bound && ImGui::SmallButton("Select"))
+                if (bound && action("Select"))
                     SetSelection(ph);
-                ImGui::SameLine();
-                if (ImGui::SmallButton(unloaded ? "Load" : "Unload"))
+                if (action(unloaded ? "Load" : "Unload"))
                     QueueReference(i, unloaded ? RefAction::Load : RefAction::Unload);
-                if (!unloaded) {
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Reload"))
-                        QueueReference(i, RefAction::Reload);
-                }
-                if (ImGui::SmallButton("Replace..."))
+                if (!unloaded && action("Reload"))
+                    QueueReference(i, RefAction::Reload);
+                if (action("Replace..."))
                     pendingReplace = int(i);
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Remove"))
+                if (action("Remove"))
                     pendingRemove = int(i);
             } else {
                 ImGui::TextDisabled("the scene itself");

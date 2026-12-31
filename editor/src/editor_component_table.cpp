@@ -98,6 +98,9 @@ std::string Lower(std::string value) {
 } // namespace
 
 void EditorApp::DrawComponentTable() {
+    // The scrolling table consumes remaining space, so automatic sizing
+    // otherwise leaves just the header on first open.
+    ImGui::SetNextWindowSize(ImVec2(960, 520), ImGuiCond_FirstUseEver);
     m_panelWindows.prepare("Component Spreadsheet");
     if (!ImGui::Begin(
             "Component Spreadsheet", &m_showComponentTable, ImGuiWindowFlags_NoCollapse)) {
@@ -296,12 +299,8 @@ void EditorApp::DrawComponentTable() {
                 ImGui::TableSetColumnIndex(0);
                 char idText[32];
                 std::snprintf(idText, sizeof(idText), "%u", node);
-                if (ImGui::Selectable(idText, m_selected == node)) {
-                    m_selected = node;
-                    m_worldSelected = false;
-                    m_selection.clear();
-                    m_selection.push_back(node);
-                }
+                if (ImGui::Selectable(idText, m_selected == node))
+                    SetSelection(node);
                 ImGui::TableSetColumnIndex(1);
                 ImGui::TextUnformatted(::tour::getNodeName(scene, int(node)).c_str());
                 for (size_t index = 0; index < count; ++index) {

@@ -402,7 +402,10 @@ void EditorApp::DrawRecoverDialog() {
 }
 
 void EditorApp::DrawCreateTerrainDialog() {
-    ui::PrepareSystemModal(ImVec2(520, 420));
+    // Include the material selector and the Create/Cancel row at the active font size.
+    const float height = 11 * ImGui::GetFrameHeightWithSpacing() +
+                         3 * ImGui::GetTextLineHeightWithSpacing();
+    ui::PrepareSystemModal(ImVec2(520, std::min(height, ImGui::GetMainViewport()->WorkSize.y)));
     if (!ImGui::BeginPopupModal("Create Terrain", nullptr, ui::kSystemModalFlags))
         return;
     if (ui::SystemModalCloseRequested()) {

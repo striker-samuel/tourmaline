@@ -354,7 +354,7 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         auto& info = result.data.emplace<tcp::WorkspaceInfo>();
         info.mode = m_workspace;
         info.world = bool(m_world);
-        info.prefab = bool(m_prefab.world);
+        info.prefab = bool(m_prefab.world) || !m_fullPrefabParentSnapshot.empty();
         info.graphDirty = m_stateGraph.Dirty();
         std::string guid;
         if (!m_assetsSel.empty() && m_assetDb.GuidForPath(m_assetsSel, guid) &&

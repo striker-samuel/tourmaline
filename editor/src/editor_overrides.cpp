@@ -13,6 +13,7 @@
 
 #include "editor_app.h"
 #include "editor_node_flags.h"
+#include "ui/row_fit.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -961,7 +962,7 @@ void EditorApp::DrawOverridesPanel() {
     if (!m_world) {
         return;
     }
-    // ---- add form: one compact row ----
+    // The default left dock is narrower than the complete add form.
     ImGui::PushID("ovrAdd");
     ImGui::SetNextItemWidth(240.0f);
     ImGui::InputTextWithHint("##pattern",
@@ -971,8 +972,8 @@ void EditorApp::DrawOverridesPanel() {
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("ECMAScript regex over node names (regex_search). One rule "
                           "matches many nodes — the point of wide overrides.");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(130.0f);
+    ui::SameLineIfFits(160.0f);
+    ImGui::SetNextItemWidth(160.0f);
     struct Choice {
         OverrideAttr attr;
         const char* label;
@@ -994,7 +995,7 @@ void EditorApp::DrawOverridesPanel() {
     const auto attr = choices[m_overrideAttrSel].attr;
     if (attr == OverrideAttr::Material) {
         // Material value picker (world slots, like the Inspector combo).
-        ImGui::SameLine();
+        ui::SameLineIfFits(160.0f);
         ImGui::SetNextItemWidth(160.0f);
         if (const auto picked =
                 PickAsset("##mat", picker::Type::Material, {}, false, uint32_t(m_overrideMatSel)))
@@ -1003,7 +1004,7 @@ void EditorApp::DrawOverridesPanel() {
         using namespace tour::plugs;
         m_overridePlugSel = std::clamp(m_overridePlugSel, 0, int(std::size(kDescriptors)) - 1);
         const Descriptor& selected = kDescriptors[m_overridePlugSel];
-        ImGui::SameLine();
+        ui::SameLineIfFits(175.0f);
         ImGui::SetNextItemWidth(175.0f);
         if (ImGui::BeginCombo("##plug", selected.path.data())) {
             for (size_t k = 0; k < std::size(kDescriptors); ++k) {
@@ -1016,7 +1017,7 @@ void EditorApp::DrawOverridesPanel() {
             }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
+        ui::SameLineIfFits(130.0f);
         ImGui::SetNextItemWidth(130.0f);
         const Descriptor& active = kDescriptors[m_overridePlugSel];
         switch (active.kind) {
@@ -1036,7 +1037,8 @@ void EditorApp::DrawOverridesPanel() {
         // "on = visible", stored inverted (the rule flag is the
         // legacy hidden bit) at the Add below.
         const char* flagLabel = "On";
-        ImGui::SameLine();
+        ui::SameLineIfFits(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
+                           ImGui::CalcTextSize(flagLabel).x);
         ImGui::Checkbox(flagLabel, &m_overrideFlagVal);
         if (ImGui::IsItemHovered()) {
             if (attr == OverrideAttr::Visibility)
@@ -1046,7 +1048,7 @@ void EditorApp::DrawOverridesPanel() {
                 ImGui::SetTooltip("On: matched nodes enable the selected flag.");
         }
     }
-    ImGui::SameLine();
+    ui::SameLineIfFits(ImGui::CalcTextSize("999999 match(es)").x);
     {
         // Live match preview (before local-skip).
         const int n = CountOverrideMatches(m_overridePatternBuf);
@@ -1057,7 +1059,7 @@ void EditorApp::DrawOverridesPanel() {
         else
             ImGui::TextDisabled("%d match(es)", n);
     }
-    ImGui::SameLine();
+    ui::SameLineForButton("Add rule");
     if (ImGui::Button("Add rule")) {
         const uint32_t mat =
             attr == OverrideAttr::Material ? uint32_t(m_overrideMatSel) : UINT32_MAX;
@@ -1101,7 +1103,9 @@ void EditorApp::DrawOverridesPanel() {
         const auto choose = [](const char* id, int& selected) {
             using namespace tour::plugs;
             selected = std::clamp(selected, 0, int(std::size(kDescriptors)) - 1);
-            ImGui::SetNextItemWidth(250.0f);
+            const float available = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(id).x -
+                                    ImGui::GetStyle().ItemInnerSpacing.x;
+            ImGui::SetNextItemWidth(std::clamp(available, 80.0f, 250.0f));
             if (ImGui::BeginCombo(id, kDescriptors[selected].path.data())) {
                 for (size_t i = 0; i < std::size(kDescriptors); ++i)
                     if (editor::plugs::Authorable(kDescriptors[i].path) &&
@@ -1144,12 +1148,12 @@ void EditorApp::DrawOverridesPanel() {
     int connectionIndex = 0;
     for (const auto& link : m_plugGraph.Connections()) {
         ImGui::PushID(connectionIndex++);
-        ImGui::Text("%u.%s -> %u.%s",
+        ImGui::TextWrapped("%u.%s -> %u.%s",
                     link.source.node,
                     link.source.plug.c_str(),
                     link.destination.node,
                     link.destination.plug.c_str());
-        ImGui::SameLine();
+        ui::SameLineForButton("Disconnect");
         if (ImGui::SmallButton("Disconnect")) {
             m_plugGraph.Disconnect(link.destination);
             AutosaveTour();
@@ -1161,10 +1165,12 @@ void EditorApp::DrawOverridesPanel() {
 
     if (m_overrideRules.empty()) {
         ImGui::Separator();
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::TextDisabled("No wide rules. Example: pattern \"Tree.*\" + Visibility/Hide "
                             "hides every tree in this shot without touching the source.");
         ImGui::TextDisabled("Precedence: source asset < rules top-to-bottom (later wins) < "
                             "per-node local edits (Inspector).");
+        ImGui::PopTextWrapPos();
         return;
     }
 
@@ -1173,8 +1179,10 @@ void EditorApp::DrawOverridesPanel() {
     const float tableH = std::max(ImGui::GetContentRegionAvail().y - footerH, 60.0f);
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
                                   ImGuiTableFlags_BordersOuterH | ImGuiTableFlags_Resizable |
-                                  ImGuiTableFlags_ScrollY | ImGuiTableFlags_NoSavedSettings;
-    if (ImGui::BeginTable("##ovrTable", 7, flags, ImVec2(0.0f, tableH))) {
+                                  ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
+                                  ImGuiTableFlags_NoSavedSettings;
+    const float tableWidth = std::max(840.0f, ImGui::GetContentRegionAvail().x);
+    if (ImGui::BeginTable("##ovrTable", 7, flags, ImVec2(0.0f, tableH), tableWidth)) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed, 36.0f);
         ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 28.0f);
@@ -1182,7 +1190,11 @@ void EditorApp::DrawOverridesPanel() {
         ImGui::TableSetupColumn("Pattern (regex)", ImGuiTableColumnFlags_WidthStretch, -1.0f);
         ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, 96.0f);
         ImGui::TableSetupColumn("Match/Wrote", ImGuiTableColumnFlags_WidthFixed, 92.0f);
-        ImGui::TableSetupColumn("Order", ImGuiTableColumnFlags_WidthFixed, 160.0f);
+        const float orderWidth = ImGui::CalcTextSize("^ Up").x + ImGui::CalcTextSize("v Dn").x +
+                                 ImGui::CalcTextSize("Del").x +
+                                 6 * ImGui::GetStyle().FramePadding.x +
+                                 2 * ImGui::GetStyle().ItemSpacing.x;
+        ImGui::TableSetupColumn("Order", ImGuiTableColumnFlags_WidthFixed, orderWidth);
         ImGui::TableHeadersRow();
         for (size_t i = 0; i < m_overrideRules.size(); ++i) {
             OverrideRule& r = m_overrideRules[i];
@@ -1269,12 +1281,16 @@ void EditorApp::DrawOverridesPanel() {
             // Order + delete.
             ImGui::TableNextColumn();
             {
-                if (i > 0 && ImGui::SmallButton("^ Up"))
-                    MoveOverrideRule(r.id, -1);
-                ImGui::SameLine();
-                if (i + 1 < m_overrideRules.size() && ImGui::SmallButton("v Dn"))
-                    MoveOverrideRule(r.id, +1);
-                ImGui::SameLine();
+                if (i > 0) {
+                    if (ImGui::SmallButton("^ Up"))
+                        MoveOverrideRule(r.id, -1);
+                    ImGui::SameLine();
+                }
+                if (i + 1 < m_overrideRules.size()) {
+                    if (ImGui::SmallButton("v Dn"))
+                        MoveOverrideRule(r.id, +1);
+                    ImGui::SameLine();
+                }
                 if (ImGui::SmallButton("Del"))
                     DeleteOverrideRule(r.id);
             }

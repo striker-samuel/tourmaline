@@ -695,15 +695,15 @@ void EditorApp::DrawViewportQuality() {
     ImGui::PushID("render_quality");
     ImGui::SeparatorText("Lit viewport");
     if (ImGui::Button("Full lit"))
-        SetLitPreview({}, true);
+        SetLitPreview(DefaultLitPreview(), true);
     ImGui::SameLine();
     if (ImGui::Button("Lit without RT GI"))
-        SetLitPreview({.rtGi = false}, true);
+        SetLitPreview(DefaultLitPreview(false), true);
     ImGui::SetItemTooltip("Restore lit passes and allow baked lighting and sky without live DDGI. "
                           "Ray-traced sun shadows are independent.");
     ImGui::SameLine();
     if (ImGui::SmallButton("Reset masks"))
-        SetLitPreview({}, false);
+        SetLitPreview(DefaultLitPreview(), false);
     auto preview = m_litPreview;
     if (ImGui::BeginTable("Passes", 2, ImGuiTableFlags_SizingStretchSame)) {
         for (const auto& option : viewSwitches) {
@@ -1338,7 +1338,8 @@ void EditorApp::DrawRenderSettingsPanel() {
         // Opening Options must not overwrite live startup overrides such
         // as custom MSAA with the authored look. Push only actual edits.
         if (m_wysiwyg && m_wysiwygValid)
-            m_wysiwyg->PushPostfxEnv(r, m_world->m_hierarchy.environment);
+            m_wysiwyg->PushPostfxEnv(
+                r, m_world->m_hierarchy.environment, lookBefore.aaMode != r.aaMode);
     } else if (m_renderLookEditing) {
         m_renderLookEditing = false;
         AutosaveTour();

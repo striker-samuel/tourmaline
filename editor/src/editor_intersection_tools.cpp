@@ -31,6 +31,7 @@ void EditorApp::DrawIntersectionToolsWindow() {
     static std::string status;
     static bool hasCurves = false;
     static uint32_t bakedGroup = UINT32_MAX;
+    static uint64_t extractedScene = 0;
 
     ImGui::SetNextWindowSize(ImVec2(620, 610), ImGuiCond_FirstUseEver);
     m_panelWindows.prepare("Intersection Curves / Seam Bake");
@@ -40,10 +41,10 @@ void EditorApp::DrawIntersectionToolsWindow() {
     }
 
     const char* modes[] = {"Mesh / painted terrain", "Mesh / mesh (CGAL)"};
-    ImGui::Combo("Intersection backend", &mode, modes, 2);
-    ImGui::InputText("Source mesh A (.obj)", sourceA, sizeof(sourceA));
+    bool sourceChanged = ImGui::Combo("Intersection backend", &mode, modes, 2);
+    sourceChanged |= ImGui::InputText("Source mesh A (.obj)", sourceA, sizeof(sourceA));
     if (mode == 1)
-        ImGui::InputText("Source mesh B (.obj)", sourceB, sizeof(sourceB));
+        sourceChanged |= ImGui::InputText("Source mesh B (.obj)", sourceB, sizeof(sourceB));
     const uint32_t selectedGroup = TerrainGroupOf(m_selected);
     const uint32_t terrainGroup = (selectedGroup != UINT32_MAX) ? selectedGroup : m_worldMapGroup;
     const auto groupIt = m_terrainGroups.find(terrainGroup);
@@ -57,19 +58,33 @@ void EditorApp::DrawIntersectionToolsWindow() {
                                 "or World Map before extracting.");
     }
     const char* products[] = {"Terrain-conforming blend ribbon", "Vertical skirt"};
-    ImGui::Combo("Bake product", &product, products, 2);
+    bool bakeChanged = ImGui::Combo("Bake product", &product, products, 2);
     if (mode == 1 && product == 0)
         ImGui::TextDisabled("Mesh/mesh curves can produce a skirt; terrain "
                             "conforming ribbons require a terrain receiver.");
-    ImGui::DragFloat("Ribbon width (m)", &settings.width, .05f, .01f, 100.0f);
-    ImGui::DragFloat("Sample spacing (m)", &settings.step, .02f, .01f, 10.0f);
-    ImGui::DragFloat("Weld tolerance (m)", &settings.weldTolerance, .001f, .0001f, 1.0f, "%.4f");
-    ImGui::SliderInt("Spline smoothing passes", &smoothPasses, 0, 4);
-    ImGui::SliderFloat("Spline smoothing strength", &smoothStrength, 0.0f, .25f);
+    bakeChanged |= ImGui::DragFloat("Ribbon width (m)", &settings.width, .05f, .01f, 100.0f);
+    sourceChanged |= ImGui::DragFloat("Sample spacing (m)", &settings.step, .02f, .01f, 10.0f);
+    sourceChanged |=
+        ImGui::DragFloat("Weld tolerance (m)", &settings.weldTolerance, .001f, .0001f, 1.0f, "%.4f");
+    bakeChanged |= ImGui::SliderInt("Spline smoothing passes", &smoothPasses, 0, 4);
+    bakeChanged |= ImGui::SliderFloat("Spline smoothing strength", &smoothStrength, 0.0f, .25f);
     if (product == 0)
-        ImGui::DragFloat("Terrain lift (m)", &settings.lift, .001f, 0.0f, .25f, "%.3f");
+        bakeChanged |= ImGui::DragFloat("Terrain lift (m)", &settings.lift, .001f, 0.0f, .25f, "%.3f");
     if (product == 1)
-        ImGui::DragFloat("Skirt depth (m)", &settings.skirtDepth, .05f, .01f, 100.0f);
+        bakeChanged |= ImGui::DragFloat("Skirt depth (m)", &settings.skirtDepth, .05f, .01f, 100.0f);
+
+    // The export buttons consume cached results. Invalidate only the affected
+    // stages so a product change can reuse the extracted curves.
+    if (hasCurves && (sourceChanged || extractedScene != m_tcpScene ||
+                      (mode == 0 && (!terrainReady || bakedGroup != terrainGroup)))) {
+        hasCurves = false;
+        curves = {};
+        geometry = {};
+        status = "Source changed. Extract intersection curves again.";
+    } else if (bakeChanged && !geometry.indices.empty()) {
+        geometry = {};
+        status = "Bake settings changed. Build bake geometry again.";
+    }
 
     if (ImGui::Button("Extract intersection curves")) {
         geo::TriangleSoup a, b;
@@ -99,7 +114,8 @@ void EditorApp::DrawIntersectionToolsWindow() {
                 }
             }
         }
-        hasCurves = ok;
+        hasCurves = ok && !curves.curves.empty();
+        extractedScene = m_tcpScene;
         geometry = {};
         status = ok ? "Extracted " + std::to_string(curves.curves.size()) + " polylines, " +
                           std::to_string(curves.ambiguous) + " ambiguous faces."

@@ -569,6 +569,19 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                 raise RuntimeError(f"{line} expected {key}={value}, received {reply}")
         return values
 
+    def settle_aa_switch():
+        # A first-use pipeline build can outlast the server's request timeout.
+        # Retry only a read, once per switch. Never replay a preview mutation.
+        retry = True
+        for _ in range(6):
+            reply = client.request("v2 state")
+            if retry and reply == "v2 error timeout":
+                print("AA switch delayed, retrying state once", flush=True)
+                retry = False
+                reply = client.request("v2 state")
+            if not reply.startswith("v2 ok "):
+                raise RuntimeError(f"state failed after AA switch with {reply}")
+
     def check_selection(ids, primary):
         order = 14695981039346656037
         for node in ids:
@@ -1754,6 +1767,14 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                     check_gpu(expect(f"render {scene}"))
                     if opened == "0":
                         expect(panel + " hide", open=0)
+                    if aa == "4":
+                        expect(f"preview {scene} pass aa 0")
+                        settle_aa_switch()
+                        expect(f"view {scene}", aa=0)
+                        expect(f"preview {scene} lit 1")
+                        settle_aa_switch()
+                        expect(f"view {scene}", aa=aa)
+                        check_gpu(expect(f"render {scene}"))
             checked_profiles.add(profile)
         if profile == "full":
             assert info["enabled"] != "none", info

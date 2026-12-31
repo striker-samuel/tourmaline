@@ -5,6 +5,8 @@
 // one-pak save dialog) is the source of truth for package ownership,
 // dependencies, entry scene and bake configuration.
 #include "editor_app.h"
+#include "editor_recipe_edit.h"
+#include "ui/row_fit.h"
 
 #include <algorithm>
 #include <array>
@@ -81,94 +83,6 @@ std::string DefaultRecipeText(const std::string& projectName, const std::string&
            "\n\nbake gi off\nbake cubemaps off\nbake sdf on\n\n"
            "[pak world]\noutput game.pak\nscene " +
            scene + "\n";
-}
-
-// Update one bake switch without regenerating the entire .tourrecipe:
-// other directives, package sections, blank lines and comments survive.
-std::string WithBakeFlag(const std::string& source, const std::string& target, bool enabled) {
-    const std::string replacement = "bake " + target + (enabled ? " on" : " off");
-    size_t start = 0;
-    while (start < source.size()) {
-        const size_t end = source.find('\n', start);
-        const size_t stop = end == std::string::npos ? source.size() : end;
-        const std::string line = source.substr(start, stop - start);
-        const size_t first = line.find_first_not_of(" \t");
-        if (first != std::string::npos && line.compare(first, 5, "bake ") == 0) {
-            const size_t kind = first + 5;
-            if (line.compare(kind, target.size(), target) == 0 &&
-                (kind + target.size() == line.size() || line[kind + target.size()] == ' ' ||
-                 line[kind + target.size()] == '\t' || line[kind + target.size()] == '#')) {
-                const size_t comment = line.find('#', kind + target.size());
-                const std::string keepComment =
-                    comment == std::string::npos ? "" : " " + line.substr(comment);
-                return source.substr(0, start + first) + replacement + keepComment +
-                       source.substr(stop);
-            }
-        }
-        if (end == std::string::npos)
-            break;
-        start = end + 1;
-    }
-    // No previous switch: create one in the header before the first pak.
-    const size_t pak = source.find("[pak ");
-    if (pak != std::string::npos) {
-        const size_t line = source.rfind('\n', pak);
-        const size_t at = line == std::string::npos ? 0 : line + 1;
-        return source.substr(0, at) + replacement + "\n" + source.substr(at);
-    }
-    return source + (source.empty() || source.back() == '\n' ? "" : "\n") + replacement + "\n";
-}
-
-// Patch a single directive within a recipe header or one [pak] section.
-// Edit only the selected line: unrecognized directives and comments remain intact.
-std::string WithRecipeDirective(const std::string& source,
-                                const std::string& pakId,
-                                const std::string& key,
-                                const std::string& value) {
-    size_t sectionStart = 0;
-    size_t sectionEnd = source.size();
-    const size_t firstPak = source.find("[pak ");
-    if (pakId.empty()) {
-        if (firstPak != std::string::npos)
-            sectionEnd = firstPak;
-    } else {
-        const std::string header = "[pak " + pakId + "]";
-        const size_t at = source.find(header);
-        if (at == std::string::npos)
-            return source;
-        const size_t lineEnd = source.find('\n', at);
-        sectionStart = lineEnd == std::string::npos ? source.size() : lineEnd + 1;
-        const size_t next = source.find("[pak ", sectionStart);
-        if (next != std::string::npos)
-            sectionEnd = next;
-    }
-    const std::string directive = key + " ";
-    for (size_t at = sectionStart; at < sectionEnd;) {
-        const size_t eol = source.find('\n', at);
-        const size_t stop = eol == std::string::npos ? source.size() : eol;
-        const size_t nonspace = source.find_first_not_of(" \t", at);
-        if (nonspace != std::string::npos && nonspace < stop &&
-            (source.compare(nonspace, directive.size(), directive) == 0 ||
-             source.compare(nonspace, key.size(), key) == 0 && nonspace + key.size() == stop)) {
-            const size_t comment = source.find('#', nonspace + key.size());
-            const std::string suffix = comment != std::string::npos && comment < stop
-                                           ? " " + source.substr(comment, stop - comment)
-                                           : "";
-            const size_t removeEnd = eol == std::string::npos ? stop : eol + 1;
-            const std::string replacement =
-                value.empty() ? ""
-                              : key + " " + value + suffix + (eol == std::string::npos ? "" : "\n");
-            return source.substr(0, at) + replacement + source.substr(removeEnd);
-        }
-        if (eol == std::string::npos)
-            break;
-        at = eol + 1;
-    }
-    if (value.empty())
-        return source;
-    const size_t insertAt = sectionEnd;
-    const std::string prefix = insertAt > 0 && source[insertAt - 1] != '\n' ? "\n" : "";
-    return source.substr(0, insertAt) + prefix + key + " " + value + "\n" + source.substr(insertAt);
 }
 
 // Append repeated directives rather than replacing the first owned item.
@@ -268,6 +182,12 @@ void EditorApp::OpenProjectExportWindow() {
     // Opening the menu twice must never silently discard unsaved edits.
     if (m_showProjectExportWindow)
         return;
+    // Hiding the panel does not discard an unsaved draft. An explicit
+    // reload or a project switch still replaces it.
+    if (m_projectExportDirty) {
+        m_showProjectExportWindow = true;
+        return;
+    }
     m_projectExportRecipes.clear();
     std::error_code ec;
     namespace fs = std::filesystem;
@@ -385,7 +305,7 @@ void EditorApp::DrawProjectExportWindow() {
     if (ImGui::InputText(
             "Recipe filename", m_projectExportRecipeNameBuf, sizeof(m_projectExportRecipeNameBuf)))
         m_projectExportDirty = true;
-    ImGui::SameLine();
+    ui::SameLineForButton("Reload recipe");
     if (ImGui::Button("Reload recipe")) {
         if (!LoadProjectExportRecipe(m_projectExportRecipeNameBuf))
             Log("Export Project: " + m_projectExportStatus);
