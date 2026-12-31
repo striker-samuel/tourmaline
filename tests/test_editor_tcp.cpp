@@ -655,6 +655,9 @@ void renderProtocol(const auto& action, const std::string& guid) {
                   "00000000000000000000000000000003")
                .action->level.op == LevelOp::KeepLocal);
     assert(!action("v2 levelpages 1 exclusive 00000000000000000000000000000001 -1 0 3601").action);
+    assert(action("v2 levelpages 1 checkout 00000000000000000000000000000001 -1 0 0").action);
+    assert(!action("v2 levelpages 1 checkout 00000000000000000000000000000001 -1 0 -1").action);
+    assert(!action("v2 levelpages 1 checkout 00000000000000000000000000000001 -1 0 0 file").action);
     assert(action("v2 levelpages 1 hold 00000000000000000000000000000001 -1 0 7 120").action);
     assert(!action("v2 levelpages 1 hold 00000000000000000000000000000001 -1 0 0 120").action);
     assert(!action("v2 levelpages 1 hold 00000000000000000000000000000001 -1 0 7 0").action);

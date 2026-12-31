@@ -376,6 +376,23 @@ class EditorCheckoutTests(unittest.TestCase):
             self.client.checkout(manifest, self.cache, self.fail, race, [self.page])
         self.assertEqual(race.call_args_list[-1], call("release", fences=fences))
 
+    def test_checkout_rechecks_authorization_even_with_cached_bytes(self):
+        from unittest.mock import Mock, call
+        first = dict(self.manifest, streams=[])
+        initial = [dict(identity=dict(level=self.level)), 1]
+        failed = Mock(side_effect=initial)
+        with self.assertRaises(PermissionError):
+            self.client.checkout(first, self.cache, self.fail, failed, [self.page],
+                                 recheck=Mock(side_effect=PermissionError("access revoked")))
+        self.assertEqual(failed.call_args_list, [call("status"), call("head")])
+        fences = [dict(scope=self.page, fence=17)]
+        rpc = Mock(side_effect=initial + [True, dict(dirty=False, working=[]),
+                                         dict(granted=True, leases=fences), True])
+        with self.assertRaises(PermissionError):
+            self.client.checkout(first, self.cache, self.fail, rpc, [self.page],
+                                 recheck=Mock(side_effect=[None, PermissionError("revoked")]))
+        self.assertEqual(rpc.call_args_list[-1], call("release", fences=fences))
+
     def test_native_two_workspaces(self):
         import json
         import os
@@ -416,11 +433,31 @@ class EditorCheckoutTests(unittest.TestCase):
                 session.close()
                 manifest = self.client.pin_manifest(
                     dict(manifest, at=1, products=pins), archive, first)
-                streams = self.client.bind_files(manifest, self.root)
+                # Exercise the actual editor entry point from outside the source tree.
+                import sys
+                path = self.root / "host.json"
+                path.write_text(json.dumps(manifest), encoding="utf-8")
+                script = Path(self.client.__file__).resolve()
+                env = dict(os.environ, TOURMALINE_CHECKOUT_TOKEN=secrets.token_hex(32),
+                           WORLD_PAGES_EXE=str(Path(exe).resolve()))
+                with subprocess.Popen([sys.executable, script, "serve", path, "--port", "0"],
+                                      stdout=subprocess.PIPE, text=True, cwd=self.root, env=env) as host:
+                    try:
+                        env["TOURMALINE_CHECKOUT_PORT"] = host.stdout.readline().split()[1]
+                        command = [sys.executable, script, "editor", "--workspace", files[1].resolve(),
+                                   "--id", second("status")["identity"]["id"], "--service", pipe,
+                                   "--lock", "-1", "0", "--at"]
+                        stale = subprocess.run(command + ["0"], text=True, capture_output=True,
+                                               cwd=self.root, env=env, timeout=20)
+                        self.assertNotEqual(stale.returncode, 0)
+                        self.assertIn("revision changed", stale.stderr)
+                        self.assertFalse(Path(str(files[1]) + ".sqlite").exists())
+                        subprocess.run(command + ["1"], check=True, cwd=self.root, env=env, timeout=20)
+                    finally:
+                        host.terminate()
+                        host.wait(10)
                 from contextlib import closing
                 with closing(self.client.AssetCache(str(files[1]) + ".sqlite")) as cache:
-                    self.client.checkout(manifest, cache, lambda sha: streams[sha][0].read_bytes(),
-                                         second, [self.page])
                     self.assertEqual(len(cache.inventory(self.level["project"])), 2)
                     checked = second("checkout-streams", scope=self.page, asset=uid)
                     self.assertEqual([row["name"] for row in checked], ["main"])

@@ -10,6 +10,8 @@
 #include <world_checkout.h>
 #include <world_repository.h>
 #ifdef TOURMALINE_WORLD_SERVICE
+#include "editor_asset_dcc.h"
+#include <cstdlib>
 #include <world_repository_ipc.h>
 #endif
 #include <algorithm>
@@ -319,6 +321,33 @@ void loadLocal(View& out, const Home& home, const Command& cmd) {
     }
 }
 #ifdef TOURMALINE_WORLD_SERVICE
+// Transfers use the same local-only client as the CLI. The installed script,
+// server and secret come from the operator, never from project data or TCP.
+const char* checkoutScript() {
+    const auto* script = std::getenv("TOURMALINE_CHECKOUT_SCRIPT");
+    return script && *script && fs::u8path(script).is_absolute() ? script : nullptr;
+}
+void checkoutPage(const Home& home, const Focus& f, const Command& cmd) {
+    auto script = checkoutScript();
+    require(script && !f.service.empty(), "Configure the checkout client and connect first.");
+    std::string err;
+    if (!RunDccPython(script,
+                      {"editor",
+                       "--workspace",
+                       home.file,
+                       "--id",
+                       home.info.id,
+                       "--service",
+                       f.service,
+                       "--at",
+                       std::to_string(cmd.token),
+                       "--lock",
+                       std::to_string(cmd.x),
+                       std::to_string(cmd.z)},
+                      err))
+        throw std::runtime_error(
+            "Checkout failed. Check the host, access, revision and reservations. " + err);
+}
 void shelfAction(View& out, const Home& home, const Command& cmd, ShelfReview before) {
     const auto& id = home.info.id;
     LocalDb db(home.file,
@@ -495,10 +524,19 @@ View execute(const std::string& root,
         throw std::runtime_error("Local service unavailable in this build.");
 #endif
     }
-    if (cmd.op == Op::Dismiss || cmd.op == Op::Merge || cmd.op == Op::KeepLocal ||
-        cmd.op == Op::TakeIncoming || cmd.op == Op::Submit || cmd.op == Op::Sync ||
-        cmd.op == Op::Commit || cmd.op == Op::Undo || cmd.op == Op::Redo ||
-        cmd.op == Op::Position || cmd.op == Op::CommitGroup) {
+    const bool checkout = cmd.op == Op::Sync && std::string_view(cmd.target.data()) == "checkout";
+    if (checkout) {
+#ifdef TOURMALINE_WORLD_SERVICE
+        checkoutPage(home, f, cmd);
+        out.outcome = "checked_out";
+        out.message = "World snapshot and assets cached. See Reservations to enable auto-renew.";
+#else
+        throw std::runtime_error("Local service unavailable in this build.");
+#endif
+    } else if (cmd.op == Op::Dismiss || cmd.op == Op::Merge || cmd.op == Op::KeepLocal ||
+               cmd.op == Op::TakeIncoming || cmd.op == Op::Submit || cmd.op == Op::Sync ||
+               cmd.op == Op::Commit || cmd.op == Op::Undo || cmd.op == Op::Redo ||
+               cmd.op == Op::Position || cmd.op == Op::CommitGroup) {
         LocalDb writer(home.file, home.info.level, f.id, LocalDb::Access::Update);
         if (cmd.op == Op::Position) {
             require(reviewed && sameScope(cmd, f.page), "Select the requested page first.");
@@ -632,6 +670,11 @@ View execute(const std::string& root,
     if (!out.focus.service.empty()) {
         try {
             remote(out, home, cmd, reason);
+            if (checkout) {
+                const auto* lease = owned(out);
+                require(lease && lease->exclusive && out.local && out.local->snapshot == cmd.token,
+                        "Checkout changed before review. Reconnect and check the page.");
+            }
         } catch (const std::exception& e) {
             disconnectService(out);
             out.message += (out.message.empty() ? "" : " ") + std::string("Offline. ") + e.what();
@@ -915,6 +958,14 @@ struct EditorApp::LevelPanel {
             return "manual_resolution";
         if ((cmd.op == Op::TakeIncoming || cmd.op == Op::KeepLocal) && !view.conflicts)
             return "no_conflict";
+        if (cmd.op == Op::Sync && cmd.target[0]) {
+            if (cmd.token != view.head)
+                return "stale_page";
+            if (!view.modified.empty() || !view.pending.empty())
+                return "workspace_dirty";
+            if (owned(view))
+                return "already_reserved";
+        }
         if (cmd.op == Op::Submit)
             cmd.token = view.incomplete ? 1 : 0;
         if (cmd.op == Op::Commit) {
@@ -1927,6 +1978,24 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                     c.z = syncPage.z;
                     c.token = view.head;
                     invoke(c);
+                }
+                if (checkoutScript()) {
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(!view.modified.empty() || !view.pending.empty() ||
+                                         owned(view));
+                    if (ImGui::Button("Check out with assets")) {
+                        auto c = command(Op::Sync, "checkout");
+                        c.x = syncPage.x;
+                        c.z = syncPage.z;
+                        c.token = view.head;
+                        invoke(c);
+                    }
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip(
+                            "Download pinned assets, sync manifest pages and reserve X, Z for 120 "
+                            "s.\n"
+                            "Finish pending edits and release any current reservation first.");
+                    ImGui::EndDisabled();
                 }
                 ImGui::EndDisabled();
                 if (online())

@@ -2096,6 +2096,7 @@ paths, secret keys or a remote host.
 | `apply-shelf REVIEW` | Recheck access and replay the reviewed shelf as one private, undoable edit. |
 | `merge WS ATTEMPT` | When `mergeable=1`, combine independent edits in one local undo group. Expect `outcome=merged`. A conflicting field or changed working copy prevents the merge. |
 | `keep-local WS ATTEMPT`, `take-incoming WS ATTEMPT` | Resolve the entire selected group. Take incoming discards the reviewed local version. |
+| `checkout WS X Z HEAD` | [Check out with assets](asset_udp.md) on the connected local service. Requires project writes, operator configuration and a clean workspace. Use the head from `service`. Wait for `checked_out` and query `service` for the fence. |
 | `reserve WS X Z TTL`, `exclusive WS X Z TTL` | Request a lease for the selected page, for 1 to 3600 seconds. |
 | `renew WS X Z FENCE TTL`, `release WS X Z FENCE` | Use the exact returned fence. Renew once or release the reservation. |
 | `hold WS X Z FENCE TTL` | Renew now and then every TTL/3 seconds while the panel stays open on this page. Expect `holding`. Loss produces `lease_lost`, disconnects and preserves private edits. A manual renew stops automatic renewal. |

@@ -16,8 +16,13 @@ import socket
 import socketserver
 import sqlite3
 import subprocess
+import sys
 import threading
 import tempfile
+
+if __name__ == "__main__" and not __package__:
+    # The editor runs this installed script by absolute path from its build directory.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import asset_udp as udp
 
@@ -397,7 +402,7 @@ def world_pages(executable, workspace, pipe):
     return call
 
 
-def checkout(manifest, cache, download, call, pages):
+def checkout(manifest, cache, download, call, pages, *, recheck=None):
     workspace = call("status")["identity"]
     identity = workspace["level"]
     if identity != manifest["level"] or call("head") != manifest["at"]:
@@ -414,6 +419,8 @@ def checkout(manifest, cache, download, call, pages):
         else:
             cache.ensure(identity["project"], stream, lambda: download(stream["sha256"]))
 
+    if recheck:
+        recheck()
     call("sync", at=manifest["at"], pages=manifest["pages"])
     for scope in manifest["pages"]:
         page = call("read", scope=scope)
@@ -428,6 +435,8 @@ def checkout(manifest, cache, download, call, pages):
         raise RuntimeError("exclusive page reservation denied")
     fences = [dict(scope=item["scope"], fence=item["fence"]) for item in result["leases"]]
     try:
+        if recheck:
+            recheck()
         if call("head") != manifest["at"]:
             raise ValueError("world changed during checkout")
         if workspace.get("id"):
@@ -474,9 +483,48 @@ class CheckoutSession:
             self.close()
 
 
+def join_editor(args, token):
+    """The editor supplies an enrolled workspace and the revision on display."""
+    port = int(os.environ.get("TOURMALINE_CHECKOUT_PORT", "0"))
+    exe = Path(os.environ.get("WORLD_PAGES_EXE", ""))
+    if not exe.is_absolute() or not exe.is_file() or not 1 <= port <= 65535:
+        raise ValueError("configure WORLD_PAGES_EXE and TOURMALINE_CHECKOUT_PORT")
+    workspace = args.workspace
+    if (not workspace.is_absolute() or workspace.suffix != ".leveldb" or
+            not workspace.is_file() or workspace.resolve(strict=True) != workspace):
+        raise ValueError("invalid checkout workspace")
+    cache_path = Path(str(workspace) + ".sqlite")
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        file = Path(str(cache_path) + suffix)
+        if file.is_symlink() or (file.exists() and (
+                not file.is_file() or file.resolve() != file or file.stat().st_nlink != 1)):
+            raise ValueError("invalid checkout cache")
+    manifest = request(port, token)
+    if manifest.get("pipe") != args.service or manifest.get("at") != args.at:
+        raise ValueError("checkout service or revision changed")
+    call = world_pages(exe, workspace, args.service)
+    if call("status")["identity"]["id"] != args.id:
+        raise ValueError("workspace changed")
+
+    def recheck():
+        if request(port, token) != manifest:
+            raise RuntimeError("checkout permission or revision changed")
+
+    page = dict(x=args.lock[0], z=args.lock[1])
+    with closing(AssetCache(cache_path)) as cache:
+        return checkout(manifest, cache, lambda sha: request(port, token, sha), call,
+                        [page], recheck=recheck)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    editor = commands.add_parser("editor", help="Join from an enrolled Level pages workspace")
+    editor.add_argument("--workspace", type=Path, required=True)
+    editor.add_argument("--id", required=True)
+    editor.add_argument("--service", required=True)
+    editor.add_argument("--at", type=int, required=True)
+    editor.add_argument("--lock", nargs=2, type=int, required=True)
     pin = commands.add_parser("pin", help="Resolve a ledger snapshot against published products")
     pin.add_argument("spec", type=Path)
     pin.add_argument("--archive", required=True, type=Path)
@@ -510,6 +558,9 @@ def main():
         return
     if len(token) < 32:
         parser.error("set TOURMALINE_CHECKOUT_TOKEN to a private random secret")
+    if args.command == "editor":
+        join_editor(args, token)
+        return
     if args.command == "serve":
         serve(args.manifest, args.port, token)
     else:

@@ -299,8 +299,9 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
             return set(Op::Commit, {});
         return op == "page" && set(Op::Page, {});
     }
-    if (n == 7 && op == "sync")
-        return number(args[6], out.token) && out.token >= 0 && set(Op::Sync, {});
+    if (n == 7 && (op == "sync" || op == "checkout"))
+        return number(args[6], out.token) && out.token >= 0 &&
+               set(Op::Sync, op == "checkout" ? "checkout" : "");
     if (n == 7 && op == "watch")
         return (args[6] == "notify" || args[6] == "refresh" || args[6] == "ignore") &&
                set(Op::Watch, args[6]);

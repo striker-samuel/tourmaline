@@ -207,6 +207,32 @@ entries. Only a successful receipt supplies the fences for editing.
    publication with a stale fence fails. Refresh the host manifest after a
    publication.
 
+### Check out a page from the editor
+
+Use the service-enabled build and a local checkout host. Configure
+these variables in the process that launches the editor.
+
+| Variable | Value |
+| --- | --- |
+| `TOURMALINE_CHECKOUT_SCRIPT` | Absolute path to the trusted installation of `tools/editor_checkout.py`. This enables the action. |
+| `TOURMALINE_PYTHON` | Python interpreter with the Protobuf dependency and generated `asset_udp_pb2` importable. |
+| `WORLD_PAGES_EXE` | Absolute path to the service-enabled WorldPages executable. |
+| `TOURMALINE_CHECKOUT_PORT` | Local checkout server port. |
+| `TOURMALINE_CHECKOUT_TOKEN` | Private checkout credential. Keep this out of scene files, arguments and logs. |
+
+Open **Workspace > Level pages** and choose an enrolled workspace.
+In **Reservations**, connect to the service named in the host manifest.
+In **Workspace**, enter the page coordinates and choose **Check out with assets**.
+The editor starts the installed transfer tool on a worker. It verifies
+the service, workspace identity and revision, downloads missing assets,
+syncs the manifest pages and requests a 120-second exclusive reservation
+for the entered coordinates. The editor rereads the workspace and checks the
+reservation before reporting success. The initial transfer checks the host
+again before sync and after reservation, including for a warm cache.
+Auto-renew is a separate ledger operation. It does not refresh downloaded
+assets or reauthorize downloads. Review **Reservations** if a transfer is
+interrupted. Checkout never publishes the workspace.
+
 ### Inspect a checkout in the editor
 
 For a project with an existing workspace under `.tourmaline/workspaces`,
