@@ -110,3 +110,13 @@ if(TARGET EngineScene_shaders AND DEFINED ENGINE_SHADER_OUTPUTS)
     add_custom_target(EngineScene_shaderpak ALL DEPENDS "${ENGINE_SHADER_PAK}")
     add_dependencies(EngineScene_shaderpak Pak)
 endif()
+
+add_library(terrain_grid STATIC terrain_grid.cpp)
+target_include_directories(terrain_grid PRIVATE ${TOURMALINE_SOURCE_DIR}/external/stb)
+target_link_libraries(terrain_grid PUBLIC engine)
+
+add_executable(TerrainResample terrain_resample.cpp)
+target_include_directories(TerrainResample PRIVATE ${TOURMALINE_SOURCE_DIR}/external/stb)
+target_link_libraries(TerrainResample PRIVATE terrain_grid)
+set_target_properties(TerrainResample PROPERTIES OUTPUT_NAME terrainresample RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+tourmaline_stage_sdl3(TerrainResample)
