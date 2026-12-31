@@ -40,6 +40,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -198,6 +199,20 @@ struct GraphDoc {
                      uint32_t to,
                      const std::string& toPin); // 0 = rejected (type clash)
     bool removeLink(uint32_t id);
+};
+
+// Compute the upstream set once per drag frame, even on a large graph.
+struct WireTargets {
+    enum class Hint { Connect, Replace, Same, WrongType, Cycle, Terminal };
+    WireTargets(const GraphDoc& graph, uint32_t source, const std::string& output);
+    Hint hint(uint32_t target, const PinDef& input) const;
+    std::optional<PinType> type;
+
+  private:
+    const GraphDoc& graph;
+    uint32_t source;
+    std::string output;
+    std::unordered_set<uint32_t> upstream;
 };
 
 // ---- Maya-style DG wiring (editor_dg.h) --------------------------------
