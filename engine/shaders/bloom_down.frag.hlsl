@@ -58,7 +58,7 @@ float3 Prefilter(float3 c, float threshold, float knee)
     return c * contribution;
 }
 
-// 13-tap downsample with Karis average (firefly suppression).
+// 13-tap downsample with first-level Karis average (firefly suppression).
 // Each tap weighted by 1/(1+luma), renormalized – bright outliers don't dominate.
 float3 Downsample13(Texture2D src, SamplerState smp, float2 uv, float2 texel)
 {
@@ -75,6 +75,16 @@ float3 Downsample13(Texture2D src, SamplerState smp, float2 uv, float2 texel)
     float3 s10 = SanitizeBloomTap(src.Sample(smp, uv + texel * float2( 0.0f,  2.0f)).rgb);
     float3 s11 = SanitizeBloomTap(src.Sample(smp, uv + texel * float2( 2.0f,  2.0f)).rgb);
     float3 s12 = SanitizeBloomTap(src.Sample(smp, uv).rgb);
+
+    // Only the HDR input needs firefly suppression. On later levels keep
+    // the same spatial weights (sum = 12) without penalizing bright taps.
+    if (bp.applyThreshold == 0)
+    {
+        float3 corners = s0 + s2 + s9 + s11;
+        float3 axes = s1 + s7 + s8 + s10;
+        float3 inner = s3 + s4 + s5 + s6;
+        return (0.5f * corners + axes + inner + 2.0f * s12) * (1.0f / 12.0f);
+    }
 
     float w0 = 1.0f / (1.0f + BloomLuma(s0));
     float w1 = 1.0f / (1.0f + BloomLuma(s1));
