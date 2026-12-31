@@ -912,8 +912,44 @@ void EditorApp::DrawPlacementGraph() {
             else
                 m_placement.selected = -1;
         } else {
-            ImGui::TextWrapped("Select a node to edit its parameters.");
-            ImGui::TextWrapped("Select a wire to delete it.");
+            const auto link = doc->links.find(uint32_t(m_placement.selectedLink));
+            if (link == doc->links.end()) {
+                ImGui::TextWrapped("Select a node to edit its parameters.");
+                ImGui::TextWrapped("Select a field wire to insert a step.");
+            } else {
+                const auto& edge = link->second;
+                const auto* src = doc->find(edge.from);
+                const auto* dst = doc->find(edge.to);
+                ImGui::TextWrapped("#%u.%s to #%u.%s", edge.from, edge.fromPin.c_str(),
+                                   edge.to, edge.toPin.c_str());
+                const auto* pin = src ? PlacementType(src->kind)->findOutput(edge.fromPin.c_str())
+                                      : nullptr;
+                if (pin && dst && pin->channel == dg::Channel::Field) {
+                    if (src->kind == NodeKind::Accept) {
+                        ImGui::TextWrapped("Select the density wire before Accept to add a mask.");
+                    } else {
+                        ImGui::SeparatorText("Insert on wire");
+                        ImGui::BeginDisabled(m_placement.painting());
+                        for (const auto& [label, kind] : {
+                                 std::pair{"Multiply by slope", NodeKind::Slope},
+                                 {"Remap", NodeKind::Remap}, {"Clamp to 0-1", NodeKind::Clamp},
+                                 {"Invert", NodeKind::Invert}, {"Power", NodeKind::Power},
+                                 {"Smoothstep", NodeKind::Smoothstep}}) {
+                            if (!ImGui::Button(label, {-1, 0}))
+                                continue;
+                            if (m_placement.insertField(edge.id, kind)) {
+                                MarkPlacementDirty();
+                                AutosaveTour();
+                            } else {
+                                Log("Cannot insert on this wire. The original connection is intact.");
+                            }
+                            break;
+                        }
+                        ImGui::EndDisabled();
+                    }
+                }
+                ImGui::TextDisabled("Delete disconnects a selected wire.");
+            }
         }
     }
     ImGui::EndChild();
