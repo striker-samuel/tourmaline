@@ -75,7 +75,9 @@ struct MaterialDepthState {
 };
 
 struct GfxRenderer : public smvk::IFrameRenderer {
-    tour::State gfx{};
+    // GCC 14 crashes on nested aggregate braces with the streaming
+    // registration map. Keep value initialization via the paren form.
+    tour::State gfx = tour::State();
     GfxConfig config{};
     smvk::Holder<smvk::ShaderModuleHandle> filteredVsModule;
     smvk::ShaderProgram filteredProgram{};
