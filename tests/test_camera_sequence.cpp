@@ -126,4 +126,121 @@ int main() {
     assert(reject([](Asset& x) { x.view.id = 1; }));
     assert(reject([](Asset& x) { x.clips[0].id = 10; }));
     assert(reject([](Asset& x) { x.markers[0].seconds = 7; }));
+
+    // Motion is evaluated before framing. Role order and edit order are independent.
+    using Motion = tour::SequenceMotion;
+    auto edit = sequence;
+    edit.motion.roles = {{3, "Gate", 0}, {4, "Observer"}};
+    edit.motion.clips = {{21, 4, 0, 6, Motion::LookAt{3}},
+                         {22, 3, 4, 1, Motion::Path{{10, 2, 0}, {14, 2, 0}}},
+                         {24, 3, 1, 1, Motion::Path{{0, 2, 0}, {8, 2, 0}, 4, .5, 2}}};
+    auto gate = std::make_shared<tour::SequenceActor>();
+    auto observer = std::make_shared<tour::SequenceActor>();
+    gate->position = {-2, 2, 0};
+    observer->position = {-4, 2, 0};
+    const Player::Bindings cast{1, 2, otherGroup, view, {{4, observer}, {3, gate}}};
+    Player director(edit, bank);
+    auto missing = cast;
+    missing.actors.pop_back();
+    assert(!director.Play(missing, floor));
+    assert(!view->Owned() && !gate->PositionOwned() && !observer->DirectionOwned());
+    auto failed = cast;
+    failed.actors[0].object = gate;
+    assert(!director.Play(failed, floor));
+    assert(!gate->PositionOwned() && !gate->DirectionOwned());
+    assert(director.Play(cast, floor));
+    assert(gate->PositionOwned() && !gate->DirectionOwned() && observer->DirectionOwned());
+    assert(observer->forward == glm::vec3(1, 0, 0));
+    // The host's original group is never mutated.
+    const auto hostCenter = otherGroup->members[0].center;
+    Player thief(edit, bank);
+    auto competing = cast;
+    competing.output = second;
+    assert(!thief.Play(competing, floor) && !second->Owned());
+    director.Advance(1.5, floor);
+    assert(gate->position.x == 3 && otherGroup->members[0].center == hostCenter);
+    auto framed = otherGroup->members;
+    framed[0].center = gate->position;
+    auto expected = rig.SampleShot(1, 3.25f, framed, otherGroup->motion, 1, floor);
+    assert(same(view->frame, expected));
+    director.Advance(1.5, floor);
+    assert(gate->position.x == 5); // Endpoint held through a gap.
+    const auto chaseWithActor = view->frame;
+    std::vector<Player::ReplayStep> ticks{{0, *otherGroup}, {1.5, *otherGroup}, {3, *otherGroup}};
+    assert(director.Seek(.5, {}, floor) && gate->position.x == -2);
+    assert(director.Seek(3, ticks, floor) && gate->position.x == 5 &&
+           same(view->frame, chaseWithActor));
+    ticks[1].sample.members.clear();
+    assert(!director.Seek(3, ticks, floor) && director.Time() == 3 && gate->position.x == 5);
+    assert(director.Seek(.5, {}, floor) && gate->position.x == -2);
+    director.Advance(3.5, floor);
+    assert(gate->position.x == 10); // Jump past the first move to the next start.
+    director.Skip(floor);
+    assert(gate->position.x == 14 && !gate->PositionOwned() && !observer->DirectionOwned());
+    assert(director.Play(cast, floor));
+    director.Advance(1.5, floor);
+    observer.reset();
+    director.Advance(.1, floor);
+    assert(!director.Active() && !view->Owned() && !gate->PositionOwned());
+    assert(gate->position.x == 14 && !director.TakeCompletion());
+
+    // An authored path and a simultaneous look-at can own distinct channels
+    // of one actor. The aim endpoint stays fixed while the path continues.
+    auto walking = edit;
+    walking.motion.clips[0] = {21, 3, 0, 1.5, Motion::LookAt{4}};
+    auto anchor = std::make_shared<tour::SequenceActor>();
+    anchor->position = {3, 2, 1};
+    auto walker = cast;
+    walker.actors[0].object = anchor;
+    Player moving(walking, bank);
+    assert(moving.Play(walker, floor) && gate->PositionOwned() && gate->DirectionOwned());
+    moving.Advance(3, floor);
+    assert(gate->position.x == 5 && gate->forward == glm::vec3(0, 0, 1));
+    anchor->position = {0, 7, 0};
+    assert(moving.Seek(1.75, {}, floor) && gate->forward == glm::vec3(0, 0, 1));
+    moving.Stop();
+    assert(gate->position.x == 14 && gate->forward == glm::vec3(0, 0, -1) &&
+           anchor->position == glm::vec3(0, 7, 0));
+
+    // Distinct roles may alias only for nonoverlapping writes. Report the two IDs.
+    edit.motion.clips[0] = {23, 4, 0, 1.5, Motion::Path{{-3, 2, 0}, {-1, 2, 0}}};
+    Player overlapping(edit, bank);
+    assert(!overlapping.Play(failed, floor));
+    assert(overlapping.ActorError().find("position overlap between clips 23 and 24") !=
+           std::string::npos);
+    assert(!gate->PositionOwned() && !view->Owned());
+    edit.motion.clips[0].duration = 1;
+    edit.exit = Asset::Exit::Restore;
+    Player adjacent(edit, bank);
+    assert(adjacent.Play(failed, floor));
+    adjacent.Advance(1, floor);
+    assert(gate->position.x == 1);
+    adjacent.Skip(floor);
+    assert(gate->position.x == 14 && !gate->PositionOwned());
+
+    auto& motion = edit.motion.clips[2];
+    assert(motion.TrimLeft(.25) && motion.start == 1.25 && motion.duration == .75);
+    assert(!motion.TrimLeft(.75) && std::get<Motion::Path>(motion.source).offset == 1);
+    std::get<Motion::Path>(motion.source).seconds = 1;
+    std::get<Motion::Path>(motion.source).loop = true;
+    Player loop(edit, bank);
+    assert(loop.Play(failed, floor));
+    assert(loop.Seek(1.25, {}, floor) && gate->position.x == 0);
+    assert(loop.Seek(1.5, {}, floor) && gate->position.x == 4);
+    loop.Stop();
+    assert(!gate->PositionOwned() && gate->position.x == 14);
+    auto invalidTrack = [&](auto change) {
+        return reject([&](Asset& a) {
+            a.motion = edit.motion;
+            change(a.motion);
+        });
+    };
+    assert(invalidTrack([](Motion& x) { x.roles[1].name = "Pack"; }));
+    assert(invalidTrack([](Motion& x) {
+        x.clips[0].actor = 3;
+        x.clips[0].duration = 1.5;
+    }));
+    assert(invalidTrack([](Motion& x) { x.clips[0].source = Motion::LookAt{42}; }));
+    assert(invalidTrack([](Motion& x) { std::get<Motion::Path>(x.clips[0].source).rate = 0; }));
+    assert(invalidTrack([](Motion& x) { x.clips[1].id = 10; }));
 }

@@ -1,7 +1,7 @@
 # Cinematic actors and clips
 
-**Implemented for one camera and one subject group.** The remaining channels
-are design work. A sequence casts named roles and schedules operations on
+**Implemented for one camera, one subject group and named motion actors.**
+The player supports position and look-at direction alongside camera cuts. A sequence casts named roles and schedules operations on
 them. The application supplies the clock and the objects. The same sequence
 can frame a different group of moving objects on each run.
 
@@ -74,6 +74,49 @@ Run `ctest -R '^camera_sequence_tests$'` after building
 The engine does not read those switches. The host selects the widest
 authored composition, preserves canopy clearance, and advances the camera
 every two physics ticks during both playback and simulated seek.
+
+## Moving and aiming actors
+
+Add motion to the edit before constructing the player. A role can replace
+a subject center during framing. This example directs the camera to frame
+a moving gate in slot zero. A second actor looks toward the gate.
+
+```cpp
+using Motion = tour::SequenceMotion;
+opening.motion.roles = {{3, "Gate", 0}, {4, "Observer"}};
+opening.motion.clips = {
+    {21, 3, 1, 2, Motion::Path{{0, 0, 0}, {0, 3, 0}, 2}},
+    {22, 4, 0, 6, Motion::LookAt{3}}
+};
+auto gate = std::make_shared<tour::SequenceActor>();
+auto observer = std::make_shared<tour::SequenceActor>();
+observer->position = {2, 0, 5};
+tour::CameraSequencePlayer staged(opening, bank);
+if (!staged.Play({1, 2, pack, view, {{3, gate}, {4, observer}}}, terrainHeight))
+    throw std::runtime_error("check actor bindings and channel ownership");
+```
+
+Use a free view for this example. The host owns the actor outputs and
+applies position and forward direction to its objects each simulation tick.
+Only apply channels claimed by the player. Losing an actor cancels the edit
+on the next tick, restoring the surviving objects. Objects without position
+keys provide fixed anchors captured at play. Supply live unkeyed subjects
+through the original subject group. The player never edits that group.
+
+A path samples a straight line in world metres. Its final four fields are
+source duration, source offset, rate and an optional loop flag. `TrimLeft`
+advances the offset. Moving the clip start keeps the offset unchanged.
+The camera samples the resulting centers before framing each chase substep.
+Look-at reads only positions, so two roles can face each other. At a
+coincident target the player uses the captured direction. Gaps hold
+the previous endpoint, even across a skipped clip. Motion channels use
+the sequence's Restore or Release policy.
+
+A conflicting write in the edit throws during construction. Roles that
+alias the same object at playback are checked again before ownership is
+granted. For overlapping bound clips, `ActorError()` identifies the channel
+and both IDs. `camera_sequence_tests` exercises these cases and compares
+the same chase frame after continuous advancement and history replay.
 
 ## Design for additional channels
 

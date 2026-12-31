@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <Engine/Camera/cinematic_camera.h>
+#include <Engine/Camera/sequence_motion.h>
 #include <memory>
 #include <set>
 #include <string>
@@ -38,6 +39,7 @@ struct CameraSequence {
     std::vector<Clip> clips;
     std::vector<Marker> markers;
     Exit exit = Exit::Release;
+    SequenceMotion motion{};
 };
 
 // Expiration cancels the player. A new object allocated at the same address
@@ -68,6 +70,7 @@ class CameraSequencePlayer {
         uint32_t subjects = 0, view = 0;
         std::weak_ptr<const SequenceSubjects> group;
         std::weak_ptr<SequenceView> output;
+        std::vector<SequenceActorBinding> actors{};
     };
     struct ReplayStep {
         double time = 0;
@@ -86,6 +89,9 @@ class CameraSequencePlayer {
         Stop();
     }
 
+    const std::string& ActorError() const {
+        return motion_.Error();
+    }
     bool Active() const {
         return active_;
     }
@@ -116,16 +122,27 @@ class CameraSequencePlayer {
         if (active_ || !group || !view || view->owned_ || !Valid(*group) ||
             bindings.subjects != asset_.subjects.id || bindings.view != asset_.view.id)
             return false;
+        if (!motion_.Bind(asset_.motion, bindings.actors, group->members.size()))
+            return false;
+        auto pins = motion_.Pin();
+        if (!motion_.Valid(group->members.size())) {
+            motion_.Release(true);
+            return false;
+        }
         captured_ = view->frame;
-        bindings_ = bindings;
+        bindings_ = std::move(bindings);
         index_ = 0;
         time_ = 0;
         events_.clear();
         paused_ = complete_ = false;
-        auto frame = Sample(0, *group, height, true);
         view->owned_ = active_ = cut_ = true;
-        view->frame = frame;
-        Dispatch(-1, 0, false);
+        try {
+            view->frame = Sample(0, *group, height, true);
+            Dispatch(-1, 0, false);
+        } catch (...) {
+            Stop();
+            throw;
+        }
         return true;
     }
 
@@ -136,7 +153,8 @@ class CameraSequencePlayer {
             return;
         auto group = bindings_.group.lock();
         auto view = bindings_.output.lock();
-        if (!view || !group || !Valid(*group))
+        auto pins = motion_.Pin();
+        if (!view || !group || !Valid(*group) || !motion_.Valid(group->members.size()))
             return Stop();
         if (paused_ || dt == 0)
             return;
@@ -148,7 +166,8 @@ class CameraSequencePlayer {
             return;
         auto group = bindings_.group.lock();
         auto view = bindings_.output.lock();
-        if (!view || !group || !Valid(*group))
+        auto pins = motion_.Pin();
+        if (!view || !group || !Valid(*group) || !motion_.Valid(group->members.size()))
             return Stop();
         Step(asset_.duration, *group, *view, height, true);
     }
@@ -156,6 +175,7 @@ class CameraSequencePlayer {
     void Stop() {
         if (!active_)
             return;
+        motion_.Release(true);
         if (auto view = bindings_.output.lock())
             Release(*view, true);
         active_ = false;
@@ -170,7 +190,8 @@ class CameraSequencePlayer {
             return false;
         auto view = bindings_.output.lock();
         auto group = bindings_.group.lock();
-        if (!view || !group || !Valid(*group)) {
+        auto pins = motion_.Pin();
+        if (!view || !group || !Valid(*group) || !motion_.Valid(group->members.size())) {
             Stop();
             return false;
         }
@@ -187,7 +208,8 @@ class CameraSequencePlayer {
                 return false;
             double prior = -1;
             for (const auto& step : history) {
-                if (!(step.time > prior) || !Valid(step.sample))
+                if (!(step.time > prior) || !Valid(step.sample) ||
+                    !motion_.Valid(step.sample.members.size()))
                     return false;
                 prior = step.time;
             }
@@ -244,6 +266,11 @@ class CameraSequencePlayer {
         }
         if (end != asset_.duration)
             throw std::invalid_argument("incomplete camera channel");
+        SequenceMotionPlayer::Validate(asset_.motion,
+                                       asset_.duration,
+                                       ids,
+                                       {asset_.subjects.id, asset_.view.id},
+                                       {asset_.subjects.name, asset_.view.name});
         auto& markers = asset_.markers;
         for (const auto& m : markers)
             if (!(m.seconds >= 0 && m.seconds <= end))
@@ -271,7 +298,7 @@ class CameraSequencePlayer {
             const auto& table = g.alternate ? bank_.alternateShots : bank_.shots;
             frame = rig_.SampleShot(state,
                                     float(std::min(seconds, double(table[state].moveSeconds))),
-                                    g.members,
+                                    motion_.Sample(at, g.members),
                                     g.motion,
                                     g.aspect,
                                     height);
@@ -281,7 +308,9 @@ class CameraSequencePlayer {
             double remaining = entering ? 0 : at - time_;
             do {
                 const double dt = std::min(remaining, .25);
-                frame = rig_.Update(float(dt), g.members, g.motion, g.aspect, height);
+                const double sampleTime = at - (remaining - dt);
+                frame = rig_.Update(
+                    float(dt), motion_.Sample(sampleTime, g.members), g.motion, g.aspect, height);
                 cut_ |= frame.cut;
                 remaining -= dt;
             } while (remaining > 0);
@@ -322,6 +351,7 @@ class CameraSequencePlayer {
         Evaluate(to, g, view, height);
         Dispatch(before, to, skip);
         if (to == asset_.duration) {
+            motion_.Release(asset_.exit == CameraSequence::Exit::Restore);
             Release(view, asset_.exit == CameraSequence::Exit::Restore);
             active_ = false;
             complete_ = true;
@@ -338,6 +368,7 @@ class CameraSequencePlayer {
     CameraSequence asset_;
     const CinematicCameraAsset& bank_;
     CinematicCamera rig_;
+    SequenceMotionPlayer motion_;
     Bindings bindings_{};
     CinematicFrame captured_{};
     std::vector<uint32_t> states_, events_;
