@@ -1791,6 +1791,15 @@ add_test(NAME gpu_scene_world_tests COMMAND GpuSceneWorldTests)
 # no Python3 interpreter exists (the C++ suite never depends on it).
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_FOUND)
+    if(TARGET project_sql AND TARGET WorldPages)
+        add_test(NAME project_sql_tests COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_project_sql.py"
+            "$<TARGET_FILE:project_sql>" "$<TARGET_FILE:WorldPages>")
+    endif()
+    if(TARGET pak_sql)
+        add_test(NAME pak_sql_tests COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_pak_sql.py" "$<TARGET_FILE:pak_sql>")
+    endif()
     if(TARGET WorldPages)
         add_test(NAME world_pages_cli_tests COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/test_world_pages_cli.py" "$<TARGET_FILE:WorldPages>")

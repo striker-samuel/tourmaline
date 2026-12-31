@@ -263,7 +263,12 @@ struct Ledger::Store : Database {
         std::unique_ptr<SQLite::Database> index, cache;
         int64_t indexVersion{-1}, cacheVersion{-1};
     } registry;
-    Store(std::string path, Level id) : Database(std::move(path), std::move(id), "") {
+    Store(std::string path, Level id, Access access)
+        : Database(std::move(path), std::move(id), "",
+                   access == Access::Inspect ? Workspace::Access::Inspect
+                                             : Workspace::Access::CreateOrOpen) {
+        if (access == Access::Inspect)
+            return;
         Tx tx(conn, WriteLock);
         conn.exec(R"sql(
 CREATE TABLE IF NOT EXISTS clients(workspace TEXT PRIMARY KEY,secret TEXT NOT NULL);
@@ -342,7 +347,9 @@ CREATE TABLE IF NOT EXISTS receipts(
     Receipt evaluate(Change change, bool submit);
 };
 Ledger::Ledger(std::string path, Level id)
-    : db(std::make_unique<Store>(std::move(path), std::move(id))) {}
+    : Ledger(std::move(path), std::move(id), Access::CreateOrOpen) {}
+Ledger::Ledger(std::string path, Level id, Access access)
+    : db(std::make_unique<Store>(std::move(path), std::move(id), access)) {}
 Ledger::~Ledger() = default;
 void Ledger::enableWriteAheadLog() {
     auto& conn = db->conn;

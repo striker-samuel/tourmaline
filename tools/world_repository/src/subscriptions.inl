@@ -52,23 +52,27 @@ void Ledger::observe(const std::vector<AssetState>& settled) {
     tx.commit();
 }
 
-namespace {
-std::filesystem::path registryDirectory(const std::string& root, const std::string& projectId) {
-    require(guid(projectId), "Invalid project GUID");
+std::string RegistryProjectGuid(const std::string& root) {
     namespace fs = std::filesystem;
     const auto project = fs::u8path(root);
     std::ifstream marker(project / "project.tourproj");
     std::string row;
-    bool matched = false;
     while (std::getline(marker, row)) {
         if (!row.empty() && row.back() == '\r')
             row.pop_back();
         if (row.starts_with("guid=")) {
-            matched = row.substr(5) == projectId;
-            break;
+            auto id = row.substr(5);
+            require(guid(id), "Invalid project GUID");
+            return id;
         }
     }
-    require(matched, "Wrong project registry");
+    throw std::runtime_error("Missing project registry GUID");
+}
+
+namespace {
+std::filesystem::path registryDirectory(const std::string& root, const std::string& projectId) {
+    require(RegistryProjectGuid(root) == projectId, "Wrong project registry");
+    const auto project = std::filesystem::u8path(root);
     return project / ".tourmaline";
 }
 
