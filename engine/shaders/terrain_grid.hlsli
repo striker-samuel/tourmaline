@@ -30,6 +30,29 @@ struct TerrainPoint
     float4 paint;
 };
 
+float3 TerrainRootRGB(TerrainPatch leaf, uint row, uint2 xy)
+{
+    uint mask = leaf.samples.Get().data[xy.y * row + xy.x].y;
+    return float3((mask >> uint3(0, 8, 16)) & 255u) * (1.0f / 255.0f);
+}
+
+// While the detail page streams, reproduce the coarse root triangles on
+// the virtual 129-wide grid. Clamp the last vertex to the last valid cell.
+float3 TerrainRootColor(TerrainPatch leaf, uint row, uint2 fine)
+{
+    uint2 origin = uint2(leaf.first % 129u, leaf.first / 129u);
+    float2 pos = float2(origin + fine) * ((row - 1u) / 128.0f);
+    uint2 cell = min(uint2(pos), row - 2u);
+    float2 uv = pos - float2(cell);
+    bool upper = uv.x + uv.y > 1.0f;
+    if (upper)
+        uv = 1.0f - uv;
+    float3 a = TerrainRootRGB(leaf, row, cell + (upper ? 1u : 0u));
+    float3 b = TerrainRootRGB(leaf, row, cell + uint2(!upper, upper));
+    float3 c = TerrainRootRGB(leaf, row, cell + uint2(upper, !upper));
+    return a * (1.0f - uv.x - uv.y) + b * uv.x + c * uv.y;
+}
+
 TerrainPoint PatchPoint(TerrainPatch leaf, uint2 grid)
 {
     uint row = leaf.grid & 255u;
@@ -63,6 +86,9 @@ TerrainPoint PatchPoint(TerrainPatch leaf, uint2 grid)
     TerrainPoint p;
     p.world = float3(xz.x, y, xz.y);
     p.paint = float4((data.y >> uint4(0, 8, 16, 24)) & 255u) * (1.0f / 255.0f);
+    // Coverage stays categorical at the original nearest sample.
+    if (rootPaint)
+        p.paint.rgb = TerrainRootColor(leaf, row, grid * step);
     return p;
 }
 
