@@ -19756,6 +19756,36 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const bool warmTerrain = m_settings.warmup_.framesLeft != 0;
     UpdateTextureStreaming(frameData, renderExtent);
     UpdateGeometryStreaming();
+    // Capture the same physical revision in the ray and raster mirrors.
+    // Publishing the new ranges after ray tracing made each district
+    // change invalidate the acceleration structures again next frame.
+    if (m_world) {
+        if (m_gpuScenePhysicalWorld != m_world ||
+            m_gpuScenePhysicalTopologyRevision != m_world->gpuSceneTopologyRevision) {
+            // ::tour::World topology can mutate independently of the geometry-LOD
+            // streamer: world-partition page instantiation bumps the revision
+            // (::tour::World::Instantiate tail) without passing through
+            // UpdateGeometryStreaming's promote/evict dirty path. Re-cook the
+            // meshlet registration HERE so the task/mesh backend stays enabled
+            // against the fresh map — otherwise the native-only rebuild kept it
+            // disabled with no later re-registration, and the scene silently
+            // fell back to indexed/direct after the first streamed page.
+            const bool cookedMeshletBackend = GpuSceneCookedMeshletsWanted();
+            if (cookedMeshletBackend || PlacementCookedMeshletsWanted()) {
+                auto& state = m_gfxRenderer.State();
+                if (m_world->PageStreamer() && m_gpuScenePhysicalWorld == m_world) {
+                    tour::RefreshStreamedMeshes(state, *m_world, *m_context, *m_rendergraph);
+                } else {
+                    tour::ResetStaticRegistrations(state);
+                    state.streaming = m_world->PageStreamer() != nullptr;
+                    tour::RegisterWorldMeshes(state, *m_world);
+                    tour::UploadStaticData(state, *m_context, *m_rendergraph);
+                }
+            }
+            RefreshGpuScenePhysicalIndexedRanges(/*nativeOnly=*/!cookedMeshletBackend);
+            ++m_gpuSceneGeometryRevision;
+        }
+    }
     // Hardware sun shadows: build BLAS from the SHARED static position/
     // index heaps and TLAS from opaque world-space shadow casters.
     // Source geometry is finished streaming at this point. An unchanged
@@ -20741,31 +20771,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // GPUIR scene mirror: topology reconciliation or dirty transforms,
     // then flight-safe GPU table publication. Draws still use GfxFilter.
     if (m_world) {
-        if (m_gpuScenePhysicalWorld != m_world ||
-            m_gpuScenePhysicalTopologyRevision != m_world->gpuSceneTopologyRevision) {
-            // ::tour::World topology can mutate independently of the geometry-LOD
-            // streamer: world-partition page instantiation bumps the revision
-            // (::tour::World::Instantiate tail) without passing through
-            // UpdateGeometryStreaming's promote/evict dirty path. Re-cook the
-            // meshlet registration HERE so the task/mesh backend stays enabled
-            // against the fresh map — otherwise the native-only rebuild kept it
-            // disabled with no later re-registration, and the scene silently
-            // fell back to indexed/direct after the first streamed page.
-            const bool cookedMeshletBackend = GpuSceneCookedMeshletsWanted();
-            if (cookedMeshletBackend || PlacementCookedMeshletsWanted()) {
-                auto& state = m_gfxRenderer.State();
-                if (m_world->PageStreamer() && m_gpuScenePhysicalWorld == m_world) {
-                    tour::RefreshStreamedMeshes(state, *m_world, *m_context, *m_rendergraph);
-                } else {
-                    tour::ResetStaticRegistrations(state);
-                    state.streaming = m_world->PageStreamer() != nullptr;
-                    tour::RegisterWorldMeshes(state, *m_world);
-                    tour::UploadStaticData(state, *m_context, *m_rendergraph);
-                }
-            }
-            RefreshGpuScenePhysicalIndexedRanges(/*nativeOnly=*/!cookedMeshletBackend);
-            ++m_gpuSceneGeometryRevision;
-        }
         const auto& scene = m_world->m_hierarchy;
         nodeRevision = scene.globalTransformRevision;
         if (!scene.skipGpuSceneChangeJournal && nodeRevision != m_motionSnapshotGlobals &&
@@ -20862,12 +20867,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_gpuSceneRasterEligibilityTopologyRevision = m_world->gpuSceneTopologyRevision;
             m_gpuSceneRasterEligibilityGeometryRevision = m_gpuSceneGeometryRevision;
             const size_t total = m_world->drawItems.size();
+            // Both snapshots come from a monotonic arena. Amortize growth
+            // across district arrivals instead of allocating two island-sized
+            // snapshots for every single new draw item.
+            const size_t capacity = m_world->PageStreamer() ? total + total / 8 : total;
             if (total > m_gpuSceneRasterEntryCapacity) {
-                m_gpuSceneRasterEntries = static_cast<tour::gpu_scene::RasterOwnershipEntry*>(
-                    smvk::AppArena().Allocate(total * sizeof(tour::gpu_scene::RasterOwnershipEntry),
-                                              alignof(tour::gpu_scene::RasterOwnershipEntry)));
-                std::uninitialized_value_construct_n(m_gpuSceneRasterEntries, total);
-                m_gpuSceneRasterEntryCapacity = total;
+                m_gpuSceneRasterEntries =
+                    static_cast<tour::gpu_scene::RasterOwnershipEntry*>(smvk::AppArena().Allocate(
+                        capacity * sizeof(tour::gpu_scene::RasterOwnershipEntry),
+                        alignof(tour::gpu_scene::RasterOwnershipEntry)));
+                std::uninitialized_value_construct_n(m_gpuSceneRasterEntries, capacity);
+                m_gpuSceneRasterEntryCapacity = capacity;
             }
             // Transparent work list: one source per admitted transparent
             // draw, allocated from the same AppArena as the ownership
@@ -20875,10 +20885,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // still read it).
             if (total > m_gpuSceneTransparentSourceCapacity) {
                 m_gpuSceneTransparentSources = static_cast<GpuSceneTransparentSource*>(
-                    smvk::AppArena().Allocate(total * sizeof(GpuSceneTransparentSource),
+                    smvk::AppArena().Allocate(capacity * sizeof(GpuSceneTransparentSource),
                                               alignof(GpuSceneTransparentSource)));
-                std::uninitialized_value_construct_n(m_gpuSceneTransparentSources, total);
-                m_gpuSceneTransparentSourceCapacity = total;
+                std::uninitialized_value_construct_n(m_gpuSceneTransparentSources, capacity);
+                m_gpuSceneTransparentSourceCapacity = capacity;
             }
             m_gpuSceneTransparentSourceCount = 0;
             m_sortedOnlyBlendCount = 0;
@@ -20913,6 +20923,16 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // few cheap integer branches on gates the chain already evaluates.
             static const bool s_kdElig = std::getenv("TOURMALINE_KD") != nullptr;
             tour::gpu_scene::GpuSceneAdmissionHistogram admissionHistogram;
+            // Successful checks of all resident sibling descriptors can
+            // be reused within this one immutable admission snapshot.
+            struct VerifiedRange {
+                uint32_t slot = UINT32_MAX;
+                uint32_t generation = 0;
+                glm::vec4 sphere{};
+                bool single = false;
+            };
+            std::vector<VerifiedRange> ready(
+                m_world->meshLocations.size() < total ? m_world->meshLocations.size() : 0);
             for (size_t i = 0; i < total; ++i) {
                 const auto& item = m_world->drawItems[i];
                 const auto key = m_gpuSceneSync.SourceForNode(item.node);
@@ -20960,7 +20980,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 bool singleSurface = true;
                 const bool commonEligible =
                     key.registration != 0 && bool(instance) &&
-                    tour::gpu_scene::RasterIndexedInstanceReady(m_gpuSceneDatabase, instance) &&
                     item.material != tour::World::kInvalidIndex && itemMaterial &&
                     (isBlend || standardVariant) &&
                     (!m_gfxRenderer.MaterialProjectFamily(item.material) || projectLitReady) &&
@@ -20975,6 +20994,18 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     [&]() {
                         const auto* inst = m_gpuSceneDatabase.instances.Get(instance);
                         if (!inst)
+                            return false;
+                        // Only the geometry gates are shared. Material,
+                        // transparency, flags and ownership are per draw.
+                        auto* prior = item.mesh < ready.size() ? &ready[item.mesh] : nullptr;
+                        if (prior && prior->slot == inst->refs.x &&
+                            prior->generation == inst->refs.y &&
+                            prior->sphere == inst->localSphere) {
+                            singleSurface = prior->single;
+                            return true;
+                        }
+                        if (!tour::gpu_scene::RasterIndexedInstanceReady(m_gpuSceneDatabase,
+                                                                         instance))
                             return false;
                         const auto* selectedMesh =
                             m_gpuSceneDatabase.meshes.Get({inst->refs.x, inst->refs.y});
@@ -21024,6 +21055,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     return false;
                             }
                         }
+                        if (prior)
+                            *prior = {inst->refs.x, inst->refs.y, inst->localSphere, singleSurface};
                         return true;
                     }();
                 const bool compatible = commonEligible &&
