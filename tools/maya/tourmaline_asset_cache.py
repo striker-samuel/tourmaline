@@ -311,7 +311,7 @@ class AssetClient:
         return item
 
     def publish_product(self, source_asset_id, source_revision, representation,
-                        file, variant=""):
+                        file, variant="", operation_id=None, expected_head=None):
         """Stream a built representation to the NAS, without reading it all into RAM.
 
         This publishes an immutable product *representation*, never an editor
@@ -328,6 +328,10 @@ class AssetClient:
         conn = conn_type(parts.hostname, port=parts.port, timeout=180)
         try:
             conn.putrequest("PUT", "/v2/publish")
+            if operation_id is not None:
+                conn.putheader("X-Operation-ID", operation_id)
+            if expected_head is not None:
+                conn.putheader("X-Expected-Head", str(int(expected_head)))
             for key, value in (
                 ("Authorization", "Bearer " + self.token),
                 ("Content-Type", "application/octet-stream"),

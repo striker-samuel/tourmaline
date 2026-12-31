@@ -134,6 +134,30 @@ class SharedRepositoryTests(unittest.TestCase):
         self.assertEqual(len(self.store.source_revisions(new_id)), 2)
         self.assertEqual(len(self.store.source_revisions(original_id)), 1)
 
+    def test_publication_receipt_survives_lost_reply_and_reopen(self):
+        self.put("mesh.obj", b"raw")
+        self.store.scan()
+        source = self.store.sources()[0]["asset_id"]
+
+        def publish(op, head=0, data=b"mesh"):
+            return self.store.publish(source, 1, "mesh", "", "model.glb", io.BytesIO(data),
+                                      len(data), operation_id=op, expected_head=head)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            receipts = list(pool.map(publish, ["first"] * 4))
+        self.assertTrue(all(x == receipts[0] for x in receipts))
+        self.store = SharedArchive(self.source, self.archive, self.cache, settle=0)
+        self.assertEqual(publish("first"), receipts[0])
+        with self.assertRaisesRegex(ValueError, "already used"):
+            publish("first", data=b"other")
+        with self.assertRaisesRegex(ValueError, "head changed"):
+            publish("second")
+        self.assertEqual(publish("second", 1)["version"], 2)
+        events = self.store.publication_events()
+        self.assertEqual([x["version"] for x in events], [1, 2])
+        self.assertEqual(self.store.publication_events(events[0]["sequence"]), events[1:])
+        self.assertEqual(publish("first"), receipts[0])
+
     def test_concurrent_publishes_get_distinct_versions(self):
         self.put("mesh.obj", b"source")
         self.store.scan()
@@ -306,7 +330,19 @@ class SharedRepositoryTests(unittest.TestCase):
             product_file = Path(self.temp.name) / "cooked.glb"
             product_file.write_bytes(b"immutable published representation")
             published = client.publish_product(
-                source_id, 1, "mesh", product_file, variant="game")
+                source_id, 1, "mesh", product_file, variant="game",
+                operation_id="request.1", expected_head=0)
+            self.assertEqual(published, client.publish_product(
+                source_id, 1, "mesh", product_file, variant="game",
+                operation_id="request.1", expected_head=0))
+            with self.assertRaisesRegex(RuntimeError, "409"):
+                client.publish_product(source_id, 1, "mesh", product_file, variant="game",
+                                       operation_id="request.2", expected_head=0)
+            with urlopen(Request(url + "/v2/publications?after=0",
+                         headers={"Authorization": "Bearer " + TOKEN})) as fd:
+                batch = json.load(fd)
+            self.assertEqual([x["publish_id"] for x in batch["events"]], [published["publish_id"]])
+            self.assertEqual(batch["cursor"], batch["events"][0]["sequence"])
             self.assertEqual(published["source_asset_id"], source_id)
             self.assertEqual(len(client.products(source_id)), 1)
             selected = client.resolve_product(published["product_id"], 1)

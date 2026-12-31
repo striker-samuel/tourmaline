@@ -82,16 +82,18 @@ a single transfer would achieve at most about 50 KiB/s before loss.
    source ID, revision, representation, variant and operation. Check repository
    permissions before issuance and again at commit. A display name, TCP short
    tag, watch interest or page lease is insufficient. Revoke on permission loss.
-2. **Make publication retryable.** SharedArchive.publish currently creates a
-   fresh publish ID and allocates a version per call. Add a durable operation
-   ID and expected product head to the same transaction. Return the original
-   result on identical retries and reject changed inputs or stale heads.
-   Test two editors publishing against one head and a crash after commit.
-3. **Notify after commit.** Emit a durable registry event with the exact version
-   and digest. Each editor can ignore, prompt or fetch. Verify the manifest
-   before swapping preview bindings. Preserve local transforms, undo and dirty
-   state. Resolve page conflicts through the ledger independently.
-4. **Gate remote use.** Compare against existing HTTP transfers and QUIC under
+2. **Apply committed changes in the editor.** The shared archive now accepts
+   an operation ID and expected product version on publication. HTTP clients
+   send `X-Operation-ID` and `X-Expected-Head` (0 for a new product). Identical
+   retries by the same principal return the committed receipt even if the
+   head moved. A stale version or reused ID with different inputs returns
+   HTTP 409. Clients without these headers retain the append operation.
+   `GET /v2/publications?after=0&limit=128` returns the durable cursor and
+   visible committed versions with their digests. Save the returned cursor
+   after processing the batch. Verify the manifest before swapping preview
+   bindings. Preserve local transforms, undo and dirty state. Resolve page
+   conflicts through the ledger independently.
+3. **Gate remote use.** Compare against existing HTTP transfers and QUIC under
    loss and realistic RTT before adopting custom UDP. Require confidentiality,
    address validation, replay protection, rate limits, per-user quotas and
    congestion control. Stream large objects into bounded temporary storage

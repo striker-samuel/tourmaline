@@ -41,6 +41,10 @@ _PRODUCT_KIND = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
 _MAX_PUBLISH_BYTES = 8 * 1024**3
 
 
+class PublishConflict(ValueError):
+    """Stale expected version or an operation ID reused for different content."""
+
+
 class SharedArchive(Archive):
     """A single authoritative source archive and published-products store."""
 
@@ -83,6 +87,13 @@ class SharedArchive(Archive):
                     size INTEGER NOT NULL,
                     published_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
                     UNIQUE(product_id, version));
+                CREATE TABLE IF NOT EXISTS publication_receipts (
+                    principal TEXT NOT NULL, operation TEXT NOT NULL,
+                    request TEXT NOT NULL, result TEXT NOT NULL,
+                    PRIMARY KEY(principal,operation));
+                CREATE TABLE IF NOT EXISTS publication_events (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    publish_id TEXT NOT NULL UNIQUE REFERENCES published_versions(publish_id));
                 CREATE INDEX IF NOT EXISTS idx_source_revisions_sha ON source_revisions(sha256);
                 CREATE INDEX IF NOT EXISTS idx_published_blob ON published_versions(artifact_sha256);
             """)
@@ -271,7 +282,25 @@ class SharedArchive(Archive):
                     "ORDER BY p.source_asset_id,p.representation,p.variant,v.version DESC")
             return [dict(r) for r in rows]
 
-    def publish(self, asset_id, revision, representation, variant, filename, stream, size):
+    def publication_events(self, after=0, limit=128):
+        """Read only committed publications. Consumers persist the last applied sequence."""
+        if not (0 <= after < 2**63 and 1 <= limit <= 512):
+            raise ValueError("invalid publication cursor or limit")
+        with self.connect() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT e.sequence,v.publish_id,v.product_id,v.version,p.source_asset_id,"
+                "v.source_revision,v.artifact_sha256 FROM publication_events e "
+                "JOIN published_versions v USING(publish_id) JOIN published_products p USING(product_id) "
+                "WHERE e.sequence>? ORDER BY e.sequence LIMIT ?", (after, limit))]
+
+    def publish(self, asset_id, revision, representation, variant, filename, stream, size,
+                *, operation_id=None, expected_head=None, principal="local"):
+        if operation_id is not None and (not isinstance(operation_id, str) or
+                not re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", operation_id)):
+            raise ValueError("invalid publication operation ID")
+        if expected_head is not None and (type(expected_head) is not int or
+                                           not 0 <= expected_head < 2**63):
+            raise ValueError("invalid expected product head")
         self.validate_id(asset_id)
         source = self.source_version(asset_id, revision)
         if not _PRODUCT_KIND.fullmatch(representation):
@@ -307,6 +336,17 @@ class SharedArchive(Archive):
                 # Serialize allocation of product version numbers across
                 # concurrent HTTP threads (and separate processes).
                 db.execute("BEGIN IMMEDIATE")
+                # Match a retry before testing the head, which the first attempt advanced.
+                request = json.dumps([product_id, revision, source["sha256"], sha,
+                                      filename, size, expected_head], separators=(",", ":"))
+                if operation_id is not None:
+                    receipt = db.execute(
+                        "SELECT request,result FROM publication_receipts "
+                        "WHERE principal=? AND operation=?", (principal, operation_id)).fetchone()
+                    if receipt:
+                        if receipt["request"] != request:
+                            raise PublishConflict("publication operation already used")
+                        return json.loads(receipt["result"])
                 db.execute(
                     "INSERT OR IGNORE INTO published_products"
                     "(product_id,source_asset_id,representation,variant) VALUES(?,?,?,?)",
@@ -314,17 +354,24 @@ class SharedArchive(Archive):
                 version = db.execute(
                     "SELECT COALESCE(MAX(version),0)+1 FROM published_versions "
                     "WHERE product_id=?", (product_id,)).fetchone()[0]
+                if expected_head is not None and version - 1 != expected_head:
+                    raise PublishConflict("product head changed")
                 db.execute(
                     "INSERT INTO published_versions"
                     "(publish_id,product_id,version,source_revision,source_sha256,"
                     "artifact_sha256,filename,size) VALUES(?,?,?,?,?,?,?,?)",
                     (publish_id,product_id,version,revision,source["sha256"],
                      sha,filename,size))
-            return {"publish_id": publish_id, "product_id": product_id,
+                result = {"publish_id": publish_id, "product_id": product_id,
                     "version": version, "source_asset_id": asset_id,
                     "source_revision": revision, "source_sha256": source["sha256"],
                     "representation": representation, "variant": variant,
                     "artifact_sha256": sha, "filename": filename, "size": size}
+                if operation_id is not None:
+                    db.execute("INSERT INTO publication_receipts VALUES(?,?,?,?)",
+                               (principal, operation_id, request, json.dumps(result)))
+                db.execute("INSERT INTO publication_events(publish_id) VALUES(?)", (publish_id,))
+            return result
         finally:
             Path(temp).unlink(missing_ok=True)
 
@@ -436,7 +483,7 @@ def handler_for_shared(store, token, consumer_ttl_seconds=90, registry=None):
                         "/v2/resolve") or (
                             path.startswith("/v2/sources/") and path.endswith("/revisions")):
                 return "source.read"
-            if path == "/v2/products":
+            if path in ("/v2/products", "/v2/publications"):
                 return "product.read"
             if path.startswith("/v2/blobs/"):
                 return "artifact.read"
@@ -458,6 +505,12 @@ def handler_for_shared(store, token, consumer_ttl_seconds=90, registry=None):
             url = urlsplit(self.path)
             query = parse_qs(url.query)
             try:
+                if url.path == "/v2/publications":
+                    after = int(query.get("after", ["0"])[0])
+                    events = store.publication_events(after, int(query.get("limit", ["128"])[0]))
+                    return self.reply({"cursor": events[-1]["sequence"] if events else after,
+                                       "events": [row for row in events if self.visible(
+                                           row["source_asset_id"], "product.read")]})
                 if url.path in ("/v2/consumers", "/v2/open-assets"):
                     kind = query.get("resource_kind", [None])[0]
                     ident = query.get("resource_id", [None])[0]
@@ -603,8 +656,13 @@ def handler_for_shared(store, token, consumer_ttl_seconds=90, registry=None):
                     self.headers.get("X-Representation", ""),
                     self.headers.get("X-Variant", ""),
                     self.headers.get("X-Filename", ""),
-                    self.rfile, content_length)
+                    self.rfile, content_length, principal=self.identity(),
+                    operation_id=self.headers.get("X-Operation-ID"),
+                    expected_head=(int(self.headers["X-Expected-Head"])
+                                   if "X-Expected-Head" in self.headers else None))
                 return self.reply(result, 201)
+            except PublishConflict as exc:
+                return self.reply({"error": str(exc)}, 409)
             except (ValueError, TypeError) as exc:
                 return self.reply({"error": str(exc)}, 400)
             except FileNotFoundError as exc:
