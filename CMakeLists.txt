@@ -623,6 +623,19 @@ else()
     message(FATAL_ERROR "Unsupported rendering backend: ${ENGINE_BACKEND}")
 endif()
 
+# Keep build target names and case-sensitive Unix command paths stable.
+# Only Windows tool binaries change their on-disk spelling.
+if(WIN32)
+    foreach(_tool IN ITEMS Import CutoutMips CanopyCandidates HlodBake Cook GiBaker
+            Pak Project EditorValidate WorldPages CubemapBaker CubemapPlan GiDecalAudit
+            PakAppend PagerBench ReferenceScene)
+        if(TARGET ${_tool})
+            string(TOLOWER "${_tool}" _filename)
+            set_target_properties(${_tool} PROPERTIES OUTPUT_NAME "${_filename}")
+        endif()
+    endforeach()
+endif()
+
 # --- The Vulkan link guard (cmake/VulkanLinkGuard.cmake) --------------------
 # Deliberately the LAST thing in this file: it resolves the FINAL link line of
 # every exe / shared library / module defined anywhere in this tree, so it has
