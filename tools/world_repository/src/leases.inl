@@ -11,6 +11,23 @@ int64_t expiry(int64_t now, int ttl) {
     require(ttl >= 1 && ttl <= 3600, "Lease duration must be 1..3600 seconds");
     return now + 1000LL * ttl;
 }
+Lease readLease(Query& row) {
+    return {{row.getColumn(0).getInt64(), row.getColumn(1).getInt64()},
+            row.getColumn(2).getString(),
+            row.getColumn(3).getString(),
+            row.getColumn(4).getInt() != 0,
+            row.getColumn(5).getInt64(),
+            row.getColumn(6).getInt64()};
+}
+Lease currentLease(SQLite::Database& conn, Fence token, int64_t time) {
+    valid(token.scope);
+    Query q(conn,
+            "SELECT x,z,workspace,reason,exclusive,fence,expires FROM leases "
+            "WHERE fence=? AND x=? AND z=? AND expires>?");
+    bindAll(q, token.fence, token.scope.x, token.scope.z, time);
+    require(q.executeStep(), "Stale or foreign lease");
+    return readLease(q);
+}
 std::vector<Lease> active(SQLite::Database& conn, Scope lo, Scope hi, int64_t time) {
     valid(lo);
     valid(hi);
@@ -22,12 +39,7 @@ std::vector<Lease> active(SQLite::Database& conn, Scope lo, Scope hi, int64_t ti
     std::vector<Lease> out;
     while (q.executeStep()) {
         require(out.size() < MaxScopes * 4, "Narrow the lease query");
-        out.push_back({{q.getColumn(0).getInt64(), q.getColumn(1).getInt64()},
-                       q.getColumn(2).getString(),
-                       q.getColumn(3).getString(),
-                       q.getColumn(4).getInt() != 0,
-                       q.getColumn(5).getInt64(),
-                       q.getColumn(6).getInt64()});
+        out.push_back(readLease(q));
     }
     return out;
 }
@@ -36,14 +48,21 @@ const char* guardLease(SQLite::Database& conn,
                        const std::string& who,
                        int64_t fence,
                        int64_t time) {
-    bool found = false;
-    for (const auto& lease : active(conn, page, page, time)) {
-        const bool matches = lease.workspace == who && lease.fence == fence;
-        if (lease.exclusive && !matches)
+    // A light client does not enumerate every other advisory editor on a hot page.
+    Query exclusive(
+        conn, "SELECT workspace,fence FROM leases WHERE x=? AND z=? AND exclusive=1 AND expires>?");
+    bindAll(exclusive, page.x, page.z, time);
+    if (exclusive.executeStep()) {
+        if (exclusive.getColumn(0).getString() != who || exclusive.getColumn(1).getInt64() != fence)
             return "Exclusive lease requires its current owner and fence";
-        found |= matches;
+        return nullptr;
     }
-    return fence && !found ? "Stale lease fence" : nullptr;
+    if (!fence)
+        return nullptr;
+    Query exact(conn,
+                "SELECT 1 FROM leases WHERE fence=? AND workspace=? AND x=? AND z=? AND expires>?");
+    bindAll(exact, fence, who, page.x, page.z, time);
+    return exact.executeStep() ? nullptr : "Stale lease fence";
 }
 std::vector<Lease> amend(SQLite::Database& conn,
                          const std::string& who,
@@ -57,17 +76,14 @@ std::vector<Lease> amend(SQLite::Database& conn,
     std::set<Scope> seen;
     for (const auto& token : list) {
         require(seen.insert(token.scope).second, "Duplicate lease scope");
-        auto rows = active(conn, token.scope, token.scope, now);
-        auto it = std::find_if(rows.begin(), rows.end(), [&](const Lease& l) {
-            return l.workspace == who && l.fence == token.fence;
-        });
-        require(it != rows.end(), "Stale or foreign lease");
+        auto lease = currentLease(conn, token, now);
+        require(lease.workspace == who, "Stale or foreign lease");
         if (ttl) {
-            it->expires = until;
-            run(conn, "UPDATE leases SET expires=? WHERE fence=?", until, it->fence);
-            result.push_back(*it);
+            lease.expires = until;
+            run(conn, "UPDATE leases SET expires=? WHERE fence=?", until, token.fence);
+            result.push_back(std::move(lease));
         } else
-            run(conn, "DELETE FROM leases WHERE fence=?", it->fence);
+            run(conn, "DELETE FROM leases WHERE fence=?", token.fence);
     }
     tx.commit();
     return result;
@@ -94,11 +110,25 @@ Grant Ledger::reserve(Reservation req) {
     // Fences are durable AUTOINCREMENT identities even after lease expiry.
     run(conn, "DELETE FROM leases WHERE expires<=?", now);
     Grant grant;
+    // Two indexed probes at most. A crowded page must remain writable
+    // even when a complete presence listing would exceed the query cap.
+    Query own(conn,
+              "SELECT x,z,workspace,reason,exclusive,fence,expires FROM leases "
+              "WHERE x=? AND z=? AND workspace=?");
+    Query strong(conn,
+                 "SELECT x,z,workspace,reason,exclusive,fence,expires FROM leases "
+                 "WHERE x=? AND z=? AND exclusive=1 AND workspace<>?");
     for (auto s : req.pages) {
-        for (auto& lease : active(conn, s, s, now)) {
-            if (lease.workspace == req.workspace || (req.exclusive && lease.exclusive))
-                grant.leases.push_back(std::move(lease));
-        }
+        valid(s);
+        const auto append = [&](Query& q) {
+            bindAll(q, s.x, s.z, req.workspace);
+            if (q.executeStep())
+                grant.leases.push_back(readLease(q));
+            q.reset();
+        };
+        append(own);
+        if (req.exclusive)
+            append(strong);
     }
     if (grant.leases.empty()) {
         grant.granted = true;
@@ -138,11 +168,9 @@ void Ledger::revoke(Fence token, const std::string& reason) {
     require(!reason.empty() && reason.size() <= 512, "Revocation needs a reason");
     auto& conn = db->conn;
     Tx tx(conn, WriteLock);
-    auto rows = active(conn, token.scope, token.scope, nowMs());
-    auto it = std::find_if(
-        rows.begin(), rows.end(), [&](const Lease& l) { return l.fence == token.fence; });
-    require(it != rows.end(), "Lease already expired");
-    run(conn, "INSERT INTO revocations VALUES(?,?,?,?)", token.fence, nowMs(), json(*it), reason);
+    const auto now = nowMs();
+    const auto lease = currentLease(conn, token, now);
+    run(conn, "INSERT INTO revocations VALUES(?,?,?,?)", token.fence, now, json(lease), reason);
     run(conn, "DELETE FROM leases WHERE fence=?", token.fence);
     tx.commit();
 }
@@ -168,6 +196,24 @@ bool Ledger::authorized(const std::string& who, const std::string& credential) c
     bindAll(q, who, hash(credential));
     return q.executeStep();
 }
+namespace {
+void saveShelf(SQLite::Database& conn,
+               const Change& c,
+               const std::string& body,
+               const std::string& digest) {
+    run(conn,
+        "INSERT OR IGNORE INTO shelves VALUES(?,?,?,?)",
+        c.workspace,
+        c.attempt,
+        digest,
+        body);
+    Query q(conn, "SELECT digest,payload FROM shelves WHERE workspace=? AND attempt=?");
+    bindAll(q, c.workspace, c.attempt);
+    require(q.executeStep() && q.getColumn(0).getString() == digest &&
+                q.getColumn(1).getString() == body,
+            "Shelf ID reused");
+}
+} // namespace
 void Ledger::shelve(const Change& c) {
     // Stale or currently locked pages are valid shelf inputs. Prepare verifies
     // canonical data and the supplied base even if publication would block.
@@ -175,13 +221,7 @@ void Ledger::shelve(const Change& c) {
     auto& conn = db->conn;
     Tx tx(conn, WriteLock);
     const auto body = json(c);
-    run(conn,
-        "INSERT OR IGNORE INTO shelves VALUES(?,?,?,?)",
-        c.workspace,
-        c.attempt,
-        hash(body),
-        body);
-    require(json(shelf(c.workspace, c.attempt)) == body, "Shelf ID reused");
+    saveShelf(conn, c, body, hash(body));
     tx.commit();
 }
 std::vector<ShelfLink> Ledger::shelves(const std::string& viewer, const ShelfLink& after) const {
@@ -252,4 +292,17 @@ Change Ledger::shelf(const std::string& viewer,
     require(result.workspace == who && result.attempt == attempt && result.level == identity(),
             "Unexpected shelf identity");
     return result;
+}
+
+Receipt Ledger::shelfConflict(const std::string& viewer,
+                              const std::string& owner,
+                              const std::string& attempt) const {
+    // Check the grant and the original request hash in one read snapshot.
+    Tx tx(db->conn);
+    const auto c = shelf(viewer, attempt, owner);
+    const auto digest = hash(json(c));
+    auto receipt = db->lookup(owner, attempt, &digest);
+    require(c.light && receipt && receipt->status == Status::Blocked,
+            "No light conflict for this shelf");
+    return *receipt;
 }

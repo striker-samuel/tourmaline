@@ -243,6 +243,13 @@ For example, run this from the project directory with the tools on PYTHONPATH.
 python -m tools.editor_checkout join --server 8766 --workspace .tourmaline/workspaces/west.leveldb --cache .tourmaline/workspaces/west.leveldb.sqlite --lock -1 0
 ```
 
+For shared editing use `--light-lock -1 0` in place of `--lock -1 0`.
+In the editor, turn on **Light mode** under **Level pages → Workspace**
+and choose **Light checkout with assets**. The client starts at the
+requested HEAD and retains the pinned snapshot if the ledger advances
+during transfer. Permission and asset checks still apply. The advisory
+fence supports renewal and release. Omit it from [light submissions](world_pages_cli.md#light-mode).
+
 Open **Workspace → Level pages**, select the workspace, page and placement,
 then choose **Asset updates → Check cached streams**. The editor checks
 the selected asset at the exact local page revision, with a combined 32 MiB

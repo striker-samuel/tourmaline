@@ -258,6 +258,8 @@ class EditorClientTests(unittest.TestCase):
              "v2 levelpages 3 position " + "a"*32 + " 42 -3.25 0 1"),
             ("levelpages 3 review-group " + "a"*32 + " -1 0",
              "v2 levelpages 3 review-group " + "a"*32 + " -1 0"),
+            (["levelpages", "3", "commit-light", "a"*32, "-1", "0", "Clear path"],
+             "v2 levelpages 3 commit-light " + "a"*32 + " -1 0 Clear%20path"),
             ("levelpages 3 commit-group " + "a"*32 + " 44",
              "v2 levelpages 3 commit-group " + "a"*32 + " 44"),
             ("levelpages 3 preview " + "a"*32 + " 42", "v2 levelpages 3 preview " + "a"*32 + " 42"),

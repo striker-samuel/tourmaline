@@ -462,6 +462,13 @@ class EditorCheckoutTests(unittest.TestCase):
             self.client.checkout(manifest, self.cache, self.fail, race, [self.page])
         self.assertEqual(race.call_args_list[-1], call("release", fences=fences))
 
+        light = Mock(side_effect=initial + [dict(granted=True, leases=fences)])
+        result = self.client.checkout(manifest, self.cache, self.fail, light, [self.page],
+                                      light=True)
+        self.assertEqual(result["at"], 1)
+        self.assertEqual(light.call_args_list[-1].args[0], "reserve")
+        self.assertFalse(light.call_args_list[-1].kwargs["exclusive"])
+
     def test_checkout_rechecks_authorization_even_with_cached_bytes(self):
         from unittest.mock import Mock, call
         first = dict(self.manifest, streams=[])
@@ -498,7 +505,7 @@ class EditorCheckoutTests(unittest.TestCase):
             ops.append(dict(op="authorize"))
             subprocess.run([exe, path, ledger], text=True, check=True, timeout=15,
                            input="".join(json.dumps(op) + "\n" for op in ops))
-        with subprocess.Popen([exe, "--serve", pipe, ledger], text=True,
+        with subprocess.Popen([exe, "--serve", pipe, ledger, "--wal"], text=True,
                               stdout=subprocess.PIPE) as server:
             try:
                 self.assertEqual(server.stdout.readline().strip(), "ready")
@@ -560,6 +567,69 @@ class EditorCheckoutTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "Incomplete checkout"):
                         second("checkout-streams", scope=self.page, asset=uid)
                 self.assertEqual(second("read", scope=self.page)["working"][0]["name"], "Oak")
+                current = second("leases", min=self.page, max=self.page)
+                second("release", fences=[dict(scope=self.page, fence=current[0]["fence"])])
+                # Both clients may announce the same intent and publish without
+                # renewing or attaching their advisory fences.
+                streams = {s["sha256"]: Path(s["file"]) for s in manifest["streams"]}
+                for rpc in (first, second):
+                    result = self.client.checkout(manifest, self.cache,
+                                                  lambda sha: streams[sha].read_bytes(), rpc,
+                                                  [self.page], light=True)
+                    self.assertFalse(result["leases"][0]["exclusive"])
+
+                def commit(rpc, label, **fields):
+                    old = rpc("read", scope=self.page)["working"][0]
+                    rpc("edit", edits=[dict(scope=self.page, nodes=[dict(old, **fields)])])
+                    key = secrets.token_hex(16)
+                    frozen = rpc("commit", attempt=key, light=True, description=label,
+                                 pages=[self.page])
+                    self.assertTrue(frozen["light"])
+                    return key
+
+                def publish(rpc, attempt):
+                    return rpc("submit", attempt=attempt)
+
+                move = commit(first, "Clear trail", position=[-5, 0, 0])
+                rename = commit(second, "Mark specimen", name="Oak 2")
+                self.assertEqual(publish(first, move)["revision"], 2)
+                self.assertEqual(second("prepare", attempt=rename)["status"], "ready")
+                self.assertEqual(publish(second, rename)["revision"], 3)
+                page = second("read", scope=self.page)
+                self.assertFalse(page["dirty"])
+                self.assertEqual(page["working"][0]["position"][0], -5)
+                first("sync", at=3, pages=[self.page])
+                west = commit(first, "Shade west bank", position=[-7, 0, 0])
+                east = commit(second, "Shade east bank", position=[-3, 0, 0])
+                self.assertEqual(publish(first, west)["revision"], 4)
+                publish(first, commit(first, "Update name", name="Oak 3"))
+                blocked = publish(second, east)
+                self.assertEqual((blocked["status"], blocked["shelf"]), ("blocked", east))
+                self.assertEqual(publish(second, east), blocked)
+                # Change HEAD before a reviewer fetches the conflict.
+                publish(first, commit(first, "Later edit", position=[-11, 0, 0]))
+                owner = second("status")["identity"]["id"]
+                viewer = first("status")["identity"]["id"]
+                args = dict(owner=owner, attempt=east, scope=self.page)
+                with self.assertRaises(RuntimeError):
+                    first("conflict-brief", **args)
+                second("share-shelf", attempt=east, recipient=viewer)
+                brief = first("conflict-brief", **args)
+                self.assertEqual(brief["goal"], "Shade east bank")
+                self.assertEqual(brief["author"]["goal"], "Update name")
+                self.assertEqual([row["goal"] for row in brief["goals"]],
+                                 ["Shade west bank", "Update name"])
+                self.assertEqual(brief["receipt"]["revision"], 5)
+                self.assertEqual(brief["snapshot"], 3)
+                with self.assertRaises(RuntimeError):
+                    first("conflict-brief", **args, through=6)
+                self.assertEqual(first("history", after=0, at=5, scope=dict(x=1, z=2)), [])
+                self.assertEqual(brief["base"]["nodes"][0]["position"][0], -5)
+                self.assertEqual(brief["submitted"][0]["position"][0], -3)
+                self.assertEqual(brief["published"]["nodes"][0]["position"][0], -7)
+                second("unshare-shelf", attempt=east, recipient=viewer)
+                with self.assertRaises(RuntimeError):
+                    first("conflict-brief", **args)
             finally:
                 server.terminate()
                 server.wait(10)

@@ -262,6 +262,11 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
     if (!projectGuid(args[3]))
         return false;
     std::copy(args[3].begin(), args[3].end(), out.workspace.begin());
+    if (n == 6 && op == "commit-group-light") {
+        out.light = true;
+        return number(args[4], out.token) && out.token > 0 && decodeLabel(args[5], out.goal) &&
+               set(Op::CommitGroup, {});
+    }
     if (n == 5) {
         if (op == "commit-group")
             return number(args[4], out.token) && out.token > 0 && set(Op::CommitGroup, {});
@@ -298,6 +303,14 @@ bool levelAction(const auto& args, size_t n, LevelCommand& out) {
         if (op == "commit")
             return set(Op::Commit, {});
         return op == "page" && set(Op::Page, {});
+    }
+    if (n == 7 && op == "commit-light") {
+        out.light = true;
+        return decodeLabel(args[6], out.goal) && set(Op::Commit, {});
+    }
+    if (n == 7 && op == "checkout-light") {
+        out.light = true;
+        return number(args[6], out.token) && out.token >= 0 && set(Op::Sync, "checkout");
     }
     if (n == 7 && (op == "sync" || op == "checkout"))
         return number(args[6], out.token) && out.token >= 0 &&

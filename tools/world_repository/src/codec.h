@@ -20,7 +20,27 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PageManifest, level, at, entries, ranges)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Record, version, nodes)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Edit, before, snapshot, desired, fence)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ShelfLink, owner, attempt, recipient)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Change, level, workspace, attempt, description, edits, guards)
+// Leaving the default absent preserves the canonical bytes of frozen attempts,
+// private shelves and ledger receipts, including retries after an upgrade.
+inline void to_json(nlohmann::json& j, const Change& c) {
+    j = {{"level", c.level},
+         {"workspace", c.workspace},
+         {"attempt", c.attempt},
+         {"description", c.description},
+         {"edits", c.edits},
+         {"guards", c.guards}};
+    if (c.light)
+        j["light"] = true;
+}
+inline void from_json(const nlohmann::json& j, Change& c) {
+    j.at("level").get_to(c.level);
+    j.at("workspace").get_to(c.workspace);
+    j.at("attempt").get_to(c.attempt);
+    j.at("description").get_to(c.description);
+    j.at("edits").get_to(c.edits);
+    j.at("guards").get_to(c.guards);
+    c.light = j.value("light", false);
+}
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Issue, current, reason)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Receipt, status, revision, versions, issues)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Local, snapshot, base, working)

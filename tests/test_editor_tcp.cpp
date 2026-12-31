@@ -126,6 +126,13 @@ void editingProtocol(const auto& action) {
     assert(action("v2 levelpages 1 commit-group " + ws + " 55").action->level.op ==
            LevelOp::CommitGroup);
     assert(!action("v2 levelpages 1 commit-group " + ws + " 0").action);
+    const auto light = action("v2 levelpages 1 commit-light " + ws + " -1 0 Clear%20trail");
+    assert(light.action && light.action->level.light && light.action->level.op == LevelOp::Commit &&
+           std::string(light.action->level.goal.data()) == "Clear trail");
+    assert(action("v2 levelpages 1 commit-group-light " + ws + " 55 Group").action->level.light);
+    assert(action("v2 levelpages 1 checkout-light " + ws + " 0 1 4").action->level.light);
+    assert(!action("v2 levelpages 1 commit-light " + ws + " 0 0").action);
+    assert(!action("v2 levelpages 1 commit-light " + ws + " 0 0 A%0aB").action);
     assert(action("v2 levelpages 1 selection").action->level.op == LevelOp::Selection);
     assert(action("v2 levelpages 1 service").action->level.op == LevelOp::Service);
     assert(

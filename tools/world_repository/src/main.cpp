@@ -192,7 +192,9 @@ struct Client {
             return ws->freeze(req.at("attempt"),
                               req.at("description"),
                               selection(req),
-                              req.contains("fences") ? tokens(req) : std::vector<Fence>{});
+                              req.contains("fences") ? tokens(req) : std::vector<Fence>{},
+                              {},
+                              req.value("light", false));
         if (op == "notices")
             return ws->notices();
         if (op == "dismiss") {
@@ -287,6 +289,63 @@ struct Client {
                 db, req.value("owner", info.id), req.at("attempt"), nullptr, rangeBudget(req));
             return true;
         }
+        if (op == "conflict-brief") {
+            const auto owner = req.value("owner", info.id);
+            const auto attempt = req.at("attempt").get<std::string>();
+            const auto key = scope(req.at("scope"));
+            const auto receipt = db.shelfConflict(info.id, owner, attempt);
+            const auto change = db.shelf(info.id, attempt, owner);
+            const auto it = std::find_if(change.edits.begin(),
+                                         change.edits.end(),
+                                         [&](const Edit& e) { return e.before.scope == key; });
+            need(it != change.edits.end(), "Page outside conflict group");
+            const auto base = db.read(key, it->snapshot);
+            const auto published = db.read(key, receipt.revision);
+            need(base.version == it->before &&
+                     published.version == receipt.versions.at(size_t(it - change.edits.begin())),
+                 "Conflict snapshot changed");
+            // The most recent edit may be unrelated to the conflict. Keep
+            // all intervening goals on this page, in bounded history windows.
+            const auto goal = [](const Commit& c) {
+                return Json{{"workspace", c.workspace},
+                            {"attempt", c.attempt},
+                            {"goal", c.description},
+                            {"revision", c.revision}};
+            };
+            const auto last = published.version.changedAt;
+            const auto through =
+                req.contains("through") ? integer(req.at("through")) : std::max(last, it->snapshot);
+            need(through >= it->snapshot && through <= receipt.revision,
+                 "Outside conflict history");
+            const auto after = std::max(it->snapshot, through - 256);
+            Json goals = Json::array(), author;
+            for (const auto& c : db.history(after, through, key))
+                goals.push_back(goal(c));
+            if (last) {
+                if (last > after && last <= through) {
+                    need(!goals.empty() && goals.back().at("revision") == last, "Missing author");
+                    author = goals.back();
+                } else {
+                    const auto commits = db.history(last - 1, last, key);
+                    need(commits.size() == 1, "Missing page author");
+                    author = goal(commits.front());
+                }
+            }
+            Json out{{"owner", owner},
+                     {"attempt", attempt},
+                     {"goal", change.description},
+                     {"level", change.level},
+                     {"receipt", report(receipt)},
+                     {"base", base},
+                     {"submitted", it->desired},
+                     {"published", published},
+                     {"author", author},
+                     {"goals", goals},
+                     {"snapshot", it->snapshot}};
+            if (after > it->snapshot)
+                out["earlierThrough"] = after;
+            return out;
+        }
         if (op == "read-shelf")
             return db.shelf(info.id, req.at("attempt"), req.value("owner", info.id));
         if (op == "watch")
@@ -332,8 +391,12 @@ struct Client {
             return db.coverage({scope(req.at("min")), scope(req.at("max"))}, integer(req.at("at")));
         if (op == "scan")
             return db.scan(scope(req.at("min")), scope(req.at("max")), integer(req.at("at")));
-        if (op == "history")
-            return db.history(integer(req.at("after")), integer(req.at("at")));
+        if (op == "history") {
+            std::optional<Scope> page;
+            if (req.contains("scope"))
+                page = scope(req.at("scope"));
+            return db.history(integer(req.at("after")), integer(req.at("at")), page);
+        }
         if (op == "manifest" || op == "sync") {
             auto keys = selection(req);
             auto at = integer(req.at("at"));
@@ -353,8 +416,16 @@ struct Client {
             return db.read(scope(req.at("scope")), integer(req.at("at")));
         if (op == "prepare")
             return report(db.prepare(ws->frozen(req.at("attempt"))));
-        if (op == "submit")
-            return report(ws->submit(*repository, req.at("attempt")));
+        if (op == "submit") {
+            const auto id = req.at("attempt").get<std::string>();
+            const auto receipt = ws->submit(*repository, id);
+            auto result = report(receipt);
+            if (!receipt.published() && ws->frozen(id).light)
+                result["shelf"] = id;
+            if (receipt.published() && ws->comparison(id).pages)
+                result["reviewLocalEdits"] = true;
+            return result;
+        }
         if (op == "lookup") {
             auto r = db.lookup(info.id, req.at("attempt"));
             return r ? report(*r) : Json{{"status", "unknown_attempt"}};
@@ -384,11 +455,24 @@ int main(int argc, char** argv) {
     bool remote = false;
 #ifdef TOURMALINE_WORLD_SERVICE
     if (argc > 1 && std::string_view(argv[1]) == "--serve") {
-        if (argc != 4 && !(argc == 6 && std::string_view(argv[4]) == "--registry"))
+        if (argc < 4)
             return 64;
+        bool wal = false;
+        const char* registry = nullptr;
+        for (int i = 4; i < argc; ++i) {
+            const std::string_view arg = argv[i];
+            if (arg == "--wal" && !wal)
+                wal = true;
+            else if (arg == "--registry" && !registry && i + 1 < argc)
+                registry = argv[++i];
+            else
+                return 64;
+        }
         try {
             Ledger ledger(argv[3], InspectLedger(argv[3]));
-            ipc::Serve(argv[2], ledger, argc == 6 ? argv[5] : "");
+            if (wal)
+                ledger.enableWriteAheadLog();
+            ipc::Serve(argv[2], ledger, registry ? registry : "");
             return 0;
         } catch (const std::exception& e) {
             std::cerr << e.what() << '\n';
@@ -399,7 +483,7 @@ int main(int argc, char** argv) {
 #endif
     if (argc < 2 || (!remote && argc > 3) || std::string_view(argv[1]).starts_with("--")) {
 #ifdef TOURMALINE_WORLD_SERVICE
-        std::cerr << "WorldPages --serve NAME ledger.db [--registry project-root]\n"
+        std::cerr << "WorldPages --serve NAME ledger.db [--registry project-root] [--wal]\n"
                      "WorldPages <workspace.leveldb> --pipe NAME\n";
 #endif
         std::cerr << "WorldPages --verify-ledger ledger.db\n"

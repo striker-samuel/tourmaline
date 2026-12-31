@@ -599,6 +599,150 @@ void mergeFields(const std::string& path, const std::string& alice, const std::s
     cycle.incoming.nodes = {local, two};
     check(ReviewMerge(level, std::span(&cycle, 1)).ready(), "coalesce identical edits");
 }
+void lightMode(const std::string& path, const std::string& client) {
+    auto tree = root(10, -5, "Pine");
+    auto renamed = tree;
+    renamed.name = "Spruce";
+    auto moved = tree;
+    moved.position[0] = -9;
+    Workspace ws(client, level, id(10));
+    {
+        Ledger db(path, level);
+        check(db.submit({level, id(9), id(1), "Plant pine", {{{A}, 0, {tree}}}, {}}).published(),
+              "seed light review");
+        ws.sync(db, {A, B}, 1);
+        auto grant = db.reserve({id(9), id(2), "Rename pine", {A}, false, 60});
+        auto peer = db.reserve({id(10), id(2), "Move pine", {A}, false, 60});
+        check(grant.granted && peer.granted, "light intents coexist");
+        ws.edit({{A, {moved}}});
+        reject([&] { ws.freeze(id(1), "   ", {A}, {}, {}, true); }, "light goal required");
+        auto move = ws.freeze(id(1), "Move pine", {A}, {}, {}, true);
+        check(ws.frozen(id(1)) == move && move.light, "light survives local commit");
+        auto base = move.edits.front().before;
+        check(
+            db.submit({level, id(9), id(3), "Rename pine", {{base, 1, {renamed}}}, {}}).published(),
+            "concurrent rename");
+        check(db.prepare(move).status == Status::Ready && db.head() == 2 &&
+                  db.shelves(id(10)).empty(),
+              "preflight has no side effects");
+        // Simulate a lost acknowledgment. The client must fetch the merged
+        // bytes at revision 3 even when another publisher has already moved on.
+        auto published = db.submit(move);
+        auto combined = moved;
+        combined.name = renamed.name;
+        check(published.revision == 3 && db.read(A, 3).nodes == Page{combined},
+              "disjoint fields merge at submit");
+        auto switched = move;
+        switched.light = false;
+        reject([&] { db.submit(switched); }, "mode is part of request identity");
+        auto rival = combined;
+        rival.position[0] = -15;
+        check(db.submit(
+                    {level, id(9), id(4), "Align road", {{published.versions[0], 3, {rival}}}, {}})
+                  .published(),
+              "publish after lost reply");
+        check(ws.submit(db, id(1)).revision == 3 && ws.read(A)->working == Page{combined} &&
+                  !ws.read(A)->dirty() && ws.pending().empty(),
+              "retry adopts pinned merged state");
+
+        auto ours = combined;
+        ours.position[0] = -27;
+        ws.edit({{A, {ours}}, {B, {root(11, 5, "Bench")}}});
+        const auto clash = ws.freeze(id(2), "Clear footpath", {A, B}, {}, {}, true);
+        check(db.prepare(clash).status == Status::Blocked && db.shelves(id(10)).empty(),
+              "blocked prepare does not publish or shelve");
+        const auto result = ws.submit(db, id(2));
+        check(result.status == Status::Blocked && result.revision == 4 &&
+                  result.issues.at(0).reason.find(tree.id) != std::string::npos &&
+                  db.read(B, 4).nodes.empty() && db.shelf(id(10), id(2)) == clash,
+              "keep both pages without partially publishing a group");
+        db.authorize(id(10), ws.credential());
+        db.authorize(id(11), std::string(64, 'b'));
+        reject([&] { db.shelfConflict(id(11), id(10), id(2)); }, "conflict private by default");
+        db.shareShelf(id(10), id(2), id(11), true);
+    }
+    Ledger db(path, level);
+    check(db.shelfConflict(id(11), id(10), id(2)).revision == 4 &&
+              db.shelf(id(11), id(2), id(10)).description == "Clear footpath" &&
+              db.history(3, 4).front().description == "Align road",
+          "agent sees both goals after restart");
+    db.shareShelf(id(10), id(2), id(11), false);
+    reject([&] { db.shelfConflict(id(11), id(10), id(2)); }, "revoked access");
+    check(ws.submit(db, id(2)).revision == 4 && db.shelves(id(10)).size() == 1, "idempotent shelf");
+    ws.resolve(id(2), Resolution::TakeIncoming);
+
+    // Independent successor edits stay reviewable if the submitted change
+    // itself was merged. The receipt is still terminal and must never replay.
+    auto base = db.read(A, 4);
+    auto local = base.nodes.front();
+    local.name = "Courtyard";
+    ws.edit({{A, {local}}});
+    ws.freeze(id(3), "Rename", {A}, {}, {}, true);
+    local.asset = id(44);
+    ws.edit({{A, {local}}});
+    auto rival = base.nodes.front();
+    rival.position[0] = -19;
+    db.submit({level, id(9), id(5), "Nudge", {{base.version, 4, {rival}}}, {}});
+    check(ws.submit(db, id(3)).revision == 6 && ws.read(A)->working == Page{local} &&
+              ws.pending().size() == 1 && ws.conflicts(id(3)).size() == 1,
+          "no successor lost to auto-merge");
+    ws.resolve(id(3), Resolution::Merge);
+    check(ws.read(A)->working[0].asset == id(44) && ws.read(A)->working[0].position[0] == -19 &&
+              ws.undo() && !ws.read(A)->dirty() && ws.redo(),
+          "reconciled successor is undoable");
+    auto locked = db.reserve({id(12), id(1), "Exclusive", {A}, true, 60});
+    check(locked.granted, "exclusive still available");
+    auto c = ws.freeze(id(4), "Replace", {A}, {}, {}, true);
+    check(ws.submit(db, id(4)).status == Status::Blocked && db.shelf(id(10), id(4)) == c,
+          "exclusive blocks light, preserving both versions");
+    db.release(id(12), {{A, locked.leases.at(0).fence}});
+    c.attempt = id(5);
+    c.edits[0].fence = locked.leases.at(0).fence;
+    check(db.prepare(c).status == Status::Blocked, "stale fence remains a conflict");
+    c.edits[0].fence = 0;
+    c.guards = {base.version};
+    check(db.prepare(c).status == Status::Blocked, "light cannot drop read guards");
+}
+void lightRecreate(const std::string& path) {
+    Ledger db(path, level);
+    const auto tree = root(10, -5, "Pine");
+    const auto start = db.submit({level, id(1), id(1), "Plant", {{{A}, 0, {tree}}}, {}});
+    auto moved = tree;
+    moved.position[0] = -9;
+    const Change change{level, id(2), id(2), "Move", {{start.versions[0], 1, {moved}}}, {}, true};
+    auto removed = db.submit({level, id(1), id(2), "Clear", {{start.versions[0], 1, {}}}, {}});
+    auto replacement = tree;
+    replacement.name = "Spruce";
+    db.submit({level, id(1), id(3), "Replant", {{removed.versions[0], 2, {replacement}}}, {}});
+    auto result = db.submit(change);
+    check(result.status == Status::Blocked && db.read(A, 3).nodes == Page{replacement} &&
+              db.shelf(id(2), id(2)) == change,
+          "do not auto-move a replacement after a deletion");
+}
+void lightWriters(const std::string& path) {
+    Ledger db(path, level);
+    constexpr int count = 8;
+    std::barrier gate(count);
+    std::vector<std::future<Receipt>> jobs;
+    for (int i = 0; i < count; ++i) {
+        jobs.push_back(std::async(std::launch::async, [&, i] {
+            gate.arrive_and_wait();
+            Ledger connection(path, level);
+            const Change write{level,
+                               id(100 + i),
+                               id(1),
+                               "plant",
+                               {{{B}, 0, {root(100 + i, 1 + i, "Pine")}}},
+                               {},
+                               true};
+            return connection.submit(write);
+        }));
+    }
+    for (auto& job : jobs)
+        check(job.get().published(), "concurrent additions from the same base");
+    check(db.head() == count && db.read(B, count).nodes.size() == count,
+          "all eight independent additions retained");
+}
 void retry(const std::string& path) {
     Ledger db(path, level);
     std::barrier gate(2);
@@ -952,6 +1096,9 @@ int main() {
         move(path("moves"), path("offline"));
         defer(path("store"), path("ana"), path("ben"));
         mergeFields(path("merge"), path("mAlice"), path("mBob"));
+        lightMode(path("light"), path("lightClient"));
+        lightRecreate(path("replacement"));
+        lightWriters(path("burst"));
         retry(path("concurrent"));
         reservations(path("locks"));
         mixedShelf(path("mixed"), path("mixedLocal"));
@@ -959,10 +1106,11 @@ int main() {
         assets(path("events"), path("notices"));
         registry(dir);
         for (auto name :
-             {"mixed",  "mixedLocal", "placement", "placementWS", "history",    "summaries",
-              "plan",   "receiver",   "moves",     "offline",     "store",      "ana",
-              "ben",    "merge",      "mAlice",    "mBob",        "concurrent", "locks",
-              "shares", "recipient",  "events",    "notices"})
+             {"replacement", "light",       "lightClient", "burst",     "mixed",  "mixedLocal",
+              "placement",   "placementWS", "history",     "summaries", "plan",   "receiver",
+              "moves",       "offline",     "store",       "ana",       "ben",    "merge",
+              "mAlice",      "mBob",        "concurrent",  "locks",     "shares", "recipient",
+              "events",      "notices"})
             std::filesystem::remove(dir / name);
         std::filesystem::remove(dir);
         std::cout << checks << " repository checks passed\n";

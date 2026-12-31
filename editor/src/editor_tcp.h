@@ -267,6 +267,8 @@ enum class LevelOp {
 };
 struct LevelCommand {
     LevelOp op = LevelOp::Status;
+    bool light{};
+    std::array<char, 256> goal{};
     std::array<char, 49> target{};
     std::array<char, 33> workspace{};
     int64_t x{}, z{}, token{};

@@ -461,7 +461,7 @@ def world_pages(executable, workspace, pipe):
     return call
 
 
-def checkout(manifest, cache, download, call, pages, *, recheck=None):
+def checkout(manifest, cache, download, call, pages, *, recheck=None, light=False):
     workspace = call("status")["identity"]
     identity = workspace["level"]
     if identity != manifest["level"] or call("head") != manifest["at"]:
@@ -490,15 +490,19 @@ def checkout(manifest, cache, download, call, pages, *, recheck=None):
         if any(node["asset"] and node["asset"] not in assets for node in page["working"]):
             raise ValueError("missing asset in manifest")
 
-    result = call("reserve", attempt=secrets.token_hex(16), reason="Editor checkout",
-                  pages=pages, ttl=120, exclusive=True)
+    result = call("reserve", attempt=secrets.token_hex(16),
+                  reason="Light checkout" if light else "Editor checkout",
+                  pages=pages, ttl=120, exclusive=not light)
     if not result["granted"]:
-        raise RuntimeError("exclusive page reservation denied")
+        raise RuntimeError("light page reservation denied" if light else
+                           "exclusive page reservation denied")
     fences = [dict(scope=item["scope"], fence=item["fence"]) for item in result["leases"]]
     try:
         if recheck:
             recheck()
-        if call("head") != manifest["at"]:
+        # A light checkout pins the reviewed revision. An independent
+        # publisher can advance HEAD during transfer without invalidating it.
+        if not light and call("head") != manifest["at"]:
             raise ValueError("world changed during checkout")
         if workspace.get("id"):
             cache.pin_checkout(identity["project"], workspace["id"], manifest["at"],
@@ -578,10 +582,11 @@ def join_editor(args, token):
         if request(port, token) != manifest:
             raise RuntimeError("checkout permission or revision changed")
 
-    page = dict(x=args.lock[0], z=args.lock[1])
+    x, z = args.light_lock or args.lock
+    page = dict(x=x, z=z)
     with closing(AssetCache(cache_path, budget=_cache_budget(args))) as cache:
         return checkout(manifest, cache, lambda sha: request(port, token, sha), call,
-                        [page], recheck=recheck)
+                        [page], recheck=recheck, light=bool(args.light_lock))
 
 
 def main():
@@ -592,7 +597,9 @@ def main():
     editor.add_argument("--id", required=True)
     editor.add_argument("--service", required=True)
     editor.add_argument("--at", type=int, required=True)
-    editor.add_argument("--lock", nargs=2, type=int, required=True)
+    edit_pages = editor.add_mutually_exclusive_group(required=True)
+    edit_pages.add_argument("--lock", nargs=2, type=int)
+    edit_pages.add_argument("--light-lock", nargs=2, type=int)
     pin = commands.add_parser("pin", help="Resolve a ledger snapshot against published products")
     pin.add_argument("spec", type=Path)
     pin.add_argument("--archive", required=True, type=Path)
@@ -612,7 +619,10 @@ def main():
                         help="Bound stored payloads, keeping the latest revision per workspace")
     client.add_argument("--hold", action="store_true",
                         help="Renew the checkout until interrupted, then release it")
-    client.add_argument("--lock", nargs=2, type=int, action="append", required=True)
+    pages = client.add_mutually_exclusive_group(required=True)
+    pages.add_argument("--lock", nargs=2, type=int, action="append")
+    pages.add_argument("--light-lock", nargs=2, type=int, action="append",
+                       help="Announce intent without excluding other publishers")
     args = parser.parse_args()
     if args.command == "pin":
         spec = json.loads(args.spec.read_text(encoding="utf-8"))
@@ -638,7 +648,8 @@ def main():
         call = world_pages(args.world_pages, args.workspace, manifest["pipe"])
         with closing(AssetCache(args.cache, budget=_cache_budget(args))) as cache:
             receipt = checkout(manifest, cache, lambda sha: request(args.server, token, sha),
-                               call, [dict(x=x, z=z) for x, z in args.lock])
+                               call, [dict(x=x, z=z) for x, z in args.light_lock or args.lock],
+                               light=bool(args.light_lock))
         print(json.dumps(receipt), flush=True)
         if args.hold:
             def authorize():

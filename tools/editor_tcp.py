@@ -483,7 +483,8 @@ def main():
                 "open | close | refresh | selection | service | workspace GUID | compare ATTEMPT | page WS X Z | "
                 "placement | select-node WS GUID | position WS REVIEW X Y Z | "
                 "commit WS X Z | review-group WS X Z | group-at REVIEW N | commit-group WS REVIEW | "
-                "undo/redo WS | sync WS X Z REVISION | "
+                "commit-light WS X Z GOAL | commit-group-light WS REVIEW GOAL | "
+                "checkout/checkout-light WS X Z REVISION | undo/redo WS | sync WS X Z REVISION | "
                 "merge/keep-local/take-incoming/shelve/submit WS ATTEMPT | preview/dismiss WS ID | "
                 "shelves WS | next-shelves REVIEW | shelf | shelf-at N | review-shelf REVIEW N | "
                 "share-shelf/unshare-shelf REVIEW RECIPIENT | apply-shelf REVIEW | "
@@ -646,13 +647,15 @@ def main():
                     not re.fullmatch(r"[1-9][0-9]{0,9}", parts[1]) or int(parts[1]) > 0xffffffff):
                 parser.error("game expects play INSTANCE, replay INSTANCE HEX, status, stop or restart")
     if args.command in ("machine", "clip", "particle", "effect", "probe", "pages", "levelpages"):
-        if args.command == "clip" and args.operation[:1] in (["add"], ["set"]) and len(args.operation) >= 3:
+        if ((args.command == "clip" and args.operation[:1] in (["add"], ["set"]))
+                or (args.command == "levelpages" and args.operation[:1] in
+                    (["commit-light"], ["commit-group-light"]))) and len(args.operation) >= 3:
             label = args.operation[-1]
             if not label.strip() or any(ord(c) < 32 or ord(c) == 127 for c in label):
-                parser.error("expected a non-empty tag name")
+                parser.error("expected a non-empty label")
             args.operation[-1] = quote(label, safe="")
             if not re.fullmatch(r"[a-zA-Z0-9_+.%~-]+", args.operation[-1]):
-                parser.error("invalid tag")
+                parser.error("invalid label")
             parts = args.operation[:-1]
         else:
             parts = args.operation

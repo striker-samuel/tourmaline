@@ -42,8 +42,8 @@ def run(exe, base):
         db.execute("INSERT INTO content_ids VALUES(?,?,?,1,4097)", (guid(7), "fir", "scene"))
 
     @contextlib.contextmanager
-    def service():
-        cmd = [exe, "--serve", name, repo, "--registry", base]
+    def service(*options):
+        cmd = [exe, "--serve", name, repo, "--registry", base, *options]
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as server:
             try:
                 assert server.stdout.readline().strip() == "ready", server.stderr.read()
@@ -281,6 +281,43 @@ def run(exe, base):
         assert call(10, dict(watch, cursor=cursor))[0]["reset"]
         assert grant(11, 130, [b])["leases"][0]["fence"] > new["leases"][0]["fence"]
     print("Restored service required enrollment and preserved receipts and private shelves.")
+
+    # Separate workspaces share a page. Each commit is frozen before either
+    # publishes. The second submit must preserve the other user's placement.
+    with service("--wal"):
+        with contextlib.closing(sqlite3.connect(repo)) as db:
+            assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        for user in (20, 21):
+            call(user, init(user), enroll, mode="local")
+            call(user, dict(sync, at=2))
+            assert grant(user, 1, [a], exclusive=False)["granted"]
+            call(user, edit([node(user, -user)]), freeze(2, light=True))
+        assert call(20, op("submit", 2))[0]["revision"] == 3
+        assert call(21, op("submit", 2))[0]["revision"] == 4
+        both = call(21, dict(op="read", scope=a))[0]["working"]
+        assert {n["id"] for n in both} == {guid(20), guid(21)}
+        call(20, dict(sync, at=4))
+        call(21, edit([node(21, -21)]),
+             dict(freeze(3, light=True), description="Remove roadside tree"))
+        call(20, edit([node(20, -25), node(21, -21)]),
+             dict(freeze(3, light=True), description="Move tree behind gate"), op("submit", 3))
+        clash, = call(21, op("submit", 3))
+        assert clash["status"] == "blocked" and clash["shelf"] == guid(3)
+        assert clash["issues"][0]["reason"].startswith("Delete versus edit")
+        backup = base / "light.db"
+        subprocess.run([exe, "--backup-ledger", repo, backup], text=True,
+                       capture_output=True, check=True, timeout=30)
+    # The submitting workspace can recover both sides from the backup alone.
+    repo = base / "light-restored.db"
+    subprocess.run([exe, "--restore-ledger", backup, repo, base / "21.leveldb"],
+                   text=True, capture_output=True, check=True, timeout=30)
+    with service():
+        call(21, enroll, mode="local")
+        brief, retry = call(21, dict(op("conflict-brief", 3), scope=a), op("submit", 3))
+        assert retry == clash and brief["goal"] == "Remove roadside tree"
+        assert [row["goal"] for row in brief["goals"]] == ["Move tree behind gate"]
+        assert len(brief["submitted"]) == 1 and len(brief["published"]["nodes"]) == 2
+    print("Light mode merged additions and preserved the conflict through backup and restore.")
 
 
 if __name__ == "__main__":

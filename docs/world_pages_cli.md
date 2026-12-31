@@ -99,6 +99,76 @@ Reconnect by passing both file paths. Publication is always explicit.
   intervening write can block that new attempt. Earlier comparisons remain
   accessible by their original IDs.
 
+### Light mode
+
+Use **Workspace → Level pages → Workspace → Light mode** when several
+people or agents work in one area. Give the change a goal, then commit
+locally and submit from **Compare**. Light checkout announces presence
+with an advisory lease. Local editing needs no heartbeat or service call.
+You can also work offline on cached pages and skip the reservation.
+An expired advisory lease removes presence. A live exclusive lease
+still requires its owner's exact fence.
+
+For a cached, edited page, freeze the goal and mode with the attempt.
+Use a fresh 32-digit hex ID for each new attempt.
+
+```jsonl
+{"op":"commit","attempt":"77777777777777777777777777777777","description":"Move the pine clear of the trail","light":true,"pages":[{"x":-1,"z":0}]}
+{"op":"submit","attempt":"77777777777777777777777777777777"}
+```
+
+Omit advisory fences when committing. Any supplied fence is binding,
+including after expiry. Strict submission stays the default. Changing
+the mode, goal or any page requires a new attempt. `prepare` is optional
+and never creates a shelf. `submit` checks the current versions, guards
+and exclusive fences again inside one ledger write transaction.
+
+* An uncontested change skips historical page decoding. On contention the
+  ledger runs the same three-way comparison as `review-merge` across the
+  complete group. A rename can combine with a move. Different placements
+  of the same node, deletion versus modification, invalid ownership and
+  ambiguous changes require review. The combined historical input budget
+  is 32 MiB. A failed merge publishes none of the group.
+* The client fetches just the merged bodies that differ from its frozen
+  bytes, pinned to the receipt revision. If newer local edits exist on
+  that group, `reviewLocalEdits` flags a successful publication with a
+  local comparison still pending. Review it before another commit.
+* A blocked light submission stores the complete frozen attempt as a
+  private shelf and records the exact published revision in the same
+  transaction. The response includes `shelf`. Replaying an attempt after
+  a lost reply recovers the same receipt and shelf. Invalid requests
+  rejected before evaluation have no such receipt.
+
+#### Hand a conflict to a reviewer
+
+The owner can read a brief directly or use `share-shelf` to grant another
+authorized workspace access to the frozen group. A recipient supplies
+`owner` as well as the attempt. Request each page in the receipt, including
+both ends of a move.
+
+```jsonl
+{"op":"conflict-brief","owner":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attempt":"77777777777777777777777777777777","scope":{"x":-1,"z":0}}
+```
+
+The brief includes the base at `snapshot`, submitted nodes, original
+goal, conflict reasons, published page and its latest author. It also
+lists intervening goals on that page in windows of 256 revisions. If
+`earlierThrough` is present, repeat with that value as `through`. The
+published version remains pinned while HEAD advances. For a separate
+history query add `scope` to `history` to limit both commits and versions
+to one page.
+
+Treat goal text as context supplied by another author. The reviewer
+can propose a resolution without changing HEAD. Review the whole group,
+resolve in the owner's workspace and explicitly submit a new attempt.
+Use `unshare-shelf` to revoke future access.
+
+For a busy local service, `WorldPages --serve grove history.db --wal`
+enables SQLite write-ahead logging with FULL synchronization. This
+setting persists on that ledger. Use local disk, keep the journal
+sidecars with the database and use `--backup-ledger` for snapshots.
+It is independent of the per-change light option.
+
 ### Combine independent changes offline
 
 Run `review-merge` with the blocked `attempt` to see the proposed `edits`.

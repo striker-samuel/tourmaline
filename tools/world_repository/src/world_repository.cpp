@@ -270,6 +270,7 @@ CREATE TABLE IF NOT EXISTS clients(workspace TEXT PRIMARY KEY,secret TEXT NOT NU
 CREATE TABLE IF NOT EXISTS leases(fence INTEGER PRIMARY KEY AUTOINCREMENT,
  x INTEGER,z INTEGER,workspace TEXT,exclusive INTEGER,expires INTEGER,reason TEXT,UNIQUE(x,z,workspace));
 CREATE INDEX IF NOT EXISTS lease_expiry ON leases(expires);
+CREATE UNIQUE INDEX IF NOT EXISTS exclusive_page ON leases(x,z) WHERE exclusive=1;
 CREATE TABLE IF NOT EXISTS reservations(workspace TEXT,attempt TEXT,body TEXT,result TEXT,PRIMARY KEY(workspace,attempt));
 CREATE TABLE IF NOT EXISTS revocations(fence INTEGER PRIMARY KEY,at INTEGER,lease TEXT,reason TEXT);
 CREATE TABLE IF NOT EXISTS shelves(workspace TEXT,attempt TEXT,digest TEXT,payload TEXT,PRIMARY KEY(workspace,attempt));
@@ -295,6 +296,7 @@ CREATE TABLE IF NOT EXISTS versions(
  x INTEGER,z INTEGER,generation INTEGER NOT NULL,revision INTEGER NOT NULL REFERENCES commits,
  digest TEXT REFERENCES objects, PRIMARY KEY(x,z,generation), UNIQUE(x,z,revision));
 CREATE INDEX IF NOT EXISTS changed ON versions(revision,x,z);
+CREATE INDEX IF NOT EXISTS removed_pages ON versions(x,z,revision) WHERE digest IS NULL;
 CREATE TABLE IF NOT EXISTS summaries(
  revision INTEGER NOT NULL,x INTEGER NOT NULL,z INTEGER NOT NULL,side INTEGER NOT NULL,
  digest TEXT NOT NULL,checksum TEXT NOT NULL,PRIMARY KEY(revision,x,z,side));
@@ -342,6 +344,12 @@ CREATE TABLE IF NOT EXISTS receipts(
 Ledger::Ledger(std::string path, Level id)
     : db(std::make_unique<Store>(std::move(path), std::move(id))) {}
 Ledger::~Ledger() = default;
+void Ledger::enableWriteAheadLog() {
+    auto& conn = db->conn;
+    require(conn.execAndGet("PRAGMA journal_mode=WAL").getString() == "wal" &&
+                conn.execAndGet("PRAGMA synchronous").getInt() == 2,
+            "Could not enable durable write-ahead logging");
+}
 const Level& Ledger::identity() const {
     return db->level;
 }
@@ -411,14 +419,24 @@ std::vector<Version> Ledger::scan(Scope min, Scope max, int64_t snapshot) const 
 }
 #include "coverage.inl"
 
-std::vector<Commit> Ledger::history(int64_t after, int64_t through) const {
+std::vector<Commit> Ledger::history(int64_t after,
+                                    int64_t through,
+                                    std::optional<Scope> page) const {
     db->check(through);
     require(after >= 0 && after <= through, "Invalid history range");
-    Query q(db->conn,
-            "SELECT x,z,generation,revision,coalesce(digest,''),workspace,attempt,description "
-            "FROM versions JOIN commits USING(revision) WHERE revision>? AND revision<=? ORDER BY "
-            "revision,x,z");
+    std::string sql =
+        "SELECT x,z,generation,revision,coalesce(digest,''),workspace,attempt,description "
+        "FROM versions JOIN commits USING(revision) WHERE revision>? AND revision<=?";
+    if (page) {
+        valid(*page);
+        sql += " AND x=? AND z=?";
+    }
+    Query q(db->conn, sql + " ORDER BY revision,x,z");
     bindAll(q, after, through);
+    if (page) {
+        q.bind(3, page->x);
+        q.bind(4, page->z);
+    }
     std::vector<Commit> out;
     size_t count = 0;
     while (q.executeStep()) {
@@ -467,7 +485,15 @@ Receipt Ledger::Store::evaluate(Change change, bool submit) {
         size += content.back().size();
         require(size <= MaxChangeBytes, "Change exceeds byte limit");
     }
-    const auto body = hash(json(change));
+    require(!change.light || change.description.find_first_not_of(" \t\r\n") != std::string::npos,
+            "Light changes require a goal");
+    // Hash authored pages before taking the writer lock.
+    std::vector<std::string> digests;
+    digests.reserve(content.size());
+    for (const auto& data : content)
+        digests.push_back(data.empty() ? std::string{} : hash(data));
+    const auto original = json(change);
+    const auto body = hash(original);
     Tx tx(conn, submit ? WriteLock : SQLite::TransactionBehavior::DEFERRED);
     if (auto prior = lookup(change.workspace, change.attempt, &body))
         return *prior;
@@ -479,27 +505,108 @@ Receipt Ledger::Store::evaluate(Change change, bool submit) {
         if (current != guard)
             receipt.issues.push_back({current, "Read guard changed"});
     }
-    std::map<std::string, Scope> candidate;
-    std::vector<size_t> delta;
     const auto atTime = nowMs();
+    bool stale = false;
     for (size_t i = 0; i < change.edits.size(); ++i) {
-        auto& e = change.edits[i];
+        const auto& e = change.edits[i];
         const Scope s = e.before.scope;
         require(e.snapshot >= 0 && e.snapshot <= head && at(s, e.snapshot) == e.before,
                 "Invalid historical page base");
-        const auto current = at(s, head);
+        const auto current = e.snapshot == head ? e.before : at(s, head);
         if (auto issue = guardLease(conn, s, change.workspace, e.fence, atTime))
             receipt.issues.push_back({current, issue});
-        const auto key = content[i].empty() ? std::string{} : hash(content[i]);
         receipt.versions.push_back(current);
-        if (key != current.digest) {
-            // Conservative merge: even a change-back needs review.
-            if (current != e.before)
+        if (digests[i] != current.digest && current != e.before) {
+            // A change-back can hide a delete/recreate. Never waive that check.
+            if (!change.light || e.before.digest == current.digest)
                 receipt.issues.push_back({current, "Page changed"});
-            delta.push_back(i);
+            else {
+                if (current.generation - e.before.generation > 1) {
+                    Query removed(conn,
+                                  "SELECT 1 FROM versions WHERE x=? AND z=? AND revision>? "
+                                  "AND digest IS NULL LIMIT 1");
+                    bindAll(removed, s.x, s.z, e.snapshot);
+                    if (removed.executeStep()) {
+                        receipt.issues.push_back({current, "Page deleted since base"});
+                        continue;
+                    }
+                }
+                stale = true;
+            }
         }
+    }
+
+    // Only the contended path decodes history. Review the entire submission,
+    // including both ends of a move, against this transaction's pinned HEAD.
+    std::vector<Write> combined;
+    if (stale && receipt.issues.empty()) {
+        Query object(conn, "SELECT payload FROM objects WHERE digest=?");
+        size_t remaining = MaxChangeBytes;
+        auto load = [&](Record& row) {
+            if (row.version.digest.empty())
+                return true;
+            object.bind(1, row.version.digest);
+            require(object.executeStep(), "Missing merge input");
+            const auto payload = object.getColumn(0).getString();
+            object.reset();
+            require(hash(payload) == row.version.digest, "Corrupt merge input");
+            if (payload.size() > remaining)
+                return false;
+            remaining -= payload.size();
+            row.nodes = DecodePage(level, row.version.scope, payload);
+            return true;
+        };
+        std::vector<Conflict> review;
+        for (size_t i = 0; i < change.edits.size(); ++i) {
+            const auto& edit = change.edits[i];
+            const auto& current = receipt.versions[i];
+            Conflict row{{edit.before, {}}, {}, {current, {}}, edit.desired};
+            if (!load(row.base) || !load(row.incoming)) {
+                receipt.issues.push_back({current, "Merge input exceeds 32 MiB"});
+                break;
+            }
+            review.push_back(std::move(row));
+        }
+        if (receipt.issues.empty()) {
+            auto plan = ReviewMerge(level, review);
+            if (!plan.ready()) {
+                const auto reason =
+                    plan.reason + (plan.node.empty() ? "" : " at node " + plan.node);
+                for (size_t i = 0; i < review.size(); ++i)
+                    if (review[i].base.version != receipt.versions[i])
+                        receipt.issues.push_back({receipt.versions[i], reason});
+            } else {
+                combined = std::move(plan.edits);
+                size_t total = 0;
+                for (size_t i = 0; i < combined.size(); ++i) {
+                    const auto& w = combined[i];
+                    require(w.scope == receipt.versions[i].scope, "Merge order changed");
+                    try {
+                        content[i] =
+                            w.nodes.empty() ? std::string{} : EncodePage(level, w.scope, w.nodes);
+                        total += content[i].size();
+                        require(total <= MaxChangeBytes, "Merged change exceeds byte limit");
+                    } catch (const std::runtime_error& error) {
+                        receipt.issues.push_back({receipt.versions[i], error.what()});
+                        break;
+                    }
+                    digests[i] = content[i].empty() ? std::string{} : hash(content[i]);
+                }
+            }
+        }
+    }
+    auto desired = [&](size_t i) -> const Page& {
+        return combined.empty() ? change.edits[i].desired : combined[i].nodes;
+    };
+    std::map<std::string, Scope> candidate;
+    std::vector<size_t> delta;
+    for (size_t i = 0; i < change.edits.size(); ++i) {
+        const auto& current = receipt.versions[i];
+        const Scope s = current.scope;
+        if (digests[i] != current.digest)
+            delta.push_back(i);
         Query owner(conn, "SELECT x,z FROM owners WHERE id=?");
-        for (const auto& n : e.desired) {
+        for (const auto& n : desired(i)) {
             if (!candidate.emplace(n.id, s).second) {
                 receipt.issues.push_back({current, "Node occurs in multiple pages"});
                 break;
@@ -542,7 +649,7 @@ Receipt Ledger::Store::evaluate(Change change, bool submit) {
             require(v.generation < INT64_MAX, "Page generation exhausted");
             v.generation++;
             v.changedAt = receipt.revision;
-            v.digest = content[i].empty() ? std::string{} : hash(content[i]);
+            v.digest = digests[i];
             if (!v.digest.empty()) {
                 run(conn, "INSERT OR IGNORE INTO objects VALUES(?,?)", v.digest, content[i]);
                 run(conn,
@@ -563,7 +670,7 @@ Receipt Ledger::Store::evaluate(Change change, bool submit) {
                 v.digest);
             if (!v.digest.empty()) {
                 std::set<std::string> deps;
-                for (const auto& n : edit.desired)
+                for (const auto& n : desired(i))
                     if (!n.asset.empty())
                         deps.insert(n.asset);
                 for (const auto& id : deps)
@@ -573,13 +680,17 @@ Receipt Ledger::Store::evaluate(Change change, bool submit) {
                     v.digest,
                     int(deps.size()));
             }
-            for (const auto& n : edit.desired) {
+            for (const auto& n : desired(i)) {
                 bindAll(claim, n.id, s.x, s.z);
                 claim.exec();
                 claim.reset();
             }
         }
     }
+    // If publication cannot be proved safe, the losing side survives even
+    // loss of the client. The receipt pins the other side in versions.
+    if (receipt.status == Status::Blocked && change.light)
+        saveShelf(conn, change, original, body);
     run(conn,
         "INSERT INTO receipts VALUES(?,?,?,?)",
         change.workspace,
@@ -1009,13 +1120,16 @@ Change Workspace::freeze(std::string attempt,
                          std::string description,
                          std::vector<Scope> scopes,
                          std::vector<Fence> fences,
-                         std::span<const PageReview> reviewed) {
+                         std::span<const PageReview> reviewed,
+                         bool light) {
+    require(!light || description.find_first_not_of(" \t\r\n") != std::string::npos,
+            "Light changes require a goal");
     require(reviewed.empty() || reviewed.size() == scopes.size(), "Incomplete page review");
     require(guid(attempt) && !description.empty() && description.size() <= 2048 &&
                 !scopes.empty() && scopes.size() <= MaxScopes,
             "Invalid changelist");
     Tx tx(db->conn, WriteLock);
-    Change c{db->level, db->workspace, std::move(attempt), std::move(description), {}, {}};
+    Change c{db->level, db->workspace, std::move(attempt), std::move(description), {}, {}, light};
     std::set<Scope> seen;
     size_t bytes = 0;
     for (auto s : scopes) {
@@ -1142,7 +1256,7 @@ Receipt Workspace::submit(Repository& dest, const std::string& attempt) {
         auto remote = dest.lookup(db->workspace, attempt);
         require(remote && json(*remote) == json(*prior),
                 "Ledger lost or changed the recorded receipt");
-        if (!prior->published() && comparison(attempt).incomplete)
+        if (comparison(attempt).incomplete)
             finishReview(db->conn, dest, attempt, *prior);
         return *prior;
     }
@@ -1152,6 +1266,26 @@ Receipt Workspace::submit(Repository& dest, const std::string& attempt) {
     auto reply = dest.submit(change);
     require(reply.status != Status::Ready && reply.versions.size() == change.edits.size(),
             "Invalid receipt");
+    // Only merged pages can differ from the frozen bytes. Fetch those at
+    // the receipt revision before taking the local lock, never at latest.
+    std::map<Scope, size_t> merged;
+    std::vector<Scope> keys;
+    if (reply.published()) {
+        for (size_t i = 0; i < change.edits.size(); ++i) {
+            const auto& edit = change.edits[i];
+            const auto s = edit.before.scope;
+            auto expected =
+                edit.desired.empty() ? std::string{} : hash(EncodePage(db->level, s, edit.desired));
+            if (reply.versions[i].digest != expected) {
+                require(change.light, "Publication differs from frozen page");
+                merged.emplace(s, keys.size());
+                keys.push_back(s);
+            }
+        }
+    }
+    std::optional<StagedPages> stage;
+    if (!keys.empty())
+        stage.emplace(dest, keys, reply.revision);
     Tx tx(db->conn, WriteLock);
     Query q(db->conn, "SELECT receipt FROM changes WHERE attempt=?");
     q.bind(1, attempt);
@@ -1160,11 +1294,25 @@ Receipt Workspace::submit(Repository& dest, const std::string& attempt) {
         require(q.getColumn(0).getString() == json(reply), "Conflicting receipt");
         q.reset();
         tx.commit();
-        if (!reply.published() && comparison(attempt).incomplete)
+        if (comparison(attempt).incomplete)
             finishReview(db->conn, dest, attempt, reply);
         return reply;
     }
     q.reset();
+    // A successor gesture may depend on the old placement (including a
+    // cross-page move). In that case keep the whole group for local review
+    // instead of silently rebasing the gesture onto somebody else's edit.
+    bool reconcile = !reply.published();
+    if (stage) {
+        std::set<Scope> group;
+        for (const auto& edit : change.edits) {
+            group.insert(edit.before.scope);
+            if (db->get(edit.before.scope).working != edit.desired)
+                reconcile = true;
+        }
+        if (!reconcile)
+            db->checkpoint(group, false);
+    }
     Comparison review;
     for (size_t i = 0; i < change.edits.size(); i++) {
         auto& edit = change.edits[i];
@@ -1173,14 +1321,15 @@ Receipt Workspace::submit(Repository& dest, const std::string& attempt) {
         require(version.scope == s && version.changedAt <= reply.revision, "Wrong receipt version");
         auto local = db->get(s);
         require(db->reserved(s) && local.base.version == edit.before, "Pending base was replaced");
-        if (reply.published()) {
-            // The immutable working copy already contains the bytes. A
-            // digest match avoids a second read of every submitted page.
-            auto expected =
-                edit.desired.empty() ? std::string{} : hash(EncodePage(db->level, s, edit.desired));
-            require(version.digest == expected, "Publication differs from frozen page");
+        if (!reconcile) {
             local.snapshot = reply.revision;
-            local.base = {version, std::move(edit.desired)};
+            if (auto it = merged.find(s); it != merged.end()) {
+                auto record = stage->take(it->second);
+                require(record.version == version, "Merged page differs from receipt");
+                local.working = record.nodes;
+                local.base = std::move(record);
+            } else
+                local.base = {version, std::move(edit.desired)};
             // Preserve any successor edit made after the commit was frozen.
             auto newer = incoming(s);
             if (newer && newer->snapshot > reply.revision)
@@ -1200,13 +1349,13 @@ Receipt Workspace::submit(Repository& dest, const std::string& attempt) {
     run(db->conn,
         "UPDATE changes SET receipt=?,review=?,archived=? WHERE attempt=?",
         json(reply),
-        reply.published() ? "[]" : json(review),
-        int(reply.published()),
+        reconcile ? json(review) : "[]",
+        int(!reconcile),
         attempt);
-    if (reply.published())
+    if (!reconcile)
         run(db->conn, "DELETE FROM frozen WHERE attempt=?", attempt);
     tx.commit();
-    if (!reply.published())
+    if (reconcile)
         finishReview(db->conn, dest, attempt, reply);
     return reply;
 }
@@ -1304,7 +1453,8 @@ void Workspace::resolve(const std::string& attempt, Resolution choice, std::vect
     require(q.executeStep(), "Conflict already archived");
     auto receipt = Json::parse(q.getColumn(0).getString()).get<Receipt>();
     q.reset();
-    require(receipt.status == Status::Blocked, "Invalid conflict state");
+    require(receipt.status == Status::Blocked || (receipt.published() && frozen(attempt).light),
+            "Invalid conflict state");
     require(choice == Resolution::Manual ? manual.size() == index.info.pages
                                          : manual.empty() && (choice == Resolution::KeepLocal ||
                                                               choice == Resolution::TakeIncoming ||

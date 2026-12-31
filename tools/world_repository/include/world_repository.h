@@ -118,6 +118,8 @@ struct Change {
     std::string workspace, attempt, description;
     std::vector<Edit> edits;
     std::vector<Version> guards;
+    // Opt in per immutable attempt. The description records the author's goal.
+    bool light{};
     bool operator==(const Change&) const = default;
 };
 // An empty recipient is the owner's private entry. Each explicit grant
@@ -240,7 +242,9 @@ class Repository {
     ContentDelta compareContent(Region, int64_t from, int64_t to) const;
     virtual Coverage coverage(Region, int64_t snapshot) const = 0;
     virtual std::vector<Version> scan(Scope min, Scope max, int64_t snapshot) const = 0;
-    virtual std::vector<Commit> history(int64_t after, int64_t through) const = 0;
+    virtual std::vector<Commit> history(int64_t after,
+                                        int64_t through,
+                                        std::optional<Scope> page = {}) const = 0;
     virtual Receipt prepare(const Change&) const = 0;
     virtual Receipt submit(const Change&) = 0;
     virtual std::optional<Receipt> lookup(const std::string& workspace,
@@ -258,6 +262,10 @@ class Repository {
     virtual Change shelf(const std::string& viewer,
                          const std::string& attempt,
                          const std::string& owner = {}) const = 0;
+    // Only the owner or an explicit shelf recipient may read the pinned conflict.
+    virtual Receipt shelfConflict(const std::string& viewer,
+                                  const std::string& owner,
+                                  const std::string& attempt) const = 0;
     virtual std::vector<ShelfLink> shelves(const std::string& viewer,
                                            const ShelfLink& after = {}) const = 0;
     virtual void shareShelf(const std::string& owner,
@@ -270,6 +278,8 @@ class Ledger final : public Repository {
   public:
     Ledger(std::string path, Level level);
     ~Ledger() override;
+    // Explicit, persistent service option for ledgers on a local disk.
+    void enableWriteAheadLog();
 
     const Level& identity() const override;
     int64_t head() const override;
@@ -282,7 +292,9 @@ class Ledger final : public Repository {
     Summary indexRegion(Region, int64_t snapshot);
     Coverage coverage(Region, int64_t snapshot) const override;
     std::vector<Version> scan(Scope min, Scope max, int64_t snapshot) const override;
-    std::vector<Commit> history(int64_t after, int64_t through) const override;
+    std::vector<Commit> history(int64_t after,
+                                int64_t through,
+                                std::optional<Scope> page = {}) const override;
     Receipt prepare(const Change&) const override;
     Receipt submit(const Change&) override;
     std::optional<Receipt> lookup(const std::string& workspace,
@@ -298,6 +310,9 @@ class Ledger final : public Repository {
     Change shelf(const std::string& viewer,
                  const std::string& attempt,
                  const std::string& owner = {}) const override;
+    Receipt shelfConflict(const std::string& viewer,
+                          const std::string& owner,
+                          const std::string& attempt) const override;
     std::vector<ShelfLink> shelves(const std::string& viewer,
                                    const ShelfLink& after = {}) const override;
     void shareShelf(const std::string& owner,
@@ -407,7 +422,8 @@ class Workspace {
                   std::string description,
                   std::vector<Scope> scopes,
                   std::vector<Fence> fences = {},
-                  std::span<const PageReview> reviewed = {});
+                  std::span<const PageReview> reviewed = {},
+                  bool light = false);
     std::string credential() const;
     Batch poll(const Repository&, Interest, Policy);
     std::vector<Notice> notices() const;

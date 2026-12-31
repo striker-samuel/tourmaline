@@ -13,6 +13,7 @@ message LocalRecord {
 message LocalRecords { repeated LocalRecord pages = 1; }
 message LocalChange {
   Change change = 1;
+  bool light = 3;
   repeated bytes bodies = 2; // exactly one per edit, empty only for removal
 }
 message LocalAmend {
@@ -55,6 +56,10 @@ message LocalRequest {
     LocalShelfAccess share_shelf = 21;
     Attempt shared_shelf = 22;
     LocalShelfLink shelves = 23; // exclusive cursor or empty
+    // Separate operations ensure older services cannot silently submit as strict.
+    LocalChange light_prepare = 24;
+    LocalChange light_submit = 25;
+    Attempt shelf_conflict = 26;
   }
 }
 message LocalBatch {

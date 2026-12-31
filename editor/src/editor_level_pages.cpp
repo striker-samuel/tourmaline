@@ -79,6 +79,7 @@ struct View {
     std::vector<pages::Issue> issues;
     std::vector<NodeRow> nodes;
     std::string name, description, message;
+    bool pendingLight{}, publishedReview{};
     std::shared_ptr<const pages::Local> local;
     pages::Page frozen;
     std::optional<pages::Page> combined;
@@ -238,11 +239,14 @@ void loadLocal(View& out, const Home& home, const Command& cmd) {
     if (!focus.attempt.empty()) {
         auto change = db.frozen(focus.attempt);
         out.description = change.description;
+        out.pendingLight = change.light;
         out.groupSize = change.edits.size();
         for (auto& edit : change.edits)
             out.group.insert(edit.before.scope);
-        if (auto r = db.receipt(focus.attempt))
+        if (auto r = db.receipt(focus.attempt)) {
             out.issues = std::move(r->issues);
+            out.publishedReview = r->published();
+        }
         auto review = db.comparison(focus.attempt);
         out.conflicts = review.pages;
         out.incomplete = review.incomplete;
@@ -341,7 +345,7 @@ void checkoutPage(const Home& home, const Focus& f, const Command& cmd) {
                        f.service,
                        "--at",
                        std::to_string(cmd.token),
-                       "--lock",
+                       cmd.light ? "--light-lock" : "--lock",
                        std::to_string(cmd.x),
                        std::to_string(cmd.z)},
                       err))
@@ -553,8 +557,12 @@ View execute(const std::string& root,
             for (const auto& row : group->pages)
                 scopes.push_back(row.version.scope);
             require(group->changed, "The reviewed group has no changes.");
-            auto change = writer.freeze(
-                pages::NewAttempt(), reason, std::move(scopes), group->fences, group->pages);
+            auto change = writer.freeze(pages::NewAttempt(),
+                                        reason,
+                                        std::move(scopes),
+                                        group->fences,
+                                        group->pages,
+                                        cmd.light);
             out.focus.attempt = change.attempt;
             out.outcome = "committed";
             out.message = "Linked pages committed locally. Review them before submitting.";
@@ -566,7 +574,7 @@ View execute(const std::string& root,
                 fences.push_back({f.page, cmd.token});
             const auto checked = reviewed->review();
             auto change = writer.freeze(
-                pages::NewAttempt(), reason, {f.page}, std::move(fences), {&checked, 1});
+                pages::NewAttempt(), reason, {f.page}, std::move(fences), {&checked, 1}, cmd.light);
             out.focus.attempt = change.attempt;
             out.outcome = "committed";
             out.message = "Local change committed. Review it before submitting.";
@@ -597,12 +605,20 @@ View execute(const std::string& root,
             auto db = pages::ipc::Connect(f.service, home.info, writer.credential());
             if (cmd.token)
                 require(writer.receipt(f.attempt).has_value(),
-                        "The blocked receipt is no longer available.");
+                        "The receipt is no longer available.");
             auto receipt = writer.submit(*db, f.attempt);
             out.outcome = receipt.published() ? "published" : "blocked";
-            out.message = receipt.published() ? "Change accepted at revision " +
-                                                    std::to_string(receipt.revision) + "."
-                                              : "Publication blocked. Review the incoming version.";
+            if (receipt.published()) {
+                out.message =
+                    "Change accepted at revision " + std::to_string(receipt.revision) + ".";
+                if (writer.comparison(f.attempt).pages)
+                    out.message += " Review newer local edits against the merged result.";
+            } else {
+                out.message =
+                    writer.frozen(f.attempt).light
+                        ? "Both versions kept. Review the conflict or share its private shelf."
+                        : "Publication blocked. Review the incoming version.";
+            }
 #else
             throw std::runtime_error("Local service unavailable in this build.");
 #endif
@@ -672,7 +688,8 @@ View execute(const std::string& root,
             remote(out, home, cmd, reason);
             if (checkout) {
                 const auto* lease = owned(out);
-                require(lease && lease->exclusive && out.local && out.local->snapshot == cmd.token,
+                require(lease && lease->exclusive == !cmd.light && out.local &&
+                            out.local->snapshot == cmd.token,
                         "Checkout changed before review. Reconnect and check the page.");
             }
         } catch (const std::exception& e) {
@@ -862,6 +879,8 @@ struct EditorApp::LevelPanel {
     }
     const char* outcome = "idle";
     char endpoint[49]{}, reason[128] = "Page editing", description[256] = "Update placements";
+    bool light{};
+    char goal[256]{};
     pages::Scope syncPage{};
     int ttl = 300, policy = 0;
     Command confirm{};
@@ -880,6 +899,11 @@ struct EditorApp::LevelPanel {
         c.x = view.focus.page.x;
         c.z = view.focus.page.z;
         c.ttl = ttl;
+        if (op == Op::Commit || op == Op::CommitGroup || op == Op::Sync) {
+            c.light = light;
+            if (light)
+                copy(c.goal, goal);
+        }
         if (op == Op::Position || op == Op::CommitGroup || shelfAction(op))
             c.token = review;
         else if (auto* lease = owned(view))
@@ -1010,18 +1034,19 @@ struct EditorApp::LevelPanel {
 #endif
         // Capture data only. This task has no EditorApp, rendering, UI or
         // live asset access and cannot publish into another project.
-        task = std::async(
-            std::launch::async,
-            execute,
-            app.m_projectRoot,
-            app.m_projectGuid,
-            view.focus,
-            cmd,
-            std::string(cmd.op == Op::Commit || cmd.op == Op::CommitGroup ? description : reason),
-            cmd.op == Op::Commit || cmd.op == Op::Position ? view.local : nullptr,
-            cmd.op == Op::CommitGroup ? view.review : nullptr,
-            shelfAction(cmd.op) ? view.shelves : ShelfReview{},
-            cmd.op == Op::Workspace ? level_review::Inbox{} : view.inbox);
+        task = std::async(std::launch::async,
+                          execute,
+                          app.m_projectRoot,
+                          app.m_projectGuid,
+                          view.focus,
+                          cmd,
+                          std::string(cmd.op == Op::Commit || cmd.op == Op::CommitGroup
+                                          ? (cmd.light ? cmd.goal.data() : description)
+                                          : reason),
+                          cmd.op == Op::Commit || cmd.op == Op::Position ? view.local : nullptr,
+                          cmd.op == Op::CommitGroup ? view.review : nullptr,
+                          shelfAction(cmd.op) ? view.shelves : ShelfReview{},
+                          cmd.op == Op::Workspace ? level_review::Inbox{} : view.inbox);
         return nullptr;
     }
     void tick(EditorApp& app) {
@@ -1175,8 +1200,8 @@ struct EditorApp::LevelPanel {
         }
         if (view.incomplete) {
             ImGui::TextColored(ui::changeColors.conflict, "Comparison incomplete");
-            ImGui::TextWrapped("The ledger blocked this change. Local versions are safe. Connect "
-                               "and retry to fetch the missing pages.");
+            ImGui::TextWrapped(
+                "Local versions are safe. Connect and retry to fetch the missing pages.");
         } else if (view.conflicts) {
             ImGui::TextColored(view.mergeable ? ImGui::GetStyleColorVec4(ImGuiCol_Text)
                                               : ui::changeColors.conflict,
@@ -1200,6 +1225,12 @@ struct EditorApp::LevelPanel {
                                "applies to the whole change.");
         if (!view.mergeBlock.empty())
             ImGui::TextWrapped("Manual review needed. %s", view.mergeBlock.c_str());
+        if (view.pendingLight) {
+            ImGui::TextDisabled("%s",
+                                view.publishedReview ? "Published  /  Review newer edits"
+                                : view.conflicts     ? "Light  /  Both versions kept on the ledger"
+                                                     : "Light  /  Merge independent changes");
+        }
         if (!view.description.empty())
             ImGui::TextWrapped("%s", view.description.c_str());
         if (!view.member && !view.focus.attempt.empty())
@@ -1687,7 +1718,7 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                         invoke(command(Op::Submit, f.attempt));
                     ImGui::EndDisabled();
                     ImGui::SameLine();
-                    ImGui::TextDisabled("Fetch the blocked revision without publishing.");
+                    ImGui::TextDisabled("Fetch the recorded revision without publishing.");
                 } else if (view.conflicts) {
                     if (view.mergeable) {
                         if (ImGui::Button("Merge..."))
@@ -1919,9 +1950,21 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                 ImGui::Separator();
                 ImGui::TextUnformatted(view.review ? "Commit linked pages"
                                                    : "Commit selected page");
+                ImGui::Checkbox("Light mode", &light);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(
+                        "Checkout is advisory. Submit merges independent edits.\n"
+                        "Conflicts keep both versions for review. Exclusive locks still apply.");
                 ImGui::SetNextItemWidth(-1);
-                ImGui::InputTextWithHint(
-                    "##description", "Describe the change", description, sizeof(description));
+                if (light)
+                    ImGui::InputTextWithHint(
+                        "##goal", "Goal for collaborators", goal, sizeof(goal));
+                else
+                    ImGui::InputTextWithHint(
+                        "##description", "Describe the change", description, sizeof(description));
+                const bool missingGoal = light ? std::string_view(goal).find_first_not_of(" \t") ==
+                                                     std::string_view::npos
+                                               : !description[0];
                 if (view.review) {
                     const auto& group = *view.review;
                     ImGui::TextWrapped("%zu of %zu pages changed     %zu to %zu nodes",
@@ -1940,13 +1983,13 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                         else
                             ImGui::Text("%zu", row.afterCount);
                     });
-                    ImGui::BeginDisabled(!group.changed || !description[0]);
+                    ImGui::BeginDisabled(!group.changed || missingGoal);
                     button("Commit group locally", Op::CommitGroup);
                     ImGui::EndDisabled();
                     ImGui::SameLine();
                     button("Cancel review", Op::Refresh);
                 } else {
-                    ImGui::BeginDisabled(!view.dirty || view.member || !description[0]);
+                    ImGui::BeginDisabled(!view.dirty || view.member || missingGoal);
                     button("Commit locally", Op::Commit);
                     ImGui::EndDisabled();
                     ImGui::SameLine();
@@ -1983,7 +2026,8 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                     ImGui::SameLine();
                     ImGui::BeginDisabled(!view.modified.empty() || !view.pending.empty() ||
                                          owned(view));
-                    if (ImGui::Button("Check out with assets")) {
+                    if (ImGui::Button(light ? "Light checkout with assets"
+                                            : "Check out with assets")) {
                         auto c = command(Op::Sync, "checkout");
                         c.x = syncPage.x;
                         c.z = syncPage.z;
@@ -2160,9 +2204,11 @@ void EditorApp::LevelPanel::draw(EditorApp& app) {
                         view.groupSize == 1 ? "" : "s",
                         view.name.c_str());
             ImGui::TextUnformatted(
-                submit  ? "This submits the frozen change to the shared ledger."
-                : merge ? "Combine the reviewed fields locally in one undoable edit."
-                        : "This replaces the whole local group with the incoming pages.");
+                submit && view.pendingLight
+                    ? "Merge independent edits. Keep conflicting pages on a private shelf."
+                : submit ? "This submits the frozen change to the shared ledger."
+                : merge  ? "Combine the reviewed fields locally in one undoable edit."
+                         : "This replaces the whole local group with the incoming pages.");
         }
         if (ImGui::Button("Cancel")) {
             confirm = {};

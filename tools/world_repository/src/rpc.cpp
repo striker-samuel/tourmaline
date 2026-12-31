@@ -154,6 +154,7 @@ struct Codec {
     }
     void change(wire::LocalChange* out, const Change& c) const {
         require(c.level == level && c.workspace == who, "Foreign change");
+        out->set_light(c.light);
         auto* p = out->mutable_change();
         attempt(p->mutable_attempt(), c.attempt);
         p->set_changelist_id(bytes(c.attempt));
@@ -183,8 +184,13 @@ struct Codec {
         const auto& c = frame.change();
         require(c.edits_size() == frame.bodies_size() && c.edits_size() <= 1024 &&
                 c.read_guards_size() <= 1024 && c.changelist_id() == c.attempt().request_id());
-        Change result{
-            level, who, attempt(c.attempt()), c.description(), {}, versions(c.read_guards())};
+        Change result{level,
+                      who,
+                      attempt(c.attempt()),
+                      c.description(),
+                      {},
+                      versions(c.read_guards()),
+                      frame.light()};
         for (int i = 0; i < c.edits_size(); i++) {
             const auto& item = c.edits(i);
             const auto& data = frame.bodies(i);
@@ -401,9 +407,11 @@ Reply dispatch(Ledger& db, const std::string& registry, const Request& req) {
     }
     case Request::kHistory: {
         auto& q = req.history();
-        require(!q.has_filter());
+        std::optional<Scope> page;
+        if (q.has_filter())
+            page = get(q.filter());
         auto* history = reply.mutable_history();
-        for (auto& row : db.history(number(q.after_revision()), io.snapshot(q.through()))) {
+        for (auto& row : db.history(number(q.after_revision()), io.snapshot(q.through()), page)) {
             auto* p = history->add_commits();
             io.snapshot(p->mutable_at(), row.revision);
             p->set_author(row.workspace);
@@ -414,10 +422,20 @@ Reply dispatch(Ledger& db, const std::string& registry, const Request& req) {
         }
         break;
     }
+    case Request::kLightPrepare:
+    case Request::kLightSubmit: {
+        const auto c =
+            io.change(req.has_light_prepare() ? req.light_prepare() : req.light_submit());
+        require(c.light, "Missing light mode");
+        io.receipt(reply.mutable_receipt(), req.has_light_prepare() ? db.prepare(c) : db.submit(c));
+        break;
+    }
     case Request::kPrepare:
+        require(!req.prepare().light());
         io.receipt(reply.mutable_receipt(), db.prepare(io.change(req.prepare())));
         break;
     case Request::kSubmit:
+        require(!req.submit().light());
         io.receipt(reply.mutable_receipt(), db.submit(io.change(req.submit())));
         break;
     case Request::kLookup: {
@@ -482,6 +500,12 @@ Reply dispatch(Ledger& db, const std::string& registry, const Request& req) {
     case Request::kShelf:
         io.change(reply.mutable_shelf(), db.shelf(io.who, hex(req.shelf())));
         break;
+    case Request::kShelfConflict: {
+        const auto& id = req.shelf_conflict();
+        Codec owner{io.level, hex(id.workspace())};
+        io.receipt(reply.mutable_receipt(), db.shelfConflict(io.who, owner.who, owner.attempt(id)));
+        break;
+    }
     case Request::kSharedShelf: {
         const auto& id = req.shared_shelf();
         Codec owner{io.level, hex(id.workspace())};
@@ -628,8 +652,12 @@ struct Client final : Repository {
         put(q.mutable_scan()->add_regions(), low, high);
         return io.versions(call(q, Reply::kScan).scan().versions());
     }
-    std::vector<Commit> history(int64_t after, int64_t through) const override {
+    std::vector<Commit> history(int64_t after,
+                                int64_t through,
+                                std::optional<Scope> page) const override {
         auto q = start();
+        if (page)
+            put(q.mutable_history()->mutable_filter(), *page);
         io.snapshot(q.mutable_history()->mutable_through(), through);
         q.mutable_history()->set_after_revision(after);
         auto r = call(q, Reply::kHistory);
@@ -644,12 +672,12 @@ struct Client final : Repository {
     }
     Receipt prepare(const Change& c) const override {
         auto q = start();
-        io.change(q.mutable_prepare(), c);
+        io.change(c.light ? q.mutable_light_prepare() : q.mutable_prepare(), c);
         return io.receipt(call(q, Reply::kReceipt).receipt());
     }
     Receipt submit(const Change& c) override {
         auto q = start();
-        io.change(q.mutable_submit(), c);
+        io.change(c.light ? q.mutable_light_submit() : q.mutable_submit(), c);
         return io.receipt(call(q, Reply::kReceipt).receipt());
     }
     std::optional<Receipt> lookup(const std::string& who, const std::string& id) const override {
@@ -722,6 +750,14 @@ struct Client final : Repository {
         auto change = owner.change(call(q, Reply::kShelf).shelf());
         require(change.attempt == attempt, "Unexpected shelf");
         return change;
+    }
+    Receipt shelfConflict(const std::string& viewer,
+                          const std::string& owner,
+                          const std::string& attempt) const override {
+        own(viewer);
+        auto q = start();
+        Codec{io.level, owner}.attempt(q.mutable_shelf_conflict(), attempt);
+        return io.receipt(call(q, Reply::kReceipt).receipt());
     }
     std::vector<ShelfLink> shelves(const std::string& who, const ShelfLink& after) const override {
         own(who);

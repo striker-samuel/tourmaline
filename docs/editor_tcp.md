@@ -2091,6 +2091,9 @@ paths, secret keys or a remote host.
 | `sync WS X Z REVISION` | Fetch an exact revision. |
 | `undo WS`, `redo WS` | Apply one complete local undo group. |
 | `commit WS X Z` | Freeze the changed page currently under review. |
+| `commit-light WS X Z GOAL` | Freeze a page with a goal and enable automatic merging at submit. |
+| `commit-group-light WS REVIEW GOAL` | Freeze the complete reviewed group with the same merge policy. |
+| `checkout-light WS X Z HEAD` | Check out with assets and an advisory lease. The same project and authorization checks apply. |
 | `shelve WS ATTEMPT`, `submit WS ATTEMPT` | Shelve or submit the selected change. |
 | `shelves WS`, `next-shelves REVIEW` | Load the first or next page of visible shelf keys. |
 | `shelf`, `shelf-at N` | Get the current shelf review and list count, or the owner, attempt and recipient at zero-based index N. |
@@ -2105,6 +2108,13 @@ paths, secret keys or a remote host.
 | `hold WS X Z FENCE TTL` | Renew now and then every TTL/3 seconds while the panel stays open on this page. Expect `holding`. Loss produces `lease_lost`, disconnects and preserves private edits. A manual renew stops automatic renewal. |
 | `preview WS ID` | Read the latest matching inbox item into the isolated file preview. A stale registry or invalid file returns `outcome=deferred`. |
 | `watch WS X Z POLICY`, `unwatch`, `dismiss WS ID` | Watch the cached snapshot with `notify`, `refresh` or `ignore`, stop watching, or dismiss an inbox row. |
+
+For [light mode](world_pages_cli.md#light-mode), pass the goal as a single
+quoted argument to `tools/editor_tcp.py`. Raw TCP clients percent-encode
+spaces (for example `Clear%20trail`). The checkout mode and commit mode
+are independent. Submit the immutable attempt with `submit WS ATTEMPT`.
+A blocked light attempt is also a private shelf under that ID. Check
+`status` for local comparisons even after successful publication.
 
 Use `placement` after selecting a node or reviewing a group. Pass the
 returned `review` as `REVIEW` while that view is current. Changing
