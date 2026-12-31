@@ -69,6 +69,8 @@
 #include <source_import/gltf.h>
 
 #include "gi_baker.h"
+#include <charconv>
+#include <iomanip>
 #include <tool_log.h>
 
 namespace gibaker {
@@ -190,6 +192,22 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             out.printBounds = true;
         } else if (a == "--scan-interior") {
             out.scanInterior = true;
+        } else if (a == "--layout-only") {
+            auto positive = [&](auto& value) {
+                std::string token;
+                if (!need(token, i))
+                    return false;
+                const auto end = token.data() + token.size();
+                const auto parsed = std::from_chars(token.data(), end, value);
+                return parsed.ec == std::errc{} && parsed.ptr == end && value > 0;
+            };
+            if (out.layoutOnly || !positive(out.layoutLow) || !positive(out.layoutHigh) ||
+                !positive(out.layoutBudget) || out.layoutLow > out.layoutHigh ||
+                !std::isfinite(out.layoutHigh) || !std::isfinite(out.layoutHigh / out.layoutLow)) {
+                tool::err() << "Expected --layout-only MIN_SPACING MAX_SPACING MAX_PROBES\n";
+                return false;
+            }
+            out.layoutOnly = true;
         } else if (a == "--gi-volume-spec") {
             if (!need(out.giVolumeSpec, i))
                 return false;
@@ -232,6 +250,11 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             return false;
         }
     }
+    if (out.layoutOnly && (!out.analyze.empty() || !out.regularOut.empty() ||
+                           !out.diagProbes.empty() || !out.classVolume.empty() || out.lmProbe)) {
+        tool::err() << "--layout-only cannot be combined with bake or diagnostic outputs\n";
+        return false;
+    }
     if (out.analyze.empty() && out.inVfs.empty() && out.scene.empty() && out.tour.empty()) {
         tool::err() << "Required: --scene <id>, --in-vfs <model.gltf>,"
                     << " --tour <def.tour>, or --analyze <file.sgrv|file.givolume>" << std::endl;
@@ -270,6 +293,8 @@ void Usage() {
                 << "         cook.exe --lightmap on (writes gi/<scene>.sglm itself).\n"
                 << "GiBaker --scene bistro --print-bounds | --scan-interior:\n"
                 << "         scene AABB / enclosure map to place bar/street boxes.\n"
+                << "GiBaker --tour scene.tour --layout-only MIN_SPACING MAX_SPACING MAX_PROBES\n"
+                << "         Report the best grid per volume without baking or saving.\n"
                 << "GiBaker --scene bistro --gi-volume-spec volumes.txt\n"
                 << "         [--gi-volume-dirs 1536]: bake STACKED CONVEX GI volumes\n"
                 << "         (probes-only pivot; a DIRECT per-probe path trace per\n"
@@ -1211,6 +1236,34 @@ int Run(Args& args) {
     if (!err.empty()) {
         tool::err() << "Scene build failed: " << err << std::endl;
         return 1;
+    }
+    // Stop before regular bakes, output creation and any authored binding updates.
+    if (args.layoutOnly) {
+        std::vector<GiVolumeSpecVolume> volumes;
+        if (!args.giVolumeSpec.empty() && !ParseGiVolumeSpec(args.giVolumeSpec, volumes, err)) {
+            tool::err() << err << '\n';
+            return 1;
+        }
+        volumes.insert(volumes.begin(), tourGiVolumes.begin(), tourGiVolumes.end());
+        if (volumes.empty()) {
+            tool::err() << "No GI volumes in the scene or spec\n";
+            return 1;
+        }
+        tour::GiGridLayoutOptions options;
+        options.maxProbes = args.layoutBudget;
+        for (const auto& spec : volumes) {
+            tour::GiGridLayoutResult result;
+            if (!tour::ChooseGiVolumeGridLayout(traceScene.Bvh(), spec.def, args.layoutLow,
+                                                args.layoutHigh, options, result, &err)) {
+                tool::err() << spec.def.name << ": " << err << '\n';
+                return 1;
+            }
+            tool::out() << "layout " << std::quoted(spec.def.name) << " node " << spec.node
+                        << " spacing " << result.spacing << " phase " << result.phase[0] << ' '
+                        << result.phase[1] << ' ' << result.phase[2] << " probes " << result.probes
+                        << " coverage " << result.coverage << '\n';
+        }
+        return 0;
     }
     if (!buildOpts.uniformAlbedo) {
         const auto textured =

@@ -64,6 +64,9 @@ struct Args {
     // --gi-volume-spec authoring file, baked by direct per-probe path
     // tracing into dense probe grids. Empty giVolumeSpec = no convex bake.
     std::string giVolumeSpec;
+    bool layoutOnly = false;
+    float layoutLow = 0, layoutHigh = 0;
+    uint64_t layoutBudget = 0;
     uint32_t giVolumeDirs = 1536;        // capture direction count (6*16^2)
     float giVolumeCaptureSpacing = 0.0f; // INERT (per-probe bake — no capture lattice); CLI compat
     uint32_t giVolumeSmoothing =
