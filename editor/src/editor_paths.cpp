@@ -257,11 +257,9 @@ void EditorApp::DrawPathsPanel() {
                 ImGui::TableHeadersRow();
                 for (size_t i = 0; i < m_references.size(); ++i) {
                     const auto& r = m_references[i];
-                    std::error_code ec;
-                    bool ok = fs::exists(fs::path(r.source), ec);
-                    if (!ok && !m_gltfHostPath.empty())
-                        ok = fs::exists(fs::path(m_gltfHostPath).parent_path() / fs::path(r.source),
-                                        ec);
+                    // Match Reference editor, including moved assets and
+                    // paths relative to the project rather than the model.
+                    const bool ok = RefSourceResolves(r.source, r.guid);
                     const std::string resolved =
                         (i < m_refResolved.size()) ? m_refResolved[i] : std::string();
                     if (missingOnly && (ok || r.root))

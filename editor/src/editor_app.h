@@ -471,7 +471,7 @@ class EditorApp : public tour::App {
     // opened at Initialize (see m_bootProject's block below).
     void SetBootProject(const std::string& dir, const tour::RunConfig& run) {
         m_runConfig = run;
-        m_litPreview.aa = run.aa && *run.aa != tour::AaPin::Off;
+        m_litPreview.aa = DefaultLitPreview().aa;
         m_bootProject = dir;
     }
 
@@ -2079,6 +2079,9 @@ class EditorApp : public tour::App {
     bool m_lastLiveOrtho = false;
     void DrawPreviewSettings();
     void DrawViewportQuality();
+    LitPreview DefaultLitPreview(bool rtGi = true) const {
+        return {.rtGi = rtGi, .aa = m_runConfig.aa && *m_runConfig.aa != tour::AaPin::Off};
+    }
     void SetLitPreview(const LitPreview& preview, bool activate);
     void ApplyPreviewQuality();
     bool m_wysiwygValid = false;           // onAttach succeeded (else the hint shows)

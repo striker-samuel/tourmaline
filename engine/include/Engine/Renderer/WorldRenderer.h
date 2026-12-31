@@ -2595,7 +2595,9 @@ class WorldRenderer : public IRenderer {
     // probe pre-mix, EVSM) are HOST-OWNED session state — the editor's
     // PushRenderQuality prefs, the App's panels/keys, the TOURMALINE_*
     // pins — and never scene content (see RenderQualityConfig).
-    void PushPostfxEnv(const ::tour::SceneRenderSettings& r, const tour::SceneEnv& env) {
+    void PushPostfxEnv(const ::tour::SceneRenderSettings& r,
+                       const tour::SceneEnv& env,
+                       bool applyAa = true) {
         m_bloomEnabled = r.bloomEnabled;
         m_bloomIntensity = std::clamp(r.bloomIntensity, 0.0f, 2.0f);
         m_bloomThreshold = std::max(r.bloomThreshold, 0.0f);
@@ -2626,7 +2628,9 @@ class WorldRenderer : public IRenderer {
         m_ssrIntensity = std::clamp(r.ssrIntensity, 0.0f, 4.0f);
         m_motionBlurEnabled = r.motionBlurEnabled;
         m_dofEnabled = r.dofEnabled;
-        m_aaMode = static_cast<AaMode>(std::clamp(r.aaMode, 0, 4));
+        // A live edit to another property must preserve the session's AA override.
+        if (applyAa)
+            m_aaMode = static_cast<AaMode>(std::clamp(r.aaMode, 0, 4));
         m_cubemapEnabled = r.cubemapEnabled;
         m_cubemapIntensity = std::clamp(r.cubemapIntensity, 0.0f, 4.0f);
     }

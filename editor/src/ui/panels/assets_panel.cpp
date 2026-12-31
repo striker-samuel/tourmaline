@@ -372,7 +372,11 @@ void EditorApp::DrawAssetsPanel() {
                     Log("Could not write shape asset: " + target.generic_string());
                     continue;
                 }
-                Log("Created shape source: " + target.generic_string());
+                AdoptProjectAsset(target.generic_string(), "shape");
+                m_assetsMetaScanDir.clear();
+                m_assetsSel = m_assetsAnchor = target.generic_string();
+                m_assetsSelSet = {m_assetsSel};
+                Log("Created shape source: " + m_assetsSel);
             }
             ImGui::EndMenu();
         }

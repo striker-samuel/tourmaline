@@ -1754,6 +1754,16 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                     check_gpu(expect(f"render {scene}"))
                     if opened == "0":
                         expect(panel + " hide", open=0)
+                    if aa == "4":
+                        expect(f"preview {scene} pass aa 0")
+                        for _ in range(6):
+                            expect("state")
+                        expect(f"view {scene}", aa=0)
+                        expect(f"preview {scene} lit 1")
+                        for _ in range(6):
+                            expect("state")
+                        expect(f"view {scene}", aa=aa)
+                        check_gpu(expect(f"render {scene}"))
             checked_profiles.add(profile)
         if profile == "full":
             assert info["enabled"] != "none", info

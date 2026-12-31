@@ -544,7 +544,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             if (m_gizmoDragging || m_transposeDrag)
                 return {"busy"};
             if (a.preview == tcp::PreviewSetting::Lit)
-                SetLitPreview({.rtGi = p[0] != 0}, true);
+                SetLitPreview(DefaultLitPreview(p[0] != 0), true);
             else {
                 if (a.viewSwitch >= std::size(viewSwitches))
                     return {"invalid_pass"};

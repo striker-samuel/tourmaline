@@ -172,6 +172,18 @@ assert 'ChangeHierarchy(m_selection, m_selected)' in group
 assert 'ChangeHierarchy(m_selection, 0)' in group
 assert 'ChangeHierarchy({src}, node)' in (src / "ui/panels/outliner_panel.cpp").read_text(encoding="utf-8")
 
+# Secondary panels must use the same selection, identity and initialization
+# paths as the Outliner, Reference editor and File menu.
+sheet = (src / "editor_component_table.cpp").read_text(encoding="utf-8")
+assert "SetSelection(node)" in sheet and "m_selection.push_back(node)" not in sheet
+paths = (src / "editor_paths.cpp").read_text(encoding="utf-8")
+assert "RefSourceResolves(r.source, r.guid)" in paths
+panel_open = main.split("void EditorApp::SetPanelOpen(", 1)[1].split(
+    "void EditorApp::SetPanelSeparate(", 1)[0]
+assert panel_open.index("OpenProjectExportWindow()") < panel_open.index("panel.open = open")
+browser = (src / "ui/panels/assets_panel.cpp").read_text(encoding="utf-8")
+assert 'AdoptProjectAsset(target.generic_string(), "shape")' in browser
+
 # Esc is editor-owned; dirty scenes get Save/Discard/Cancel, and
 # Discard must not be re-saved automatically during Shutdown.
 app_h = (src / "editor_app.h").read_text(encoding="utf-8")

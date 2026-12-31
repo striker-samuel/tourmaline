@@ -2553,6 +2553,13 @@ std::array<EditorApp::PanelBinding, 25> EditorApp::WorkspacePanels() {
 }
 
 void EditorApp::SetPanelOpen(const PanelBinding& panel, bool open) {
+    // Both the separate-window menu and TCP must load the same recipe
+    // as File > Export Project before the first frame parses its draft.
+    if (open && !panel.open && std::string_view(panel.key) == "export") {
+        OpenProjectExportWindow();
+        if (!panel.open)
+            return;
+    }
     panel.open = open;
     if (open) {
         const std::string_view key = panel.key;
@@ -2576,7 +2583,7 @@ void EditorApp::SetPanelOpen(const PanelBinding& panel, bool open) {
 void EditorApp::SetPanelSeparate(const PanelBinding& panel, bool separate) {
     if (!panel.open || !m_uiMode || (separate && std::string_view(panel.key) == "tools"))
         SetPanelOpen(panel, true);
-    if (m_panelWindows.separate(panel.title) != separate)
+    if (panel.open && m_panelWindows.separate(panel.title) != separate)
         m_panelWindows.request(panel.title, separate);
 }
 void EditorApp::DrawPanelMenu() {

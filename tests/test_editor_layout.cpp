@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "editor_recovery.h"
+#include "editor_recipe_edit.h"
 #include "ui/commands.h"
 #include "ui/workspace.h"
 #include <chrono>
@@ -88,6 +89,23 @@ static void TestSceneRecovery() {
 }
 
 int main() {
+    {
+        using editor::WithRecipeDirective;
+        const std::string header = "recipe 1\r\n# [pak example]\r\n";
+        const std::string pak = "[pak world]\r\nbake gi on\r\n";
+        const auto source = header + "bake gi\r\n" + pak;
+        const auto off = WithRecipeDirective(source, "", "bake gi", "off");
+        check(off == header + "bake gi off\r\n" + pak);
+        check(WithRecipeDirective(off, "world", "bake gi", "") ==
+              header + "bake gi off\r\n[pak world]\r\n");
+        check(WithRecipeDirective(source, "", "bake sdf", "on") ==
+              header + "bake gi\r\nbake sdf on\r\n" + pak);
+        check(WithRecipeDirective("  bake\tgi  # keep\n", "", "bake gi", "on") ==
+              "  bake gi on  # keep\n");
+        check(WithRecipeDirective("entry \"a#b\" # note", "", "entry", "c") ==
+              "entry c # note");
+        check(WithRecipeDirective(source, "missing", "output", "a.pak") == source);
+    }
     TestSceneRecovery();
     TestSearch();
     // Saved 2452 px layout, with Outliner, Inspector and World Map all
