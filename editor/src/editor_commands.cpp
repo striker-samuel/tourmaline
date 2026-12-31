@@ -1595,9 +1595,9 @@ void EditorApp::ExecCreateLight(EditCmd& c) {
     // content. FindNodeLight resolves world lights through lightLocations
     // -> cluster + handle, so nothing downstream changes.
     ::tour::SceneLight def{};
-    if (c.lightUuid.empty())
-        c.lightUuid = tour::GenerateUuid();
-    tour::SetNodeUuid(scene, c.node, c.lightUuid);
+    if (c.createdUuid.empty())
+        c.createdUuid = tour::GenerateUuid();
+    tour::SetNodeUuid(scene, c.node, c.createdUuid);
     def.type = c.lightType == 2u ? ::tour::SceneLight::Type::Spot : ::tour::SceneLight::Type::Point;
     def.color = c.lightColor;
     def.intensity = std::max(c.lightIntensity, 0.0f);
@@ -2927,6 +2927,8 @@ void EditorApp::ExecCreateTransform(EditCmd& c) {
     if (created < 0)
         return;
     c.node = uint32_t(created);
+    if (!c.createdUuid.empty() && !tour::SetNodeUuid(scene, c.node, c.createdUuid))
+        Log("Transform UUID already in use.", console::Level::Warning);
     // TRS rebuild (editor convention: Rz*Ry*Rx, degrees).
     glm::mat4 m(1.0f);
     m = glm::translate(m, c.afterVec);
@@ -4475,6 +4477,7 @@ bool EditorApp::CmdToTour(const EditorApp& app,
                                       uint32_t(pp),
                                       parentRefFor(liveParent));
         out.text = ::tour::getNodeName(app.m_world->m_hierarchy, int(created));
+        out.uuid = GetNodeUuid(app.m_world->m_hierarchy, created);
         out.vec = t;
         out.vec4 = glm::vec4(r, 0.0f);
         out.svec = s;
@@ -6371,6 +6374,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         const std::string tn = t->name;
         if (tn == "transform") {
             out.verb = EditVerb::CreateTransform;
+            out.createdUuid = tc.uuid;
             out.node = UINT32_MAX;
             out.node2 = wp;
             out.afterText = tc.text;
@@ -6434,7 +6438,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         out.node2 = wp;
         out.afterText = tc.text;
         out.afterVec = tc.vec;
-        out.lightUuid = tc.uuid;
+        out.createdUuid = tc.uuid;
         out.lightType = (tc.vec4.x >= 1.5f) ? 2u : 1u;
         out.lightColor = glm::vec3(1.0f, 0.95f, 0.85f);
         out.lightIntensity = tc.vec4.y;
@@ -6463,7 +6467,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         out.node2 = wp;        // parent (world)
         out.afterText = tc.text;
         out.afterVec = tc.vec;
-        out.lightUuid = tc.uuid;
+        out.createdUuid = tc.uuid;
         out.lightType = (tc.vec4.x >= 1.5f) ? 2u : 1u;
         // Creation default (matches DraftCreateLight); a non-default
         // color always travels as its own SetLightAttr(color) command.
@@ -7126,10 +7130,39 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
     size_t applied = 0;
     std::vector<size_t> transformOwners;
     std::unordered_map<uint32_t, uint32_t> orphanTransforms;
+    // The strict cook appends authored DAG nodes after the imported page.
+    // The editor has extra nodes of its own. Track document slots even for
+    // missing parents, and never interpret a UUID's slot as a world index.
+    uint64_t nextSlot =
+        m_world->pageMergedNodes.empty()
+            ? UINT32_MAX
+            : m_referenceLayout.documentNode(uint32_t(m_world->pageMergedNodes.front().size()));
+    std::unordered_map<uint32_t, size_t> identityOwners;
     for (size_t index = 0; index < doc.commands.size(); ++index) {
         auto& tc = doc.commands[index];
-        if (tc.verb == tour::Verb::CreateTransform)
+        const uint64_t slot = nextSlot;
+        switch (tc.verb) {
+        case tour::Verb::CreateTransform:
             transformOwners.push_back(SIZE_MAX);
+            [[fallthrough]];
+        case tour::Verb::CreateLight:
+        case tour::Verb::CreateGiVolume:
+        case tour::Verb::CreateCubemap:
+        case tour::Verb::CreateCamera:
+        case tour::Verb::CreateAudioSource:
+        case tour::Verb::CreateAudioRoom:
+            ++nextSlot;
+            break;
+        case tour::Verb::CreateTerrain: {
+            const auto res = std::clamp(tc.vec4.y, 2.0f, 512.0f);
+            const auto limit = std::min(tour::kTerrainMaxTiles, uint32_t(res) - 1u);
+            nextSlot += 1u + std::clamp(tc.node2 & 0xFFFFu, 1u, limit) *
+                                 std::clamp(tc.node2 >> 16, 1u, limit);
+            break;
+        }
+        default:
+            break;
+        }
         if (tc.verb == tour::Verb::SetSchema || tc.verb == tour::Verb::SetEnvVolume) {
             const uint32_t k = tc.node & ~tour::kCreateTransformRefBase;
             if (k < transformOwners.size() && transformOwners[k] < m_history.size()) {
@@ -7152,9 +7185,13 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
         // entry) so later deletes resolve through it. Maya setUuid
         // parity: rejected when another live node already holds it.
         if (tc.verb == tour::Verb::SetUuid) {
-            const uint32_t target = PageToWorld(tc.node);
+            const auto it = identityOwners.find(tc.node);
+            auto* owner = it == identityOwners.end() ? nullptr : &m_history[it->second];
+            const uint32_t target = owner ? owner->node : PageToWorld(tc.node);
             if (target != UINT32_MAX && target < m_world->m_hierarchy.hierarchy.size() &&
                 tour::SetNodeUuid(m_world->m_hierarchy, target, tc.uuid)) {
+                if (owner)
+                    owner->createdUuid = tc.uuid;
                 ++applied;
             } else {
                 m_orphanTourCmds.push_back(tc);
@@ -7188,6 +7225,9 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
             }
         }
         ExecCmd(c, true);
+        if ((tc.verb == tour::Verb::CreateTransform || tc.verb == tour::Verb::CreateLight) &&
+            c.node != UINT32_MAX && slot < UINT32_MAX)
+            identityOwners.emplace(uint32_t(slot), m_history.size());
         if (tc.verb == tour::Verb::CreateTransform && c.node != UINT32_MAX)
             transformOwners.back() = m_history.size();
         AppendHistory(std::move(c));

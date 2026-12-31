@@ -305,6 +305,7 @@ struct EditCmd {
         verb = EditVerb::CreateTransform;
         node = UINT32_MAX;
         transformRoot = create.flag;
+        createdUuid = create.uuid;
         node2 = parent;
         afterText = create.text;
         afterVec = create.vec;
@@ -370,7 +371,7 @@ struct EditCmd {
     // CreateLight payload (live-world domain: type 1 = point, 2 = spot;
     // cone angles in DEGREES, editor convention; position in afterVec;
     // name in afterText; parent in node2):
-    std::string lightUuid; // identity for fixture recipes on created lights
+    std::string createdUuid; // persistent identity of a created light or transform
     uint32_t lightType = 0;
     glm::vec3 lightColor{1.0f, 1.0f, 1.0f};
     float lightIntensity = 0.0f;

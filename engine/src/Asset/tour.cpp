@@ -376,6 +376,8 @@ static void WriteCommandLine(std::ostream& f,
             f << c.node;
         f << " -name " << Quote(c.text);
         if (c.nodeType == "transform") {
+            if (!c.uuid.empty())
+                f << " -uuid " << Quote(c.uuid);
             f << " -t " << c.vec.x << " " << c.vec.y << " " << c.vec.z << " " << c.vec4.x << " "
               << c.vec4.y << " " << c.vec4.z << " -s " << c.svec.x << " " << c.svec.y << " "
               << c.svec.z;
@@ -432,6 +434,8 @@ static void WriteCommandLine(std::ostream& f,
         // local scale sx sy sz. -p is the parent: bare id
         // (legacy) or quoted name/path/uuid.
         f << "createTransform";
+        if (!c.uuid.empty())
+            f << " -uuid " << Quote(c.uuid);
         if (c.flag)
             f << " -root";
         else if (!c.parentRef.empty())
@@ -3017,6 +3021,8 @@ bool LoadTourFromString(const std::string& text,
                     return false;
                 }
             c.verb = Verb::CreateTransform;
+            if (fl.hasUuid)
+                c.uuid = fl.uuid;
             c.flag = fl.hasRoot;
             c.node = fl.hasP ? fl.p : 0;
             if (fl.hasPStr)
@@ -4973,6 +4979,12 @@ bool ApplyTourToCluster(WorldPage& cluster,
             m = glm::scale(m, c.svec);
             scene.localTransform[size_t(newId)] = m;
             ::tour::setNodeName(scene, int(uint32_t(newId)), c.text);
+            if (!c.uuid.empty() && !SetNodeUuid(scene, uint32_t(newId), c.uuid)) {
+                if (err)
+                    *err = "tour: transform uuid already held by another live node";
+                if (!failCmd(c))
+                    return false;
+            }
             createdTransforms.push_back(uint32_t(newId));
             break;
         }

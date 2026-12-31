@@ -84,6 +84,23 @@ def run(root):
                       f'uuid -n 4 -v {light};\n'
                       f'lightCookieBake -light "{light}" -output "content/textures/{stem}.texture" '
                       f'-resolution 64 -samples 16 -distance 3 -softness 2 -occluder "{a}";\n')
+    # GUI saves created identities inline so reordering or adding system
+    # nodes cannot detach fixture recipes or logical parent targets.
+    inline = content / "inline.tour"
+    inline.write_text(recipe.read_text()
+                      .replace('createTransform -p', f'createTransform -uuid "{parent}" -p')
+                      .replace(f'uuid -n 3 -v {parent};', '')
+                      .replace('createLight -p', f'createLight -uuid "{light}" -p')
+                      .replace(f'uuid -n 4 -v {light};', ''))
+    for source in (recipe, inline):
+        inspected = invoke("--inspect", name=source.name)
+        assert f'node 3 parent 0 uuid {parent} name "Folder"' in inspected, inspected
+        assert f'node 4 parent 0 uuid {light} name "Light"' in inspected, inspected
+    invoke("--parent", a, parent, "--out", "content/reparented.tour", name=inline.name)
+    inspected = invoke("--inspect", name="reparented.tour")
+    assert f'node 2 parent 3 uuid {a}' in inspected, inspected
+    assert f'node 3 parent 0 uuid {parent} name "Folder"' in inspected, inspected
+    assert f'node 4 parent 0 uuid {light} name "Light"' in inspected, inspected
     textures = content / "textures"
     textures.mkdir(exist_ok=True)
     desc, png = (textures / (stem + ext) for ext in (".texture", ".png"))
@@ -101,6 +118,12 @@ def run(root):
         with Image.open(png) as image:
             assert image.size == (64, 64)
             assert image.convert("L").getextrema()[0] < image.convert("L").getextrema()[1]
+            original_pixels = image.convert("RGBA").tobytes()
+        png.write_bytes(b"previous")
+        invoke("--gpu", "--cookie", light, name=inline.name, gpu=True)
+        with Image.open(png) as image:
+            assert image.size == (64, 64)
+            assert image.convert("RGBA").tobytes() == original_pixels
     assert desc.read_bytes() == descriptor
     assert scene.read_bytes() == original
 
